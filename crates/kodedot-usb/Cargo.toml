@@ -1,0 +1,13 @@
+[package]
+name = "kodedot-usb"
+version = "0.4.0"
+description = "The computer on the Kode Dot's USB cable, over esp-emu's co-simulation USB host: enumeration, mass storage and its FAT volume, HID keyboards and mice, a CDC-ACM serial port. A machine its carrier steps: a thread in kode-emu, a page's timer in a browser tab."
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+kodedot-board = { path = "../kodedot-board" }
+cosim = { path = "../cosim" }
+serde_json = { version = "1", features = ["preserve_order"] }
+base64 = "0.23"
+fatfs = { version = "0.3.6", default-features = false, features = ["std", "alloc"] }

@@ -11,13 +11,33 @@ the component kode-emu linked into a build for the emulator, is gone.
 
 ### Added
 
+- **A kodediy component of another SDK keeps its own source.** With `--sdk`,
+  only the `kodediy/` dependencies that come from kode-sdk are pointed at
+  the local checkout; another SDK's stay where their manifest puts them.
+- **The virtual parts in the repository.** `parts/espressif/` holds every
+  `.wasm` kode-emu plugs into J3, from esp-emu 1.3.0's examples kit. Nothing
+  is fetched for them any more.
+- **The board and the USB computer as crates of their own.**
+  `crates/kodedot-board` is the Kode Dot on esp-emu's bus (its chips, the
+  panel, the NFC and 125 kHz readers, the codec, the page's frames) with no
+  socket and no thread, and `crates/kodedot-usb` the computer on the USB
+  cable, a machine stepped on a clock its carrier gives. kode-emu carries
+  both, as before.
+
+- **A project's app runs on the official kodeOS.** `kode-emu run <project>`
+  boots the newest release of kodediy/KodeOS, its factory pack fetched once
+  and checked against the release's `SHA256SUMS.txt`, and installs the app
+  into it as on the board: kodeOS opens it, and a reset goes back to its
+  launcher, the app in it. Run installs it again the same way.
+- **A LED on J3, kode-emu's own part.** Espressif has no LED: kode-emu reads
+  its pin, the level or the PWM's duty, and the page shows how bright it is.
 - **The expansion header J3, with Espressif's own parts.** The window's
   **Expansion header (J3)** plugs esp-emu's virtual parts into J3's
   positions: a push button, a potentiometer, an NTC thermistor, an SHT31,
   an SSD1306 screen (drawn on the card), a TMP123, an MH-Z19B, a KY-040, an
   SG90 and a DHT22 sensor and a WS2812 strip. Each part's state shows on the
   card and its controls reach it. They are the `.wasm` modules of
-  Espressif's examples kit for the esp-emu kode-emu runs, fetched once;
+  Espressif's examples kit for the esp-emu kode-emu runs, in `parts/`;
   esp-emu places them as it starts, so plugging one in or out restarts the
   Kode Dot. kode-sdk's `expansion_io` reads a button and a knob there.
 - Taking the card out (or plugging a part in) right after another change

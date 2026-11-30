@@ -41,6 +41,7 @@ use bytes::Bytes;
 use kodedot_chips::{Battery, Event, Motion};
 
 use crate::chips::Out;
+use kodedot_board::page::{em4100_id, from_page_len, hex_bytes, picture_of};
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -71,19 +72,6 @@ const BACKLOG_BYTES: usize = 4 << 20;
 /// A page that takes nothing from its queue for this long, with messages
 /// waiting, is let go: a dead connection, or a tab that will never read.
 const STUCK: Duration = Duration::from_secs(120);
-
-/// What a page may send the firmware, and how long each may be: anything
-/// else is dropped here.
-fn from_page_len(t: u8) -> Option<(usize, usize)> {
-    match t {
-        proto::TOUCH => Some((5, 5)),
-        proto::BUTTONS => Some((1, 1)),
-        proto::BATTERY => Some((2, 2)),
-        proto::MOTION => Some((40, 40)),
-        proto::PCM_IN => Some((2, 8192 - 7)),
-        _ => None,
-    }
-}
 
 /// The frames a page that falls behind may lose: it is sent the whole
 /// picture again once it catches up, and a lost sound is a moment's gap.
@@ -252,6 +240,14 @@ pub struct Config {
     pub sd: Option<PathBuf>,
     /// Is it in the slot (the page's "SD insertada")?
     pub sd_in: bool,
+    /// The project it runs, when it runs one: its files and Run, for a page.
+    pub project: Option<crate::project::Project>,
+    /// The kode-sdk a project is built against again (None, the pinned one).
+    pub sdk: Option<PathBuf>,
+    /// What J3 starts with (a project's bench.json).
+    pub j3: Vec<crate::parts::Plugged>,
+    /// A project's app: installed into the kodeOS it boots, at every boot.
+    pub app: Option<PathBuf>,
 }
 
 /// How often J3's parts are asked what they show.
@@ -261,27 +257,6 @@ const PART_WAIT: Duration = Duration::from_secs(2);
 
 fn j3_json(parts: &[crate::parts::Plugged]) -> Value {
     Value::Array(parts.iter().map(crate::parts::Plugged::json).collect())
-}
-
-/// MOTION's ten i32s.
-/// Bytes as a person types them in hex: spaces, colons and dashes between
-/// them allowed.
-fn hex_bytes(text: &str) -> Option<Vec<u8>> {
-    let digits: String = text.chars().filter(|c| !matches!(c, ' ' | ':' | '-')).collect();
-    if digits.is_empty() || !digits.len().is_multiple_of(2) {
-        return None;
-    }
-    (0..digits.len() / 2).map(|i| u8::from_str_radix(digits.get(2 * i..2 * i + 2)?, 16).ok()).collect()
-}
-
-/// An EM4100 ID as a person types it: 10 hex digits.
-fn em4100_id(text: &str) -> Option<[u8; 5]> {
-    hex_bytes(text)?.try_into().ok()
-}
-
-fn motion_of(p: &[u8]) -> Motion {
-    let v = |i: usize| i32::from_le_bytes([p[4 * i], p[4 * i + 1], p[4 * i + 2], p[4 * i + 3]]);
-    Motion { accel_mg: [v(0), v(1), v(2)], gyro_mdps: [v(3), v(4), v(5)], mag_mg: [v(6), v(7), v(8)], temp_dc: v(9) }
 }
 
 /// The battery as the pages hear it.
@@ -321,6 +296,30 @@ struct State {
     j3: Vec<crate::parts::Plugged>,
     /// What J3's parts last showed, for a page that joins late.
     part_state: serde_json::Map<String, Value>,
+    /// kode-emu's own parts' pins: each level, and the PWM on it.
+    outputs: HashMap<u8, Output>,
+}
+
+/// One pin kode-emu reads for its own parts: what the firmware drives on it.
+#[derive(Clone, Copy, Debug, Default)]
+struct Output {
+    level: bool,
+    /// The PWM's period and high time, in ns; a period of 0, none.
+    pwm: (u64, u64),
+}
+
+impl Output {
+    /// How bright a LED on it is, 0 to 1: the PWM's duty, else its level.
+    fn brightness(&self) -> f64 {
+        let (period, high) = self.pwm;
+        if period > 0 {
+            (high as f64 / period as f64).clamp(0.0, 1.0)
+        } else if self.level {
+            1.0
+        } else {
+            0.0
+        }
+    }
 }
 
 impl State {
@@ -332,6 +331,31 @@ impl State {
 
     fn broadcast_json(&self, j: Value) {
         self.broadcast(Msg::Text(j.to_string()));
+    }
+
+    /// A pin kode-emu reads changed: the LEDs on it show it.
+    fn output_heard(&mut self, pin: u8, level: Option<bool>, pwm: Option<(u64, u64)>) {
+        let out = self.outputs.entry(pin).or_default();
+        if let Some(l) = level {
+            out.level = l;
+        }
+        if let Some(p) = pwm {
+            out.pwm = p;
+        }
+        let b = out.brightness();
+        let shown = json!({"on": (b > 0.0).to_string(), "brightness": format!("{b:.2}")});
+        let leds: Vec<String> = self
+            .j3
+            .iter()
+            .filter(|p| p.kind.module.is_none() && p.pins.values().any(|pos| crate::parts::gpio(*pos) == Some(pin)))
+            .map(|p| p.name.clone())
+            .collect();
+        for name in leds {
+            if self.part_state.get(&name) != Some(&shown) {
+                self.part_state.insert(name.clone(), shown.clone());
+                self.broadcast_json(json!({"part_state": {name: shown.clone()}}));
+            }
+        }
     }
 
     /// The Mac's microphone on, at the receiver's rate, or off: every page
@@ -454,9 +478,21 @@ pub struct Bridge {
     /// One boot at a time: two pages pressing at once, or a press while a
     /// boot is under way, must not start a second emulator.
     powering: tokio::sync::Mutex<()>,
+    /// Who waits for console lines (an install's answers), and for the
+    /// phone's events; whether the phone is connected and paired.
+    line_watch: Mutex<Vec<mpsc::UnboundedSender<String>>>,
+    ble_watch: Mutex<Vec<mpsc::UnboundedSender<Value>>>,
+    phone_link: Mutex<(bool, bool)>,
     /// One change of what the board is built with (the card, J3) at a time:
     /// each restarts the Kode Dot, and a second must not land in the first's.
     rebuilding: tokio::sync::Mutex<()>,
+    /// The firmware it boots, and the ELF esp-emu reads backtraces with:
+    /// a project's app's, which Run replaces (esp-emu takes it at its next
+    /// launch, and uses it only while that app runs).
+    firmware: Mutex<(PathBuf, Option<PathBuf>)>,
+    /// A project's app, as Run last built it: installed into kodeOS at every
+    /// boot, as esp-emu starts each time from the factory kodeOS.
+    app: Mutex<Option<PathBuf>>,
     /// Set as [`Bridge::close`] begins: a boot under way gives up, and no
     /// other starts.
     closing: tokio::sync::watch::Sender<bool>,
@@ -469,6 +505,9 @@ pub struct Bridge {
     /// The USB host's frames, as esp-emu's transfers on the USB-C port.
     usb_link: Mutex<crate::usblink::Link>,
     next_id: AtomicU64,
+    /// A picture on its way to a camera part: those that come meanwhile are
+    /// dropped, as a webcam's frames are when the reader is slower.
+    picturing: Arc<AtomicBool>,
     /// How many pages have ever joined.
     joined: AtomicU64,
     /// What has crossed UART1 from the firmware, before the decoder: the
@@ -483,7 +522,12 @@ pub struct Bridge {
 impl Bridge {
     pub fn new(cfg: Config) -> Arc<Bridge> {
         let sd_in = cfg.sd_in && cfg.sd.is_some();
+        let firmware = Mutex::new((cfg.launch.firmware.clone(), cfg.launch.elf.clone()));
+        let j3 = cfg.j3.clone();
+        let app = Mutex::new(cfg.app.clone());
         Arc::new(Bridge {
+            firmware,
+            app,
             cfg,
             st: Mutex::new(State {
                 state: "off".into(),
@@ -506,17 +550,22 @@ impl Bridge {
                 sd_in,
                 card: None,
                 usb: None,
-                j3: vec![],
+                j3,
                 part_state: serde_json::Map::new(),
+                outputs: HashMap::new(),
             }),
             powering: tokio::sync::Mutex::new(()),
             rebuilding: tokio::sync::Mutex::new(()),
+            line_watch: Mutex::new(vec![]),
+            ble_watch: Mutex::new(vec![]),
+            phone_link: Mutex::new((false, false)),
             closing: tokio::sync::watch::Sender::new(false),
             installing: Arc::new(tokio::sync::Mutex::new(())),
             serial: Mutex::new(None),
             usb: std::sync::OnceLock::new(),
             usb_link: Mutex::new(crate::usblink::Link::new()),
             next_id: AtomicU64::new(1),
+            picturing: Arc::new(AtomicBool::new(false)),
             joined: AtomicU64::new(0),
             on_line: Mutex::new(None),
             on_state: Mutex::new(None),
@@ -570,9 +619,21 @@ impl Bridge {
         // The card in the slot is the one there at power-on: esp-emu takes
         // no card in or out while it runs.
         let mut launch = self.cfg.launch.clone();
+        (launch.firmware, launch.elf) = self.firmware.lock().unwrap_or_else(PoisonError::into_inner).clone();
         launch.sd = self.cfg.sd.clone().filter(|_| self.lock().sd_in);
         // J3 as it is at power-on: esp-emu places its parts when it starts.
         let j3 = self.lock().j3.clone();
+        launch.outputs = crate::parts::outputs(&j3);
+        {
+            // A new boot: nothing drives the LEDs' pins yet.
+            let mut st = self.lock();
+            st.outputs.clear();
+            for pin in &launch.outputs {
+                st.output_heard(*pin, Some(false), Some((0, 0)));
+            }
+        }
+        // Each launch has a phone of its own, not yet connected to anything.
+        *self.phone_link.lock().unwrap_or_else(PoisonError::into_inner) = (false, false);
         launch.board = match tokio::task::spawn_blocking(move || crate::parts::write_board(&j3)).await {
             Ok(Ok(board)) => board,
             Ok(Err(e)) => {
@@ -600,7 +661,26 @@ impl Bridge {
         });
         self.set_state("running", "");
         self.lock().send_battery();
+        self.install_project_app();
         Ok(())
+    }
+
+    /// A project's app into the kodeOS just booted, through its mailbox, as
+    /// once it is running on the board: esp-emu starts from the factory
+    /// kodeOS, so every boot (a power-on, a J3 or card change) needs it again.
+    fn install_project_app(self: &Arc<Self>) {
+        let Some(app) = self.app.lock().unwrap_or_else(PoisonError::into_inner).clone() else { return };
+        let me = self.clone();
+        tokio::spawn(async move {
+            match std::fs::read(&app) {
+                Ok(image) => {
+                    if let Err(e) = me.install_image(image).await {
+                        me.line(&format!("[kode-emu] the app did not install: {}", e.0));
+                    }
+                }
+                Err(e) => me.line(&format!("[kode-emu] {}: {e}", app.display())),
+            }
+        });
     }
 
     /// The computer on the USB cable: once, for as long as the bridge lives.
@@ -685,10 +765,28 @@ impl Bridge {
                         continue;
                     }
                     Out::Ble(ev) => {
+                        {
+                            let mut link = me.phone_link.lock().unwrap_or_else(PoisonError::into_inner);
+                            match ev["ev"].as_str() {
+                                Some("connected") => *link = (true, false),
+                                Some("paired" | "encrypted") => link.1 = true,
+                                Some("disconnected") => *link = (false, false),
+                                _ => {}
+                            }
+                        }
+                        me.ble_watch.lock().unwrap_or_else(PoisonError::into_inner).retain(|w| w.send(ev.clone()).is_ok());
                         if let Some(line) = crate::ble::said(&ev) {
                             me.line(&format!("[kode-emu] {line}"));
                         }
                         me.lock().broadcast_json(json!({"ble": ev}));
+                        continue;
+                    }
+                    Out::Pin { pin, level } => {
+                        me.lock().output_heard(pin, Some(level), None);
+                        continue;
+                    }
+                    Out::Pwm { pin, period_ns, high_ns } => {
+                        me.lock().output_heard(pin, None, Some((period_ns, high_ns)));
                         continue;
                     }
                 };
@@ -782,6 +880,7 @@ impl Bridge {
         if let Some(f) = &*self.on_line.lock().unwrap_or_else(PoisonError::into_inner) {
             f(line);
         }
+        self.line_watch.lock().unwrap_or_else(PoisonError::into_inner).retain(|w| w.send(line.to_string()).is_ok());
         if join {
             // The C5's vault starts blank, as a new board's does: the person
             // joins the one network the simulator has once, as they would
@@ -862,19 +961,20 @@ impl Bridge {
         if p.len() < lo || p.len() > hi {
             return;
         }
-        // The board's own inputs, for its chips, decoded here once.
-        let input = match t {
-            proto::BUTTONS => Some(Input::Buttons(p[0])),
-            proto::TOUCH => Some(Input::Touch {
-                pressed: p[0] != 0,
-                x: u16::from_le_bytes([p[1], p[2]]),
-                y: u16::from_le_bytes([p[3], p[4]]),
-            }),
-            proto::BATTERY => Some(Input::Battery(Battery { percent: p[0].min(100), usb: p[1] != 0 })),
-            proto::PCM_IN => Some(Input::Mic(p.to_vec())),
-            proto::MOTION => Some(Input::Motion(motion_of(p))),
-            _ => None,
-        };
+        if t == proto::PICTURE {
+            if let Some((name, picture)) = picture_of(p) {
+                self.show_picture(name, picture);
+            }
+            return;
+        }
+        // The board's own inputs, for its chips, decoded as a tab decodes them.
+        let input = kodedot_board::page::input_of(t, p).map(|i| match i {
+            kodedot_board::page::Input::Buttons(m) => Input::Buttons(m),
+            kodedot_board::page::Input::Touch { pressed, x, y } => Input::Touch { pressed, x, y },
+            kodedot_board::page::Input::Battery(b) => Input::Battery(b),
+            kodedot_board::page::Input::Mic(pcm) => Input::Mic(pcm),
+            kodedot_board::page::Input::Motion(m) => Input::Motion(m),
+        });
         let running = {
             let mut st = self.lock();
             if let Some(Input::Battery(b)) = input {
@@ -1015,7 +1115,245 @@ impl Bridge {
         }
     }
 
+    /// Run: the project's app built again, as its files now are, and the
+    /// Kode Dot restarted with it (or started, if it was off). A failed build
+    /// leaves the one that runs alone, and says why.
+    pub async fn rebuild(self: &Arc<Self>) -> Result<(), String> {
+        let _one = self.rebuilding.lock().await;
+        let project = self.cfg.project.clone().ok_or("kode-emu runs no project")?;
+        self.line(&format!("[kode-emu] building {} ...", project.app.display()));
+        let sdk = self.cfg.sdk.clone();
+        let built = tokio::task::spawn_blocking(move || crate::build::build(&project.app, sdk.as_deref()))
+            .await
+            .map_err(|e| e.to_string())?;
+        let fw = match built {
+            Ok(fw) => fw,
+            Err(e) => {
+                self.line(&format!("[kode-emu] the build failed: {e}"));
+                return Err(e.to_string());
+            }
+        };
+        // Into the kodeOS that runs, as an app is installed on the board:
+        // kodeOS adopts it and opens it, and a reset goes back to kodeOS.
+        let app = fw.app_bin.ok_or("the build made no app image")?;
+        let image = std::fs::read(&app).map_err(|e| format!("{}: {e}", app.display()))?;
+        *self.app.lock().unwrap_or_else(PoisonError::into_inner) = Some(app);
+        self.firmware.lock().unwrap_or_else(PoisonError::into_inner).1 = Some(fw.elf);
+        self.line("[kode-emu] built: installing it into kodeOS");
+        if self.lock().running_emu().is_none() {
+            // Its boot installs it.
+            return self.power_on().await;
+        }
+        self.install_image(image).await.map_err(|e| e.0)
+    }
+
+    /// An app of apps.kode.diy into this Kode Dot's kodeOS, by the road it is
+    /// reached by, in the marketplace's order (crate::appinstall): the cable,
+    /// else the phone, which hands kodeOS the link when it has Wi-Fi, else
+    /// the bytes. What it said of the road, once kodeOS took the app.
+    pub async fn install_app(self: &Arc<Self>, name: &str, url: &str) -> Result<String, String> {
+        use crate::appinstall::{self as ai, Road, Said};
+        let _one = self.installing.clone().lock_owned().await;
+        if self.lock().running_emu().is_none() {
+            return Err("the Kode Dot is off".into());
+        }
+        let cable = self.usb.get().is_some_and(UsbHost::serial_open);
+        let phone = *self.phone_link.lock().unwrap_or_else(PoisonError::into_inner) == (true, true);
+        if !cable && !phone {
+            return Err("plug the cable in (Settings, Computer (USB)) or connect and pair the phone (Settings, Phone (Bluetooth))".into());
+        }
+        let (lines_tx, mut lines) = mpsc::unbounded_channel();
+        let (ble_tx, mut ble) = mpsc::unbounded_channel();
+        if phone && !cable {
+            self.ble_watch.lock().unwrap_or_else(PoisonError::into_inner).push(ble_tx);
+        } else {
+            self.line_watch.lock().unwrap_or_else(PoisonError::into_inner).push(lines_tx);
+        }
+        let emu = self.lock().running_emu().cloned().ok_or("the Kode Dot is off")?;
+        // The phone's console, as lines: what kodeOS notifies, put together.
+        let mut heard = String::new();
+        let ble_line = |ev: Value, heard: &mut String| -> Option<String> {
+            if ev["ev"] == "console" {
+                let bytes = (0..ev["data"].as_str()?.len() / 2)
+                    .filter_map(|i| u8::from_str_radix(&ev["data"].as_str()?[2 * i..2 * i + 2], 16).ok())
+                    .collect::<Vec<u8>>();
+                heard.push_str(&String::from_utf8_lossy(&bytes));
+            }
+            let at = heard.find('\n')?;
+            let line: String = heard.drain(..=at).collect();
+            Some(line.trim_end().to_string())
+        };
+        macro_rules! next_line {
+            ($wait:expr) => {
+                async {
+                    let deadline = tokio::time::Instant::now() + $wait;
+                    loop {
+                        let got = if phone && !cable {
+                            if let Some(l) = ble_line(Value::Null, &mut heard) {
+                                Some(l)
+                            } else {
+                                match tokio::time::timeout_at(deadline, ble.recv()).await {
+                                    Ok(Some(ev)) => {
+                                        if ev["ev"] == "error" && ev["cmd"].as_str().is_some_and(|c| c.starts_with("console")) {
+                                            return Err(format!("the phone: {}", ev["what"].as_str().unwrap_or("")));
+                                        }
+                                        if ev["ev"] == "disconnected" {
+                                            return Err("the phone was disconnected".to_string());
+                                        }
+                                        ble_line(ev, &mut heard)
+                                    }
+                                    _ => return Err("the Kode Dot did not answer".to_string()),
+                                }
+                            }
+                        } else {
+                            match tokio::time::timeout_at(deadline, lines.recv()).await {
+                                Ok(Some(l)) => Some(l),
+                                _ => return Err("the Kode Dot did not answer".to_string()),
+                            }
+                        };
+                        if let Some(l) = got {
+                            return Ok::<String, String>(l);
+                        }
+                    }
+                }
+            };
+        }
+        // Only down the road it took: bytes for the cable never go to the
+        // other console when the cable comes out. False: that road is gone.
+        let send = |bytes: &[u8]| -> bool {
+            if phone && !cable {
+                let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+                emu.ble_command(&json!({"cmd": "console_write", "data": hex})).is_ok()
+            } else {
+                self.usb.get().is_some_and(|u| u.console(bytes.to_vec()))
+            }
+        };
+        let gone = || if phone && !cable { "the phone went away".to_string() } else { "the cable came out".to_string() };
+        let say = |s: &str| {
+            self.line(&format!("[kode-emu] {name}: {s}"));
+            self.lock().broadcast_json(json!({"appinstall": {"name": name, "said": s}}));
+        };
+        // Over the phone: its console open, and whether the Kode has Wi-Fi.
+        let mut wifi = false;
+        if phone && !cable {
+            emu.ble_command(&json!({"cmd": "console_open"}))?;
+            loop {
+                let ev = tokio::time::timeout(Duration::from_secs(10), ble.recv()).await.map_err(|_| "the phone found no console")?;
+                match ev {
+                    Some(e) if e["ev"] == "console_open" => break,
+                    Some(e) if e["ev"] == "error" => return Err(format!("the phone: {}", e["what"].as_str().unwrap_or(""))),
+                    Some(_) => {}
+                    None => return Err("the phone went away".into()),
+                }
+            }
+            if !send(b"wifi_info\n") {
+                return Err(gone());
+            }
+            let t0 = tokio::time::Instant::now();
+            while t0.elapsed() < Duration::from_secs(8) {
+                let Ok(l) = next_line!(Duration::from_secs(8)).await else { break };
+                if let Some(up) = ai::wifi_up(&l) {
+                    wifi = up;
+                    break;
+                }
+            }
+        }
+        let road = ai::road(cable, phone, wifi, url).ok_or("no road to the Kode Dot")?;
+        say(&format!("installing {}", road.said()));
+        if road == Road::BluetoothLink {
+            if !send(format!("{}\n", ai::url_line(url).unwrap_or_default()).as_bytes()) {
+                return Err(gone());
+            }
+            loop {
+                match ai::said(&next_line!(Duration::from_secs(15)).await?) {
+                    Some(Said::Ok) => break,
+                    Some(Said::Err(e)) => return Err(format!("kodeOS refused it: {e}")),
+                    _ => {}
+                }
+            }
+            say("kodeOS took the link: it downloads the app over its Wi-Fi and opens it");
+            return Ok("sent by Bluetooth: kodeOS is downloading it over its Wi-Fi and opens it once it has it".into());
+        }
+        // The bytes: the image from the CDN, then streamed in.
+        let fetch = url.to_string();
+        let image = tokio::task::spawn_blocking(move || {
+            std::process::Command::new("curl")
+                .args(["-fsSL", "--connect-timeout", "15", "--max-time", "300", &fetch])
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .map(|o| o.stdout)
+        })
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or("could not download the app")?;
+        if !send(format!("{}\n", ai::terminal_line(image.len(), crate::install::crc32(&image))).as_bytes()) {
+            return Err(gone());
+        }
+        loop {
+            match ai::said(&next_line!(Duration::from_secs(15)).await?) {
+                Some(Said::Ready) => break,
+                Some(Said::Err(e)) => return Err(format!("kodeOS refused it: {e}")),
+                _ => {}
+            }
+        }
+        let chunks: Vec<&[u8]> = image.chunks(ai::CHUNK).collect();
+        for (i, chunk) in chunks.iter().enumerate() {
+            if !send(chunk) {
+                return Err(gone());
+            }
+            self.lock().broadcast_json(json!({"appinstall": {"name": name, "done": i * ai::CHUNK + chunk.len(), "of": image.len()}}));
+            if i + 1 < chunks.len() {
+                loop {
+                    match ai::said(&next_line!(Duration::from_secs(30)).await?) {
+                        Some(Said::Ack) => break,
+                        Some(Said::Err(e)) => return Err(format!("kodeOS stopped it: {e}")),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        loop {
+            match ai::said(&next_line!(Duration::from_secs(120)).await?) {
+                Some(Said::Ok) => break,
+                Some(Said::Err(e)) => return Err(format!("kodeOS refused it: {e}")),
+                _ => {}
+            }
+        }
+        say("installed: kodeOS opens it");
+        Ok(format!("installed {}: kodeOS opens it", road.said()))
+    }
+
+    /// A message to every page.
+    pub fn broadcast(&self, j: Value) {
+        self.lock().broadcast_json(j);
+    }
+
     /// A person's hand on one of J3's parts: `part NAME input KIND`.
+    /// A picture for the camera part @name: written beside kode-emu's other
+    /// files and shown to it on esp-emu's control port (`part NAME video
+    /// FILE`), one at a time.
+    fn show_picture(&self, name: &str, picture: &[u8]) {
+        let is_camera = self.lock().j3.iter().any(|p| p.name == name && p.kind.controls.contains(&crate::parts::Control::Webcam));
+        let Some(emu) = self.lock().running_emu().cloned() else { return };
+        if !is_camera || self.picturing.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let busy = self.picturing.clone();
+        let dir = std::env::temp_dir();
+        let path = dir.join(format!("kode-emu-{}-{name}.jpg", std::process::id()));
+        let tmp = dir.join(format!("kode-emu-{}-{name}.jpg.new", std::process::id()));
+        let (name, picture) = (name.to_string(), picture.to_vec());
+        tokio::spawn(async move {
+            // Renamed into place: esp-emu never reads half a picture.
+            let written = tokio::fs::write(&tmp, &picture).await.is_ok() && tokio::fs::rename(&tmp, &path).await.is_ok();
+            if written {
+                let _ = emu.control(&format!("part {name} video {}", path.display()), PART_WAIT).await;
+            }
+            busy.store(false, Ordering::Release);
+        });
+    }
+
     async fn part_input(&self, name: &str, input: &str) {
         let ok = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_graphic());
         if !ok(name) || !ok(input) {
@@ -1030,7 +1368,8 @@ impl Bridge {
     /// What J3's parts show, and what those that draw draw, to the pages,
     /// as it changes, for as long as @emu runs.
     fn spawn_parts(self: &Arc<Self>, emu: Arc<Emu>) {
-        let parts = self.lock().j3.clone();
+        // kode-emu's own parts show what it reads off their pins (output_heard).
+        let parts: Vec<_> = self.lock().j3.iter().filter(|p| p.kind.module.is_some()).cloned().collect();
         if parts.is_empty() {
             return;
         }
@@ -1401,6 +1740,7 @@ pub(crate) fn truthy(v: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kodedot_board::page::motion_of;
 
     #[test]
     fn an_em4100_id_is_ten_hex_digits_as_a_person_types_them() {
@@ -1533,7 +1873,19 @@ mod tests {
         assert_eq!(from_page_len(proto::TOUCH), Some((5, 5)));
         assert_eq!(from_page_len(proto::PCM_IN), Some((2, 8185)));
         assert_eq!(from_page_len(proto::MOTION), Some((40, 40)));
+        assert_eq!(from_page_len(proto::PICTURE), Some((3, proto::MAX_LEN)));
         assert_eq!(from_page_len(proto::LED), None);
         assert_eq!(from_page_len(0x84), None); // kemu's CONSOLE_IN, which a page never sent
+    }
+
+    #[test]
+    fn a_picture_names_its_camera_part_and_carries_the_jpeg() {
+        let mut p = vec![6];
+        p.extend(b"camera");
+        p.extend([0xFF, 0xD8, 1, 0xFF, 0xD9]);
+        assert_eq!(picture_of(&p), Some(("camera", &[0xFF, 0xD8, 1, 0xFF, 0xD9][..])));
+        assert_eq!(picture_of(&[6, b'c']), None, "a name cut short");
+        assert_eq!(picture_of(&[1, b'x']), None, "no picture");
+        assert_eq!(picture_of(&[3, b'a', b' ', b'b', 1]), None, "a name the control port would split");
     }
 }

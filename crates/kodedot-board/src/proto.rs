@@ -4,7 +4,7 @@
 //! The decoder resyncs on `KD` and treats a length over [`MAX_LEN`] as
 //! corruption, so a split read never costs more than a frame. The USB_*
 //! types are not on any wire: they are what the USB host and its link to
-//! esp-emu say to each other ([`crate::usblink`]).
+//! esp-emu say to each other (kode-emu's usblink).
 
 pub const MAGIC: &[u8; 2] = b"KD";
 pub const HEADER: usize = 7;
@@ -35,6 +35,9 @@ pub const BATTERY: u8 = 0x83;
 /// milligauss, and the die's temperature in tenths of a degree - in the board's
 /// own axes (x right, y toward the top, z out of the glass).
 pub const MOTION: u8 = 0x8D;
+/// A picture for a camera part on J3, page to kode-emu: the part's name's
+/// length u8, its name, then the picture (a JPEG: the page's webcam).
+pub const PICTURE: u8 = 0x8E;
 
 /// ep u8 (the address, direction bit included), then one whole IN transfer
 /// the app armed: what the Kode Dot sends the computer.

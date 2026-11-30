@@ -119,10 +119,10 @@ another browser; with none found, the page opens as a tab of the default
 browser, where the first click on the device starts the sound.
 
 The window shows only the Kode Dot. Click the glass to touch it (drag
-works), click the buttons or use the keys - <kbd>T</kbd> top,
-<kbd>B</kbd> bottom, the arrows for the D-pad. **Settings** slides out the
+works), click the buttons or use the keys - <kbd>A</kbd> the blue one (top),
+<kbd>B</kbd> the red one (bottom), the arrows for the D-pad. **Settings** slides out the
 rest: power and reset, the battery and the USB cable, the microSD, motion,
-the computer on the USB cable, installing an app and the console.
+the computer on the USB cable, the phone, installing an app and the console.
 "Speed" at its top is the emulated clock against your computer's: 1.00× is
 a board's own pace, less is an emulator that cannot keep up.
 "Computer's microphone" sends your computer's microphone to the Kode Dot's; it is on
@@ -190,7 +190,9 @@ open kodeOS's time to pair (Settings, or `ble_pair` at the console), connect
 the phone and **Pair**: the Kode Dot shows six digits on its screen, and the
 phone asks for them. Typed in, it pairs (LE Secure Connections, MITM, a
 bond), and kodeOS's BLE console, for one, answers it. The phone keeps its
-bond for as long as kode-emu runs.
+bond for as long as kode-emu runs. If the Kode Dot forgets it (`ble_unpair`), the
+phone does too the next time it connects, as a phone does: kodeOS drops
+that link after 30 s, and the next connection pairs anew.
 
 Bumble is installed the first time a Kode Dot with its C5 runs, from PyPI,
 into a venv in kode-emu's tools folder (`bumble/`), with the Python ESP-IDF
@@ -254,6 +256,47 @@ reads the UID with TOP and the text with BOT. Other tag types (Mifare
 Classic, Type 4), writing, and the reader emulating a card are not
 modelled.
 
+## A project
+
+A project is a kode-sdk app and what is wired to it:
+
+```
+my-project/
+  bench.json          what is on J3 and where its pins go
+  firmware/<app>/     the app: a kode-sdk ESP-IDF project (CMakeLists.txt, main/)
+```
+
+`kode-emu run my-project` builds the app, boots the official kodeOS and
+installs the app into it, as on a board: kodeOS adopts it and opens it, and
+J3 starts with the bench. The kodeOS is the newest release of
+kodediy/KodeOS, its factory pack fetched once, checked against the release's
+`SHA256SUMS.txt` and laid into a 32 MB flash where its `flash.sh` writes it,
+kept in kode-emu's tools folder (`kodeos/<tag>/flash.bin`). Offline, or
+while a new release's pack cannot be fetched yet, the newest one kept boots.
+A reset goes back to kodeOS, its launcher with the app in it. Every start of
+the emulator (a power-on, a part plugged into J3, the card) is from that
+factory kodeOS, and the app is installed into it again; with `--save-state`
+the project has a kodeOS of its own instead, `kodeos-flash.bin` beside the
+app's build, which keeps what was done on it until kodeOS's release changes.
+
+`bench.json` is one list. Each part names its kind and the J3 position of
+each of its pins. Positions go as on the connector (`"EXP6"`) or as on the
+Maker module's silkscreen (`"GPIO13"`).
+
+```json
+{ "parts": [
+    { "name": "button", "kind": "pushbutton",    "pins": { "A": "EXP6" } },
+    { "name": "knob",   "kind": "potentiometer", "pins": { "W": "EXP8" } },
+    { "name": "led",    "kind": "led",           "pins": { "A": "EXP4" } },
+    { "name": "servo",  "kind": "sg90",          "pins": { "SIG": "EXP5" } } ] }
+```
+
+The kinds are Espressif's parts (below) and kode-emu's own `led`. Espressif
+has no LED, so kode-emu reads the LED's pin itself: its level, or the duty of
+the PWM on it, is how bright it shines. `examples/j3-demo` is that bench with
+an app that shows the knob on the screen, dims the LED with it, turns the
+servo and counts the button's presses.
+
 ## The expansion header (J3)
 
 J3 is fourteen positions, EXP1 to EXP14, each a P4 GPIO (EXP1 is GPIO8 …
@@ -262,12 +305,14 @@ EXP12 GPIO18, EXP13 GPIO15, EXP14 GPIO16, as kode-sdk's `kbsp_pins.h` has
 them). An app puts its I2C, SPI, UART, PWM or plain I/O on whichever it
 likes; EXP8 to EXP12 and EXP14 also reach the ADC.
 
-What goes on them are Espressif's own virtual parts: the `.wasm` modules
-esp-emu runs inside itself (its `--cosim-board`), the same ones its browser
-build runs. kode-emu fetches them once, from the examples kit of the esp-emu
-release it runs, checked against the release's `SHA256SUMS`, into its tools
-folder. The window's **Expansion header (J3)** card plugs one in: pick the
-part, a position for each of its pins, and **Plug in**. Those it has:
+What goes on them are virtual parts: the `.wasm` modules esp-emu runs
+inside itself (its `--cosim-board`), the same ones its browser build runs.
+They live in the repository, in `parts/espressif/`, as the examples kit of
+the esp-emu kode-emu runs has them.
+kode-emu copies them where esp-emu looks for them when a part is plugged in,
+again whenever one in `parts/` changes. The window's **Expansion header
+(J3)** card plugs one in: pick the part, a position for each of its pins,
+and **Plug in**. Those it has:
 
 | Part | Pins | From the window |
 |---|---|---|
@@ -547,7 +592,8 @@ With `kode-emu run`, flash does not persist between runs or power cycles:
 each start is from the freshly built image, so an installed app lasts until
 the next power-off. `--save-state` keeps it: `run <project> --save-state`
 boots a `flash.bin` kept beside the build in the cache, made from the build
-when there is none or the build changed, and esp-emu writes it back;
+when there is none or the build changed, and esp-emu writes it back (a
+project's is `kodeos-flash.bin`, made from the official kodeOS);
 `run --firmware X --save-state` writes back into X.
 
 ## Adding a chip

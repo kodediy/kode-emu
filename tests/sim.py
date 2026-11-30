@@ -96,7 +96,7 @@ def env(cache) -> dict:
 
 
 async def start(exe, tmp_path, *args, cache=None, sd=True, wait=True, firmware=None, elf=None,
-                up_timeout=20, window=False) -> Sim:
+                up_timeout=20, window=False, project=None) -> Sim:
     """`kode-emu run` on @firmware (by default one that is never read: the fake ignores it).
     With @wait, until it announces itself; if it does not in @up_timeout s,
     it is stopped and the AssertionError carries it as `.sim`."""
@@ -104,8 +104,8 @@ async def start(exe, tmp_path, *args, cache=None, sd=True, wait=True, firmware=N
     port = kd.free_port()
     firmware = firmware or tmp_path / "m.bin"
     elf = elf or (tmp_path / "a.elf" if firmware == tmp_path / "m.bin" else None)
-    argv = [str(exe), "run", "--firmware", str(firmware), *(["--elf", str(elf)] if elf else []),
-            "--port", str(port), *([] if window else ["--no-open"]), *args]
+    what = [str(project)] if project else ["--firmware", str(firmware), *(["--elf", str(elf)] if elf else [])]
+    argv = [str(exe), "run", *what, "--port", str(port), *([] if window else ["--no-open"]), *args]
     if sd and "--sd" not in args:
         argv += ["--sd", str(card(tmp_path))]
     out, err = tmp_path / f"out-{port}", tmp_path / f"err-{port}"

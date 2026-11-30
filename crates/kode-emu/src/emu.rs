@@ -197,6 +197,8 @@ pub struct Launch {
     /// What is plugged into the expansion header J3: esp-emu's board file
     /// (`--cosim-board`), its `.wasm` parts beside it. None: nothing.
     pub board: Option<PathBuf>,
+    /// The GPIOs kode-emu reads for its own parts on J3 (a LED's).
+    pub outputs: Vec<u8>,
 }
 
 /// What the page changes on the board itself, for its chips.
@@ -416,7 +418,8 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
     let sink: chips::Sink = Box::new(move |o| {
         let _ = ev_tx.send(o);
     });
-    let attach = tokio::task::spawn_blocking(move || chips::Chips::attach(&cosim, sink));
+    let outputs = cfg.outputs.clone();
+    let attach = tokio::task::spawn_blocking(move || chips::Chips::attach(&cosim, sink, &outputs));
     let attached = match tokio::time::timeout(CHIPS_WAIT, attach).await {
         Ok(Ok(Ok(c))) => c,
         Ok(Ok(Err(_))) if exit_rx.borrow().is_some() => {

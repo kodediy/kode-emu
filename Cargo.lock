@@ -590,7 +590,9 @@ dependencies = [
  "fatfs",
  "flate2",
  "futures-util",
+ "kodedot-board",
  "kodedot-chips",
+ "kodedot-usb",
  "libc",
  "regex",
  "serde_json",
@@ -600,8 +602,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "kodedot-board"
+version = "0.4.0"
+dependencies = [
+ "cosim",
+ "kodedot-chips",
+]
+
+[[package]]
 name = "kodedot-chips"
 version = "0.4.0"
+
+[[package]]
+name = "kodedot-usb"
+version = "0.4.0"
+dependencies = [
+ "base64 0.23.1",
+ "cosim",
+ "fatfs",
+ "kodedot-board",
+ "serde_json",
+]
 
 [[package]]
 name = "libc"

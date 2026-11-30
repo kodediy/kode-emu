@@ -543,23 +543,35 @@ fn kodediy_dep(line: &str) -> Option<&str> {
     (!name.is_empty() && name.chars().all(word) && tail.trim().is_empty()).then_some(name)
 }
 
-/// Every `kodediy/<name>` dependency of a component manifest as an
-/// override_path to that component of `sdk`; the rest as it is.
+/// Every `kodediy/<name>` dependency of a component manifest that comes
+/// from kode-sdk as an override_path to that component of `sdk`; the rest as
+/// it is - a kodediy component of another SDK (the Robotics', the Camera's),
+/// by its own git or override_path, is that SDK's, not kode-sdk's.
 pub fn override_kodediy(text: &str, sdk: &Path) -> String {
     let mut out: Vec<String> = vec![];
-    let mut skipping = false;
-    for line in text.lines() {
-        if let Some(name) = kodediy_dep(line) {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut i = 0;
+    while i < lines.len() {
+        let Some(name) = kodediy_dep(lines[i]) else {
+            out.push(lines[i].to_string());
+            i += 1;
+            continue;
+        };
+        // Its block: the lines under it, deeper than it.
+        let mut end = i + 1;
+        while end < lines.len() && (lines[end].starts_with("    ") || lines[end].trim().is_empty()) {
+            end += 1;
+        }
+        let block = &lines[i + 1..end];
+        let source = |key: &str| block.iter().find_map(|l| l.trim().strip_prefix(key).map(str::trim));
+        let elsewhere = source("override_path:").is_some() || source("git:").is_some_and(|g| !g.contains("kode-sdk"));
+        if elsewhere {
+            out.extend(lines[i..end].iter().map(|l| l.to_string()));
+        } else {
             out.push(format!("  kodediy/{name}:"));
             out.push(format!("    override_path: {}", sdk.join("components").join(name).display()));
-            skipping = true;
-            continue;
         }
-        if skipping && (line.starts_with("    ") || line.trim().is_empty()) {
-            continue; // the git/path/version lines it replaces
-        }
-        skipping = false;
-        out.push(line.to_string());
+        i = end;
     }
     out.join("\n") + "\n"
 }
@@ -689,6 +701,27 @@ endif()
     }
 
     #[test]
+    fn another_sdk_s_kodediy_components_stay_where_their_manifest_puts_them() {
+        let text = "dependencies:
+  kodediy/kode:
+    git: https://github.com/kodediy/kode-sdk.git
+    path: components/kode
+    version: v0.1.5
+  kodediy/robotics:
+    override_path: \"../../../components/robotics\"
+  kodediy/camera_sys:
+    git: git@github.com:kodediy/kode-camera-sdk.git
+    path: components/camera_sys
+    version: v00.00.06
+";
+        let out = override_kodediy(text, Path::new("/sdk"));
+        assert!(out.contains("  kodediy/kode:\n    override_path: /sdk/components/kode\n"), "{out}");
+        assert!(out.contains("  kodediy/robotics:\n    override_path: \"../../../components/robotics\"\n"), "{out}");
+        assert!(out.contains("  kodediy/camera_sys:\n    git: git@github.com:kodediy/kode-camera-sdk.git\n"), "{out}");
+        assert!(!out.contains("/sdk/components/robotics") && !out.contains("/sdk/components/camera_sys"), "{out}");
+    }
+
+    #[test]
     fn the_work_dir_is_named_as_it_always_was() {
         // hashlib.sha1(b"/projects/kode-sdk/examples/buttons_led")
         let p = Path::new("/projects/kode-sdk/examples/buttons_led");
@@ -794,7 +827,7 @@ endif()
         fs::create_dir_all(proj.join("main")).unwrap();
         fs::write(proj.join("CMakeLists.txt"), BUTTONS_LED).unwrap();
         fs::write(proj.join("sdkconfig.defaults"), "CONFIG_A=managed_components/kodediy__kbsp/x\n").unwrap();
-        fs::write(proj.join("main").join("idf_component.yml"), "dependencies:\n  kodediy/kbsp:\n    git: x\n").unwrap();
+        fs::write(proj.join("main").join("idf_component.yml"), "dependencies:\n  kodediy/kbsp:\n    git: https://github.com/kodediy/kode-sdk.git\n").unwrap();
         let sdk = Some(Path::new("/sdk"));
         let src = prepare(&cache, &proj, sdk).unwrap();
         // What the build made there: its configuration and its solved dependencies.
@@ -992,7 +1025,7 @@ endif()
         )
         .unwrap();
         fs::write(proj.join("sdkconfig.defaults"), "CONFIG_A=managed_components/kodediy__kbsp/x\n").unwrap();
-        fs::write(proj.join("main").join("idf_component.yml"), "dependencies:\n  kodediy/kbsp:\n    git: x\n").unwrap();
+        fs::write(proj.join("main").join("idf_component.yml"), "dependencies:\n  kodediy/kbsp:\n    git: https://github.com/kodediy/kode-sdk.git\n").unwrap();
         let src = prepare(&t.0.join("cache"), &proj, Some(Path::new("/sdk"))).unwrap();
         let top = fs::read_to_string(src.join("CMakeLists.txt")).unwrap();
         assert!(top.starts_with("set(X /sdk/components/kbsp/kbsp.cmake)\n"), "{top}");

@@ -145,15 +145,15 @@ class Kode:
         await asyncio.to_thread(self.sim.stop)
 
 
-async def boot(exe, tmp_path, fw: dict, *args, card=None, timeout: float = 60) -> Kode:
+async def boot(exe, tmp_path, fw: dict | None, *args, card=None, timeout: float = 60, project=None) -> Kode:
     """`kode-emu run` on @fw with @args, and a page on it. Without --sd its
     slot is empty (@card, the image kept out of it, is made once). If it is
     not up in @timeout s it is stopped, and the AssertionError carries it as `.sim`."""
     cache = tmp_path / "cache"
     if "--sd" not in args:
         args = (*args, "--sd", str(card or tmp_path / "card.img"), "--no-sd")
-    sim = await start(exe, tmp_path, *args, cache=cache, sd=False, wait=False,
-                      firmware=fw["merged_bin"], elf=fw.get("elf"))
+    sim = await start(exe, tmp_path, *args, cache=cache, sd=False, wait=False, project=project,
+                      firmware=fw["merged_bin"] if fw else None, elf=fw.get("elf") if fw else None)
     k = Kode(sim, cache)
     try:
         loop = asyncio.get_running_loop()

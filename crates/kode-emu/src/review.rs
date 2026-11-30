@@ -670,11 +670,16 @@ async fn review_in(
             save_state: false,
             sd: None,
             board: None,
+            outputs: vec![],
             wifi: s.wifi,
         },
         http_port: 0,
         sd: card,
         sd_in: true,
+        project: None,
+        sdk: None,
+        j3: vec![],
+        app: None,
     });
     *running.lock().unwrap() = Some(bridge.clone());
     let lines: Arc<Mutex<Vec<(f64, String)>>> = Arc::default();

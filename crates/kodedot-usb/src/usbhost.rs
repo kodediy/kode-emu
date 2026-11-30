@@ -31,10 +31,12 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::task::{Context, Poll, Waker};
+use std::time::Duration;
 
 use serde_json::{json, Value};
 
@@ -193,23 +195,182 @@ pub type Wire = Arc<dyn Fn(u8, &[u8]) + Send + Sync>;
 /// Where its snapshots go: every page, and the late ones.
 pub type Emit = Arc<dyn Fn(Value) + Send + Sync>;
 
+/// The host's time since it started: the system's in kode-emu, the page's in
+/// a browser tab (where `std::time::Instant` does not run).
+pub type Clock = Arc<dyn Fn() -> Duration + Send + Sync>;
+
+/// What the firmware and the page tell the host, waiting for it to take; and
+/// how long the host may sleep before it has something to do anyway.
+struct Inbox {
+    q: Mutex<VecDeque<Ev>>,
+    ready: Condvar,
+    closed: AtomicBool,
+    wake_at: Mutex<Option<Duration>>,
+}
+
+impl Inbox {
+    fn new() -> Arc<Inbox> {
+        Arc::new(Inbox { q: Mutex::new(VecDeque::new()), ready: Condvar::new(), closed: AtomicBool::new(false), wake_at: Mutex::new(None) })
+    }
+
+    fn put(&self, ev: Ev) {
+        self.q.lock().unwrap_or_else(PoisonError::into_inner).push_back(ev);
+        self.ready.notify_all();
+    }
+
+    fn take(&self) -> Option<Ev> {
+        self.q.lock().unwrap_or_else(PoisonError::into_inner).pop_front()
+    }
+
+    fn close(&self) {
+        self.closed.store(true, Ordering::SeqCst);
+        self.ready.notify_all();
+    }
+
+    /// The host waits for something at `t` at the latest.
+    fn wake_by(&self, t: Duration) {
+        let mut w = self.wake_at.lock().unwrap_or_else(PoisonError::into_inner);
+        *w = Some(w.map_or(t, |old| old.min(t)));
+    }
+}
+
+/// What a wait for the firmware ended with.
+enum Got {
+    Ev(Ev),
+    Timeout,
+    Closed,
+}
+
+/// The next event, or [`Got::Timeout`] once `deadline` passes.
+struct NextEvent {
+    inbox: Arc<Inbox>,
+    clock: Clock,
+    deadline: Option<Duration>,
+}
+
+impl Future for NextEvent {
+    type Output = Got;
+    fn poll(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Got> {
+        if let Some(ev) = self.inbox.take() {
+            return Poll::Ready(Got::Ev(ev));
+        }
+        if self.inbox.closed.load(Ordering::SeqCst) {
+            return Poll::Ready(Got::Closed);
+        }
+        match self.deadline {
+            Some(d) if (self.clock)() >= d => Poll::Ready(Got::Timeout),
+            Some(d) => {
+                self.inbox.wake_by(d);
+                Poll::Pending
+            }
+            None => Poll::Pending,
+        }
+    }
+}
+
+/// A pause of the host's own, the events left waiting.
+struct Sleep {
+    inbox: Arc<Inbox>,
+    clock: Clock,
+    until: Duration,
+}
+
+impl Future for Sleep {
+    type Output = ();
+    fn poll(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<()> {
+        if (self.clock)() >= self.until || self.inbox.closed.load(Ordering::SeqCst) {
+            return Poll::Ready(());
+        }
+        self.inbox.wake_by(self.until);
+        Poll::Pending
+    }
+}
+
+/// The host, run a step at a time by whoever carries it: a thread of its
+/// own in kode-emu ([`UsbHost::start`]), a page's timer in a browser tab.
+pub struct Machine {
+    fut: Pin<Box<dyn Future<Output = ()> + Send>>,
+    inbox: Arc<Inbox>,
+    done: bool,
+}
+
+impl Machine {
+    /// Run the host until it waits again. None when it is over (the handle
+    /// gone); else when it next has something to do even with no event, if
+    /// it has a deadline at all.
+    pub fn poll(&mut self) -> Option<Option<Duration>> {
+        if self.done {
+            return None;
+        }
+        *self.inbox.wake_at.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        let mut cx = Context::from_waker(Waker::noop());
+        if self.fut.as_mut().poll(&mut cx).is_ready() {
+            self.done = true;
+            return None;
+        }
+        Some(*self.inbox.wake_at.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+/// Run the machine on this thread until it is over, sleeping while it waits
+/// for nothing but an event or a deadline.
+fn drive(machine: &mut Machine, inbox: &Inbox, clock: &Clock) {
+    while let Some(wake) = machine.poll() {
+        let mut q = inbox.q.lock().unwrap_or_else(PoisonError::into_inner);
+        while q.is_empty() && !inbox.closed.load(Ordering::SeqCst) {
+            match wake {
+                Some(t) => {
+                    let left = t.saturating_sub(clock());
+                    if left.is_zero() {
+                        break;
+                    }
+                    q = inbox.ready.wait_timeout(q, left).unwrap_or_else(PoisonError::into_inner).0;
+                }
+                None => q = inbox.ready.wait(q).unwrap_or_else(PoisonError::into_inner),
+            }
+        }
+    }
+}
+
 /// The handle the bridge keeps.
 pub struct UsbHost {
-    tx: Sender<Ev>,
+    inbox: Arc<Inbox>,
     /// A CDC-ACM serial port is open: the console goes through it.
     serial: Arc<AtomicBool>,
 }
 
+impl Drop for UsbHost {
+    fn drop(&mut self) {
+        self.inbox.close();
+    }
+}
+
 impl UsbHost {
+    /// The host on a thread of its own, on the system's clock.
     pub fn start(wire: Wire, emit: Emit) -> UsbHost {
-        let (tx, rx) = mpsc::channel();
-        let host = Host::new(rx, wire, emit);
-        let serial = host.serial.clone();
+        let t0 = std::time::Instant::now();
+        let clock: Clock = Arc::new(move || t0.elapsed());
+        let (handle, mut machine) = UsbHost::machine(wire, emit, clock.clone());
+        let inbox = handle.inbox.clone();
         std::thread::Builder::new()
             .name("usb-host".into())
-            .spawn(move || host.run())
+            .spawn(move || drive(&mut machine, &inbox, &clock))
             .expect("a thread for the USB host");
-        UsbHost { tx, serial }
+        handle
+    }
+
+    /// The host as a [`Machine`] for its carrier to step, on `clock`.
+    pub fn machine(wire: Wire, emit: Emit, clock: Clock) -> (UsbHost, Machine) {
+        let inbox = Inbox::new();
+        let host = Host::new(inbox.clone(), clock, wire, emit);
+        let serial = host.serial.clone();
+        let machine = Machine { fut: Box::pin(host.run()), inbox: inbox.clone(), done: false };
+        (UsbHost { inbox, serial }, machine)
+    }
+
+    /// Whether the device has its serial port open: kodeOS's console, by cable.
+    pub fn serial_open(&self) -> bool {
+        self.serial.load(Ordering::SeqCst)
     }
 
     /// Console input through the device's serial port, if it has one open:
@@ -218,23 +379,24 @@ impl UsbHost {
         if !self.serial.load(Ordering::SeqCst) {
             return false;
         }
-        self.tx.send(Ev::Console(data)).is_ok()
+        self.inbox.put(Ev::Console(data));
+        true
     }
 
     /// A frame from the firmware: USB_IN, USB_DEV or USB_ACK.
     pub fn firmware_said(&self, t: u8, p: &[u8]) {
         if let Some(ev) = decode(t, p) {
-            let _ = self.tx.send(ev);
+            self.inbox.put(ev);
         }
     }
 
     pub fn command(&self, c: Cmd) {
-        let _ = self.tx.send(Ev::Cmd(c));
+        self.inbox.put(Ev::Cmd(c));
     }
 
     /// The firmware booted: whatever was enumerated is gone.
     pub fn rebooted(&self) {
-        let _ = self.tx.send(Ev::Rebooted);
+        self.inbox.put(Ev::Rebooted);
     }
 }
 
@@ -391,7 +553,8 @@ impl Stage {
 }
 
 struct Host {
-    rx: Receiver<Ev>,
+    inbox: Arc<Inbox>,
+    clock: Clock,
     wire: Wire,
     emit: Emit,
     cable: bool,
@@ -431,10 +594,10 @@ struct Host {
     dead: BTreeMap<(u8, usize), char>,
     tag: u32,
     /// When the last snapshot went out.
-    published: Option<Instant>,
+    published: Option<Duration>,
     /// Another snapshot is owed: it was thinned.
     owed: bool,
-    started: Instant,
+    started: Duration,
     /// Shared with [`UsbHost`]: a serial port is open.
     serial: Arc<AtomicBool>,
     /// Console input waiting for the serial port.
@@ -447,9 +610,11 @@ const LINE_CODING: [u8; 7] = [0x00, 0xC2, 0x01, 0x00, 0, 0, 8];
 const LINE_DTR_RTS: u8 = 0x03;
 
 impl Host {
-    fn new(rx: Receiver<Ev>, wire: Wire, emit: Emit) -> Host {
+    fn new(inbox: Arc<Inbox>, clock: Clock, wire: Wire, emit: Emit) -> Host {
+        let started = clock();
         Host {
-            rx,
+            inbox,
+            clock,
             wire,
             emit,
             cable: false,
@@ -480,7 +645,7 @@ impl Host {
             tag: 0,
             published: None,
             owed: false,
-            started: Instant::now(),
+            started,
             serial: Arc::new(AtomicBool::new(false)),
             console: VecDeque::new(),
         }
@@ -488,28 +653,29 @@ impl Host {
 
     // ---- the thread ----
 
-    fn run(mut self) {
+    async fn run(mut self) {
         self.publish(true);
         loop {
             if let Some(c) = self.cmds.pop_front() {
-                self.command(c);
+                self.command(c).await;
                 continue;
             }
             if let Some(data) = self.console.pop_front() {
-                self.type_in(&data);
+                self.type_in(&data).await;
                 continue;
             }
-            match self.rx.recv_timeout(Duration::from_millis(200)) {
-                Ok(ev) => self.apply(ev),
-                Err(RecvTimeoutError::Timeout) => {
+            let wait = self.now() + Duration::from_millis(200);
+            match self.next_event(Some(wait)).await {
+                Got::Ev(ev) => self.apply(ev),
+                Got::Timeout => {
                     if self.owed {
                         self.publish(true);
                     }
                 }
-                Err(RecvTimeoutError::Disconnected) => return,
+                Got::Closed => return,
             }
             if self.cable && self.pullup && self.stage == Stage::Waiting {
-                self.enumerate();
+                self.enumerate().await;
             }
         }
     }
@@ -652,18 +818,18 @@ impl Host {
     }
 
     /// Console input out through the serial port, as the app takes it.
-    fn type_in(&mut self, data: &[u8]) {
+    async fn type_in(&mut self, data: &[u8]) {
         let Some((_, ep)) = self.dev.serial else {
             return;
         };
-        match self.bulk_out(ep, data) {
+        match self.bulk_out(ep, data).await {
             Ok(()) => {}
             Err(UsbErr::Detached) => self.gone("the device went away"),
             Err(e) => self.say(format!("the serial port did not take {} bytes: {e}", data.len())),
         }
     }
 
-    fn command(&mut self, c: Cmd) {
+    async fn command(&mut self, c: Cmd) {
         match c {
             Cmd::Plug => {
                 if !self.cable {
@@ -710,7 +876,7 @@ impl Host {
                 self.publish(true);
             }
             other if self.stage == Stage::Mounted => {
-                let r = self.disk_command(other);
+                let r = self.disk_command(other).await;
                 if let Err(e) = r {
                     self.say(format!("failed: {e}"));
                     self.last = format!("failed: {e}");
@@ -730,7 +896,7 @@ impl Host {
     // ---- the page's snapshot ----
 
     fn say(&mut self, line: String) {
-        let t = self.started.elapsed().as_secs_f64();
+        let t = (self.now() - self.started).as_secs_f64();
         self.log.push_back(format!("{t:7.2}s  {line}"));
         while self.log.len() > LOG_KEPT {
             self.log.pop_front();
@@ -860,11 +1026,11 @@ impl Host {
 
     /// A snapshot to every page; thinned to five a second unless `now`.
     fn publish(&mut self, now: bool) {
-        if !now && self.published.is_some_and(|t| t.elapsed() < Duration::from_millis(200)) {
+        if !now && self.published.is_some_and(|t| self.now() - t < Duration::from_millis(200)) {
             self.owed = true;
             return;
         }
-        self.published = Some(Instant::now());
+        self.published = Some(self.now());
         self.owed = false;
         (self.emit)(self.snapshot());
     }
@@ -872,10 +1038,9 @@ impl Host {
     // ---- waiting for the firmware ----
 
     /// Take one event, waiting at most until `deadline`; commands wait their turn.
-    fn pump(&mut self, deadline: Instant) -> Result<(), UsbErr> {
-        let left = deadline.saturating_duration_since(Instant::now());
-        match self.rx.recv_timeout(left) {
-            Ok(ev) => {
+    async fn pump(&mut self, deadline: Duration) -> Result<(), UsbErr> {
+        match self.next_event(Some(deadline)).await {
+            Got::Ev(ev) => {
                 let was_up = self.pullup && self.cable;
                 self.apply(ev);
                 if was_up && !(self.pullup && self.cable) {
@@ -883,9 +1048,23 @@ impl Host {
                 }
                 Ok(())
             }
-            Err(RecvTimeoutError::Timeout) => Err(UsbErr::Timeout("the firmware")),
-            Err(RecvTimeoutError::Disconnected) => Err(UsbErr::Detached),
+            Got::Timeout => Err(UsbErr::Timeout("the firmware")),
+            Got::Closed => Err(UsbErr::Detached),
         }
+    }
+
+    // ---- time and waiting, as the carrier gives them ----
+
+    fn now(&self) -> Duration {
+        (self.clock)()
+    }
+
+    fn next_event(&self, deadline: Option<Duration>) -> NextEvent {
+        NextEvent { inbox: self.inbox.clone(), clock: self.clock.clone(), deadline }
+    }
+
+    fn sleep(&self, d: Duration) -> Sleep {
+        Sleep { inbox: self.inbox.clone(), clock: self.clock.clone(), until: self.now() + d }
     }
 
     fn attached(&self) -> Result<(), UsbErr> {
@@ -898,7 +1077,7 @@ impl Host {
 
     /// A control read: the IN data stage, then the status stage (an OUT of
     /// nothing, which the stack's control driver waits for).
-    fn control(&mut self, setup: [u8; 8], data: &[u8]) -> Result<Vec<u8>, UsbErr> {
+    async fn control(&mut self, setup: [u8; 8], data: &[u8]) -> Result<Vec<u8>, UsbErr> {
         self.attached()?;
         let w_length = u16::from_le_bytes([setup[6], setup[7]]) as usize;
         let mps = if self.dev.ep0_mps == 0 { 64 } else { self.dev.ep0_mps };
@@ -911,9 +1090,9 @@ impl Host {
                 frame.extend_from_slice(data);
                 (self.wire)(proto::USB_OUT, &frame);
             }
-            return self.control_status(true).map(|()| Vec::new());
+            return self.control_status(true).await.map(|()| Vec::new());
         }
-        let deadline = Instant::now() + CONTROL_WAIT;
+        let deadline = self.now() + CONTROL_WAIT;
         let mut got = Vec::new();
         loop {
             if self.stalled.iter().any(|e| *e & 0x7f == 0) {
@@ -936,7 +1115,7 @@ impl Host {
                 (self.wire)(proto::USB_OUT, &[0]);
                 return Ok(got);
             }
-            self.pump(deadline).map_err(|e| {
+            self.pump(deadline).await.map_err(|e| {
                 if matches!(e, UsbErr::Timeout(_)) {
                     UsbErr::Timeout("a control transfer")
                 } else {
@@ -948,7 +1127,7 @@ impl Host {
 
     /// A control write: the OUT data stage when there is one, then the
     /// status stage, an IN of nothing.
-    fn control_write(&mut self, setup: [u8; 8], data: &[u8]) -> Result<(), UsbErr> {
+    async fn control_write(&mut self, setup: [u8; 8], data: &[u8]) -> Result<(), UsbErr> {
         self.attached()?;
         self.ctl.clear();
         self.stalled.retain(|e| *e & 0x7f != 0);
@@ -958,13 +1137,13 @@ impl Host {
             frame.extend_from_slice(data);
             (self.wire)(proto::USB_OUT, &frame);
         }
-        self.control_status(false)
+        self.control_status(false).await
     }
 
     /// The status stage of a write: wait for the empty IN. (`_` keeps the
     /// two callers' shape the same.)
-    fn control_status(&mut self, _write: bool) -> Result<(), UsbErr> {
-        let deadline = Instant::now() + CONTROL_WAIT;
+    async fn control_status(&mut self, _write: bool) -> Result<(), UsbErr> {
+        let deadline = self.now() + CONTROL_WAIT;
         loop {
             if self.stalled.iter().any(|e| *e & 0x7f == 0) {
                 self.stalled.retain(|e| *e & 0x7f != 0);
@@ -977,7 +1156,7 @@ impl Host {
                     Err(UsbErr::Protocol("nonempty USB control status stage".into()))
                 };
             }
-            self.pump(deadline).map_err(|e| {
+            self.pump(deadline).await.map_err(|e| {
                 if matches!(e, UsbErr::Timeout(_)) {
                     UsbErr::Timeout("a control write's status")
                 } else {
@@ -990,8 +1169,8 @@ impl Host {
     /// The data stage of a bulk-in command: what the device sends on `ep`
     /// until it has sent `n` bytes, or - a device may send less than it was
     /// asked for - until it sends the status of command `tag`.
-    fn bulk_data(&mut self, ep: u8, n: usize, tag: u32) -> Result<Vec<u8>, UsbErr> {
-        let deadline = Instant::now() + BULK_WAIT;
+    async fn bulk_data(&mut self, ep: u8, n: usize, tag: u32) -> Result<Vec<u8>, UsbErr> {
+        let deadline = self.now() + BULK_WAIT;
         let mut got = Vec::with_capacity(n);
         while got.len() < n {
             if let Some(f) = self.ins.get_mut(&ep).and_then(|q| q.front()) {
@@ -1005,7 +1184,7 @@ impl Host {
             if self.stalled.contains(&ep) {
                 return Err(UsbErr::Stall(ep));
             }
-            self.pump(deadline).map_err(|e| {
+            self.pump(deadline).await.map_err(|e| {
                 if matches!(e, UsbErr::Timeout(_)) {
                     UsbErr::Timeout("a bulk read")
                 } else {
@@ -1018,8 +1197,8 @@ impl Host {
     }
 
     /// The 13-byte status of a bulk-only command.
-    fn bulk_csw(&mut self, ep: u8) -> Result<Vec<u8>, UsbErr> {
-        let deadline = Instant::now() + BULK_WAIT;
+    async fn bulk_csw(&mut self, ep: u8) -> Result<Vec<u8>, UsbErr> {
+        let deadline = self.now() + BULK_WAIT;
         loop {
             if let Some(f) = self.ins.get_mut(&ep).and_then(VecDeque::pop_front) {
                 return Ok(f);
@@ -1027,7 +1206,7 @@ impl Host {
             if self.stalled.contains(&ep) {
                 return Err(UsbErr::Stall(ep));
             }
-            self.pump(deadline).map_err(|e| {
+            self.pump(deadline).await.map_err(|e| {
                 if matches!(e, UsbErr::Timeout(_)) {
                     UsbErr::Timeout("a command status")
                 } else {
@@ -1038,14 +1217,14 @@ impl Host {
     }
 
     /// `data` to OUT endpoint `ep`, as fast as the app takes it.
-    fn bulk_out(&mut self, ep: u8, data: &[u8]) -> Result<(), UsbErr> {
-        let deadline = Instant::now() + BULK_WAIT;
+    async fn bulk_out(&mut self, ep: u8, data: &[u8]) -> Result<(), UsbErr> {
+        let deadline = self.now() + BULK_WAIT;
         for chunk in data.chunks(CHUNK) {
             while self.credit.get(&ep).copied().unwrap_or(CREDIT) < chunk.len() as u32 {
                 if self.stalled.contains(&ep) {
                     return Err(UsbErr::Stall(ep));
                 }
-                self.pump(deadline).map_err(|e| {
+                self.pump(deadline).await.map_err(|e| {
                     if matches!(e, UsbErr::Timeout(_)) {
                         UsbErr::Timeout("a bulk write")
                     } else {
@@ -1065,16 +1244,16 @@ impl Host {
 
     // ---- enumeration ----
 
-    fn get_descriptor(&mut self, kind: u8, index: u8, lang: u16, len: u16) -> Result<Vec<u8>, UsbErr> {
+    async fn get_descriptor(&mut self, kind: u8, index: u8, lang: u16, len: u16) -> Result<Vec<u8>, UsbErr> {
         let s = [0x80, 6, index, kind, lang as u8, (lang >> 8) as u8, len as u8, (len >> 8) as u8];
-        self.control(s, &[])
+        self.control(s, &[]).await
     }
 
-    fn get_string(&mut self, index: u8) -> String {
+    async fn get_string(&mut self, index: u8) -> String {
         if index == 0 {
             return String::new();
         }
-        match self.get_descriptor(3, index, 0x0409, 126) {
+        match self.get_descriptor(3, index, 0x0409, 126).await {
             Ok(d) if d.len() >= 2 => {
                 let units: Vec<u16> = d[2..].as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
                 String::from_utf16_lossy(&units)
@@ -1083,14 +1262,14 @@ impl Host {
         }
     }
 
-    fn enumerate(&mut self) {
+    async fn enumerate(&mut self) {
         self.stage = Stage::Enumerating;
         self.error.clear();
         self.say("the device announced itself: the computer resets the bus and enumerates it".into());
         self.publish(true);
         // A bus reset takes the device a moment to settle on.
-        std::thread::sleep(Duration::from_millis(100));
-        match self.enumerate_inner() {
+        self.sleep(Duration::from_millis(100)).await;
+        match self.enumerate_inner().await {
             Ok(()) => {}
             Err(UsbErr::Detached) => self.gone("the device went away while it was enumerated"),
             Err(e) => {
@@ -1102,13 +1281,13 @@ impl Host {
         self.publish(true);
     }
 
-    fn enumerate_inner(&mut self) -> Result<(), UsbErr> {
-        let head = self.get_descriptor(1, 0, 0, 8)?;
+    async fn enumerate_inner(&mut self) -> Result<(), UsbErr> {
+        let head = self.get_descriptor(1, 0, 0, 8).await?;
         if head.len() != 8 || head[0] != 18 || head[1] != 1 || !matches!(head[7], 8 | 16 | 32 | 64) {
             return Err(UsbErr::Protocol("invalid device descriptor or endpoint-zero packet size".into()));
         }
         self.dev.ep0_mps = usize::from(head[7]);
-        let d = self.get_descriptor(1, 0, 0, 18)?;
+        let d = self.get_descriptor(1, 0, 0, 18).await?;
         if d.len() != 18 || d[..8] != head || d[17] == 0 {
             return Err(UsbErr::Protocol("invalid or inconsistent USB device descriptor".into()));
         }
@@ -1119,12 +1298,12 @@ impl Host {
             ..DeviceInfo::default()
         };
         self.say(format!("GET_DESCRIPTOR device: {:04x}:{:04x}, class {:#04x}", self.dev.vid, self.dev.pid, d[4]));
-        self.control_write([0x00, 5, 1, 0, 0, 0, 0, 0], &[])?;
+        self.control_write([0x00, 5, 1, 0, 0, 0, 0, 0], &[]).await?;
         self.say("SET_ADDRESS 1".into());
-        self.dev.manufacturer = self.get_string(d[14]);
-        self.dev.product = self.get_string(d[15]);
+        self.dev.manufacturer = self.get_string(d[14]).await;
+        self.dev.product = self.get_string(d[15]).await;
         self.say(format!("strings: {:?} {:?}", self.dev.manufacturer, self.dev.product));
-        let head = self.get_descriptor(2, 0, 0, 9)?;
+        let head = self.get_descriptor(2, 0, 0, 9).await?;
         if head.len() != 9 || head[0] != 9 || head[1] != 2 {
             return Err(UsbErr::Protocol("invalid configuration descriptor header".into()));
         }
@@ -1132,12 +1311,12 @@ impl Host {
         if total < 9 {
             return Err(UsbErr::Protocol("invalid wTotalLength".into()));
         }
-        let cfg = self.get_descriptor(2, 0, 0, total)?;
+        let cfg = self.get_descriptor(2, 0, 0, total).await?;
         if cfg.get(..9) != Some(head.as_slice()) {
             return Err(UsbErr::Protocol("configuration header changed during enumeration".into()));
         }
         self.parse_config(&cfg)?;
-        self.control_write([0x00, 9, self.dev.configuration, 0, 0, 0, 0, 0], &[])?;
+        self.control_write([0x00, 9, self.dev.configuration, 0, 0, 0, 0, 0], &[]).await?;
         self.say(format!(
             "SET_CONFIGURATION {}: interfaces {:?}, endpoints {:?}",
             self.dev.configuration,
@@ -1156,7 +1335,7 @@ impl Host {
             if interface.class.0 != usbconfig::CLASS_HID {
                 continue;
             }
-            let result = self.init_hid(interface);
+            let result = self.init_hid(interface).await;
             match result {
                 Ok(layout) => {
                     self.hid.insert(interface.number, HidInterface { layout: Some(layout), error: String::new() });
@@ -1184,7 +1363,7 @@ impl Host {
             }
         }
         if storage {
-            if let Err(e) = self.mount() {
+            if let Err(e) = self.mount().await {
                 if capabilities == (false, false) || e == UsbErr::Detached {
                     return Err(e);
                 }
@@ -1193,7 +1372,7 @@ impl Host {
             }
         } else if capabilities == (false, false) {
             match cdc_pair(&self.dev.interfaces) {
-                Some((comm, _, ep_out)) => self.open_serial(comm, ep_out)?,
+                Some((comm, _, ep_out)) => self.open_serial(comm, ep_out).await?,
                 None => self.say("no driver for the active USB interfaces; the device stays plugged in".into()),
             }
         }
@@ -1202,10 +1381,11 @@ impl Host {
 
     /// Open the CDC-ACM port as a terminal does: its line coding, then DTR
     /// and RTS up. From then on the console goes through it.
-    fn open_serial(&mut self, comm: u8, ep_out: u8) -> Result<(), UsbErr> {
-        let opened = self
-            .control_write([0x21, 0x20, 0, 0, comm, 0, LINE_CODING.len() as u8, 0], &LINE_CODING)
-            .and_then(|()| self.control_write([0x21, 0x22, LINE_DTR_RTS, 0, comm, 0, 0, 0], &[]));
+    async fn open_serial(&mut self, comm: u8, ep_out: u8) -> Result<(), UsbErr> {
+        let opened = match self.control_write([0x21, 0x20, 0, 0, comm, 0, LINE_CODING.len() as u8, 0], &LINE_CODING).await {
+            Ok(()) => self.control_write([0x21, 0x22, LINE_DTR_RTS, 0, comm, 0, 0, 0], &[]).await,
+            e => e,
+        };
         match opened {
             Ok(()) => {
                 self.dev.serial = Some((comm, ep_out));
@@ -1287,7 +1467,7 @@ impl Host {
 
     // ---- descriptor-driven HID ----
 
-    fn init_hid(&mut self, interface: &usbconfig::Interface) -> Result<HidLayout, UsbErr> {
+    async fn init_hid(&mut self, interface: &usbconfig::Interface) -> Result<HidLayout, UsbErr> {
         if interface.endpoints.iter().any(|e| !e.representable()) {
             return Err(UsbErr::Protocol("HID endpoint the P4's USB-OTG cannot take (number or transactions)".into()));
         }
@@ -1300,7 +1480,7 @@ impl Host {
             (1, 2) => Some(hid::Boot::Mouse),
             _ => None,
         };
-        let layout = match self.hid_descriptor(interface) {
+        let layout = match self.hid_descriptor(interface).await {
             Ok(descriptor) => HidLayout::Report(descriptor),
             Err(UsbErr::Detached) => return Err(UsbErr::Detached),
             Err(error) => {
@@ -1313,24 +1493,24 @@ impl Host {
             let protocol = u8::from(matches!(&layout, HidLayout::Report(_)));
             // A stalled request leaves the power-on Report protocol selected.
             // Devices with minimal boot interfaces may already speak the boot format.
-            match self.control_write([0x21, 0x0b, protocol, 0, intf, 0, 0, 0], &[]) {
+            match self.control_write([0x21, 0x0b, protocol, 0, intf, 0, 0, 0], &[]).await {
                 Ok(()) | Err(UsbErr::Stall(_)) => {}
                 Err(error) => return Err(error),
             }
         }
-        match self.control_write([0x21, 0x0a, 0, 0, intf, 0, 0, 0], &[]) {
+        match self.control_write([0x21, 0x0a, 0, 0, intf, 0, 0, 0], &[]).await {
             Ok(()) | Err(UsbErr::Stall(_)) => {}
             Err(e) => return Err(e),
         }
         Ok(layout)
     }
 
-    fn hid_descriptor(&mut self, interface: &usbconfig::Interface) -> Result<hid::Descriptor, UsbErr> {
+    async fn hid_descriptor(&mut self, interface: &usbconfig::Interface) -> Result<hid::Descriptor, UsbErr> {
         let length =
             interface.report_length.ok_or_else(|| UsbErr::Protocol("HID interface has no Report descriptor".into()))?;
         let intf = interface.number;
         let [lo, hi] = length.to_le_bytes();
-        let bytes = self.control([0x81, 6, 0, usbconfig::DESC_REPORT, intf, 0, lo, hi], &[])?;
+        let bytes = self.control([0x81, 6, 0, usbconfig::DESC_REPORT, intf, 0, lo, hi], &[]).await?;
         self.say(format!("GET_DESCRIPTOR HID report: interface {intf}, {} bytes", bytes.len()));
         let descriptor = hid::Descriptor::parse(&bytes).map_err(|e| UsbErr::Protocol(e.to_string()))?;
         for diagnostic in &descriptor.diagnostics {
@@ -1480,7 +1660,7 @@ impl Host {
 
     // ---- a disk ----
 
-    fn bot(&mut self, cb: &[u8], len: usize, dir_in: bool, out: &[u8]) -> Result<Vec<u8>, UsbErr> {
+    async fn bot(&mut self, cb: &[u8], len: usize, dir_in: bool, out: &[u8]) -> Result<Vec<u8>, UsbErr> {
         let (ep_in, ep_out) = (self.dev.ep_in, self.dev.ep_out);
         self.tag = self.tag.wrapping_add(1);
         let mut cbw = Vec::with_capacity(31);
@@ -1492,26 +1672,26 @@ impl Host {
         cbw.push(cb.len() as u8);
         cbw.extend_from_slice(cb);
         cbw.resize(31, 0);
-        self.bulk_out(ep_out, &cbw)?;
+        self.bulk_out(ep_out, &cbw).await?;
         let mut data = Vec::new();
         let mut stalled = false;
         if len > 0 {
             if dir_in {
-                match self.bulk_data(ep_in, len, self.tag) {
+                match self.bulk_data(ep_in, len, self.tag).await {
                     Ok(d) => data = d,
                     Err(UsbErr::Stall(_)) => stalled = true,
                     Err(e) => return Err(e),
                 }
             } else {
-                self.bulk_out(ep_out, out)?;
+                self.bulk_out(ep_out, out).await?;
             }
         }
         if stalled {
             // CLEAR_FEATURE(ENDPOINT_HALT): the computer's answer to a stalled bulk-in.
-            self.control_write([0x02, 1, 0, 0, ep_in, 0, 0, 0], &[])?;
+            self.control_write([0x02, 1, 0, 0, ep_in, 0, 0, 0], &[]).await?;
             self.stalled.retain(|e| *e != ep_in);
         }
-        let csw = self.bulk_csw(ep_in)?;
+        let csw = self.bulk_csw(ep_in).await?;
         if !is_csw(&csw, self.tag) {
             return Err(UsbErr::Protocol("a bad command status wrapper".into()));
         }
@@ -1522,21 +1702,21 @@ impl Host {
             0 if !stalled => Ok(data),
             2 => Err(UsbErr::Protocol("phase error".into())),
             _ => {
-                let (k, a, q) = self.request_sense();
+                let (k, a, q) = self.request_sense().await;
                 Err(UsbErr::Scsi(k, a, q))
             }
         }
     }
 
-    fn request_sense(&mut self) -> (u8, u8, u8) {
-        match self.bot_raw(&[0x03, 0, 0, 0, 18, 0], 18) {
+    async fn request_sense(&mut self) -> (u8, u8, u8) {
+        match self.bot_raw(&[0x03, 0, 0, 0, 18, 0], 18).await {
             Ok(d) if d.len() >= 14 => (d[2] & 0x0f, d[12], d[13]),
             _ => (0, 0, 0),
         }
     }
 
     /// A command whose own failure is not asked about (REQUEST SENSE's own).
-    fn bot_raw(&mut self, cb: &[u8], len: usize) -> Result<Vec<u8>, UsbErr> {
+    async fn bot_raw(&mut self, cb: &[u8], len: usize) -> Result<Vec<u8>, UsbErr> {
         let (ep_in, ep_out) = (self.dev.ep_in, self.dev.ep_out);
         self.tag = self.tag.wrapping_add(1);
         let mut cbw = b"USBC".to_vec();
@@ -1545,20 +1725,20 @@ impl Host {
         cbw.extend_from_slice(&[0x80, 0, cb.len() as u8]);
         cbw.extend_from_slice(cb);
         cbw.resize(31, 0);
-        self.bulk_out(ep_out, &cbw)?;
-        let data = self.bulk_data(ep_in, len, self.tag)?;
-        self.bulk_csw(ep_in)?;
+        self.bulk_out(ep_out, &cbw).await?;
+        let data = self.bulk_data(ep_in, len, self.tag).await?;
+        self.bulk_csw(ep_in).await?;
         Ok(data)
     }
 
-    fn mount(&mut self) -> Result<(), UsbErr> {
+    async fn mount(&mut self) -> Result<(), UsbErr> {
         let intf = self.dev.intf;
-        match self.control([0xA1, 0xFE, 0, 0, intf, 0, 1, 0], &[]) {
+        match self.control([0xA1, 0xFE, 0, 0, intf, 0, 1, 0], &[]).await {
             Ok(d) => self.say(format!("GET_MAX_LUN: {}", d.first().copied().unwrap_or(0))),
             Err(UsbErr::Stall(_)) => self.say("GET_MAX_LUN stalled: one LUN".into()),
             Err(e) => return Err(e),
         }
-        let inq = self.bot(&[0x12, 0, 0, 0, 36, 0], 36, true, &[])?;
+        let inq = self.bot(&[0x12, 0, 0, 0, 36, 0], 36, true, &[]).await?;
         if inq.len() >= 32 {
             self.disk.vendor = String::from_utf8_lossy(&inq[8..16]).trim().to_string();
             self.disk.product = String::from_utf8_lossy(&inq[16..32]).trim().to_string();
@@ -1567,12 +1747,12 @@ impl Host {
         // TEST UNIT READY until the medium is there: a card can take a moment.
         let mut ready = false;
         for _ in 0..20 {
-            match self.bot(&[0, 0, 0, 0, 0, 0], 0, true, &[]) {
+            match self.bot(&[0, 0, 0, 0, 0, 0], 0, true, &[]).await {
                 Ok(_) => {
                     ready = true;
                     break;
                 }
-                Err(UsbErr::Scsi(..)) => std::thread::sleep(Duration::from_millis(250)),
+                Err(UsbErr::Scsi(..)) => self.sleep(Duration::from_millis(250)).await,
                 Err(e) => return Err(e),
             }
         }
@@ -1580,7 +1760,7 @@ impl Host {
             return Err(UsbErr::Scsi(2, 0x3A, 0));
         }
         self.say("TEST UNIT READY: ready".into());
-        let cap = self.bot(&[0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0], 8, true, &[])?;
+        let cap = self.bot(&[0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0], 8, true, &[]).await?;
         if cap.len() < 8 {
             return Err(UsbErr::Protocol("READ CAPACITY answered short".into()));
         }
@@ -1598,26 +1778,23 @@ impl Host {
             return Err(UsbErr::Protocol(format!("blocks of {bs} bytes: only 512 is mounted")));
         }
         // MODE SENSE(6): bit 7 of the device-specific parameter is write protect.
-        if let Ok(ms) = self.bot(&[0x1A, 0, 0x3F, 0, 192, 0], 192, true, &[]) {
+        if let Ok(ms) = self.bot(&[0x1A, 0, 0x3F, 0, 192, 0], 192, true, &[]).await {
             self.disk.write_protected = ms.get(2).is_some_and(|b| b & 0x80 != 0);
         }
         self.say(format!("MODE SENSE: {}", if self.disk.write_protected { "write protected" } else { "writable" }));
         // PREVENT MEDIUM REMOVAL: a mounted volume is not to be pulled.
-        let _ = self.bot(&[0x1E, 0, 0, 0, 1, 0], 0, true, &[]);
+        let _ = self.bot(&[0x1E, 0, 0, 0, 1, 0], 0, true, &[]).await;
         self.stage = Stage::Mounted;
         self.publish(true);
-        self.refresh_files()
+        self.refresh_files().await
     }
 
     /// The volume mounted, looked at, unmounted: what a file manager does on a click.
-    fn refresh_files(&mut self) -> Result<(), UsbErr> {
-        let t0 = Instant::now();
+    async fn refresh_files(&mut self) -> Result<(), UsbErr> {
+        let t0 = self.now();
         let (r0, w0) = (self.read, self.written);
         let blocks = self.disk.blocks;
-        let result = {
-            let disk = ScsiDisk::open(self)?;
-            list_volume(disk, blocks)
-        };
+        let result = self.with_volume(|disk| list_volume(disk, blocks)).await;
         match result {
             Ok((label, files, free, total)) => {
                 self.disk.label = label;
@@ -1635,6 +1812,7 @@ impl Host {
                 Ok(())
             }
             Err(HostIo::Usb(e)) => Err(e),
+            Err(HostIo::Miss(..)) => unreachable!("with_volume fetches every miss"),
             Err(HostIo::Fs(e)) => {
                 self.say(format!("the computer cannot read the volume: {e}"));
                 self.files.clear();
@@ -1644,17 +1822,108 @@ impl Host {
         }
     }
 
-    fn note_speed(&mut self, what: &str, r0: u64, w0: u64, t0: Instant) {
+    /// Run a FAT operation on the volume ([`ScsiDisk`]): each time it misses
+    /// sectors, fetch them and run it again from a clean cache; once it is
+    /// over, write back what it wrote.
+    async fn with_volume<R>(&mut self, op: impl Fn(ScsiDisk<'_>) -> Result<R, HostIo>) -> Result<R, HostIo> {
+        let len = self.disk.blocks * SECTOR as u64;
+        let mbr = self.read_sectors(0, 1).await?;
+        let offset = partition_start(&mbr);
+        let mut cache: BTreeMap<u64, (Vec<u8>, bool)> = BTreeMap::new();
+        loop {
+            let clean = cache.clone();
+            let r = op(ScsiDisk { cache: &mut cache, pos: 0, len, offset });
+            match r {
+                Err(HostIo::Miss(lba, sectors)) => {
+                    cache = clean;
+                    let total = len / SECTOR as u64;
+                    let want = sectors.max(FETCH_AHEAD * WINDOW) as u64;
+                    let mut n = want.min(total - lba);
+                    // Up to what is already held, which is no older than the disk.
+                    if let Some((next, _)) = cache.range(lba + 1..).next() {
+                        n = n.min(next - lba);
+                    }
+                    let data = self.read_sectors(lba, n as usize).await?;
+                    for (k, w) in data.chunks(WINDOW * SECTOR).enumerate() {
+                        cache.entry(lba + (k * WINDOW) as u64).or_insert_with(|| (w.to_vec(), false));
+                    }
+                }
+                other => {
+                    if other.is_ok() {
+                        self.write_back(&mut cache).await?;
+                    }
+                    return other;
+                }
+            }
+        }
+    }
+
+    /// Every dirty window to the disk, runs of neighbours as one write.
+    async fn write_back(&mut self, cache: &mut BTreeMap<u64, (Vec<u8>, bool)>) -> Result<(), UsbErr> {
+        let dirty: Vec<u64> = cache.iter().filter(|(_, w)| w.1).map(|(b, _)| *b).collect();
+        let mut i = 0;
+        while i < dirty.len() {
+            let start = dirty[i];
+            let mut data = cache[&start].0.clone();
+            let mut j = i + 1;
+            while j < dirty.len() && dirty[j] * SECTOR as u64 == start * SECTOR as u64 + data.len() as u64 {
+                data.extend_from_slice(&cache[&dirty[j]].0);
+                j += 1;
+            }
+            self.write_sectors(start, &data).await?;
+            for b in &dirty[i..j] {
+                if let Some(w) = cache.get_mut(b) {
+                    w.1 = false;
+                }
+            }
+            i = j;
+        }
+        Ok(())
+    }
+
+    /// Sectors over SCSI READ(10), in commands of at most MAX_SECTORS.
+    async fn read_sectors(&mut self, lba: u64, count: usize) -> Result<Vec<u8>, UsbErr> {
+        let mut out = Vec::with_capacity(count * SECTOR);
+        let mut at = lba;
+        let mut left = count;
+        while left > 0 {
+            let n = left.min(MAX_SECTORS);
+            let cb =
+                [0x28, 0, (at >> 24) as u8, (at >> 16) as u8, (at >> 8) as u8, at as u8, 0, (n >> 8) as u8, n as u8, 0];
+            let d = self.bot(&cb, n * SECTOR, true, &[]).await?;
+            self.read += d.len() as u64;
+            out.extend_from_slice(&d);
+            at += n as u64;
+            left -= n;
+        }
+        Ok(out)
+    }
+
+    /// Sectors over SCSI WRITE(10), in commands of at most MAX_SECTORS.
+    async fn write_sectors(&mut self, lba: u64, data: &[u8]) -> Result<(), UsbErr> {
+        let mut at = lba;
+        for part in data.chunks(MAX_SECTORS * SECTOR) {
+            let n = part.len() / SECTOR;
+            let cb =
+                [0x2A, 0, (at >> 24) as u8, (at >> 16) as u8, (at >> 8) as u8, at as u8, 0, (n >> 8) as u8, n as u8, 0];
+            self.bot(&cb, part.len(), false, part).await?;
+            self.written += part.len() as u64;
+            at += n as u64;
+        }
+        Ok(())
+    }
+
+    fn note_speed(&mut self, what: &str, r0: u64, w0: u64, t0: Duration) {
         let bytes = (self.read - r0) + (self.written - w0);
-        let secs = t0.elapsed().as_secs_f64().max(0.001);
+        let secs = (self.now() - t0).as_secs_f64().max(0.001);
         self.speed = bytes as f64 / secs;
         self.last = format!("{what}: {} KB in {:.2} s ({:.2} MB/s)", bytes >> 10, secs, self.speed / 1e6);
     }
 
-    fn disk_command(&mut self, c: Cmd) -> Result<(), UsbErr> {
+    async fn disk_command(&mut self, c: Cmd) -> Result<(), UsbErr> {
         match c {
-            Cmd::List => self.refresh_files(),
-            Cmd::Put { name, data } => self.put(&name, &data),
+            Cmd::List => self.refresh_files().await,
+            Cmd::Put { name, data } => self.put(&name, &data).await,
             Cmd::PutRandom { name, size } => {
                 let mut x = 0x2545_F491_4F6C_DD1Du64 ^ size as u64;
                 let data: Vec<u8> = (0..size)
@@ -1665,41 +1934,39 @@ impl Host {
                         (x >> 24) as u8
                     })
                     .collect();
-                self.put(&name, &data)
+                self.put(&name, &data).await
             }
-            Cmd::Get { name } => self.get(&name),
-            Cmd::Eject => self.eject(),
+            Cmd::Get { name } => self.get(&name).await,
+            Cmd::Eject => self.eject().await,
             _ => Ok(()),
         }
     }
 
-    fn put(&mut self, name: &str, data: &[u8]) -> Result<(), UsbErr> {
+    async fn put(&mut self, name: &str, data: &[u8]) -> Result<(), UsbErr> {
         if self.disk.write_protected {
             self.say(format!("copy {name:?}: the disk is write protected"));
             self.last = "the disk is write protected".into();
             return Ok(());
         }
-        let t0 = Instant::now();
+        let t0 = self.now();
         let (r0, w0) = (self.read, self.written);
         self.say(format!("copying {name:?} ({} bytes) onto the disk", data.len()));
         self.publish(true);
         let blocks = self.disk.blocks;
-        let result = {
-            let disk = ScsiDisk::open(self)?;
-            copy_in(disk, blocks, name, data)
-        };
+        let result = self.with_volume(|disk| copy_in(disk, blocks, name, data)).await;
         match result {
             Ok(()) => {
                 // A computer asks the disk to flush when it is done.
-                let _ = self.bot(&[0x35, 0, 0, 0, 0, 0, 0, 0, 0, 0], 0, true, &[]);
+                let _ = self.bot(&[0x35, 0, 0, 0, 0, 0, 0, 0, 0, 0], 0, true, &[]).await;
                 self.note_speed(&format!("copied {name:?}"), r0, w0, t0);
                 self.say(self.last.clone());
                 let done = self.last.clone();
-                let listed = self.refresh_files();
+                let listed = self.refresh_files().await;
                 self.last = done;
                 listed
             }
             Err(HostIo::Usb(e)) => Err(e),
+            Err(HostIo::Miss(..)) => unreachable!("with_volume fetches every miss"),
             Err(HostIo::Fs(e)) => {
                 self.say(format!("copy {name:?} failed: {e}"));
                 self.last = format!("copy failed: {e}");
@@ -1708,14 +1975,11 @@ impl Host {
         }
     }
 
-    fn get(&mut self, name: &str) -> Result<(), UsbErr> {
-        let t0 = Instant::now();
+    async fn get(&mut self, name: &str) -> Result<(), UsbErr> {
+        let t0 = self.now();
         let (r0, w0) = (self.read, self.written);
         let blocks = self.disk.blocks;
-        let result = {
-            let disk = ScsiDisk::open(self)?;
-            read_file(disk, blocks, name)
-        };
+        let result = self.with_volume(|disk| read_file(disk, blocks, name)).await;
         match result {
             Ok(data) => {
                 self.note_speed(&format!("read {name:?}"), r0, w0, t0);
@@ -1725,6 +1989,7 @@ impl Host {
                 Ok(())
             }
             Err(HostIo::Usb(e)) => Err(e),
+            Err(HostIo::Miss(..)) => unreachable!("with_volume fetches every miss"),
             Err(HostIo::Fs(e)) => {
                 self.say(format!("read {name:?} failed: {e}"));
                 self.last = format!("read failed: {e}");
@@ -1733,11 +1998,11 @@ impl Host {
         }
     }
 
-    fn eject(&mut self) -> Result<(), UsbErr> {
+    async fn eject(&mut self) -> Result<(), UsbErr> {
         self.say("eject: ALLOW MEDIUM REMOVAL, SYNCHRONIZE CACHE, START STOP UNIT (eject)".into());
-        let _ = self.bot(&[0x1E, 0, 0, 0, 0, 0], 0, true, &[]);
-        let _ = self.bot(&[0x35, 0, 0, 0, 0, 0, 0, 0, 0, 0], 0, true, &[]);
-        match self.bot(&[0x1B, 0, 0, 0, 0x02, 0], 0, true, &[]) {
+        let _ = self.bot(&[0x1E, 0, 0, 0, 0, 0], 0, true, &[]).await;
+        let _ = self.bot(&[0x35, 0, 0, 0, 0, 0, 0, 0, 0, 0], 0, true, &[]).await;
+        match self.bot(&[0x1B, 0, 0, 0, 0x02, 0], 0, true, &[]).await {
             Ok(_) => {
                 self.stage = Stage::Ejected;
                 self.say("ejected: it is safe to pull the cable out".into());
@@ -1935,6 +2200,8 @@ fn punct(layout: &str, shift: bool, altgr: bool, k: u8) -> Key {
 enum HostIo {
     Usb(UsbErr),
     Fs(String),
+    /// The FAT library wanted sectors the host has not fetched yet.
+    Miss(u64, usize),
 }
 
 impl From<UsbErr> for HostIo {
@@ -1945,6 +2212,9 @@ impl From<UsbErr> for HostIo {
 
 /// The bus error a filesystem call carries, when it was one.
 fn from_io(e: io::Error) -> HostIo {
+    if let Some(m) = e.get_ref().and_then(|i| i.downcast_ref::<Miss>()) {
+        return HostIo::Miss(m.lba, m.sectors);
+    }
     match e.get_ref().and_then(|i| i.downcast_ref::<UsbErrBox>()) {
         Some(b) => HostIo::Usb(b.0.clone()),
         None => HostIo::Fs(e.to_string()),
@@ -1962,104 +2232,54 @@ impl std::fmt::Display for UsbErrBox {
 
 impl std::error::Error for UsbErrBox {}
 
-fn to_io(e: UsbErr) -> io::Error {
-    io::Error::other(UsbErrBox(e))
-}
 
-/// The disk's sectors, over SCSI READ(10) and WRITE(10), with the cache a
-/// computer's block layer has: 4 KB windows, written back together (and in
-/// order, in runs) when the volume is flushed or the cache is full. A FAT
-/// writes a few bytes of table for every cluster it fills; without this each
-/// of them would be a command of its own.
+/// The disk's sectors as the FAT library reads and writes them, in 4 KB
+/// windows. It cannot wait for the firmware (its reads are plain calls, and
+/// the host's waits are a carrier's to run), so it works on what the host
+/// fetched: a window it does not hold is [`Miss`], and the host fetches it
+/// and runs the operation again ([`Host::with_volume`]). What it writes stays
+/// in the windows, and the host writes them back once the operation is over,
+/// in order and in runs, as a computer's block layer does: a FAT writes a few
+/// bytes of table for every cluster it fills, and each would be a command of
+/// its own.
 struct ScsiDisk<'a> {
-    host: &'a mut Host,
+    cache: &'a mut BTreeMap<u64, (Vec<u8>, bool)>,
     pos: u64,
-    cache: BTreeMap<u64, (Vec<u8>, bool)>,
     len: u64,
     /// The MBR partition's first sector, 0 when the disk is one volume.
     offset: u64,
 }
 
-/// Sectors in a window of the cache, and windows kept.
+/// Sectors in a window of the cache.
 const WINDOW: usize = 8;
-const WINDOWS: usize = 256;
+/// Windows fetched at least when one is missing: a FAT reads on, and every
+/// miss runs the operation again.
+const FETCH_AHEAD: usize = 16;
 
-impl<'a> ScsiDisk<'a> {
-    fn open(host: &'a mut Host) -> Result<ScsiDisk<'a>, UsbErr> {
-        let len = host.disk.blocks * SECTOR as u64;
-        let mut d = ScsiDisk { host, pos: 0, cache: BTreeMap::new(), len, offset: 0 };
-        let mbr = d.read_sectors(0, 1)?;
-        d.offset = partition_start(&mbr);
-        Ok(d)
+/// The windows from sector `lba` on, `sectors` of them, are not fetched yet.
+#[derive(Debug)]
+struct Miss {
+    lba: u64,
+    sectors: usize,
+}
+
+impl std::fmt::Display for Miss {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "sectors {}+{} not fetched", self.lba, self.sectors)
     }
+}
 
-    fn read_sectors(&mut self, lba: u64, count: usize) -> Result<Vec<u8>, UsbErr> {
-        let mut out = Vec::with_capacity(count * SECTOR);
-        let mut at = lba;
-        let mut left = count;
-        while left > 0 {
-            let n = left.min(MAX_SECTORS);
-            let cb =
-                [0x28, 0, (at >> 24) as u8, (at >> 16) as u8, (at >> 8) as u8, at as u8, 0, (n >> 8) as u8, n as u8, 0];
-            let d = self.host.bot(&cb, n * SECTOR, true, &[])?;
-            self.host.read += d.len() as u64;
-            out.extend_from_slice(&d);
-            at += n as u64;
-            left -= n;
-        }
-        Ok(out)
-    }
+impl std::error::Error for Miss {}
 
-    fn write_sectors(&mut self, lba: u64, data: &[u8]) -> Result<(), UsbErr> {
-        let mut at = lba;
-        for part in data.chunks(MAX_SECTORS * SECTOR) {
-            let n = part.len() / SECTOR;
-            let cb =
-                [0x2A, 0, (at >> 24) as u8, (at >> 16) as u8, (at >> 8) as u8, at as u8, 0, (n >> 8) as u8, n as u8, 0];
-            self.host.bot(&cb, part.len(), false, part)?;
-            self.host.written += part.len() as u64;
-            at += n as u64;
-        }
-        Ok(())
-    }
-
-    /// Every dirty window to the disk, runs of neighbours as one write.
-    fn flush_all(&mut self) -> Result<(), UsbErr> {
-        let dirty: Vec<u64> = self.cache.iter().filter(|(_, w)| w.1).map(|(b, _)| *b).collect();
-        let mut i = 0;
-        while i < dirty.len() {
-            let start = dirty[i];
-            let mut data = self.cache[&start].0.clone();
-            let mut j = i + 1;
-            while j < dirty.len() && dirty[j] * SECTOR as u64 == start * SECTOR as u64 + data.len() as u64 {
-                data.extend_from_slice(&self.cache[&dirty[j]].0);
-                j += 1;
-            }
-            self.write_sectors(start, &data)?;
-            for b in &dirty[i..j] {
-                if let Some(w) = self.cache.get_mut(b) {
-                    w.1 = false;
-                }
-            }
-            i = j;
-        }
-        Ok(())
-    }
-
-    /// The window holding sector `lba`, loaded.
-    fn load(&mut self, lba: u64) -> Result<u64, UsbErr> {
+impl ScsiDisk<'_> {
+    /// The window holding sector `lba`, or the miss to fetch it.
+    fn window(&self, lba: u64) -> io::Result<u64> {
         let base = lba - lba % WINDOW as u64;
         if self.cache.contains_key(&base) {
-            return Ok(base);
+            Ok(base)
+        } else {
+            Err(io::Error::other(Miss { lba: base, sectors: WINDOW }))
         }
-        if self.cache.len() >= WINDOWS {
-            self.flush_all()?;
-            self.cache.clear();
-        }
-        let count = WINDOW.min((self.len / SECTOR as u64 - base) as usize);
-        let data = self.read_sectors(base, count)?;
-        self.cache.insert(base, (data, false));
-        Ok(base)
     }
 }
 
@@ -2070,16 +2290,24 @@ impl Read for ScsiDisk<'_> {
             return Ok(0);
         }
         let n = buf.len().min((self.len - abs) as usize);
-        // Whole windows in bulk, straight to the buffer.
+        // Whole windows in bulk: every one of them fetched, or the run that is not.
         if abs.is_multiple_of((WINDOW * SECTOR) as u64) && n >= WINDOW * SECTOR {
-            let sectors = n / SECTOR / WINDOW * WINDOW;
-            self.flush_all().map_err(to_io)?;
-            let d = self.read_sectors(abs / SECTOR as u64, sectors).map_err(to_io)?;
-            buf[..d.len()].copy_from_slice(&d);
-            self.pos += d.len() as u64;
-            return Ok(d.len());
+            let first = abs / SECTOR as u64;
+            let windows = n / SECTOR / WINDOW;
+            if let Some(k) = (0..windows).find(|k| !self.cache.contains_key(&(first + (k * WINDOW) as u64))) {
+                let from = first + (k * WINDOW) as u64;
+                let run = (k..windows).take_while(|j| !self.cache.contains_key(&(first + (j * WINDOW) as u64))).count();
+                return Err(io::Error::other(Miss { lba: from, sectors: run * WINDOW }));
+            }
+            for k in 0..windows {
+                let w = &self.cache[&(first + (k * WINDOW) as u64)].0;
+                buf[k * WINDOW * SECTOR..k * WINDOW * SECTOR + w.len()].copy_from_slice(w);
+            }
+            let got = windows * WINDOW * SECTOR;
+            self.pos += got as u64;
+            return Ok(got);
         }
-        let base = self.load(abs / SECTOR as u64).map_err(to_io)?;
+        let base = self.window(abs / SECTOR as u64)?;
         let data = &self.cache[&base].0;
         let from = (abs - base * SECTOR as u64) as usize;
         let k = n.min(data.len() - from);
@@ -2097,17 +2325,19 @@ impl Write for ScsiDisk<'_> {
         }
         let n = buf.len().min((self.len - abs) as usize);
         if abs.is_multiple_of((WINDOW * SECTOR) as u64) && n >= WINDOW * SECTOR {
-            // Whole windows in bulk: what the cache holds of them is stale.
-            let whole = n / (WINDOW * SECTOR) * (WINDOW * SECTOR);
-            self.flush_all().map_err(to_io)?;
-            let (first, last) = (abs / SECTOR as u64, (abs + whole as u64) / SECTOR as u64);
-            self.cache.retain(|b, _| *b < first || *b >= last);
-            self.write_sectors(first, &buf[..whole]).map_err(to_io)?;
-            self.pos += whole as u64;
-            return Ok(whole);
+            // Whole windows: what the disk held there does not matter.
+            let windows = n / (WINDOW * SECTOR);
+            let first = abs / SECTOR as u64;
+            for k in 0..windows {
+                let chunk = &buf[k * WINDOW * SECTOR..(k + 1) * WINDOW * SECTOR];
+                self.cache.insert(first + (k * WINDOW) as u64, (chunk.to_vec(), true));
+            }
+            let put = windows * WINDOW * SECTOR;
+            self.pos += put as u64;
+            return Ok(put);
         }
-        let base = self.load(abs / SECTOR as u64).map_err(to_io)?;
-        let w = self.cache.get_mut(&base).expect("loaded");
+        let base = self.window(abs / SECTOR as u64)?;
+        let w = self.cache.get_mut(&base).expect("held");
         let from = (abs - base * SECTOR as u64) as usize;
         let k = n.min(w.0.len() - from);
         w.0[from..from + k].copy_from_slice(&buf[..k]);
@@ -2116,8 +2346,9 @@ impl Write for ScsiDisk<'_> {
         Ok(k)
     }
 
+    /// The host writes the windows back once the operation is over.
     fn flush(&mut self) -> io::Result<()> {
-        self.flush_all().map_err(to_io)
+        Ok(())
     }
 }
 
@@ -2134,12 +2365,6 @@ impl Seek for ScsiDisk<'_> {
         }
         self.pos = p as u64;
         Ok(self.pos)
-    }
-}
-
-impl Drop for ScsiDisk<'_> {
-    fn drop(&mut self) {
-        let _ = self.flush_all();
     }
 }
 
@@ -2171,7 +2396,7 @@ impl fatfs::TimeProvider for MacClock {
     }
 
     fn get_current_date_time(&self) -> fatfs::DateTime {
-        let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let secs = wall_secs();
         let (days, rem) = ((secs / 86400) as i64, (secs % 86400) as u32);
         // Civil date from days since 1970 (Howard Hinnant's algorithm).
         let z = days + 719_468;
@@ -2196,6 +2421,23 @@ impl fatfs::TimeProvider for MacClock {
 }
 
 static CLOCK: MacClock = MacClock;
+
+/// The wall clock's seconds since 1970, as a browser tab sets them
+/// ([`set_wall_secs`]): `SystemTime` does not run there.
+static WALL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The date on the files the computer writes, in a tab: its page's clock.
+pub fn set_wall_secs(secs: u64) {
+    WALL.store(secs, Ordering::Relaxed);
+}
+
+fn wall_secs() -> u64 {
+    if cfg!(target_arch = "wasm32") {
+        WALL.load(Ordering::Relaxed)
+    } else {
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+    }
+}
 
 fn fs_of(disk: ScsiDisk<'_>) -> Result<fatfs::FileSystem<ScsiDisk<'_>>, HostIo> {
     fatfs::FileSystem::new(disk, fatfs::FsOptions::new().time_provider(&CLOCK)).map_err(from_io)
@@ -2266,6 +2508,7 @@ pub fn crc32(data: &[u8]) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Instant;
     use std::sync::Mutex;
 
     /// A USB mass-storage device as the firmware's TinyUSB presents one over
@@ -2565,26 +2808,34 @@ mod tests {
         wired: Wired,
     }
 
+    fn test_clock() -> Clock {
+        let t0 = Instant::now();
+        Arc::new(move || t0.elapsed())
+    }
+
     fn rig(fake: Fake) -> Rig {
-        let (tx, rx) = mpsc::channel();
+        let inbox = Inbox::new();
         let fake = Arc::new(Mutex::new(fake));
         let wired = Arc::new(Mutex::new(Vec::new()));
-        let (f2, tx2, w2) = (fake.clone(), tx.clone(), wired.clone());
+        let (f2, in2, w2) = (fake.clone(), inbox.clone(), wired.clone());
         let wire: Wire = Arc::new(move |t, p| {
             w2.lock().unwrap().push((t, p.to_vec()));
             for (rt, rp) in f2.lock().unwrap().frame(t, p) {
                 if let Some(ev) = decode(rt, &rp) {
-                    let _ = tx2.send(ev);
+                    in2.put(ev);
                 }
             }
         });
         let snaps = Arc::new(Mutex::new(Vec::new()));
         let s2 = snaps.clone();
         let emit: Emit = Arc::new(move |j| s2.lock().unwrap().push(j));
-        let host = Host::new(rx, wire, emit);
+        let clock = test_clock();
+        let host = Host::new(inbox.clone(), clock.clone(), wire, emit);
         let serial = host.serial.clone();
-        std::thread::spawn(move || host.run());
-        Rig { host: UsbHost { tx, serial }, fake, snaps, wired }
+        let mut machine = Machine { fut: Box::pin(host.run()), inbox: inbox.clone(), done: false };
+        let in3 = inbox.clone();
+        std::thread::spawn(move || drive(&mut machine, &in3, &clock));
+        Rig { host: UsbHost { inbox, serial }, fake, snaps, wired }
     }
 
     impl Rig {
@@ -3046,8 +3297,7 @@ mod tests {
 
     #[test]
     fn endpoint_closure_clears_hid_state_and_old_boot_reports_are_ignored() {
-        let (_, rx) = mpsc::channel();
-        let mut host = Host::new(rx, Arc::new(|_, _| {}), Arc::new(|_| {}));
+        let mut host = Host::new(Inbox::new(), test_clock(), Arc::new(|_, _| {}), Arc::new(|_| {}));
         let f = composite_fake(&[(5, 0x83, hid::test_support::keyboard())]);
         host.parse_config(f.configuration.as_ref().unwrap()).unwrap();
         host.hid.insert(
@@ -3080,10 +3330,9 @@ mod tests {
 
     #[test]
     fn endpoint_closure_is_published_before_reopened_counters_can_overtake_the_old_state() {
-        let (_, rx) = mpsc::channel();
         let snapshots = Arc::new(Mutex::new(Vec::new()));
         let output = snapshots.clone();
-        let mut host = Host::new(rx, Arc::new(|_, _| {}), Arc::new(move |j| output.lock().unwrap().push(j)));
+        let mut host = Host::new(Inbox::new(), test_clock(), Arc::new(|_, _| {}), Arc::new(move |j| output.lock().unwrap().push(j)));
         let f = composite_fake(&[(5, 0x83, hid::test_support::mouse())]);
         host.parse_config(f.configuration.as_ref().unwrap()).unwrap();
         host.hid.insert(
@@ -3117,8 +3366,7 @@ mod tests {
 
     #[test]
     fn closing_the_mouse_endpoint_preserves_the_keyboards_pending_accent() {
-        let (_, rx) = mpsc::channel();
-        let mut host = Host::new(rx, Arc::new(|_, _| {}), Arc::new(|_| {}));
+        let mut host = Host::new(Inbox::new(), test_clock(), Arc::new(|_, _| {}), Arc::new(|_| {}));
         let keyboard = hid::test_support::keyboard();
         let mouse = hid::test_support::mouse();
         let f = composite_fake(&[(5, 0x83, keyboard.clone()), (7, 0x86, mouse.clone())]);
@@ -3235,8 +3483,7 @@ mod tests {
 
     #[test]
     fn quick_click_edges_survive_thinning_and_overflow_preserves_all_state() {
-        let (_, rx) = mpsc::channel();
-        let mut host = Host::new(rx, Arc::new(|_, _| {}), Arc::new(|_| {}));
+        let mut host = Host::new(Inbox::new(), test_clock(), Arc::new(|_, _| {}), Arc::new(|_| {}));
         let f = composite_fake(&[(5, 0x83, hid::test_support::mouse())]);
         host.parse_config(f.configuration.as_ref().unwrap()).unwrap();
         host.hid.insert(

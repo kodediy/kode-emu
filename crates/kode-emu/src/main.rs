@@ -6,28 +6,25 @@
 //! as an Arduino upload does; `review` puts an app through a scenario,
 //! headless.
 
-mod audio;
+mod appinstall;
 mod ble;
 mod bridge;
 mod build;
 mod c5;
 mod chips;
 mod emu;
-mod hid;
 mod install;
 mod ir;
-mod nfc;
+mod kodeos;
 mod panel;
+use kodedot_board::{nfc, proto};
+use kodedot_usb::{usbhost, usblink};
 mod parts;
-mod proto;
+mod project;
 mod review;
-mod rfid;
 mod run;
 mod sdcard;
 mod serial;
-mod usbconfig;
-mod usbhost;
-mod usblink;
 mod web;
 mod window;
 
@@ -95,6 +92,10 @@ enum Cmd {
         #[arg(long, env = "KODE_EMU_KODEOS")]
         kodeos: PathBuf,
     },
+    /// The parts J3 takes, as the page's catalogue (JSON): what a page that
+    /// runs the Kode Dot by itself needs to plug them in.
+    #[command(hide = true)]
+    Catalogue,
     /// Build a project, boot it and open the Kode Dot in a window of its own.
     ///
     /// Or boot a firmware already built, with --firmware (and --elf).
@@ -156,6 +157,10 @@ fn main() -> ExitCode {
         Cmd::Install { project, sdk, port, mailbox: _, board: _ } => {
             ExitCode::from(install::command(&project, sdk.as_deref(), port) as u8)
         }
+        Cmd::Catalogue => {
+            println!("{}", parts::catalogue());
+            ExitCode::SUCCESS
+        }
         Cmd::Review { app, scenario, out, kodeos } => {
             let rt = tokio::runtime::Runtime::new().expect("a tokio runtime");
             let code = rt.block_on(async {
@@ -184,7 +189,65 @@ fn main() -> ExitCode {
         } => {
             // Held until kode-emu exits: the saved flash is this run's.
             let mut _flash_lock = None;
-            let (firmware, elf) = match (project, firmware) {
+            // A project (firmware/<app> and a bench.json): its app is what is
+            // built, and its bench is what J3 starts with.
+            let opened = project.as_deref().and_then(project::Project::open);
+            let j3 = match opened.as_ref().map(project::Project::bench) {
+                Some(Err(e)) => {
+                    eprintln!("kode-emu: {e}");
+                    return ExitCode::FAILURE;
+                }
+                Some(Ok(j3)) => j3,
+                None => vec![],
+            };
+            // A project's app is installed into the official kodeOS, as on
+            // the board: it boots kodeOS, and a reset goes back to it.
+            let mut app = None;
+            let mut project = project;
+            let mut elf = elf;
+            let mut app_build = None;
+            if let Some(p) = &opened {
+                match build::built(&p.app, sdk.as_deref()) {
+                    Ok(fw) => {
+                        app = fw.app_bin.clone();
+                        // esp-emu uses it only while the app runs (by its SHA).
+                        elf = Some(fw.elf.clone());
+                        app_build = Some(fw.merged_bin);
+                    }
+                    Err(code) => return ExitCode::from(code as u8),
+                }
+                project = None;
+            }
+            let kodeos_flash = if opened.is_some() {
+                match kodeos::ensure() {
+                    Ok((tag, flash)) => {
+                        eprintln!("kode-emu: the official kodeOS {tag}, the app installed into it");
+                        Some(flash)
+                    }
+                    Err(e) => {
+                        eprintln!("kode-emu: {e}");
+                        return ExitCode::FAILURE;
+                    }
+                }
+            } else {
+                None
+            };
+            // --save-state on a project: a kodeOS of its own that esp-emu
+            // writes back into, never the factory one every project starts from.
+            let kodeos_flash = match (kodeos_flash, &app_build) {
+                (Some(factory), Some(merged)) if save_state => match run::saved_kodeos(&factory, merged) {
+                    Ok((flash, lock)) => {
+                        _flash_lock = Some(lock);
+                        Some(flash)
+                    }
+                    Err(e) => {
+                        eprintln!("kode-emu: could not keep a kodeOS flash beside {}: {e}", merged.display());
+                        return ExitCode::FAILURE;
+                    }
+                },
+                (k, _) => k,
+            };
+            let (firmware, elf) = match (project, firmware.or(kodeos_flash)) {
                 (Some(project), _) => match build::built(&project, sdk.as_deref()) {
                     // The build's own image is made again by the next build.
                     Ok(fw) if save_state => match run::saved_flash(&fw.merged_bin) {
@@ -215,6 +278,10 @@ fn main() -> ExitCode {
                 sd_in: !no_sd,
                 exit_on_crash,
                 save_state,
+                project: opened,
+                j3,
+                sdk,
+                app,
             };
             let rt = tokio::runtime::Runtime::new().expect("a tokio runtime");
             let code = rt.block_on(run::run(args));

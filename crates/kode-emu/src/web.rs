@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use axum::body::{Body, Bytes};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -37,10 +37,24 @@ pub fn app(bridge: Arc<Bridge>) -> Router {
         .route("/ws", get(ws))
         .route("/api/stats", get(stats))
         .route("/api/install", post(install))
-        .route("/api/mailbox", post(mailbox));
+        .route("/api/mailbox", post(mailbox))
+        .route("/api/project", get(project))
+        .route("/api/project/file", get(project_read).put(project_write))
+        .route("/api/project/run", post(project_run))
+        .route("/api/apps", get(apps))
+        .route("/api/apps/install", post(apps_install));
     let web = web_dir();
     if web.exists() {
-        r = r.fallback_service(ServeDir::new(web));
+        // Asked again every time: the page is read from disk on every request
+        // so it can be edited without a rebuild, and a cached copy hides that.
+        let files = axum::Router::new().fallback_service(ServeDir::new(web)).layer(axum::middleware::map_response(
+            |mut res: Response| async move {
+                res.headers_mut()
+                    .insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-cache"));
+                res
+            },
+        ));
+        r = r.fallback_service(files);
     }
     r.with_state(bridge)
 }
@@ -127,6 +141,175 @@ async fn stats(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Respons
     .into_response()
 }
 
+/// The project kode-emu runs: its name, its app, the app's files.
+async fn project(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Response {
+    if !bridge.origin_ok(origin(&headers)) {
+        return forbidden();
+    }
+    match &bridge.cfg.project {
+        Some(p) => Json(p.json()).into_response(),
+        None => refuse(StatusCode::NOT_FOUND, "kode-emu runs no project"),
+    }
+}
+
+/// `?path=` of a file request.
+type FileAt = std::collections::HashMap<String, String>;
+
+fn path_of(q: &FileAt) -> &str {
+    q.get("path").map_or("", String::as_str)
+}
+
+/// One of the app's files, as text.
+async fn project_read(State(bridge): State<Arc<Bridge>>, headers: HeaderMap, Query(q): Query<FileAt>) -> Response {
+    if !bridge.origin_ok(origin(&headers)) {
+        return forbidden();
+    }
+    let Some(p) = &bridge.cfg.project else { return refuse(StatusCode::NOT_FOUND, "kode-emu runs no project") };
+    match p.read(path_of(&q)) {
+        Ok(text) => text.into_response(),
+        Err(e) => refuse(StatusCode::UNPROCESSABLE_ENTITY, &e),
+    }
+}
+
+/// One of the app's files saved, as a page has it.
+async fn project_write(
+    State(bridge): State<Arc<Bridge>>,
+    headers: HeaderMap,
+    Query(q): Query<FileAt>,
+    body: Bytes,
+) -> Response {
+    if !bridge.origin_ok(origin(&headers)) {
+        return forbidden();
+    }
+    let Some(p) = &bridge.cfg.project else { return refuse(StatusCode::NOT_FOUND, "kode-emu runs no project") };
+    let Ok(text) = std::str::from_utf8(&body) else { return refuse(StatusCode::UNPROCESSABLE_ENTITY, "not text") };
+    match p.write(path_of(&q), text) {
+        Ok(()) => Json(json!({"ok": true})).into_response(),
+        Err(e) => refuse(StatusCode::UNPROCESSABLE_ENTITY, &e),
+    }
+}
+
+/// Run: the app built again and the Kode Dot restarted with it.
+async fn project_run(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Response {
+    if !bridge.origin_ok(origin(&headers)) {
+        return forbidden();
+    }
+    match bridge.rebuild().await {
+        Ok(()) => Json(json!({"ok": true})).into_response(),
+        Err(e) => refuse(StatusCode::UNPROCESSABLE_ENTITY, &e),
+    }
+}
+
+/// apps.kode.diy's catalogue, as its API gives it to anyone, a page at a time.
+/// 50 is the most it takes: past it, it ignores the whole query, cursor and all.
+const CATALOGUE: &str = "https://api.kode.diy/apps?limit=50";
+/// Where the catalogue's images are: the only links handed on to kodeOS.
+const CDN: &str = "https://cdn.kode.diy/";
+/// The catalogue is asked again after this long (its API keeps to 60 a minute).
+const CATALOGUE_KEPT: std::time::Duration = std::time::Duration::from_secs(300);
+
+fn catalogue() -> Result<serde_json::Value, String> {
+    static KEPT: std::sync::Mutex<Option<(std::time::Instant, serde_json::Value)>> = std::sync::Mutex::new(None);
+    if let Some((at, list)) = &*KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner) {
+        if at.elapsed() < CATALOGUE_KEPT {
+            return Ok(list.clone());
+        }
+    }
+    let mut all = vec![];
+    let mut next: Option<(String, String)> = None;
+    for _ in 0..10 {
+        let url = match &next {
+            None => CATALOGUE.to_string(),
+            Some((c, id)) => format!("{CATALOGUE}&cursor={c}&cursorId={id}"),
+        };
+        let out = std::process::Command::new("curl")
+            .args(["-fsSL", "--max-time", "15", &url])
+            .output()
+            .map_err(|e| e.to_string())?;
+        if !out.status.success() {
+            return Err("could not reach apps.kode.diy".into());
+        }
+        let j: serde_json::Value = serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())?;
+        match merge_page(&mut all, &j) {
+            Some(cursor) => next = Some(cursor),
+            None => break,
+        }
+    }
+    let list = serde_json::Value::Array(all);
+    *KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((std::time::Instant::now(), list.clone()));
+    Ok(list)
+}
+
+/// One page of the catalogue into @all, each app once (by its id); the
+/// cursor of the next page, if there is one and it is plain enough to go
+/// into a link.
+fn merge_page(all: &mut Vec<serde_json::Value>, page: &serde_json::Value) -> Option<(String, String)> {
+    for a in page["apps"].as_array().cloned().unwrap_or_default() {
+        if !all.iter().any(|b| b["id"] == a["id"]) {
+            all.push(a);
+        }
+    }
+    let plain = |v: &serde_json::Value| {
+        v.as_str()
+            .filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "-:.".contains(c)))
+            .map(str::to_string)
+    };
+    match (page["hasMore"].as_bool(), plain(&page["nextCursor"]), plain(&page["nextCursorId"])) {
+        (Some(true), Some(c), Some(id)) => Some((c, id)),
+        _ => None,
+    }
+}
+
+/// The Apps panel's list: apps.kode.diy's apps for kodeOS.
+async fn apps(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Response {
+    if !bridge.origin_ok(origin(&headers)) {
+        return forbidden();
+    }
+    match tokio::task::spawn_blocking(catalogue).await {
+        Ok(Ok(list)) => Json(list).into_response(),
+        Ok(Err(e)) => refuse(StatusCode::BAD_GATEWAY, &e),
+        Err(e) => refuse(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    }
+}
+
+/// `{"id": ...}`: that app of the catalogue into the Kode Dot, by the road
+/// it is reached by. It answers once started; how it goes, and how it
+/// ends, comes over the WebSocket as `appinstall`.
+async fn apps_install(
+    State(bridge): State<Arc<Bridge>>,
+    headers: HeaderMap,
+    Json(req): Json<serde_json::Value>,
+) -> Response {
+    if !bridge.origin_ok(origin(&headers)) {
+        return forbidden();
+    }
+    let Some(id) = req["id"].as_str().map(str::to_string) else { return refuse(StatusCode::BAD_REQUEST, "which app?") };
+    let list = match tokio::task::spawn_blocking(catalogue).await {
+        Ok(Ok(l)) => l,
+        Ok(Err(e)) => return refuse(StatusCode::BAD_GATEWAY, &e),
+        Err(e) => return refuse(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    };
+    // The link is the catalogue's, never the page's.
+    let Some(app) = list.as_array().and_then(|a| a.iter().find(|a| a["id"].as_str() == Some(&id))) else {
+        return refuse(StatusCode::NOT_FOUND, "not an app of apps.kode.diy");
+    };
+    let name = app["name"].as_str().unwrap_or("app").to_string();
+    let Some(url) = app["url"].as_str().filter(|u| u.starts_with(CDN)).map(str::to_string) else {
+        return refuse(StatusCode::UNPROCESSABLE_ENTITY, "that app has no image to install");
+    };
+    tokio::spawn(async move {
+        let end = match bridge.install_app(&name, &url).await {
+            Ok(road) => json!({"appinstall": {"name": name, "ok": true, "road": road}}),
+            Err(e) => {
+                bridge.line(&format!("[kode-emu] {name}: not installed: {e}"));
+                json!({"appinstall": {"name": name, "ok": false, "error": e}})
+            }
+        };
+        bridge.broadcast(end);
+    });
+    Json(json!({"ok": true, "started": true})).into_response()
+}
+
 fn refuse(code: StatusCode, error: &str) -> Response {
     (code, Json(json!({"ok": false, "error": error}))).into_response()
 }
@@ -177,5 +360,33 @@ async fn mailbox(State(bridge): State<Arc<Bridge>>, headers: HeaderMap, body: Bo
     match bridge.mailbox(one, image.to_vec()).await {
         Ok(at) => Json(json!({"ok": true, "bytes": image.len(), "offset": at})).into_response(),
         Err(e) => refuse(StatusCode::UNPROCESSABLE_ENTITY, &e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_catalogue_s_pages_are_joined_each_app_once_until_there_are_no_more() {
+        let mut all = vec![];
+        let first = json!({"apps": [{"id": "a"}, {"id": "b"}], "hasMore": true,
+                           "nextCursor": "2026-11-20T10:00:00.000Z", "nextCursorId": "b"});
+        assert_eq!(merge_page(&mut all, &first), Some(("2026-11-20T10:00:00.000Z".into(), "b".into())));
+        // An API that ignored the cursor and gave page 1 again adds nothing.
+        merge_page(&mut all, &first);
+        let last = json!({"apps": [{"id": "b"}, {"id": "c"}], "hasMore": false, "nextCursor": null});
+        assert_eq!(merge_page(&mut all, &last), None);
+        let ids: Vec<_> = all.iter().map(|a| a["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["a", "b", "c"]);
+    }
+
+    #[test]
+    fn a_cursor_that_would_change_the_link_ends_the_catalogue() {
+        let mut all = vec![];
+        for cursor in ["x&limit=500", "x y", ""] {
+            let page = json!({"apps": [], "hasMore": true, "nextCursor": cursor, "nextCursorId": "b"});
+            assert_eq!(merge_page(&mut all, &page), None, "{cursor:?}");
+        }
     }
 }

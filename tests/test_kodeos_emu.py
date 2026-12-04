@@ -5,6 +5,7 @@ import json
 import mmap
 import re
 import os
+import shutil
 import subprocess
 import time
 import zlib
@@ -15,7 +16,7 @@ import pytest
 import kd
 from emu_helpers import boot, clock_runs, console_line, console_ready, firmware, frame_where, install, no_panic
 from screen import Screen
-from test_io_emu import click
+from test_io_emu import click, part_shows
 from test_panel_emu import collect
 
 pytestmark = pytest.mark.emu
@@ -552,6 +553,64 @@ async def test_kodeos_shows_a_code_and_the_phone_asks_for_it(exe, kodeos, tmp_pa
         await k.send_json({"ble": {"cmd": "passkey", "value": 1}})
         await k.ble_event("error", 30, lambda e: "pair" in e["what"].lower() or "smp" in e["what"].lower())
         assert not any(e.get("ev") == "paired" for e in k.ble), k.ble
+        no_panic(k)
+    finally:
+        await k.stop()
+
+
+async def test_a_project_s_app_runs_on_the_official_kodeos_and_a_reset_goes_back_to_it(exe, kode_sdk, tmp_path):
+    """kode-emu run on a project (examples/j3-demo): the official kodeOS, the
+    newest release's factory pack, boots, and the project's app is built and
+    installed into it as on the board, and opened. Its bench.json is what J3
+    starts with: Espressif's button, potentiometer and servo, and kode-emu's
+    own LED, which shows the PWM the app drives on its pin; the knob turned
+    dims it. The Code tab's Run, after a file is saved, builds the app again
+    and installs it the same way. A restart of esp-emu (the card put in)
+    brings the app back; the reset goes back to kodeOS, the app kept in its
+    launcher."""
+    project = tmp_path / "j3-demo"
+    shutil.copytree(Path(__file__).parent.parent / "examples" / "j3-demo", project)
+    k = await boot(exe, tmp_path, None, "--sdk", str(kode_sdk), "--no-wifi", project=project, timeout=600)
+    heard, until = heard_from(k)
+    try:
+        await until(KODEOS_BOOTS, 120)
+        await until(r"kscreen LVGL up", 120)
+        await part_shows(k, "led", "brightness", "0.50", 30)
+        await k.send_json({"part": {"name": "knob", "input": "set:position=20"}})
+        await part_shows(k, "led", "brightness", "0.20", 20)
+        await part_shows(k, "servo", "driven", "true", 20)
+        base = f"http://127.0.0.1:{k.sim.port}/api/project"
+        info = await (await k.session.get(base)).json()
+        assert info["app"] == "firmware/j3_demo" and "firmware/j3_demo/main/j3_demo_main.c" in info["files"]
+        main = "firmware/j3_demo/main/j3_demo_main.c"
+        text = await (await k.session.get(f"{base}/file", params={"path": main})).text()
+        saved = await k.session.put(f"{base}/file", params={"path": main}, data=text.replace('"J3 demo")', '"Run again")'))
+        assert (await saved.json())["ok"]
+        heard.clear()
+        ran = await k.session.post(f"{base}/run")
+        assert (await ran.json()).get("ok"), await ran.text()
+        await until(r"\[kode-emu\] built: installing it into kodeOS", 10)
+        await until(KODEOS_BOOTS, 60)
+        await until(r"kscreen LVGL up", 60)
+        await part_shows(k, "led", "brightness", "0.20", 30)
+        # The card put in restarts esp-emu from the factory kodeOS: the app
+        # is installed again, and opens, as it did at the start.
+        heard.clear()
+        await k.send_json({"sd": True})
+        await until(r"the card .*restarts with it", 10)
+        await until(KODEOS_BOOTS, 120)
+        await until(r"kscreen LVGL up", 120)
+        await k.send_json({"power": "reset"})
+        await until(KODEOS_BOOTS, 60)
+        # kodeOS's own console, its app manager: the app is one of its apps.
+        await console_ready(k, timeout=90)
+        heard.clear()
+        before = len(k.console)
+        await k.console_in("app_list")
+        await until(r"^>ok|^>err", 30)
+        listed = k.console[before:]
+        assert any(re.search(r"(?i)j3", l) for l in listed), "\n".join(listed)
+        assert k.alive(), k.state
         no_panic(k)
     finally:
         await k.stop()

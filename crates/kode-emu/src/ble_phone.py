@@ -40,6 +40,10 @@ from bumble.transport import open_transport
 EMU_ADDRESS = "00:11:22:33:44:55"
 PHONE_ADDRESS = "AA:BB:CC:DD:EE:FF"
 DEVICE_NAME = UUID.from_16_bits(0x2A00)
+# kodeOS's console over Bluetooth (kode-sdk kdrv_ble.c): NUS's semantics,
+# Kode's own UUIDs. RX is written to, TX notifies what kodeOS says.
+CONSOLE_RX = UUID("4b4f4445-0002-4f53-a2d1-7c0e9b5f3a61")
+CONSOLE_TX = UUID("4b4f4445-0003-4f53-a2d1-7c0e9b5f3a61")
 
 
 def say(ev, **fields):
@@ -108,6 +112,7 @@ class Phone:
         self.connection = None
         self.peer = None
         self.chars = {}
+        self.console_rx = None
         self.seen = {}
         device.on("advertisement", self.on_advertisement)
 
@@ -142,8 +147,16 @@ class Phone:
                 await self.connection.encrypt()
                 say("encrypted")
             except Exception as e:
-                say("error", what=f"the bond did not hold: {e}")
+                # The board forgot it (ble_unpair, a new flash): as a phone
+                # does, the bond is dropped here too, so that Pair pairs anew.
+                await self.device.keystore.delete(str(self.connection.peer_address))
+                say("error", what=f"the bond did not hold, forgotten: pair again ({e})")
         self.peer = Peer(self.connection)
+        # A large MTU, as a phone asks: an install's bytes go in big writes.
+        try:
+            await self.peer.request_mtu(517)
+        except Exception:
+            pass
         await self.peer.discover_services()
         services = []
         for service in self.peer.services:
@@ -168,6 +181,7 @@ class Phone:
         self.connection = None
         self.peer = None
         self.chars = {}
+        self.console_rx = None
         say("disconnected", reason=int(reason) if isinstance(reason, int) else str(reason))
 
     async def pair(self):
@@ -190,6 +204,28 @@ class Phone:
         await self.chars[handle].write_value(bytes.fromhex(data), with_response=True)
         say("written", handle=handle)
 
+    async def console_open(self):
+        """kodeOS's Bluetooth console: what it says comes as `console` events."""
+        rx = next((c for c in self.chars.values() if c.uuid == CONSOLE_RX), None)
+        tx = next((c for c in self.chars.values() if c.uuid == CONSOLE_TX), None)
+        if rx is None or tx is None:
+            raise Exception("the Kode Dot has no Bluetooth console")
+        # Once a connection: a second subscriber would say every line twice.
+        if self.console_rx is None:
+            await tx.discover_descriptors()
+            await tx.subscribe(lambda value: say("console", data=bytes(value).hex()))
+            self.console_rx = rx
+        say("console_open")
+
+    async def console_write(self, data):
+        """Bytes into kodeOS's console, in writes as large as the link takes."""
+        data = bytes.fromhex(data)
+        mtu = getattr(self.connection, "att_mtu", 23) or 23
+        step = max(20, mtu - 3)
+        for i in range(0, len(data), step):
+            await self.console_rx.write_value(data[i:i + step], with_response=True)
+        say("console_written", size=len(data))
+
     async def subscribe(self, handle):
         c = self.chars[handle]
         await c.discover_descriptors()
@@ -197,11 +233,12 @@ class Phone:
         say("subscribed", handle=handle)
 
 
-async def run_safely(job):
+async def run_safely(job, cmd=""):
     try:
         await job
     except Exception as e:
-        say("error", what=f"{type(e).__name__}: {e}")
+        # Which command it was: an install stops only for the console's.
+        say("error", what=f"{type(e).__name__}: {e}", cmd=cmd)
 
 
 async def main(port):
@@ -224,6 +261,7 @@ async def main(port):
     reader = asyncio.StreamReader()
     await loop.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(reader), sys.stdin)
     while line := await reader.readline():
+        what = ""
         try:
             c = json.loads(line)
             what = c.get("cmd")
@@ -239,13 +277,17 @@ async def main(port):
                 await phone.write(int(c["handle"]), c["data"])
             elif what == "subscribe":
                 await phone.subscribe(int(c["handle"]))
+            elif what == "console_open":
+                await phone.console_open()
+            elif what == "console_write":
+                await phone.console_write(c["data"])
             elif what == "pair":
                 # Waits for the code: the commands after it go on meanwhile.
-                asyncio.ensure_future(run_safely(phone.pair()))
+                asyncio.ensure_future(run_safely(phone.pair(), "pair"))
             elif what == "passkey":
                 phone.typed(c["value"])
         except Exception as e:  # one bad command must not end the phone
-            say("error", what=f"{type(e).__name__}: {e}")
+            say("error", what=f"{type(e).__name__}: {e}", cmd=what or "")
 
 
 if __name__ == "__main__":

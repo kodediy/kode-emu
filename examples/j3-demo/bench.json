@@ -1,0 +1,8 @@
+{
+  "parts": [
+    {"name": "button", "kind": "pushbutton", "pins": {"A": "EXP6"}},
+    {"name": "knob", "kind": "potentiometer", "pins": {"W": "EXP8"}},
+    {"name": "led", "kind": "led", "pins": {"A": "EXP4"}},
+    {"name": "servo", "kind": "sg90", "pins": {"SIG": "EXP5"}}
+  ]
+}

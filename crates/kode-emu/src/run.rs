@@ -24,6 +24,12 @@ pub struct Args {
     pub sd_in: bool,
     pub exit_on_crash: bool,
     pub save_state: bool,
+    /// The project it runs, its bench and the kode-sdk to build it again with.
+    pub project: Option<crate::project::Project>,
+    pub j3: Vec<crate::parts::Plugged>,
+    pub sdk: Option<PathBuf>,
+    /// An app to install into the kodeOS it boots, once it runs (a project's).
+    pub app: Option<PathBuf>,
 }
 
 /// `PORT` or `PORT:KODE_PORT`, for `--forward`.
@@ -47,24 +53,42 @@ pub fn parse_forward(text: &str) -> Result<(u16, u16), String> {
 /// with it is held for the run, as two would each write their flash back
 /// over the other's (and seed it under the other's feet).
 pub fn saved_flash(merged: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
+    let work = merged.parent().and_then(Path::parent).unwrap_or(Path::new("."));
+    kept_flash(merged, &work.join("flash.bin"))
+}
+
+/// [`saved_flash`] for a project, which boots the official kodeOS with its
+/// app installed: its own copy of @kodeos beside the app's build (never the
+/// factory one in the cache, which every project starts from), seeded again
+/// when kodeOS's release changes.
+pub fn saved_kodeos(kodeos: &Path, app_merged: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
+    let work = app_merged.parent().and_then(Path::parent).unwrap_or(Path::new("."));
+    kept_flash(kodeos, &work.join("kodeos-flash.bin"))
+}
+
+/// @flash, seeded from @seed, with its lock held: see [`saved_flash`].
+fn kept_flash(seed: &Path, flash: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
     use sha1::{Digest, Sha1};
     use std::os::fd::AsRawFd;
-    let work = merged.parent().and_then(Path::parent).unwrap_or(Path::new("."));
-    let flash = work.join("flash.bin");
-    let lock =
-        std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(work.join("flash.bin.lock"))?;
+    let flash = flash.to_path_buf();
+    let with = |ext: &str| {
+        let mut name = flash.file_name().unwrap_or_default().to_os_string();
+        name.push(ext);
+        flash.with_file_name(name)
+    };
+    let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(with(".lock"))?;
     if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
         return Err(std::io::Error::other(format!(
             "{} is in another simulator's hands (kode-emu run --save-state): stop that one first",
             flash.display()
         )));
     }
-    let stamp = work.join("flash.bin.sha1");
-    let built: String = Sha1::digest(std::fs::read(merged)?).iter().map(|b| format!("{b:02x}")).collect();
+    let stamp = with(".sha1");
+    let built: String = Sha1::digest(std::fs::read(seed)?).iter().map(|b| format!("{b:02x}")).collect();
     let seeded = std::fs::read_to_string(&stamp).ok();
     if !flash.exists() || seeded.as_deref().map(str::trim) != Some(built.as_str()) {
-        let fresh = work.join("flash.bin.new");
-        std::fs::copy(merged, &fresh)?;
+        let fresh = with(".new");
+        std::fs::copy(seed, &fresh)?;
         std::fs::rename(&fresh, &flash)?;
         std::fs::write(&stamp, format!("{built}\n"))?;
     }
@@ -103,11 +127,16 @@ pub async fn run(a: Args) -> i32 {
             save_state: a.save_state,
             sd: None,
             board: None,
+            outputs: vec![],
             wifi: a.wifi,
         },
         http_port: port,
         sd: Some(a.sd.clone()),
         sd_in: a.sd_in,
+        project: a.project.clone(),
+        sdk: a.sdk.clone(),
+        j3: a.j3.clone(),
+        app: a.app.clone(),
     });
     // Not println!, which panics once the terminal's pipe is closed
     // (`kode-emu run | head`): those lines are lost there, and nowhere else.
@@ -122,6 +151,7 @@ pub async fn run(a: Args) -> i32 {
     let mut stop = stopped();
     let code = tokio::select! {
         started = bridge.start() => match started {
+            // A project's app is installed by every boot (Bridge::boot).
             Ok(()) => serve(&bridge, &a, &mut states, &mut stop).await,
             Err(e) => {
                 eprintln!("kode-emu: {e}");
@@ -291,6 +321,36 @@ mod tests {
         drop(held);
         let again = free_flash(&merged); // free once the first lets go
         assert_eq!(std::fs::read(again.0).unwrap(), b"build two");
+        std::fs::remove_dir_all(&work).unwrap();
+    }
+
+    #[test]
+    fn a_project_s_saved_kodeos_is_its_own_and_the_factory_one_is_never_written() {
+        let work = std::env::temp_dir().join(format!("kode-emu-test-{}-kodeos", std::process::id()));
+        let (out, factory) = (work.join("app/out"), work.join("kodeos/v1/flash.bin"));
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::create_dir_all(factory.parent().unwrap()).unwrap();
+        let merged = out.join("merged-binary.bin");
+        std::fs::write(&merged, b"the app").unwrap();
+        std::fs::write(&factory, b"kodeOS v1").unwrap();
+
+        let (flash, lock) = saved_kodeos(&factory, &merged).unwrap();
+        assert_eq!(flash, work.join("app/kodeos-flash.bin"), "beside the app's build");
+        assert_eq!(std::fs::read(&flash).unwrap(), b"kodeOS v1");
+        std::fs::write(&flash, b"kodeOS v1, the app installed").unwrap(); // esp-emu wrote it back
+        assert!(saved_kodeos(&factory, &merged).is_err(), "one simulator at a time");
+        drop(lock);
+        assert_eq!(std::fs::read(&factory).unwrap(), b"kodeOS v1", "the factory one stays as it came");
+        let kept = (0..100)
+            .find_map(|_| {
+                saved_kodeos(&factory, &merged).ok().or_else(|| {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                    None
+                })
+            })
+            .unwrap();
+        assert_eq!(std::fs::read(&kept.0).unwrap(), b"kodeOS v1, the app installed", "kept");
+        drop(kept);
         std::fs::remove_dir_all(&work).unwrap();
     }
 

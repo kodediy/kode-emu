@@ -1,0 +1,328 @@
+//! The Kode Dot's board on esp-emu's co-simulation bus, whatever carries the
+//! bus: a socket (kode-emu, `--cosim-tcp`) or a page's byte queues (the
+//! WebAssembly build). One device that answers the board's I2C addresses,
+//! drives the pins they drive on the P4 (the expander's INT, TOP, the NFC
+//! reader's IRQ), is the NFC reader on its SPI and the 125 kHz front end, the
+//! ES8311's audio side on the I2S data pads, the AMOLED on the MIPI-DSI link
+//! and the computer on the USB-C port, so unchanged firmware finds the board
+//! it was built for.
+//!
+//! [`Dot`] holds no socket and no thread: what it has for the emulator piles
+//! up in [`Dot::take_sends`], and what someone outside sees or hears in
+//! [`Dot::take_outs`]. Whoever carries the bus drains both after each call.
+
+use cosim::{gpio_drive, i2c_reply, i2s_in, register, Claim, Message, Payload};
+use kodedot_chips::{Board, Event, Motion, PIN_BUTTON_TOP, PIN_IOEXP_INT};
+
+use crate::audio::Codec;
+use crate::nfc::{self, St25r3916, Tag};
+use crate::panel::{Panel, Shown};
+use crate::rfid::{self, Rfid};
+
+/// The board's I2C pads (kbsp_pins.h).
+pub const SDA: u8 = 4;
+pub const SCL: u8 = 5;
+/// The ST25R3916B's IRQ, driven by the reader's model.
+pub const PIN_NFC_IRQ: u8 = 29;
+/// The ES8311's I2S data pads (kbsp_pins.h), from the P4's end: DSDIN, the
+/// one the P4 sends on, and ASDOUT, the one it reads.
+pub const PIN_I2S_DOUT: u8 = 38;
+pub const PIN_I2S_DIN: u8 = 33;
+/// The USB-C port's controller, as esp-emu numbers the P4's USB-OTG ports:
+/// 0 high speed, 1 full speed. kode-sdk's TinyUSB runs on the full-speed one
+/// (TINYUSB_PORT_FULL_SPEED_0).
+pub const USB_PORT: u8 = 1;
+
+/// What the board does that someone outside it sees or hears.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Out {
+    /// A chip's doing: the LED, a buzz, the board off.
+    Chip(Event),
+    /// The speaker: a PCM_OUT payload (rate u32, one channel, i16 samples).
+    Sound(Vec<u8>),
+    /// The microphone's rate, once the firmware started the receiver at it.
+    MicRate(u32),
+    /// What the panel shows: a band of the picture, or its state.
+    Screen(Shown),
+    /// The chip reset: the firmware boots again.
+    Reset,
+    /// The USB host's port: a UsbLink or a UsbResult.
+    Usb(Payload),
+    /// One of the pins the caller reads for its own parts (a LED's): its level.
+    Pin { pin: u8, level: bool },
+    /// …or the PWM on it; a period of 0, none.
+    Pwm { pin: u8, period_ns: u64, high_ns: u64 },
+}
+
+pub struct Dot {
+    board: Board,
+    now_ns: u64,
+    /// The codec's DAC volume as last raised, 256 = 0 dB; 0 (silent) until
+    /// the firmware sets it.
+    gain: i32,
+    codec: Codec,
+    panel: Panel,
+    rfid: Rfid,
+    nfc: St25r3916,
+    nfc_irq: bool,
+    /// The pins the caller's own parts read, as a mask.
+    outs: u64,
+    sends: Vec<Vec<u8>>,
+    seen: Vec<Out>,
+}
+
+impl Dot {
+    /// The board, with `outputs` the P4 pins whose levels and PWM the caller
+    /// wants as [`Out::Pin`] and [`Out::Pwm`] (its own parts on J3).
+    pub fn new(outputs: &[u8]) -> Dot {
+        Dot {
+            board: Board::new(),
+            now_ns: 0,
+            gain: 0,
+            codec: Codec::new(),
+            panel: Panel::default(),
+            rfid: Rfid::default(),
+            nfc: St25r3916::default(),
+            nfc_irq: false,
+            outs: outputs.iter().fold(0, |m, p| m | (1u64 << p)),
+            sends: vec![],
+            seen: vec![],
+        }
+    }
+
+    /// What the board claims when it registers.
+    pub fn claims(&mut self) -> Vec<Claim> {
+        let mut claims = vec![Claim::Gpio {
+            drive: (1 << PIN_IOEXP_INT) | (1 << PIN_BUTTON_TOP) | (1 << PIN_NFC_IRQ),
+            // The NFC reader's chip select: where each of its accesses begins and ends.
+            watch: (1 << nfc::PIN_CS) | self.outs,
+            edge: 0,
+            // The 125 kHz front end's carrier: whether its field is on.
+            pwm: (1 << rfid::PIN_CARRIER) | self.outs,
+        }];
+        // The NFC reader on its SPI, its chip select a GPIO the driver drives.
+        claims.push(Claim::Spi { cs: nfc::PIN_CS, clk: nfc::PIN_CLK, mosi: nfc::PIN_MOSI, miso: nfc::PIN_MISO });
+        // Its demodulated envelope, what a card in the field makes of it.
+        claims.push(Claim::Analog { pin: rfid::PIN_ENVELOPE });
+        claims.extend(self.board.addrs().into_iter().map(|addr| Claim::I2c { addr, scl: SCL, sda: SDA }));
+        claims.push(Claim::I2s { dout: Some(PIN_I2S_DOUT), din: Some(PIN_I2S_DIN) });
+        claims.push(Claim::Dsi { vc: 0 });
+        // The computer on the Kode Dot's USB-C port: the P4's full-speed
+        // USB-OTG, its port 1 (esp-emu's own host is off it).
+        claims.push(Claim::UsbHost { port: USB_PORT });
+        claims
+    }
+
+    /// Register as the board, and drive its pins at rest: what goes to the
+    /// emulator first.
+    pub fn start(&mut self, name: &str) {
+        let claims = self.claims();
+        self.sends.push(register(name, &claims));
+        self.sends.push(gpio_drive(0, PIN_NFC_IRQ, false));
+        self.sends.push(gpio_drive(0, PIN_BUTTON_TOP, true));
+        self.flush();
+    }
+
+    /// What the board has for the emulator, oldest first.
+    pub fn take_sends(&mut self) -> Vec<Vec<u8>> {
+        std::mem::take(&mut self.sends)
+    }
+
+    /// What someone outside the board sees or hears, oldest first.
+    pub fn take_outs(&mut self) -> Vec<Out> {
+        std::mem::take(&mut self.seen)
+    }
+
+    /// The emulated time, in ns since the chip's reset, as of the last
+    /// message from the emulator.
+    pub fn now_ns(&self) -> u64 {
+        self.now_ns
+    }
+
+    /// What the chips raised: each pin they drive to the emulator, and every
+    /// event outside.
+    fn flush(&mut self) {
+        for e in self.board.take_events() {
+            match e {
+                Event::Pin { pin, level } => self.sends.push(gpio_drive(self.now_ns, pin, level)),
+                Event::Gain(q8) => self.gain = q8,
+                e => self.seen.push(Out::Chip(e)),
+            }
+        }
+    }
+
+    /// One message from the emulator.
+    pub fn handle(&mut self, m: Message) {
+        let now = m.sim_time_ns;
+        self.now_ns = now;
+        self.board.set_now_us(now / 1000);
+        match m.payload {
+            Payload::I2c(t) => {
+                let answer = self.board.i2c(t.addr, &t.write, t.read_len, t.continues);
+                self.sends.push(i2c_reply(t.id, answer.as_deref()));
+            }
+            // The board did not reset, nor do its chips; the codec's
+            // queues belong to the old timeline.
+            // The panel did not reset either: it keeps its picture, and
+            // whether it is lit, as kodeOS's restart relies on.
+            Payload::ChipReset { .. } => {
+                self.codec.reset(now);
+                self.seen.push(Out::Reset);
+            }
+            Payload::Dsi(e) => {
+                if let Some(s) = self.panel.event(e) {
+                    self.seen.push(Out::Screen(s));
+                }
+            }
+            p @ (Payload::UsbLink { .. } | Payload::UsbResult { .. }) => self.seen.push(Out::Usb(p)),
+            Payload::Level { pin: nfc::PIN_CS, level } => self.nfc.select(!level),
+            Payload::Spi(r) => {
+                let mut answer = self.nfc.transfer(&r.tx);
+                let irq = self.nfc.irq_line();
+                if r.rx_len > 0 {
+                    answer.resize(r.rx_len, 0);
+                    self.sends.push(cosim::spi_reply(r.id, &answer));
+                }
+                if irq != self.nfc_irq {
+                    self.nfc_irq = irq;
+                    self.sends.push(gpio_drive(now, PIN_NFC_IRQ, irq));
+                }
+            }
+            Payload::PwmState { pin, period_ns, high_ns } if pin == rfid::PIN_CARRIER => {
+                self.rfid.pwm(period_ns, high_ns);
+            }
+            Payload::Level { pin, level } if pin < 64 && self.outs & (1 << pin) != 0 => {
+                self.seen.push(Out::Pin { pin, level });
+            }
+            Payload::PwmState { pin, period_ns, high_ns } if pin < 64 && self.outs & (1 << pin) != 0 => {
+                self.seen.push(Out::Pwm { pin, period_ns, high_ns });
+            }
+            Payload::I2sFormat(f) => {
+                if let Some(rate) = self.codec.format(f, now) {
+                    self.seen.push(Out::MicRate(rate));
+                }
+            }
+            Payload::I2sOut(pcm) => {
+                for p in self.codec.played(&pcm, self.gain, now) {
+                    self.seen.push(Out::Sound(p));
+                }
+            }
+            _ => {}
+        }
+        self.flush();
+        // Every message moves emulated time on: the receiver is kept fed,
+        // and so is the 125 kHz envelope.
+        if let Some(pcm) = self.codec.supply(now) {
+            self.sends.push(i2s_in(&pcm));
+        }
+        let envelope = self.rfid.tick(now);
+        self.sends.extend(envelope);
+    }
+
+    // ---- From outside the bus: the page's buttons, finger, battery, motion ----
+
+    pub fn set_buttons(&mut self, mask: u8) {
+        self.board.set_buttons(mask);
+        self.flush();
+    }
+
+    pub fn set_touch(&mut self, pressed: bool, x: u16, y: u16) {
+        self.board.set_touch(pressed, x, y);
+        self.flush();
+    }
+
+    pub fn set_battery(&mut self, percent: u8, usb: bool) {
+        self.board.set_battery(percent, usb);
+        self.flush();
+    }
+
+    /// What the motion sensors measure.
+    pub fn set_motion(&mut self, motion: Motion) {
+        self.board.set_motion(motion);
+        self.flush();
+    }
+
+    /// An NFC tag held to the antenna, or taken away.
+    pub fn set_nfc_tag(&mut self, tag: Option<Tag>) {
+        self.nfc.set_tag(tag);
+    }
+
+    /// A 125 kHz card held to the antenna (its EM4100 ID), or taken away.
+    pub fn set_rfid_card(&mut self, card: Option<[u8; 5]>) {
+        self.rfid.set_card(card);
+    }
+
+    /// What a microphone outside heard: mono i16 samples at the rate of
+    /// [`Out::MicRate`].
+    pub fn heard(&mut self, samples: &[i16]) {
+        self.codec.heard(samples);
+    }
+
+    /// One of a page's inputs ([`crate::page::input_of`]).
+    pub fn apply(&mut self, input: crate::page::Input) {
+        use crate::page::Input;
+        match input {
+            Input::Buttons(m) => self.set_buttons(m),
+            Input::Touch { pressed, x, y } => self.set_touch(pressed, x, y),
+            Input::Battery(b) => self.set_battery(b.percent, b.usb),
+            Input::Motion(m) => self.set_motion(m),
+            Input::Mic(pcm) => {
+                let s: Vec<i16> = pcm.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)).collect();
+                self.heard(&s);
+            }
+        }
+    }
+
+    /// A transfer for the USB host's port, started now.
+    pub fn usb_transfer(&mut self, t: &cosim::UsbTransfer) {
+        self.sends.push(cosim::usb_transfer(self.now_ns, t));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn msg(t: u64, payload: Payload) -> Message {
+        Message { sim_time_ns: t, payload }
+    }
+
+    #[test]
+    fn it_registers_as_the_whole_board_and_drives_its_pins_at_rest() {
+        let mut d = Dot::new(&[]);
+        d.start("kodedot");
+        let sends = d.take_sends();
+        assert_eq!(sends[0], register("kodedot", &Dot::new(&[]).claims()));
+        assert!(sends.contains(&gpio_drive(0, PIN_NFC_IRQ, false)));
+        assert!(sends.contains(&gpio_drive(0, PIN_BUTTON_TOP, true)));
+    }
+
+    #[test]
+    fn it_keeps_the_emulated_time_its_messages_carry() {
+        let mut d = Dot::new(&[]);
+        d.handle(msg(1_000_000_000, Payload::Level { pin: 35, level: true }));
+        assert_eq!(d.now_ns(), 1_000_000_000);
+    }
+
+    #[test]
+    fn a_bus_transaction_is_answered_and_a_reset_is_told() {
+        let mut d = Dot::new(&[]);
+        let addr = Dot::new(&[]).board.addrs()[0];
+        d.handle(msg(
+            5,
+            Payload::I2c(cosim::I2cRequest { id: 7, bus: 0, addr, write: vec![0], read_len: 1, continues: false }),
+        ));
+        let expected = Board::new().i2c(addr, &[0], 1, false);
+        assert!(d.take_sends().contains(&i2c_reply(7, expected.as_deref())));
+        d.handle(msg(6, Payload::ChipReset { pin_levels: 0 }));
+        assert!(d.take_outs().contains(&Out::Reset));
+    }
+
+    #[test]
+    fn a_pin_of_the_caller_s_parts_is_handed_out_and_others_are_not() {
+        let mut d = Dot::new(&[11]);
+        d.handle(msg(1, Payload::Level { pin: 11, level: true }));
+        d.handle(msg(2, Payload::Level { pin: 12, level: true }));
+        assert_eq!(d.take_outs(), vec![Out::Pin { pin: 11, level: true }]);
+    }
+}

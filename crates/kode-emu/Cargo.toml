@@ -11,6 +11,8 @@ path = "src/main.rs"
 
 [dependencies]
 kodedot-chips = { path = "../kodedot-chips" }
+kodedot-board = { path = "../kodedot-board" }
+kodedot-usb = { path = "../kodedot-usb" }
 cosim = { path = "../cosim" }
 clap = { version = "4", features = ["derive", "env"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "io-std", "process", "signal", "sync", "time"] }

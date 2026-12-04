@@ -113,7 +113,10 @@ mod tests {
 
     #[test]
     fn the_lines_are_kode_sdk_s() {
-        assert_eq!(terminal_line(2578528, 3735928559), "install src=\"terminal\" dst=app size=2578528 crc32=3735928559 run=on");
+        assert_eq!(
+            terminal_line(2578528, 3735928559),
+            "install src=\"terminal\" dst=app size=2578528 crc32=3735928559 run=on"
+        );
         assert_eq!(
             url_line("https://cdn.kode.diy/firmware/1/a.bin").unwrap(),
             "install src=\"https://cdn.kode.diy/firmware/1/a.bin\" dst=app run=on"

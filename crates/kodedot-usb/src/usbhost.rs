@@ -30,8 +30,8 @@
 //! takes JSON snapshots back (`{"usb": {...}}`), for the page.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
-use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::future::Future;
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
@@ -210,7 +210,12 @@ struct Inbox {
 
 impl Inbox {
     fn new() -> Arc<Inbox> {
-        Arc::new(Inbox { q: Mutex::new(VecDeque::new()), ready: Condvar::new(), closed: AtomicBool::new(false), wake_at: Mutex::new(None) })
+        Arc::new(Inbox {
+            q: Mutex::new(VecDeque::new()),
+            ready: Condvar::new(),
+            closed: AtomicBool::new(false),
+            wake_at: Mutex::new(None),
+        })
     }
 
     fn put(&self, ev: Ev) {
@@ -1382,10 +1387,11 @@ impl Host {
     /// Open the CDC-ACM port as a terminal does: its line coding, then DTR
     /// and RTS up. From then on the console goes through it.
     async fn open_serial(&mut self, comm: u8, ep_out: u8) -> Result<(), UsbErr> {
-        let opened = match self.control_write([0x21, 0x20, 0, 0, comm, 0, LINE_CODING.len() as u8, 0], &LINE_CODING).await {
-            Ok(()) => self.control_write([0x21, 0x22, LINE_DTR_RTS, 0, comm, 0, 0, 0], &[]).await,
-            e => e,
-        };
+        let opened =
+            match self.control_write([0x21, 0x20, 0, 0, comm, 0, LINE_CODING.len() as u8, 0], &LINE_CODING).await {
+                Ok(()) => self.control_write([0x21, 0x22, LINE_DTR_RTS, 0, comm, 0, 0, 0], &[]).await,
+                e => e,
+            };
         match opened {
             Ok(()) => {
                 self.dev.serial = Some((comm, ep_out));
@@ -2232,7 +2238,6 @@ impl std::fmt::Display for UsbErrBox {
 
 impl std::error::Error for UsbErrBox {}
 
-
 /// The disk's sectors as the FAT library reads and writes them, in 4 KB
 /// windows. It cannot wait for the firmware (its reads are plain calls, and
 /// the host's waits are a carrier's to run), so it works on what the host
@@ -2508,8 +2513,8 @@ pub fn crc32(data: &[u8]) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Instant;
     use std::sync::Mutex;
+    use std::time::Instant;
 
     /// A USB mass-storage device as the firmware's TinyUSB presents one over
     /// the USB link: it answers the frames the computer sends the way
@@ -3332,7 +3337,12 @@ mod tests {
     fn endpoint_closure_is_published_before_reopened_counters_can_overtake_the_old_state() {
         let snapshots = Arc::new(Mutex::new(Vec::new()));
         let output = snapshots.clone();
-        let mut host = Host::new(Inbox::new(), test_clock(), Arc::new(|_, _| {}), Arc::new(move |j| output.lock().unwrap().push(j)));
+        let mut host = Host::new(
+            Inbox::new(),
+            test_clock(),
+            Arc::new(|_, _| {}),
+            Arc::new(move |j| output.lock().unwrap().push(j)),
+        );
         let f = composite_fake(&[(5, 0x83, hid::test_support::mouse())]);
         host.parse_config(f.configuration.as_ref().unwrap()).unwrap();
         host.hid.insert(

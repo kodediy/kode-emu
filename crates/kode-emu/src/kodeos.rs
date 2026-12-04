@@ -52,7 +52,7 @@ fn newest_kept() -> Option<(String, PathBuf)> {
             (flash.is_file() && !tag.starts_with('.')).then_some((tag, flash))
         })
         .collect();
-    kept.sort_by(|a, b| version(&a.0).cmp(&version(&b.0)));
+    kept.sort_by_key(|k| version(&k.0));
     kept.pop()
 }
 

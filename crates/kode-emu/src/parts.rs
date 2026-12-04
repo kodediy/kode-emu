@@ -218,7 +218,14 @@ fn kinds_of(text: &str) -> Result<Vec<Kind>, String> {
                         } else if let Some(l) = str_of(c, "tap") {
                             Some(Tap(l, str_of(c, "input")?))
                         } else if let Some(q) = str_of(c, "set") {
-                            Some(Set(q, str_of(c, "label")?, num(c, "min"), num(c, "max"), num(c, "step"), num(c, "start")))
+                            Some(Set(
+                                q,
+                                str_of(c, "label")?,
+                                num(c, "min"),
+                                num(c, "max"),
+                                num(c, "step"),
+                                num(c, "start"),
+                            ))
                         } else if c.get("screen").is_some() {
                             Some(Screen)
                         } else if c.get("webcam").is_some() {
@@ -598,7 +605,11 @@ mod tests {
         std::fs::create_dir_all(extra.join("theirs")).unwrap();
         std::fs::write(extra.join("theirs/theirs.wasm"), "x").unwrap();
         sync_kit(&from, Some(&extra), &dir).unwrap();
-        assert_eq!(std::fs::read_to_string(dir.join("theirs.wasm")).unwrap(), "x", "an extra folder's modules are taken too");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("theirs.wasm")).unwrap(),
+            "x",
+            "an extra folder's modules are taken too"
+        );
         std::fs::remove_file(from.join("espressif/sg90.wasm")).unwrap();
         assert!(sync_kit(&from, None, &dir).unwrap_err().contains("sg90.wasm"));
         let _ = std::fs::remove_dir_all(&root);

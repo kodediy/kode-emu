@@ -774,7 +774,10 @@ impl Bridge {
                                 _ => {}
                             }
                         }
-                        me.ble_watch.lock().unwrap_or_else(PoisonError::into_inner).retain(|w| w.send(ev.clone()).is_ok());
+                        me.ble_watch
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .retain(|w| w.send(ev.clone()).is_ok());
                         if let Some(line) = crate::ble::said(&ev) {
                             me.line(&format!("[kode-emu] {line}"));
                         }
@@ -1194,7 +1197,9 @@ impl Bridge {
                             } else {
                                 match tokio::time::timeout_at(deadline, ble.recv()).await {
                                     Ok(Some(ev)) => {
-                                        if ev["ev"] == "error" && ev["cmd"].as_str().is_some_and(|c| c.starts_with("console")) {
+                                        if ev["ev"] == "error"
+                                            && ev["cmd"].as_str().is_some_and(|c| c.starts_with("console"))
+                                        {
                                             return Err(format!("the phone: {}", ev["what"].as_str().unwrap_or("")));
                                         }
                                         if ev["ev"] == "disconnected" {
@@ -1228,7 +1233,8 @@ impl Bridge {
                 self.usb.get().is_some_and(|u| u.console(bytes.to_vec()))
             }
         };
-        let gone = || if phone && !cable { "the phone went away".to_string() } else { "the cable came out".to_string() };
+        let gone =
+            || if phone && !cable { "the phone went away".to_string() } else { "the cable came out".to_string() };
         let say = |s: &str| {
             self.line(&format!("[kode-emu] {name}: {s}"));
             self.lock().broadcast_json(json!({"appinstall": {"name": name, "said": s}}));
@@ -1238,10 +1244,14 @@ impl Bridge {
         if phone && !cable {
             emu.ble_command(&json!({"cmd": "console_open"}))?;
             loop {
-                let ev = tokio::time::timeout(Duration::from_secs(10), ble.recv()).await.map_err(|_| "the phone found no console")?;
+                let ev = tokio::time::timeout(Duration::from_secs(10), ble.recv())
+                    .await
+                    .map_err(|_| "the phone found no console")?;
                 match ev {
                     Some(e) if e["ev"] == "console_open" => break,
-                    Some(e) if e["ev"] == "error" => return Err(format!("the phone: {}", e["what"].as_str().unwrap_or(""))),
+                    Some(e) if e["ev"] == "error" => {
+                        return Err(format!("the phone: {}", e["what"].as_str().unwrap_or("")))
+                    }
                     Some(_) => {}
                     None => return Err("the phone went away".into()),
                 }
@@ -1302,7 +1312,9 @@ impl Bridge {
             if !send(chunk) {
                 return Err(gone());
             }
-            self.lock().broadcast_json(json!({"appinstall": {"name": name, "done": i * ai::CHUNK + chunk.len(), "of": image.len()}}));
+            self.lock().broadcast_json(
+                json!({"appinstall": {"name": name, "done": i * ai::CHUNK + chunk.len(), "of": image.len()}}),
+            );
             if i + 1 < chunks.len() {
                 loop {
                     match ai::said(&next_line!(Duration::from_secs(30)).await?) {
@@ -1334,7 +1346,8 @@ impl Bridge {
     /// files and shown to it on esp-emu's control port (`part NAME video
     /// FILE`), one at a time.
     fn show_picture(&self, name: &str, picture: &[u8]) {
-        let is_camera = self.lock().j3.iter().any(|p| p.name == name && p.kind.controls.contains(&crate::parts::Control::Webcam));
+        let is_camera =
+            self.lock().j3.iter().any(|p| p.name == name && p.kind.controls.contains(&crate::parts::Control::Webcam));
         let Some(emu) = self.lock().running_emu().cloned() else { return };
         if !is_camera || self.picturing.swap(true, Ordering::AcqRel) {
             return;
@@ -1346,7 +1359,8 @@ impl Bridge {
         let (name, picture) = (name.to_string(), picture.to_vec());
         tokio::spawn(async move {
             // Renamed into place: esp-emu never reads half a picture.
-            let written = tokio::fs::write(&tmp, &picture).await.is_ok() && tokio::fs::rename(&tmp, &path).await.is_ok();
+            let written =
+                tokio::fs::write(&tmp, &picture).await.is_ok() && tokio::fs::rename(&tmp, &path).await.is_ok();
             if written {
                 let _ = emu.control(&format!("part {name} video {}", path.display()), PART_WAIT).await;
             }

@@ -12,4 +12,3 @@ pub fn frame(s: &Shown) -> (u8, Vec<u8>) {
         Shown::Panel(p) => (proto::PANEL, p.to_vec()),
     }
 }
-

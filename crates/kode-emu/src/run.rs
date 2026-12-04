@@ -342,10 +342,12 @@ mod tests {
         drop(lock);
         assert_eq!(std::fs::read(&factory).unwrap(), b"kodeOS v1", "the factory one stays as it came");
         let kept = (0..100)
-            .find_map(|_| saved_kodeos(&factory, &merged).ok().or_else(|| {
-                std::thread::sleep(std::time::Duration::from_millis(10));
-                None
-            }))
+            .find_map(|_| {
+                saved_kodeos(&factory, &merged).ok().or_else(|| {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                    None
+                })
+            })
             .unwrap();
         assert_eq!(std::fs::read(&kept.0).unwrap(), b"kodeOS v1, the app installed", "kept");
         drop(kept);

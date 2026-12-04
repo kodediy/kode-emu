@@ -308,7 +308,10 @@ mod tests {
     fn a_bus_transaction_is_answered_and_a_reset_is_told() {
         let mut d = Dot::new(&[]);
         let addr = Dot::new(&[]).board.addrs()[0];
-        d.handle(msg(5, Payload::I2c(cosim::I2cRequest { id: 7, bus: 0, addr, write: vec![0], read_len: 1, continues: false })));
+        d.handle(msg(
+            5,
+            Payload::I2c(cosim::I2cRequest { id: 7, bus: 0, addr, write: vec![0], read_len: 1, continues: false }),
+        ));
         let expected = Board::new().i2c(addr, &[0], 1, false);
         assert!(d.take_sends().contains(&i2c_reply(7, expected.as_deref())));
         d.handle(msg(6, Payload::ChipReset { pin_levels: 0 }));

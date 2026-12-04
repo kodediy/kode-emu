@@ -26,7 +26,11 @@ pub fn from_page_len(t: u8) -> Option<(usize, usize)> {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Input {
     Buttons(u8),
-    Touch { pressed: bool, x: u16, y: u16 },
+    Touch {
+        pressed: bool,
+        x: u16,
+        y: u16,
+    },
     Battery(Battery),
     /// What the computer's microphone heard: mono i16 LE at the receiver's rate.
     Mic(Vec<u8>),

@@ -827,7 +827,11 @@ endif()
         fs::create_dir_all(proj.join("main")).unwrap();
         fs::write(proj.join("CMakeLists.txt"), BUTTONS_LED).unwrap();
         fs::write(proj.join("sdkconfig.defaults"), "CONFIG_A=managed_components/kodediy__kbsp/x\n").unwrap();
-        fs::write(proj.join("main").join("idf_component.yml"), "dependencies:\n  kodediy/kbsp:\n    git: https://github.com/kodediy/kode-sdk.git\n").unwrap();
+        fs::write(
+            proj.join("main").join("idf_component.yml"),
+            "dependencies:\n  kodediy/kbsp:\n    git: https://github.com/kodediy/kode-sdk.git\n",
+        )
+        .unwrap();
         let sdk = Some(Path::new("/sdk"));
         let src = prepare(&cache, &proj, sdk).unwrap();
         // What the build made there: its configuration and its solved dependencies.
@@ -1025,7 +1029,11 @@ endif()
         )
         .unwrap();
         fs::write(proj.join("sdkconfig.defaults"), "CONFIG_A=managed_components/kodediy__kbsp/x\n").unwrap();
-        fs::write(proj.join("main").join("idf_component.yml"), "dependencies:\n  kodediy/kbsp:\n    git: https://github.com/kodediy/kode-sdk.git\n").unwrap();
+        fs::write(
+            proj.join("main").join("idf_component.yml"),
+            "dependencies:\n  kodediy/kbsp:\n    git: https://github.com/kodediy/kode-sdk.git\n",
+        )
+        .unwrap();
         let src = prepare(&t.0.join("cache"), &proj, Some(Path::new("/sdk"))).unwrap();
         let top = fs::read_to_string(src.join("CMakeLists.txt")).unwrap();
         assert!(top.starts_with("set(X /sdk/components/kbsp/kbsp.cmake)\n"), "{top}");

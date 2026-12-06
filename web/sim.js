@@ -166,8 +166,8 @@ $("j3plug").onclick = () => {
 function j3Plugged(list) {
   j3Now = list;
   $("j3st").textContent = list.length
-    ? `${list.length} part${list.length > 1 ? "s" : ""} on J3. Plugging one in or out restarts the Kode Dot.`
-    : "Nothing plugged in. Espressif's virtual parts: plugging one in or out restarts the Kode Dot.";
+    ? `${list.length} part${list.length > 1 ? "s" : ""} on J3.`
+    : "Nothing plugged in. Espressif's virtual parts, plugged in and out while the Kode Dot runs.";
   $("j3list").replaceChildren(...list.map(j3Item));
   j3PickKind();
 }

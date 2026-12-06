@@ -183,7 +183,7 @@
       <h2>Battery</h2>
       <div class="row"><input id="pct" type="range" min="0" max="100" value="80"><span id="pctv">80 %</span></div>
       <div class="row"><label><input id="usb" type="checkbox" checked> USB plugged in</label></div>
-      <div class="row"><label title="Changing it restarts the Kode Dot"><input id="sdin" type="checkbox"> SD card in</label></div>
+      <div class="row"><label title="Takes the card out or puts it in while the Kode Dot runs"><input id="sdin" type="checkbox"> SD card in</label></div>
       <div class="row keys">kodeOS follows it as it would a real battery: it works out the % from the voltage and moves it 2 points every 2 s at most.</div>
     </div>
     <div class="card" id="motioncard">
@@ -245,7 +245,7 @@
     </div>
     <div class="card" id="j3card">
       <h2>Expansion header (J3)</h2>
-      <div class="row muted" id="j3st">Nothing plugged in. Espressif's virtual parts: plugging one in or out restarts the Kode Dot.</div>
+      <div class="row muted" id="j3st">Nothing plugged in. Espressif's virtual parts, plugged in and out while the Kode Dot runs.</div>
       <div class="row"><select id="j3kind" aria-label="Part" style="flex:1"></select>
         <input id="j3name" size="9" aria-label="Its name" title="Its name, for the console's part commands"></div>
       <div class="row" id="j3pins"></div>

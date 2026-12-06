@@ -30,19 +30,10 @@ use crate::chips;
 /// the ESP-Hosted slave. Kept in
 /// kode-emu's tools folder, so an esp-emu on PATH (another version,
 /// someone else's) is left be.
-pub const ESP_EMU_VERSION: &str = "1.3.0";
+pub const ESP_EMU_VERSION: &str = "1.4.0";
 const INSTALLER: &str = "https://raw.githubusercontent.com/espressif/esp-emulator/main/install.sh";
 /// The Kode Dot's PSRAM: 32 MB on the board, 16 MB if esp-emu is left to its default.
 const PSRAM: &str = "32M";
-/// The USB-Serial/JTAG's receive FIFO, in bytes. esp-emu hands it esp-emu's
-/// stdin as it arrives and drops what does not fit, where a computer's USB
-/// would wait for the chip to take it: console input goes a FIFO at a time.
-const USJ_FIFO: usize = 64;
-/// Emulated time between two FIFOs of console input: room for the driver
-/// to take one before the next, even across a flash write, which holds its
-/// interrupt off (at 0.5 ms a file put into the flash lost bytes); some
-/// 14 KB a second.
-const USJ_PACE_NS: u64 = 2_000_000;
 const CHIPS_WAIT: Duration = Duration::from_secs(15);
 const STOP_WAIT: Duration = Duration::from_secs(5);
 const C5_WAIT: Duration = Duration::from_secs(10);
@@ -346,14 +337,13 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
     let clock: Arc<OnceLock<chips::Handle>> = Arc::new(OnceLock::new());
     let stdin = child.stdin.take().map(|mut w| {
         let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
-        let clock = clock.clone();
+        // Whole: esp-emu holds what the RX FIFO has no room for and hands it
+        // over as the firmware reads, as a host's NAKed OUT packets wait
+        // (esp-emulator#86, 1.4.0).
         tokio::spawn(async move {
             while let Some(b) = rx.recv().await {
-                for piece in usj_pieces(&b) {
-                    if w.write_all(piece).await.is_err() || w.flush().await.is_err() {
-                        return;
-                    }
-                    usj_wait(&clock).await;
+                if w.write_all(&b).await.is_err() || w.flush().await.is_err() {
+                    return;
                 }
             }
             drop(w);
@@ -481,7 +471,7 @@ impl Drop for Unlaunched {
 }
 
 /// `--sd`: the image in the Kode Dot's slot, SDMMC slot 0.
-fn sd_arg(image: &std::path::Path) -> String {
+pub fn sd_arg(image: &std::path::Path) -> String {
     format!("{},slot=0", image.display())
 }
 
@@ -607,28 +597,6 @@ impl C5 {
     }
 }
 
-/// Console input for the USB-Serial/JTAG, a receive FIFO at a time.
-fn usj_pieces(data: &[u8]) -> impl Iterator<Item = &[u8]> {
-    data.chunks(USJ_FIFO)
-}
-
-/// Until the chip has run [`USJ_PACE_NS`] more, or 20 ms have gone by:
-/// its clock is the last co-simulation message's, which may stand still.
-async fn usj_wait(clock: &OnceLock<chips::Handle>) {
-    let Some(c) = clock.get() else {
-        tokio::time::sleep(Duration::from_millis(2)).await;
-        return;
-    };
-    let (from, until) = (c.now_ns(), tokio::time::Instant::now() + Duration::from_millis(20));
-    while tokio::time::Instant::now() < until {
-        tokio::time::sleep(Duration::from_micros(250)).await;
-        let now = c.now_ns();
-        if now.saturating_sub(from) >= USJ_PACE_NS || now < from {
-            return;
-        }
-    }
-}
-
 fn chips_failed(why: &str) -> String {
     format!("the board's chips did not attach to esp-emu (is it {ESP_EMU_VERSION} or newer?): {why}")
 }
@@ -642,8 +610,7 @@ impl Emu {
     }
 
     /// Console input, any bytes: esp-emu's stdin, the USB-Serial/JTAG's
-    /// receive side, as the board's USB-C takes it from a computer. Paced a
-    /// FIFO at a time (esp-emulator#86).
+    /// receive side, as the board's USB-C takes it from a computer.
     pub fn console_bytes(&self, data: &[u8]) {
         if let Some(tx) = &*self.stdin.lock().unwrap_or_else(PoisonError::into_inner) {
             let _ = tx.send(data.to_vec());
@@ -780,14 +747,6 @@ mod tests {
         adopt_old_cache(caches.join("kode-emu"));
         assert!(caches.join("kode-sim").exists());
         let _ = std::fs::remove_dir_all(&caches);
-    }
-
-    #[test]
-    fn console_input_goes_to_the_usb_serial_jtag_a_fifo_at_a_time() {
-        let data: Vec<u8> = (0..200u8).collect();
-        let pieces: Vec<&[u8]> = usj_pieces(&data).collect();
-        assert_eq!(pieces.iter().map(|p| p.len()).collect::<Vec<_>>(), vec![64, 64, 64, 8]);
-        assert_eq!(pieces.concat(), data);
     }
 
     /// A control port that answers every command with `answer`.

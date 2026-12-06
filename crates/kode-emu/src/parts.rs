@@ -8,9 +8,11 @@
 //! (EXP8 to EXP12 and EXP14) reach ADC1: an analog part goes only there.
 //!
 //! esp-emu places its parts when it starts, from a board file
-//! (`--cosim-board`), and takes none in or out while it runs: a Kode Dot that
-//! is on restarts with J3 as it now is, as one would plug a sensor in with the
-//! board off. The parts are the ones Espressif publishes with esp-emu, in its
+//! (`--cosim-board`), and takes them in and out while it runs (`part NAME
+//! add` and `remove` on its control port, 1.4.0), as one would plug a sensor
+//! into a board that is on. Only kode-emu's own parts (a LED it reads off
+//! its pins) still need a restart: the board's chips subscribe to their pins
+//! when they attach. The parts are the ones Espressif publishes with esp-emu, in its
 //! examples kit, fetched once for the esp-emu kode-emu runs.
 
 use std::collections::BTreeMap;
@@ -461,15 +463,42 @@ fn sync_kit(from: &Path, extra: Option<&Path>, dir: &Path) -> Result<PathBuf, St
 }
 
 /// The board file for @parts, written beside the modules (where esp-emu
-/// looks for them), one per kode-emu: None when nothing is plugged in.
-pub fn write_board(parts: &[Plugged]) -> Result<Option<PathBuf>, String> {
-    if parts.iter().all(|p| p.kind.module.is_none()) {
-        return Ok(None);
-    }
+/// looks for them), one per kode-emu. Written with nothing plugged in too:
+/// a board file is what lets esp-emu take parts in later.
+pub fn write_board(parts: &[Plugged]) -> Result<PathBuf, String> {
     let dir = ensure_kit()?;
     let path = board_path(&dir);
     std::fs::write(&path, board_json(parts).to_string()).map_err(|e| e.to_string())?;
-    Ok(Some(path))
+    Ok(path)
+}
+
+/// From J3 as @old to J3 as @new on a Kode Dot that runs: esp-emu's
+/// `part` commands, the parts taken out first so a freed pin can be taken
+/// again. None when that cannot be done without a restart: kode-emu's own
+/// parts changed, or a module's path has a space, which the command cannot
+/// carry.
+pub fn hotplug(old: &[Plugged], new: &[Plugged], kit: &Path) -> Option<Vec<String>> {
+    if outputs(old) != outputs(new) {
+        return None;
+    }
+    let same = |a: &Plugged, b: &Plugged| a.name == b.name && a.kind.id == b.kind.id && a.pins == b.pins;
+    let mut steps = vec![];
+    for o in old.iter().filter(|o| o.kind.module.is_some()) {
+        if !new.iter().any(|n| same(o, n)) {
+            steps.push(format!("part {} remove", o.name));
+        }
+    }
+    for n in new.iter().filter(|n| n.kind.module.is_some()) {
+        if old.iter().any(|o| same(o, n)) {
+            continue;
+        }
+        let module = kit.join(n.kind.module?);
+        let module = module.to_str().filter(|m| !m.contains(char::is_whitespace))?;
+        let pins: Vec<String> =
+            n.pins.iter().filter_map(|(pin, pos)| gpio(*pos).map(|g| format!("{pin}={g}"))).collect();
+        steps.push(format!("part {} add {module} {}", n.name, pins.join(" ")));
+    }
+    Some(steps)
 }
 
 fn board_path(dir: &Path) -> PathBuf {
@@ -649,5 +678,41 @@ mod tests {
         assert_eq!(k[0].pins, &[("SIOC", Wire::Digital), ("W", Wire::Analog)]);
         assert_eq!(k[0].controls, &[Webcam, Set("temperature", "T", 0.0, 9.0, 1.0, 3.0)]);
         assert!(kinds_of(r#"{"kinds": [{"label": "no id"}]}"#).is_err());
+    }
+
+    #[test]
+    fn a_change_to_j3_is_esp_emu_s_part_commands_the_ones_taken_out_first() {
+        let kit = Path::new("/kit");
+        let old = plan(&json!([
+            {"name": "button", "kind": "pushbutton", "pins": {"A": 6}},
+            {"name": "air", "kind": "sht31", "pins": {"SCL": 1, "SDA": 2}},
+        ]))
+        .unwrap();
+        // The button moves to EXP7, the sensor stays, a knob comes in where the button was.
+        let new = plan(&json!([
+            {"name": "button", "kind": "pushbutton", "pins": {"A": 7}},
+            {"name": "air", "kind": "sht31", "pins": {"SCL": 1, "SDA": 2}, "at": [1.0, 2.0, 3.0]},
+            {"name": "knob", "kind": "potentiometer", "pins": {"W": 8}},
+        ]))
+        .unwrap();
+        assert_eq!(
+            hotplug(&old, &new, kit).unwrap(),
+            vec![
+                "part button remove".to_string(),
+                "part button add /kit/pushbutton.wasm A=14".to_string(),
+                "part knob add /kit/potentiometer.wasm W=21".to_string(),
+            ],
+            "a part only moved on the bench is left alone"
+        );
+        assert_eq!(hotplug(&new, &[], kit).unwrap().len(), 3, "J3 emptied: each taken out");
+        assert_eq!(hotplug(&new, &new, kit).unwrap(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn kode_emu_s_own_parts_or_a_path_with_a_space_still_restart() {
+        let led = plan(&json!([{"name": "red", "kind": "led", "pins": {"A": 3}}])).unwrap();
+        assert_eq!(hotplug(&[], &led, Path::new("/kit")), None, "the chips subscribe to a LED's pin at attach");
+        let button = plan(&json!([{"name": "b", "kind": "pushbutton", "pins": {"A": 6}}])).unwrap();
+        assert_eq!(hotplug(&[], &button, Path::new("/my kit")), None);
     }
 }

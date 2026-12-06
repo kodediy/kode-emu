@@ -88,6 +88,15 @@ the component kode-emu linked into a build for the emulator, is gone.
 
 ### Changed
 
+- **esp-emu 1.4.0** (was 1.3.0). A part goes into J3 and out of it while
+  the Kode Dot runs, and so does the microSD, as on the board: the Kode Dot
+  no longer restarts for them ([esp-emulator#89](https://github.com/espressif/esp-emulator/issues/89),
+  [#87](https://github.com/espressif/esp-emulator/issues/87)). Only a LED on
+  J3, which kode-emu reads off its pin itself, still restarts it. Console
+  input goes to esp-emu whole: it waits for the USB-Serial/JTAG's FIFO as a
+  computer's USB does ([#86](https://github.com/espressif/esp-emulator/issues/86)),
+  so kode-emu no longer cuts it into 64-byte pieces and paces them.
+
 - **The C5 runs kode_slave_c5 v0.1.3** (was v0.1.2). Its image carries its
   release, so kodeOS's `info` says `c5="0.1.3" c5_fit=yes` instead of `-`.
   It is built once, the first time, beside the old one.

@@ -331,9 +331,10 @@ and **Plug in**. Those it has:
 Two I2C parts may share a bus: the same SCL and SDA positions. An analog pin
 goes only where the ADC reaches. Each part's state shows under it as it
 changes, and its controls reach it as `part NAME input ...` on esp-emu's
-control port. esp-emu places its parts when it starts and takes none in or
-out while it runs, so a Kode Dot that is on restarts as a part is plugged
-in or out, as one would plug a sensor in with the board off. A serial part
+control port. A part goes in and out while the Kode Dot runs, as one would
+plug a sensor into a board that is on (esp-emu's `part NAME add` and
+`remove`); only a LED, which kode-emu reads off its pin itself, restarts it.
+A serial part
 reaches UART0 and UART1, the two esp-emu models; kodeOS's console is on the
 USB, so both are free.
 
@@ -352,10 +353,9 @@ same image stops and says so (give it `--sd OTHER.img`).
 
 The card is esp-emu's: its SDMMC host has the image in slot 0, the Kode
 Dot's slot, and the firmware's own driver mounts it, 4-bit at 40 MHz, as
-on the board - khal_sdmmc, FATFS, kdrv_sd, AO_Storage. esp-emu takes no
-card in or out while it runs, so the page's **SD card in** restarts the
-Kode Dot with the slot as it now is, as one would with the card pulled under
-it.
+on the board - khal_sdmmc, FATFS, kdrv_sd, AO_Storage. The page's **SD
+card in** takes the card out and puts it back while the Kode Dot runs
+(esp-emu's `sd eject` and `sd insert`), as one would pull it from the slot.
 
 To look at the card from the Mac, with the emulator stopped:
 `diskutil image attach --readOnly ~/Library/Caches/kode-emu/sd/card.img`
@@ -573,7 +573,7 @@ stop talking, not the cable go.
 | Speaker / microphone (ES8311) | ✓ through the Mac, on esp-emu's I2S; your computer's microphone with "Computer's microphone" |
 | Charger + gauge, ship mode | ✓ slider and USB switch |
 | Storage (FAT on flash) | ✓ within one run |
-| microSD | ✓ esp-emu's SDMMC, a card image on the Mac kept across runs; "SD card in" on the page restarts with the slot changed |
+| microSD | ✓ esp-emu's SDMMC, a card image on the Mac kept across runs; "SD card in" on the page takes it out and in while it runs |
 | ESP32-C5: WiFi, scans and joins, the vault | ✓ Kode's C5 firmware in a second esp-emu, over ESP-Hosted; one open network, `kode-emu`, joined for you the first time; `--forward` for inbound ports |
 | ESP32-C5: BLE | ✓ a phone in the window (below) |
 | The C5's infrared | ✓ what an app sends is decoded, and a remote's keys reach the receiver (below) |

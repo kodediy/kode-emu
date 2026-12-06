@@ -616,12 +616,11 @@ impl Bridge {
             st.powering_off = false;
             st.recent.clear();
         }
-        // The card in the slot is the one there at power-on: esp-emu takes
-        // no card in or out while it runs.
+        // The card in the slot at power-on; later, set_card_in.
         let mut launch = self.cfg.launch.clone();
         (launch.firmware, launch.elf) = self.firmware.lock().unwrap_or_else(PoisonError::into_inner).clone();
         launch.sd = self.cfg.sd.clone().filter(|_| self.lock().sd_in);
-        // J3 as it is at power-on: esp-emu places its parts when it starts.
+        // J3 as it is at power-on; later, set_j3 plugs parts in and out.
         let j3 = self.lock().j3.clone();
         launch.outputs = crate::parts::outputs(&j3);
         {
@@ -635,7 +634,7 @@ impl Bridge {
         // Each launch has a phone of its own, not yet connected to anything.
         *self.phone_link.lock().unwrap_or_else(PoisonError::into_inner) = (false, false);
         launch.board = match tokio::task::spawn_blocking(move || crate::parts::write_board(&j3)).await {
-            Ok(Ok(board)) => board,
+            Ok(Ok(board)) => Some(board),
             Ok(Err(e)) => {
                 self.line(&format!("[kode-emu] J3: {e}; the Kode Dot boots with nothing plugged in"));
                 None
@@ -1083,9 +1082,10 @@ impl Bridge {
         st.broadcast_json(json!({"nfc": said}));
     }
 
-    /// What is plugged into J3 now. esp-emu takes no part in or out while it
-    /// runs, so a Kode Dot that is on restarts with J3 as it now is, as one
-    /// would plug a sensor in with the board off.
+    /// What is plugged into J3 now. On a Kode Dot that is on, esp-emu takes
+    /// the parts out and in while it runs; when it cannot (kode-emu's own
+    /// parts changed, or it refuses one), the Kode Dot restarts with J3 as it
+    /// now is, as one would plug a sensor in with the board off.
     async fn set_j3(self: &Arc<Self>, asked: &Value) {
         let _one = self.rebuilding.lock().await;
         let parts = match crate::parts::plan(asked) {
@@ -1095,27 +1095,42 @@ impl Bridge {
                 return;
             }
         };
-        let running = {
+        let (old, running) = {
             let mut st = self.lock();
             if st.j3 == parts {
                 return;
             }
-            st.j3 = parts;
-            st.part_state.clear();
+            let old = std::mem::replace(&mut st.j3, parts.clone());
+            st.part_state.retain(|name, _| parts.iter().any(|p| &p.name == name));
             let j = json!({"j3": j3_json(&st.j3)});
             st.broadcast_json(j);
-            let running = st.running_emu().cloned();
-            if running.is_some() {
-                st.powering_off = true;
-            }
-            running
+            (old, st.running_emu().cloned())
         };
-        if let Some(emu) = running {
-            self.line(
-                "[kode-emu] J3 changed: the Kode Dot restarts with it, as esp-emu cannot plug a part in while it runs",
-            );
-            self.restart(&emu).await;
-        }
+        let Some(emu) = running else { return };
+        let kit = match tokio::task::spawn_blocking(crate::parts::ensure_kit).await {
+            Ok(Ok(k)) => Some(k),
+            _ => None,
+        };
+        let steps = kit.and_then(|k| crate::parts::hotplug(&old, &parts, &k));
+        let why = match steps {
+            None => "kode-emu's own parts are wired as the board starts".to_string(),
+            Some(steps) => {
+                let mut failed = None;
+                for step in &steps {
+                    if let Err(e) = emu.control(step, PART_WAIT).await {
+                        failed = Some(e.to_string());
+                        break;
+                    }
+                }
+                match failed {
+                    None => return,
+                    Some(e) => e,
+                }
+            }
+        };
+        self.lock().powering_off = true;
+        self.line(&format!("[kode-emu] J3 changed: the Kode Dot restarts with it ({why})"));
+        self.restart(&emu).await;
     }
 
     /// Run: the project's app built again, as its files now are, and the
@@ -1382,19 +1397,19 @@ impl Bridge {
     /// What J3's parts show, and what those that draw draw, to the pages,
     /// as it changes, for as long as @emu runs.
     fn spawn_parts(self: &Arc<Self>, emu: Arc<Emu>) {
-        // kode-emu's own parts show what it reads off their pins (output_heard).
-        let parts: Vec<_> = self.lock().j3.iter().filter(|p| p.kind.module.is_some()).cloned().collect();
-        if parts.is_empty() {
-            return;
-        }
         let me = self.clone();
         tokio::spawn(async move {
             loop {
                 tokio::time::sleep(PART_POLL).await;
-                let current = me.lock().emu.as_ref().is_some_and(|e| Arc::ptr_eq(e, &emu));
-                if !current {
-                    return;
-                }
+                // J3 as it is now: parts come and go while the Kode Dot runs.
+                // kode-emu's own show what it reads off their pins (output_heard).
+                let parts: Vec<_> = {
+                    let st = me.lock();
+                    if !st.emu.as_ref().is_some_and(|e| Arc::ptr_eq(e, &emu)) {
+                        return;
+                    }
+                    st.j3.iter().filter(|p| p.kind.module.is_some()).cloned().collect()
+                };
                 for p in &parts {
                     if let Ok(a) = emu.control(&format!("part {} state", p.name), PART_WAIT).await {
                         let shown = json!(crate::parts::state_of(&a).unwrap_or_default());
@@ -1493,12 +1508,12 @@ impl Bridge {
         }
     }
 
-    /// The card into the slot or out of it. esp-emu takes no card in or out
-    /// while it runs, so a Kode Dot that is on restarts with the slot as it
-    /// now is, as one would with the card pulled under it.
+    /// The card into the slot or out of it, while the Kode Dot runs as when
+    /// it is off: esp-emu's `sd insert` and `sd eject`. If it refuses, the
+    /// Kode Dot restarts with the slot as it now is.
     async fn set_card_in(self: &Arc<Self>, sd_in: bool) {
         let _one = self.rebuilding.lock().await;
-        let running = {
+        let (card, running) = {
             let mut st = self.lock();
             if st.card.is_none() || st.sd_in == sd_in {
                 return;
@@ -1506,19 +1521,20 @@ impl Bridge {
             st.sd_in = sd_in;
             let j = json!({"sd": sd_in});
             st.broadcast_json(j);
-            let running = st.running_emu().cloned();
-            if running.is_some() {
-                st.powering_off = true;
-            }
-            running
+            (self.cfg.sd.clone(), st.running_emu().cloned())
         };
-        if let Some(emu) = running {
-            self.line(&format!(
-                "[kode-emu] the card {}: the Kode Dot restarts with it, as esp-emu cannot change the slot while it runs",
-                if sd_in { "goes in" } else { "comes out" }
-            ));
-            self.restart(&emu).await;
-        }
+        let Some(emu) = running else { return };
+        let cmd = match (&card, sd_in) {
+            (Some(img), true) => format!("sd insert {}", emu::sd_arg(img)),
+            _ => "sd eject".to_string(),
+        };
+        let Err(e) = emu.control(&cmd, Duration::from_secs(5)).await else { return };
+        self.lock().powering_off = true;
+        self.line(&format!(
+            "[kode-emu] the card {}: the Kode Dot restarts with it ({e})",
+            if sd_in { "goes in" } else { "comes out" }
+        ));
+        self.restart(&emu).await;
     }
 
     /// @emu stopped and the Kode Dot booted again, with the board as it now

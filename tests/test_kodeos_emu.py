@@ -444,6 +444,9 @@ async def joined_and_ready(k):
     await console_ready(k)
 
 
+C5_RS = Path(__file__).parent.parent / "crates" / "kode-emu" / "src" / "c5.rs"
+
+
 async def test_kodeos_finds_the_c5_running_kode_c5_s_pinned_release(exe, kodeos, tmp_path):
     """The C5 runs kode_slave_c5 at kode-emu's pin (c5.rs, C5_VERSION), whose
     image carries its release: kodeOS reads it over the link, and finds it
@@ -452,7 +455,8 @@ async def test_kodeos_finds_the_c5_running_kode_c5_s_pinned_release(exe, kodeos,
     try:
         await joined_and_ready(k)
         await k.console_in("info")
-        await console_line(k, r'>\|fw kodeos=\S+ c5="0\.1\.3" c5_min=\S+ c5_fit=yes', 30)
+        pin = re.search(r'C5_VERSION: &str = "v([^"]+)"', C5_RS.read_text())[1]
+        await console_line(k, rf'>\|fw kodeos=\S+ c5="{re.escape(pin)}" c5_min=\S+ c5_fit=yes', 30)
         no_panic(k)
     finally:
         await k.stop()
@@ -558,6 +562,11 @@ async def test_kodeos_shows_a_code_and_the_phone_asks_for_it(exe, kodeos, tmp_pa
         await k.stop()
 
 
+# The project's app says who it is as it starts, as every app does; its
+# screen says nothing (kode_screen no longer brings LVGL up).
+APP_OPENS = r"kode j3_demo \d+ \(.*\), an app"
+
+
 async def test_a_project_s_app_runs_on_the_official_kodeos_and_a_reset_goes_back_to_it(exe, kode_sdk, tmp_path):
     """kode-emu run on a project (examples/j3-demo): the official kodeOS, the
     newest release's factory pack, boots, and the project's app is built and
@@ -565,16 +574,15 @@ async def test_a_project_s_app_runs_on_the_official_kodeos_and_a_reset_goes_back
     starts with: Espressif's button, potentiometer and servo, and kode-emu's
     own LED, which shows the PWM the app drives on its pin; the knob turned
     dims it. The Code tab's Run, after a file is saved, builds the app again
-    and installs it the same way. A restart of esp-emu (the card put in)
-    brings the app back; the reset goes back to kodeOS, the app kept in its
-    launcher."""
+    and installs it the same way. The card goes in while the app runs; the
+    reset goes back to kodeOS, the app kept in its launcher."""
     project = tmp_path / "j3-demo"
     shutil.copytree(Path(__file__).parent.parent / "examples" / "j3-demo", project)
     k = await boot(exe, tmp_path, None, "--sdk", str(kode_sdk), "--no-wifi", project=project, timeout=600)
     heard, until = heard_from(k)
     try:
         await until(KODEOS_BOOTS, 120)
-        await until(r"kscreen LVGL up", 120)
+        await until(APP_OPENS, 120)
         await part_shows(k, "led", "brightness", "0.50", 30)
         await k.send_json({"part": {"name": "knob", "input": "set:position=20"}})
         await part_shows(k, "led", "brightness", "0.20", 20)
@@ -591,15 +599,16 @@ async def test_a_project_s_app_runs_on_the_official_kodeos_and_a_reset_goes_back
         assert (await ran.json()).get("ok"), await ran.text()
         await until(r"\[kode-emu\] built: installing it into kodeOS", 10)
         await until(KODEOS_BOOTS, 60)
-        await until(r"kscreen LVGL up", 60)
+        await until(APP_OPENS, 60)
         await part_shows(k, "led", "brightness", "0.20", 30)
-        # The card put in restarts esp-emu from the factory kodeOS: the app
-        # is installed again, and opens, as it did at the start.
+        # The card goes in while the app runs (esp-emu's `sd insert`), as
+        # into a board that is on: nothing restarts, the app goes on.
         heard.clear()
         await k.send_json({"sd": True})
-        await until(r"the card .*restarts with it", 10)
-        await until(KODEOS_BOOTS, 120)
-        await until(r"kscreen LVGL up", 120)
+        await until(r"SD card: .*card\.img", 10)
+        await k.send_json({"part": {"name": "knob", "input": "set:position=60"}})
+        await part_shows(k, "led", "brightness", "0.60", 20)
+        assert not any(re.search(KODEOS_BOOTS, l) for l in heard), "the card restarted the Kode Dot"
         await k.send_json({"power": "reset"})
         await until(KODEOS_BOOTS, 60)
         # kodeOS's own console, its app manager: the app is one of its apps.

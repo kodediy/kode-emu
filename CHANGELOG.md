@@ -13,6 +13,10 @@ the component kode-emu linked into a build for the emulator, is gone.
 
 ### Added
 
+- **A J3 pin goes by its IO number**, as the case prints it and kode-sdk
+  names it since its pins were renamed (`"IO21"` in a bench.json, the same
+  as `"GPIO21"` or `"EXP8"`). The J3 demo uses them: with the newest
+  kode-sdk, its positions 4 to 8 were refused.
 - **`kode-emu install` takes a GitHub link.** `kode-emu install
   https://github.com/OWNER/REPO` (or `.../tree/BRANCH-OR-TAG`) clones the app
   into the cache, builds it and installs it in the running kodeOS; a second
@@ -153,9 +157,10 @@ the component kode-emu linked into a build for the emulator, is gone.
 - **A build made with another ESP-IDF is made again.** idf.py refuses to go
   on with a build its python did not configure; kode-emu now starts it from
   nothing instead of failing, as after moving from v6.1.1 to v6.1.
-- **The simulator's network is joined once kodeOS has looked for its own.**
-  Joined as soon as the C5 said its vault was empty, the join met kodeOS's
-  own scan and was refused as busy.
+- **The simulator's network is joined after kodeOS's own search.** With
+  WiFi up from the start, kodeOS looks for a network it knows as the C5 says
+  its vault is empty, and refused the join as busy; kode-emu now waits for
+  that search to end. With WiFi off it still joins at once.
 - **A build runs with Espressif's installer 0.10.** Its environment gives
   `idf.py` as an alias, which kode-emu's shell does not expand; kode-emu now
   runs ESP-IDF's `tools/idf.py` itself then.

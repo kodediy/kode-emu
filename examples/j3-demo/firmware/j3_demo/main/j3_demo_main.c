@@ -3,19 +3,19 @@
  * @file j3_demo_main.c
  * @brief kode-emu's J3 demo: a knob dims a LED and turns a servo, a button is counted.
  *
- * What bench.json puts on the expansion header J3, by the numbers printed on it:
- * a push button on EXP6, a potentiometer on EXP8 (an analog pin), a LED on EXP4
- * and an SG90 servo on EXP5. Change a number below and press Run.
+ * What bench.json puts on the expansion header J3, by the IO numbers printed on
+ * the case: a push button on IO14, a potentiometer on IO21 (an analog pin), a
+ * LED on IO11 and an SG90 servo on IO12. Change a number below and press Run.
  */
 #include <stdbool.h>
 #include <stdint.h>
 
 #include "kode.h"
 
-#define BUTTON_PIN   6U      /**< The push button: low while it is held.      */
-#define KNOB_PIN     8U      /**< The potentiometer's wiper: 0 to 3.3 V.      */
-#define LED_PIN      4U      /**< The LED, dimmed by PWM.                     */
-#define SERVO_PIN    5U      /**< The servo's signal: a pulse every 20 ms.    */
+#define BUTTON_PIN  14U      /**< The push button: low while it is held.      */
+#define KNOB_PIN    21U      /**< The potentiometer's wiper: 0 to 3.3 V.      */
+#define LED_PIN     11U      /**< The LED, dimmed by PWM.                     */
+#define SERVO_PIN   12U      /**< The servo's signal: a pulse every 20 ms.    */
 
 #define KNOB_FULL_MV 3300U   /**< The wiper at the end of its travel.         */
 #define LED_HZ       1000U   /**< Fast enough that a LED does not flicker.    */

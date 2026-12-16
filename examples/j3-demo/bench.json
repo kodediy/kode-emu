@@ -1,8 +1,8 @@
 {
   "parts": [
-    {"name": "button", "kind": "pushbutton", "pins": {"A": "EXP6"}},
-    {"name": "knob", "kind": "potentiometer", "pins": {"W": "EXP8"}},
-    {"name": "led", "kind": "led", "pins": {"A": "EXP4"}},
-    {"name": "servo", "kind": "sg90", "pins": {"SIG": "EXP5"}}
+    {"name": "button", "kind": "pushbutton", "pins": {"A": "IO14"}},
+    {"name": "knob", "kind": "potentiometer", "pins": {"W": "IO21"}},
+    {"name": "led", "kind": "led", "pins": {"A": "IO11"}},
+    {"name": "servo", "kind": "sg90", "pins": {"SIG": "IO12"}}
   ]
 }

@@ -50,7 +50,7 @@ fn installed() -> bool {
 /// The Python a venv is made from: ESP-IDF's, which every kode-emu has.
 fn base_python() -> Option<PathBuf> {
     let pythons = crate::emu::home().join(".espressif/tools/python");
-    let idf = crate::build::newest_v6_1(&pythons, "", "").map(|v| v.join("venv/bin/python"));
+    let idf = crate::build::v6_1_in(&pythons, "", "").map(|v| v.join("venv/bin/python"));
     idf.filter(|p| p.is_file()).or_else(|| Some(PathBuf::from("python3")))
 }
 

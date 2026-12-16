@@ -136,6 +136,11 @@ the component kode-emu linked into a build for the emulator, is gone.
 - **ESP-IDF v6.1.1 and later is found.** Espressif's installer names each
   release's script by its full version (`activate_idf_v6.1.1.sh`); kode-emu
   looked only for `activate_idf_v6.1.sh`, so a build said there was no ESP-IDF.
+  v6.1 itself still comes first when both are there: the C5's firmware needs
+  it ([kode_slave_c5#4](https://github.com/kodediy/kode_slave_c5/issues/4)).
+- **A build runs with Espressif's installer 0.10.** Its environment gives
+  `idf.py` as an alias, which kode-emu's shell does not expand; kode-emu now
+  runs ESP-IDF's `tools/idf.py` itself then.
 
 ## [0.4.0] - 2026-11-28
 

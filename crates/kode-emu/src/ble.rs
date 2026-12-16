@@ -49,9 +49,9 @@ fn installed() -> bool {
 
 /// The Python a venv is made from: ESP-IDF's, which every kode-emu has.
 fn base_python() -> Option<PathBuf> {
-    let idf = crate::emu::home().join(".espressif/tools/python/v6.1/venv/bin/python");
-    let found = |p: &PathBuf| p.is_file().then(|| p.clone());
-    found(&idf).or_else(|| Some(PathBuf::from("python3")))
+    let pythons = crate::emu::home().join(".espressif/tools/python");
+    let idf = crate::build::v6_1_in(&pythons, "", "").map(|v| v.join("venv/bin/python"));
+    idf.filter(|p| p.is_file()).or_else(|| Some(PathBuf::from("python3")))
 }
 
 /// Bumble, installed if it is not: Ok when the phone can run.

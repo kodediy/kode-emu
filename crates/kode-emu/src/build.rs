@@ -50,17 +50,38 @@ pub struct BuildResult {
     pub app_bin: Option<PathBuf>,
 }
 
+/// The ESP-IDF v6.1 in @dir, by the `<prefix>v6.1[.N]<suffix>` names
+/// Espressif's installer gives each release (v6.1, v6.1.1, ...): v6.1 itself,
+/// the one kodeOS and the C5 are built with, or else the newest v6.1.N.
+pub fn v6_1_in(dir: &Path, prefix: &str, suffix: &str) -> Option<PathBuf> {
+    let rd = std::fs::read_dir(dir).ok()?;
+    rd.flatten()
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            let v = name.strip_prefix(prefix)?.strip_suffix(suffix)?.strip_prefix("v6.1")?;
+            let patch = match v {
+                "" => 0,
+                _ => v.strip_prefix('.')?.parse::<u32>().ok()?,
+            };
+            Some((patch, e.path()))
+        })
+        .max_by_key(|(patch, _)| if *patch == 0 { u32::MAX } else { *patch })
+        .map(|(_, p)| p)
+}
+
 /// ESP-IDF's environment, sourced before each idf.py: what Espressif's
-/// installer leaves (`~/.espressif/tools/activate_idf_v6.1.sh`), or
+/// installer leaves (`~/.espressif/tools/activate_idf_v6.1.sh`, or the newest
+/// v6.1.N's), or
 /// `$IDF_PATH/export.sh` for an ESP-IDF set up another way.
 pub fn idf_env() -> Result<PathBuf, BuildError> {
     idf_env_in(&crate::emu::home(), std::env::var_os("IDF_PATH").as_deref())
 }
 
 pub fn idf_env_in(home: &Path, idf_path: Option<&std::ffi::OsStr>) -> Result<PathBuf, BuildError> {
-    let activate = home.join(".espressif").join("tools").join("activate_idf_v6.1.sh");
-    if activate.is_file() {
-        return Ok(activate);
+    let tools = home.join(".espressif").join("tools");
+    let activate = tools.join("activate_idf_v6.1.sh");
+    if let Some(found) = v6_1_in(&tools, "activate_idf_", ".sh") {
+        return Ok(found);
     }
     let export = idf_path.filter(|p| !p.is_empty()).map(|p| Path::new(p).join("export.sh"));
     if let Some(export) = &export {
@@ -324,7 +345,9 @@ pub(crate) fn idf(script: &Path, args: &[String], log: &Path, append: bool) -> R
     // in sight of the script sourced, which may read its own.
     const SH: &str = r#"s=$1; a=$2; shift 2; args=("$@"); set --
 . "$s" >"$a" 2>&1 || { st=$?; echo "kode-emu: ESP-IDF's environment did not activate ($s exited $st):"; cat "$a"; exit 1; }
-idf.py "${args[@]}""#;
+# An installer may give idf.py only as an alias, which this shell does not
+# expand: then ESP-IDF's own tools/idf.py, with the environment's python.
+if command -v idf.py >/dev/null; then idf.py "${args[@]}"; else python "$IDF_PATH/tools/idf.py" "${args[@]}"; fi"#;
     let activate_log = log.with_extension("activate.log");
     let status = std::process::Command::new("bash")
         .args(["-c", SH, "bash"])
@@ -337,6 +360,12 @@ idf.py "${args[@]}""#;
         .status()
         .map_err(|e| BuildError(format!("could not run bash: {e}")))?;
     Ok(status.success())
+}
+
+/// Did idf.py refuse a build configured with another ESP-IDF (another
+/// version's python), which only a build from nothing gets past?
+fn built_with_another_idf(log: &str) -> bool {
+    log.contains("is currently active in the environment while the project was configured with")
 }
 
 /// `out`, removed when CMake configured it for a source other than `src`:
@@ -367,6 +396,10 @@ pub fn build(project: &Path, sdk: Option<&Path>) -> Result<BuildResult, BuildErr
         .chain(["build".into(), "merge-bin".into()])
         .collect();
     let mut ok = idf(&env, &args, &log, false)?;
+    if !ok && built_with_another_idf(&String::from_utf8_lossy(&std::fs::read(&log).unwrap_or_default())) {
+        let _ = std::fs::remove_dir_all(&out);
+        ok = idf(&env, &args, &log, true)?;
+    }
     if !ok && String::from_utf8_lossy(&std::fs::read(&log).unwrap_or_default()).contains(BOOTSTRAP_AGAIN) {
         ok = idf(&env, &args, &log, true)?;
     }
@@ -1159,6 +1192,56 @@ endif()
         fs::create_dir_all(activate.parent().unwrap()).unwrap();
         fs::write(&activate, "").unwrap();
         assert_eq!(idf_env_in(&home, Some(idf.as_os_str())).unwrap(), activate, "the activate script first");
+    }
+
+    #[test]
+    fn v6_1_itself_comes_first_then_the_newest_v6_1_patch_release() {
+        let t = Tmp::new("idf");
+        let tools = t.0.join(".espressif/tools");
+        fs::create_dir_all(&tools).unwrap();
+        for v in ["v6.1.1", "v6.1.10", "v6.1.2", "v6.0.1", "v6.10.0"] {
+            fs::write(tools.join(format!("activate_idf_{v}.sh")), "").unwrap();
+        }
+        assert_eq!(idf_env_in(&t.0, None).unwrap(), tools.join("activate_idf_v6.1.10.sh"));
+        // kodeOS and the C5 are built with v6.1 itself: a patch release can
+        // lack what they need (kodediy/kode_slave_c5#4).
+        fs::write(tools.join("activate_idf_v6.1.sh"), "").unwrap();
+        assert_eq!(idf_env_in(&t.0, None).unwrap(), tools.join("activate_idf_v6.1.sh"), "v6.1 over a patch");
+    }
+
+    #[test]
+    fn a_build_configured_with_another_esp_idf_is_started_again() {
+        let log = "'/u/.espressif/tools/python/v6.1/venv/bin/python' is currently active in the environment \
+                   while the project was configured with '/u/.espressif/tools/python/v6.1.1/venv/bin/python'. \
+                   Run 'idf.py fullclean' to start again.";
+        assert!(built_with_another_idf(log));
+        assert!(!built_with_another_idf("FAILED: esp-idf/main/CMakeFiles/__idf_main.dir/main.c.obj"));
+    }
+
+    #[test]
+    fn idf_py_runs_when_the_environment_has_it_only_as_an_alias() {
+        // Espressif's installer (EIM 0.10) makes idf.py an alias, which a
+        // shell that is not interactive does not expand.
+        let t = Tmp::new("idf");
+        let bin = t.0.join("bin");
+        fs::create_dir_all(bin.join("../tools")).unwrap();
+        let out = t.0.join("ran");
+        let python = bin.join("python");
+        fs::write(&python, format!("#!/bin/sh\necho \"$@\" > '{}'\n", out.display())).unwrap();
+        fs::set_permissions(&python, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let script = t.0.join("activate.sh");
+        fs::write(
+            &script,
+            format!(
+                "export IDF_PATH='{0}'\nexport PATH='{1}':\"$PATH\"\nalias idf.py=\"'{1}/python' '{0}/tools/idf.py'\"\n",
+                t.0.display(),
+                bin.display()
+            ),
+        )
+        .unwrap();
+        let log = t.0.join("build.log");
+        assert!(idf(&script, &["build".into()], &log, false).unwrap(), "{}", fs::read_to_string(&log).unwrap());
+        assert_eq!(fs::read_to_string(&out).unwrap().trim(), format!("{}/tools/idf.py build", t.0.display()));
     }
 
     #[test]

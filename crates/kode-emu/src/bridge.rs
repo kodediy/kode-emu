@@ -433,10 +433,13 @@ impl State {
     }
 }
 
-/// Is this the radio saying its C5 came up with no network in its vault
-/// (kode-sdk's AO_Radio: "kaos.radio C5: KODE services v3, 0 networks, ...")?
+/// Is this the radio saying its C5 has no network in its vault and its search
+/// for one is over (kode-sdk's AO_Radio: "kaos.radio none of the 0 remembered
+/// networks in range would let us on")?
 fn first_join(line: &str) -> bool {
-    line.contains("kaos.radio C5: KODE services") && line.contains(" 0 networks,")
+    // Once kodeOS's own search for a network it knows is over: a join while
+    // it scans is refused as busy.
+    line.contains("kaos.radio none of the 0 remembered networks")
 }
 
 /// When to join the simulator's network for a C5 that knows none: on its
@@ -1782,17 +1785,20 @@ mod tests {
     }
 
     #[test]
-    fn a_c5_with_an_empty_vault_is_joined_to_the_simulator_s_network() {
-        assert!(first_join(
+    fn a_c5_with_an_empty_vault_is_joined_to_the_simulator_s_network_once_kodeos_searched() {
+        // kodeOS scans for the networks it knows right after the C5 says it
+        // knows none; a join then is refused as busy.
+        assert!(!first_join(
             "!N 3741 kaos.radio C5: KODE services v3, 0 networks, 0 BLE keys, identity 0x00; heap 114016 B free"
         ));
-        assert!(!first_join("!N 3741 kaos.radio C5: KODE services v3, 1 networks, 0 BLE keys, identity 0x00"));
+        assert!(first_join("!N 34247 kaos.radio none of the 0 remembered networks in range would let us on"));
+        assert!(!first_join("!N 34247 kaos.radio none of the 2 remembered networks in range would let us on"));
         assert!(!first_join("[kode-emu] joining kode-emu for you: the C5 knows no network yet"));
     }
 
     #[test]
     fn the_join_waits_for_a_transfer_under_way_to_end() {
-        let c5_blank = "!N 3741 kaos.radio C5: KODE services v3, 0 networks, 0 BLE keys, identity 0x00";
+        let c5_blank = "!N 34247 kaos.radio none of the 0 remembered networks in range would let us on";
         let mut j = AutoJoin::default();
         assert!(j.heard(c5_blank), "nothing under way: join now");
         let mut j = AutoJoin::default();

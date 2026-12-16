@@ -15,7 +15,7 @@ the component kode-emu linked into a build for the emulator, is gone.
   only the `kodediy/` dependencies that come from kode-sdk are pointed at
   the local checkout; another SDK's stay where their manifest puts them.
 - **The virtual parts in the repository.** `parts/espressif/` holds every
-  `.wasm` kode-emu plugs into J3, from esp-emu 1.3.0's examples kit. Nothing
+  `.wasm` kode-emu plugs into J3, from esp-emu's examples kit. Nothing
   is fetched for them any more.
 - **The board and the USB computer as crates of their own.**
   `crates/kodedot-board` is the Kode Dot on esp-emu's bus (its chips, the
@@ -88,6 +88,9 @@ the component kode-emu linked into a build for the emulator, is gone.
 
 ### Changed
 
+- **esp-emu 1.6.0.** Espressif's parts in `parts/espressif/` come from its
+  examples kit. Nothing changes in how kode-emu is used.
+
 - **esp-emu 1.4.0** (was 1.3.0). A part goes into J3 and out of it while
   the Kode Dot runs, and so does the microSD, as on the board: the Kode Dot
   no longer restarts for them ([esp-emulator#89](https://github.com/espressif/esp-emulator/issues/89),
@@ -97,8 +100,10 @@ the component kode-emu linked into a build for the emulator, is gone.
   computer's USB does ([#86](https://github.com/espressif/esp-emulator/issues/86)),
   so kode-emu no longer cuts it into 64-byte pieces and paces them.
 
-- **The C5 runs kode_slave_c5 v0.1.3** (was v0.1.2). Its image carries its
-  release, so kodeOS's `info` says `c5="0.1.3" c5_fit=yes` instead of `-`.
+- **The C5 runs kode_slave_c5 v0.1.4** (was v0.1.2), the oldest kodeOS
+  works with now. Its image carries its release, so kodeOS's `info` says
+  `c5="0.1.4" c5_fit=yes` instead of `-`. It needs ESP-IDF v6.1 itself
+  ([kode_slave_c5#4](https://github.com/kodediy/kode_slave_c5/issues/4)).
   It is built once, the first time, beside the old one.
 - **`kode-emu build` builds as for the board, always.** Nothing is linked
   in for the emulator, so what it makes is what you flash on a Kode Dot.
@@ -127,6 +132,23 @@ the component kode-emu linked into a build for the emulator, is gone.
 - kemu (`firmware/`): its console over UART1, its RTC time, its frames
   (HELLO, FB_PACKED, CONSOLE_IN, TIME) and its C tests. esp-emu no longer
   bridges UART1 for kode-emu, so an app has both expansion UARTs.
+
+### Fixed
+
+- **ESP-IDF v6.1.1 and later is found.** Espressif's installer names each
+  release's script by its full version (`activate_idf_v6.1.1.sh`); kode-emu
+  looked only for `activate_idf_v6.1.sh`, so a build said there was no ESP-IDF.
+  v6.1 itself still comes first when both are there: the C5's firmware needs
+  it ([kode_slave_c5#4](https://github.com/kodediy/kode_slave_c5/issues/4)).
+- **A build made with another ESP-IDF is made again.** idf.py refuses to go
+  on with a build its python did not configure; kode-emu now starts it from
+  nothing instead of failing, as after moving from v6.1.1 to v6.1.
+- **The simulator's network is joined once kodeOS has looked for its own.**
+  Joined as soon as the C5 said its vault was empty, the join met kodeOS's
+  own scan and was refused as busy.
+- **A build runs with Espressif's installer 0.10.** Its environment gives
+  `idf.py` as an alias, which kode-emu's shell does not expand; kode-emu now
+  runs ESP-IDF's `tools/idf.py` itself then.
 
 ## [0.4.0] - 2026-11-28
 

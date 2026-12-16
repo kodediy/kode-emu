@@ -7,6 +7,6 @@ whenever one here changes.
 
 | Folder | What is in it |
 |---|---|
-| `espressif/` | Espressif's parts, the `.wasm` modules of esp-emu 1.3.0's examples kit, unchanged, with their licence (Apache-2.0). Their sources are in [espressif/esp-emulator](https://github.com/espressif/esp-emulator) (`examples/parts`). |
+| `espressif/` | Espressif's parts, the `.wasm` modules of esp-emu 1.6.0's examples kit, unchanged, with their licence (Apache-2.0). Their sources are in [espressif/esp-emulator](https://github.com/espressif/esp-emulator) (`examples/parts`). |
 
 `crates/kode-emu/src/parts.rs` names each part, its pins and its controls.

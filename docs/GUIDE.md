@@ -68,7 +68,8 @@ configures nor solves its dependencies again.
 ## Install
 
 1. ESP-IDF **v6.1** in `~/.espressif` (the one kodeOS ships with; kode-emu
-   sources `~/.espressif/tools/activate_idf_v6.1.sh`, or, without it,
+   sources `~/.espressif/tools/activate_idf_v6.1.sh`, or the newest v6.1.N's
+   (`activate_idf_v6.1.1.sh`), or, without it,
    `$IDF_PATH/export.sh`; with neither, a build says what it looked for).
 2. Rust (stable), and kode-emu built, with a link so any terminal finds it:
    ```

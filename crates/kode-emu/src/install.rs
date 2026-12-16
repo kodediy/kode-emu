@@ -205,6 +205,21 @@ pub fn command(project: &std::path::Path, sdk: Option<&std::path::Path>, port: O
         );
         return 1;
     };
+    // A GitHub link: the app is cloned into the cache (fetched again when
+    // it is there already), then built as a folder is.
+    let cloned;
+    let project = match project.to_str().and_then(crate::github::parse) {
+        None => project,
+        Some(repo) => {
+            cloned = repo.dir(&crate::emu::cache_dir());
+            eprintln!("kode-emu: fetching {} into {}", repo.url(), cloned.display());
+            if let Err(e) = crate::github::fetch(&repo.url(), repo.reference.as_deref(), &cloned) {
+                eprintln!("kode-emu: {e}");
+                return 1;
+            }
+            cloned.as_path()
+        }
+    };
     let app = if project.is_file() {
         project.to_path_buf()
     } else {

@@ -97,6 +97,7 @@ kode-emu run --sdk ~/kode-sdk ~/kode-sdk/examples/display_lvgl   # a kode-sdk ex
 kode-emu run ~/KodeOS                                  # kodeOS
 kode-emu run --firmware kodeos.bin                     # a binary built for the board, as it is
 kode-emu install ~/my-app                              # build an app and install it in the running kodeOS
+kode-emu install https://github.com/kodediy/kode-app-template   # the same, cloned from GitHub
 kode-emu build ~/my-app                                # only build it
 kode-emu review my-app.bin                             # boot it headless and check it, with a verdict
 ```

@@ -11,6 +11,10 @@ the component kode-emu linked into a build for the emulator, is gone.
 
 ### Added
 
+- **`kode-emu install` takes a GitHub link.** `kode-emu install
+  https://github.com/OWNER/REPO` (or `.../tree/BRANCH-OR-TAG`) clones the app
+  into the cache, builds it and installs it in the running kodeOS; a second
+  install fetches it again. Proposed by Rein033 ([#18](https://github.com/kodediy/kode-emu/issues/18)).
 - **A kodediy component of another SDK keeps its own source.** With `--sdk`,
   only the `kodediy/` dependencies that come from kode-sdk are pointed at
   the local checkout; another SDK's stay where their manifest puts them.

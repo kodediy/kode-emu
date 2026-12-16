@@ -101,6 +101,7 @@ kode-emu run --firmware factory-flash.bin # a flash from elsewhere; --elf is opt
 kode-emu build <project>               # only build (--json: what it built, on stdout)
 kode-emu install <app>                 # build an app, into app_pending and a reset: as an Arduino upload
 kode-emu install --port 8766 <app>     # into the emulator whose page is on 8766, when two run
+kode-emu install https://github.com/OWNER/REPO[/tree/TAG]   # cloned into the cache, fetched again each time
 kode-emu run --exit-on-crash <project> # exit non-zero if the firmware crashes (scripts, CI)
 kode-emu run --forward 25565 <project> # 127.0.0.1:25565 on the Mac reaches the Kode Dot's 25565
 kode-emu run --no-wifi <project>       # a Kode Dot whose C5 never comes up

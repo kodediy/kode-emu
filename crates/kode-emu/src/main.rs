@@ -13,6 +13,7 @@ mod build;
 mod c5;
 mod chips;
 mod emu;
+mod github;
 mod install;
 mod ir;
 mod kodeos;
@@ -59,7 +60,8 @@ enum Cmd {
     },
     /// Build an app and install it in the kodeOS that `kode-emu run` is running.
     Install {
-        /// An ESP-IDF project to build, or an app image already built (.bin)
+        /// An ESP-IDF project to build, an app image already built (.bin), or a
+        /// GitHub link (https://github.com/OWNER/REPO, or .../tree/BRANCH-OR-TAG)
         project: PathBuf,
         /// Build against this kode-sdk checkout instead of the pinned one
         #[arg(long, value_name = "DIR")]

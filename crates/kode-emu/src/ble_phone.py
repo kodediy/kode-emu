@@ -13,7 +13,7 @@
 #   stdout: {"ev": "ready"}  {"ev": "adv", ...}  {"ev": "connected", ...}
 #           {"ev": "disconnected", ...}  {"ev": "gatt", "services": [...]}
 #           {"ev": "value", ...}  {"ev": "notify", ...}  {"ev": "passkey_request"}
-#           {"ev": "paired"}  {"ev": "error", "what": "..."}
+#           {"ev": "paired"}  {"ev": "mtu", "value": n}  {"ev": "error", "what": "..."}
 #
 # The phone pairs as a phone does with a board that shows a code: it types
 # the six digits (KeyboardOnly), with LE Secure Connections, MITM and a
@@ -152,11 +152,12 @@ class Phone:
                 await self.device.keystore.delete(str(self.connection.peer_address))
                 say("error", what=f"the bond did not hold, forgotten: pair again ({e})")
         self.peer = Peer(self.connection)
-        # A large MTU, as a phone asks: an install's bytes go in big writes.
+        # A large MTU, as a phone asks: an install's bytes go in big writes,
+        # and a notify longer than MTU - 3 is dropped by the board (#39).
         try:
-            await self.peer.request_mtu(517)
-        except Exception:
-            pass
+            say("mtu", value=await self.peer.request_mtu(517))
+        except Exception as e:
+            say("error", what=f"the MTU stays at 23, so a notify carries 20 bytes at most ({e})")
         await self.peer.discover_services()
         services = []
         for service in self.peer.services:

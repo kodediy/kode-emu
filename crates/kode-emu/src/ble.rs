@@ -153,6 +153,10 @@ pub fn said(ev: &Value) -> Option<String> {
         "gatt" => format!("BLE: {} services", ev["services"].as_array().map_or(0, Vec::len)),
         "passkey_request" => "BLE: the phone asks for the code on the Kode Dot's screen".to_string(),
         "paired" => "BLE: the phone paired".to_string(),
+        "mtu" => {
+            let mtu = ev["value"].as_u64().unwrap_or(23);
+            format!("BLE: MTU {mtu}, so a notify carries up to {} bytes", mtu.saturating_sub(3))
+        }
         "error" => format!("BLE: {}", s("what")),
         _ => return None,
     })
@@ -170,6 +174,10 @@ mod tests {
             "BLE: the phone sees 00:11:22:33:44:55/P \"Kode BLE demo\""
         );
         assert_eq!(said(&json!({"ev": "gatt", "services": [1, 2, 3]})).unwrap(), "BLE: 3 services");
+        assert_eq!(
+            said(&json!({"ev": "mtu", "value": 517})).unwrap(),
+            "BLE: MTU 517, so a notify carries up to 514 bytes"
+        );
         assert!(said(&json!({"ev": "notify", "handle": 3, "data": "01"})).is_none(), "a stream: the page's");
     }
 

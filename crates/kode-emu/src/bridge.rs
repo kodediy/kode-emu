@@ -433,39 +433,62 @@ impl State {
     }
 }
 
-/// Is this the radio saying its C5 has no network in its vault and its search
-/// for one is over (kode-sdk's AO_Radio: "kaos.radio none of the 0 remembered
-/// networks in range would let us on")?
+/// Is this the radio saying its C5 came up with no network in its vault
+/// (kode-sdk's AO_Radio: "kaos.radio C5: KODE services v3, 0 networks, ...")?
 fn first_join(line: &str) -> bool {
-    // Once kodeOS's own search for a network it knows is over: a join while
-    // it scans is refused as busy.
-    line.contains("kaos.radio none of the 0 remembered networks")
+    line.contains("kaos.radio C5: KODE services") && line.contains(" 0 networks,")
+}
+
+/// kodeOS started looking for a network it knows, with WiFi up.
+fn search_began(line: &str) -> bool {
+    line.contains("kaos.radio looking for a network we know")
+}
+
+/// kodeOS's search is over (joined, or none it knows would let it on).
+fn search_ended(line: &str) -> bool {
+    line.contains("kaos.radio none of the ") || line.contains("kaos.radio joined ")
 }
 
 /// When to join the simulator's network for a C5 that knows none: on its
 /// word, unless a transfer is under way on the console (a `>|ready` and no
-/// `>ok` or `>err` yet), whose raw bytes the join's line would land in; then
-/// once it is over.
+/// `>ok` or `>err` yet), whose raw bytes the join's line would land in, or
+/// kodeOS is searching for a network it knows, which refuses a join as
+/// busy; then once that is over.
 #[derive(Default)]
 struct AutoJoin {
     raw: bool,
+    /// kodeOS is searching for a network it knows: a join now is refused
+    /// as busy.
+    searching: bool,
     owed: bool,
 }
 
 impl AutoJoin {
     /// Is it time to join, now that the console said `line`?
     fn heard(&mut self, line: &str) -> bool {
+        if search_began(line) {
+            self.searching = true;
+        } else if self.searching && search_ended(line) {
+            self.searching = false;
+            return self.due();
+        }
         if line.starts_with(">|ready") {
             self.raw = true;
         } else if self.raw && (line.starts_with(">ok") || line.starts_with(">err")) {
             self.raw = false;
-            return std::mem::take(&mut self.owed);
+            return self.due();
         }
         if first_join(line) {
-            if self.raw {
-                self.owed = true;
-                return false;
-            }
+            self.owed = true;
+            return self.due();
+        }
+        false
+    }
+
+    /// Join now if it is owed and nothing is in the way.
+    fn due(&mut self) -> bool {
+        if self.owed && !self.raw && !self.searching {
+            self.owed = false;
             return true;
         }
         false
@@ -1785,20 +1808,26 @@ mod tests {
     }
 
     #[test]
-    fn a_c5_with_an_empty_vault_is_joined_to_the_simulator_s_network_once_kodeos_searched() {
-        // kodeOS scans for the networks it knows right after the C5 says it
-        // knows none; a join then is refused as busy.
-        assert!(!first_join(
-            "!N 3741 kaos.radio C5: KODE services v3, 0 networks, 0 BLE keys, identity 0x00; heap 114016 B free"
-        ));
-        assert!(first_join("!N 34247 kaos.radio none of the 0 remembered networks in range would let us on"));
-        assert!(!first_join("!N 34247 kaos.radio none of the 2 remembered networks in range would let us on"));
-        assert!(!first_join("[kode-emu] joining kode-emu for you: the C5 knows no network yet"));
+    fn a_c5_with_an_empty_vault_is_joined_to_the_simulator_s_network() {
+        let blank =
+            "!N 3741 kaos.radio C5: KODE services v3, 0 networks, 0 BLE keys, identity 0x00; heap 114016 B free";
+        // kodeOS with its WiFi off: nothing searches, so join at once.
+        let mut j = AutoJoin::default();
+        assert!(j.heard(blank));
+        assert!(!j.heard("!N 3741 kaos.radio C5: KODE services v3, 1 networks, 0 BLE keys, identity 0x00"));
+        assert!(!j.heard("[kode-emu] joining kode-emu for you: the C5 knows no network yet"));
+        // An app that brought WiFi up: kodeOS searches for a network it
+        // knows, and a join during that is refused as busy. After it, then.
+        let mut j = AutoJoin::default();
+        assert!(!j.heard("!I 13456 kaos.radio looking for a network we know"));
+        assert!(!j.heard(blank), "kodeOS is searching");
+        assert!(j.heard("!N 25186 kaos.radio none of the 0 remembered networks in range would let us on"));
+        assert!(!j.heard("!N 25186 kaos.radio none of the 0 remembered networks in range would let us on"), "once");
     }
 
     #[test]
     fn the_join_waits_for_a_transfer_under_way_to_end() {
-        let c5_blank = "!N 34247 kaos.radio none of the 0 remembered networks in range would let us on";
+        let c5_blank = "!N 3741 kaos.radio C5: KODE services v3, 0 networks, 0 BLE keys, identity 0x00";
         let mut j = AutoJoin::default();
         assert!(j.heard(c5_blank), "nothing under way: join now");
         let mut j = AutoJoin::default();

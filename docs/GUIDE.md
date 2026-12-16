@@ -282,15 +282,15 @@ the project has a kodeOS of its own instead, `kodeos-flash.bin` beside the
 app's build, which keeps what was done on it until kodeOS's release changes.
 
 `bench.json` is one list. Each part names its kind and the J3 position of
-each of its pins. Positions go as on the connector (`"EXP6"`) or as on the
-Maker module's silkscreen (`"GPIO13"`).
+each of its pins. Positions go by the IO number the case prints and kode-sdk
+names them by (`"IO14"`, or `"GPIO14"`), or as on the connector (`"EXP6"`).
 
 ```json
 { "parts": [
-    { "name": "button", "kind": "pushbutton",    "pins": { "A": "EXP6" } },
-    { "name": "knob",   "kind": "potentiometer", "pins": { "W": "EXP8" } },
-    { "name": "led",    "kind": "led",           "pins": { "A": "EXP4" } },
-    { "name": "servo",  "kind": "sg90",          "pins": { "SIG": "EXP5" } } ] }
+    { "name": "button", "kind": "pushbutton",    "pins": { "A": "IO14" } },
+    { "name": "knob",   "kind": "potentiometer", "pins": { "W": "IO21" } },
+    { "name": "led",    "kind": "led",           "pins": { "A": "IO11" } },
+    { "name": "servo",  "kind": "sg90",          "pins": { "SIG": "IO12" } } ] }
 ```
 
 The kinds are Espressif's parts (below) and kode-emu's own `led`. Espressif

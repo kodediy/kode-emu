@@ -321,7 +321,8 @@ fn position(v: &Value) -> Option<u8> {
             if let Some(n) = s.strip_prefix("EXP") {
                 n.parse().ok()?
             } else {
-                let g: u8 = s.strip_prefix("GPIO")?.parse().ok()?;
+                // GPIO21, or IO21 as the case and kode-sdk name it: the same pin.
+                let g: u8 = s.strip_prefix("GPIO").or_else(|| s.strip_prefix("IO"))?.parse().ok()?;
                 u8::try_from(J3.iter().position(|j| *j == g)? + 1).ok()?
             }
         }
@@ -360,7 +361,7 @@ pub fn plan(asked: &Value) -> Result<Vec<Plugged>, String> {
         let mut pins = BTreeMap::new();
         for (pin, wire) in kind.pins {
             let pos = position(&p["pins"][*pin]).ok_or_else(|| {
-                format!("J3: {name}'s {pin} goes on a position, 1 to 14 (EXP1, or the Maker's GPIO8)")
+                format!("J3: {name}'s {pin} goes on a position, 1 to 14 (EXP1, or IO8 as the case names it)")
             })?;
             if *wire == Analog && !analog(pos) {
                 return Err(format!("J3: {name}'s {pin} is analog: EXP8 to EXP12 or EXP14, not EXP{pos}"));
@@ -589,6 +590,13 @@ mod tests {
         let at: Vec<u8> = parts.iter().map(|p| p.pins["A"]).collect();
         assert_eq!(at, [4, 6, 8], "GPIO21 is EXP8, the Maker's silkscreen");
         assert!(plan(&json!([{"name": "d", "kind": "pushbutton", "pins": {"A": "GPIO22"}}])).is_err(), "not on J3");
+    }
+
+    #[test]
+    fn a_pin_goes_on_a_position_by_the_io_number_kode_sdk_names_it_by() {
+        let parts = plan(&json!([{"name": "a", "kind": "pushbutton", "pins": {"A": "IO21"}}])).unwrap();
+        assert_eq!(parts[0].pins["A"], 8, "IO21, as the case and kode-sdk name it, is EXP8");
+        assert!(plan(&json!([{"name": "b", "kind": "pushbutton", "pins": {"A": "IO7"}}])).is_err(), "not on J3");
     }
 
     #[test]

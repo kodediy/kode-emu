@@ -1,6 +1,6 @@
 [package]
 name = "kodedot-usb"
-version = "0.4.0"
+version = "0.5.0"
 description = "The computer on the Kode Dot's USB cable, over esp-emu's co-simulation USB host: enumeration, mass storage and its FAT volume, HID keyboards and mice, a CDC-ACM serial port. A machine its carrier steps: a thread in kode-emu, a page's timer in a browser tab."
 edition.workspace = true
 license.workspace = true

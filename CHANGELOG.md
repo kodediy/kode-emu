@@ -6,6 +6,8 @@ change how kode-emu is used, and says so here.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-16
+
 One build: the image a Kode Dot runs is the one the emulator runs. kemu,
 the component kode-emu linked into a build for the emulator, is gone.
 
@@ -136,13 +138,12 @@ the component kode-emu linked into a build for the emulator, is gone.
 - kemu (`firmware/`): its console over UART1, its RTC time, its frames
   (HELLO, FB_PACKED, CONSOLE_IN, TIME) and its C tests. esp-emu no longer
   bridges UART1 for kode-emu, so an app has both expansion UARTs.
+
 ### Fixed
 
 - **The Bluetooth phone says the MTU it got.** It asks for 517, as a phone
   does; the console now says what the Kode Dot gave, or that it stayed at 23,
   where a notify longer than 20 bytes is dropped ([#39](https://github.com/kodediy/kode-emu/issues/39)).
-
-### Fixed
 
 - **ESP-IDF v6.1.1 and later is found.** Espressif's installer names each
   release's script by its full version (`activate_idf_v6.1.1.sh`); kode-emu

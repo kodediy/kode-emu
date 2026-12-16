@@ -362,6 +362,12 @@ if command -v idf.py >/dev/null; then idf.py "${args[@]}"; else python "$IDF_PAT
     Ok(status.success())
 }
 
+/// Did idf.py refuse a build configured with another ESP-IDF (another
+/// version's python), which only a build from nothing gets past?
+fn built_with_another_idf(log: &str) -> bool {
+    log.contains("is currently active in the environment while the project was configured with")
+}
+
 /// `out`, removed when CMake configured it for a source other than `src`:
 /// a cache that moved (kode-sim's, taken over by kode-emu, or one moved by
 /// hand), which idf.py refuses to build in ("configured for project ...").
@@ -390,6 +396,10 @@ pub fn build(project: &Path, sdk: Option<&Path>) -> Result<BuildResult, BuildErr
         .chain(["build".into(), "merge-bin".into()])
         .collect();
     let mut ok = idf(&env, &args, &log, false)?;
+    if !ok && built_with_another_idf(&String::from_utf8_lossy(&std::fs::read(&log).unwrap_or_default())) {
+        let _ = std::fs::remove_dir_all(&out);
+        ok = idf(&env, &args, &log, true)?;
+    }
     if !ok && String::from_utf8_lossy(&std::fs::read(&log).unwrap_or_default()).contains(BOOTSTRAP_AGAIN) {
         ok = idf(&env, &args, &log, true)?;
     }
@@ -1197,6 +1207,15 @@ endif()
         // lack what they need (kodediy/kode_slave_c5#4).
         fs::write(tools.join("activate_idf_v6.1.sh"), "").unwrap();
         assert_eq!(idf_env_in(&t.0, None).unwrap(), tools.join("activate_idf_v6.1.sh"), "v6.1 over a patch");
+    }
+
+    #[test]
+    fn a_build_configured_with_another_esp_idf_is_started_again() {
+        let log = "'/u/.espressif/tools/python/v6.1/venv/bin/python' is currently active in the environment \
+                   while the project was configured with '/u/.espressif/tools/python/v6.1.1/venv/bin/python'. \
+                   Run 'idf.py fullclean' to start again.";
+        assert!(built_with_another_idf(log));
+        assert!(!built_with_another_idf("FAILED: esp-idf/main/CMakeFiles/__idf_main.dir/main.c.obj"));
     }
 
     #[test]

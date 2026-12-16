@@ -100,8 +100,10 @@ the component kode-emu linked into a build for the emulator, is gone.
   computer's USB does ([#86](https://github.com/espressif/esp-emulator/issues/86)),
   so kode-emu no longer cuts it into 64-byte pieces and paces them.
 
-- **The C5 runs kode_slave_c5 v0.1.3** (was v0.1.2). Its image carries its
-  release, so kodeOS's `info` says `c5="0.1.3" c5_fit=yes` instead of `-`.
+- **The C5 runs kode_slave_c5 v0.1.4** (was v0.1.2), the oldest kodeOS
+  works with now. Its image carries its release, so kodeOS's `info` says
+  `c5="0.1.4" c5_fit=yes` instead of `-`. It needs ESP-IDF v6.1 itself
+  ([kode_slave_c5#4](https://github.com/kodediy/kode_slave_c5/issues/4)).
   It is built once, the first time, beside the old one.
 - **`kode-emu build` builds as for the board, always.** Nothing is linked
   in for the emulator, so what it makes is what you flash on a Kode Dot.
@@ -138,6 +140,12 @@ the component kode-emu linked into a build for the emulator, is gone.
   looked only for `activate_idf_v6.1.sh`, so a build said there was no ESP-IDF.
   v6.1 itself still comes first when both are there: the C5's firmware needs
   it ([kode_slave_c5#4](https://github.com/kodediy/kode_slave_c5/issues/4)).
+- **A build made with another ESP-IDF is made again.** idf.py refuses to go
+  on with a build its python did not configure; kode-emu now starts it from
+  nothing instead of failing, as after moving from v6.1.1 to v6.1.
+- **The simulator's network is joined once kodeOS has looked for its own.**
+  Joined as soon as the C5 said its vault was empty, the join met kodeOS's
+  own scan and was refused as busy.
 - **A build runs with Espressif's installer 0.10.** Its environment gives
   `idf.py` as an alias, which kode-emu's shell does not expand; kode-emu now
   runs ESP-IDF's `tools/idf.py` itself then.

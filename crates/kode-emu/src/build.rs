@@ -50,17 +50,37 @@ pub struct BuildResult {
     pub app_bin: Option<PathBuf>,
 }
 
+/// The newest ESP-IDF v6.1 in @dir, by the `<prefix>v6.1[.N]<suffix>` names
+/// Espressif's installer gives each release (v6.1, v6.1.1, ...).
+pub fn newest_v6_1(dir: &Path, prefix: &str, suffix: &str) -> Option<PathBuf> {
+    let rd = std::fs::read_dir(dir).ok()?;
+    rd.flatten()
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            let v = name.strip_prefix(prefix)?.strip_suffix(suffix)?.strip_prefix("v6.1")?;
+            let patch = match v {
+                "" => 0,
+                _ => v.strip_prefix('.')?.parse::<u32>().ok()?,
+            };
+            Some((patch, e.path()))
+        })
+        .max_by_key(|(patch, _)| *patch)
+        .map(|(_, p)| p)
+}
+
 /// ESP-IDF's environment, sourced before each idf.py: what Espressif's
-/// installer leaves (`~/.espressif/tools/activate_idf_v6.1.sh`), or
+/// installer leaves (`~/.espressif/tools/activate_idf_v6.1.sh`, or the newest
+/// v6.1.N's), or
 /// `$IDF_PATH/export.sh` for an ESP-IDF set up another way.
 pub fn idf_env() -> Result<PathBuf, BuildError> {
     idf_env_in(&crate::emu::home(), std::env::var_os("IDF_PATH").as_deref())
 }
 
 pub fn idf_env_in(home: &Path, idf_path: Option<&std::ffi::OsStr>) -> Result<PathBuf, BuildError> {
-    let activate = home.join(".espressif").join("tools").join("activate_idf_v6.1.sh");
-    if activate.is_file() {
-        return Ok(activate);
+    let tools = home.join(".espressif").join("tools");
+    let activate = tools.join("activate_idf_v6.1.sh");
+    if let Some(found) = newest_v6_1(&tools, "activate_idf_", ".sh") {
+        return Ok(found);
     }
     let export = idf_path.filter(|p| !p.is_empty()).map(|p| Path::new(p).join("export.sh"));
     if let Some(export) = &export {
@@ -1159,6 +1179,19 @@ endif()
         fs::create_dir_all(activate.parent().unwrap()).unwrap();
         fs::write(&activate, "").unwrap();
         assert_eq!(idf_env_in(&home, Some(idf.as_os_str())).unwrap(), activate, "the activate script first");
+    }
+
+    #[test]
+    fn a_v6_1_patch_release_s_activate_script_is_found_the_newest_first() {
+        let t = Tmp::new("idf");
+        let tools = t.0.join(".espressif/tools");
+        fs::create_dir_all(&tools).unwrap();
+        for v in ["v6.1.1", "v6.1.10", "v6.1.2", "v6.0.1", "v6.10.0"] {
+            fs::write(tools.join(format!("activate_idf_{v}.sh")), "").unwrap();
+        }
+        assert_eq!(idf_env_in(&t.0, None).unwrap(), tools.join("activate_idf_v6.1.10.sh"));
+        fs::write(tools.join("activate_idf_v6.1.sh"), "").unwrap();
+        assert_eq!(idf_env_in(&t.0, None).unwrap(), tools.join("activate_idf_v6.1.10.sh"), "a patch over v6.1");
     }
 
     #[test]

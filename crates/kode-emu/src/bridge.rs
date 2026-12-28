@@ -449,11 +449,23 @@ fn search_ended(line: &str) -> bool {
     line.contains("kaos.radio none of the ") || line.contains("kaos.radio joined ")
 }
 
+/// How long after kode-emu's join a search of kodeOS is still the round it
+/// had under way at its boot, in the console's milliseconds.
+const BOOT_ROUND: u64 = 5000;
+
+/// The time a console line of kodeOS says (`!I 4022 kaos.radio ...`).
+fn said_at(line: &str) -> Option<u64> {
+    line.strip_prefix('!')?.split(' ').nth(1)?.parse().ok()
+}
+
 /// When to join the simulator's network for a C5 that knows none: on its
 /// word, unless a transfer is under way on the console (a `>|ready` and no
 /// `>ok` or `>err` yet), whose raw bytes the join's line would land in, or
 /// kodeOS is searching for a network it knows, which refuses a join as
-/// busy; then once that is over.
+/// busy; then once that is over. In about one boot in 200 kodeOS's own round
+/// starts right after the join, with the network already saved, and drops
+/// the link to try it again in vain (#47): then it is joined once more, when
+/// the round is over.
 #[derive(Default)]
 struct AutoJoin {
     raw: bool,
@@ -461,6 +473,13 @@ struct AutoJoin {
     /// as busy.
     searching: bool,
     owed: bool,
+    /// kode-emu asked for a join, and has not seen how kodeOS took it.
+    asked: bool,
+    asked_before: bool,
+    /// When kodeOS said that join was made.
+    joined_at: Option<u64>,
+    /// The search under way began on top of that join.
+    raced: bool,
 }
 
 impl AutoJoin {
@@ -468,9 +487,16 @@ impl AutoJoin {
     fn heard(&mut self, line: &str) -> bool {
         if search_began(line) {
             self.searching = true;
+            // Only the first search after the join: a later one is the person's.
+            self.raced = matches!((self.joined_at.take(), said_at(line)),
+                (Some(j), Some(now)) if now.saturating_sub(j) <= BOOT_ROUND);
         } else if self.searching && search_ended(line) {
             self.searching = false;
+            self.owed |= std::mem::take(&mut self.raced) && !line.contains("kaos.radio joined ");
             return self.due();
+        } else if self.asked && line.contains("kaos.radio joined ") {
+            self.asked = false;
+            self.joined_at = said_at(line);
         }
         if line.starts_with(">|ready") {
             self.raw = true;
@@ -489,6 +515,8 @@ impl AutoJoin {
     fn due(&mut self) -> bool {
         if self.owed && !self.raw && !self.searching {
             self.owed = false;
+            // The second join is the last: it is not watched for another race.
+            self.asked = !std::mem::replace(&mut self.asked_before, true);
             return true;
         }
         false
@@ -1823,6 +1851,44 @@ mod tests {
         assert!(!j.heard(blank), "kodeOS is searching");
         assert!(j.heard("!N 25186 kaos.radio none of the 0 remembered networks in range would let us on"));
         assert!(!j.heard("!N 25186 kaos.radio none of the 0 remembered networks in range would let us on"), "once");
+    }
+
+    #[test]
+    fn a_link_that_kodeos_s_own_round_drops_is_joined_once_more() {
+        let blank = "!N 2829 kaos.radio C5: KODE services v3, 0 networks, 0 BLE keys, identity 0x00";
+        let joined = "!N 4017 kaos.radio joined 'kode-emu' as 192.168.4.2";
+        let round = "!I 4022 kaos.radio looking for a network we know";
+        let none = "!N 10182 kaos.radio none of the 1 remembered networks in range would let us on";
+        // The console of #47.
+        let mut j = AutoJoin::default();
+        assert!(j.heard(blank));
+        for l in [
+            joined,
+            "!N 4019 kaos.radio 'kode-emu' saved in the C5's vault",
+            round,
+            "!W 5336 kdrv.wifi 'kode-emu' refused us (not found, or out of range, reason 201)",
+        ] {
+            assert!(!j.heard(l), "{l}");
+        }
+        assert!(j.heard(none), "the round is over: join again");
+        for l in [
+            "!N 10900 kaos.radio joined 'kode-emu' as 192.168.4.2",
+            "!I 10905 kaos.radio looking for a network we know",
+            "!N 16000 kaos.radio none of the 1 remembered networks in range would let us on",
+        ] {
+            assert!(!j.heard(l), "once: {l}");
+        }
+        // The round got it back on its own.
+        let mut j = AutoJoin::default();
+        assert!(j.heard(blank));
+        assert!(!j.heard(joined) && !j.heard(round));
+        assert!(!j.heard("!N 5000 kaos.radio joined 'kode-emu' as 192.168.4.2"));
+        // A search much later is not that round.
+        let mut j = AutoJoin::default();
+        assert!(j.heard(blank));
+        assert!(!j.heard(joined));
+        assert!(!j.heard("!I 90000 kaos.radio looking for a network we know"));
+        assert!(!j.heard(none));
     }
 
     #[test]

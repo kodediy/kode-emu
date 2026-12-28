@@ -29,6 +29,9 @@ change how kode-emu is used, and says so here.
 
 ### Fixed
 
+- **No WiFi for two minutes in about one boot in 200** (#47): kodeOS's own
+  round of the networks it knows could start on top of kode-emu's join and
+  drop it. kode-emu now joins again once that round is over.
 - **Chrome's "unsupported command-line flag" bar over the window** is gone:
   the flag that gives the page the microphone and the webcam without asking
   brought it.

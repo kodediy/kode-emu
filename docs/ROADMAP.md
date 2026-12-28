@@ -47,8 +47,9 @@ gone.
 
 Alongside these, whenever they are ready:
 
-- **The web.** Today kode-emu runs on your own computer. A hosted
-  emulator, for apps.kode.diy, will be designed again when it is needed.
+- **The web.** The whole Kode Dot runs in a browser tab, with no server
+  (`web-tab/`), on esp-emu's WebAssembly build: slower than on your own
+  computer, with no building and no Bluetooth pairing yet.
 - **Speed.** Each esp-emu runs on one core: about real time on an Apple
   M-series Mac, a third of it on a small x86 server - [esp-emulator#53](https://github.com/espressif/esp-emulator/issues/53).
   The C5 runs in its own process, on a core of its own.

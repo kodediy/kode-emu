@@ -62,6 +62,7 @@ function page(opts = {}) {
   class AudioContext {
     constructor() {
       this.state = "running"; this.destination = {};
+      if (opts.insecure) return;       // a page over http on another machine: no worklets
       this.audioWorklet = { addModule: () => (slowModule ? new Promise((r) => modules.push(r)) : Promise.resolve()) };
     }
     async resume() { this.state = "running"; }
@@ -88,6 +89,7 @@ function page(opts = {}) {
       documentElement: { classList: rootClasses },
     },
     window: {
+      isSecureContext: !opts.insecure,
       addEventListener(ev, f) { (winListeners[ev] ||= []).push(f); },
       parent: { postMessage(m) { posted.push(m); } },
     },
@@ -263,6 +265,13 @@ test("a second unlock while the first loads the worklet waits for it", async () 
   p.modules.forEach((r) => r());
   await first; await second;
   assert.deepEqual(p.nodes, ["kode-speaker"]);
+});
+
+test("a page over http on another machine has no sound, says so and throws nothing", async () => {
+  const p = page({ insecure: true }); p.open();
+  await p.sb.audioUnlock();
+  assert.deepEqual(p.nodes, []);
+  assert.match(p.els.sound.textContent, /https/);
 });
 
 test("a tap is held at least 80 ms", () => {

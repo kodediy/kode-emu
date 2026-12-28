@@ -62,7 +62,8 @@ kode-emu runs on esp-emu 1.6.0, which models the Kode Dot's screen (MIPI-DSI), i
 | The 32 kHz crystal, light sleep | ❌ | esp-emu ([esp-emulator#54](https://github.com/espressif/esp-emulator/issues/54)) |
 | 125 kHz RFID | ✅ an EM4100 card held to the antenna from the window, read by the front end's own ADC | |
 | NFC | ✅ the ST25R3916B reader answered as ST's RFAL drives it; a Type 2 tag (a 4- or 7-byte UID and an NDEF text) held to it from the window | |
-| Expansion header (J3) | 🟡 Espressif's virtual parts plugged into its positions from the window (a button, a knob, a thermistor, SHT31, SSD1306, TMP123, MH-Z19B, KY-040, SG90, DHT22, WS2812) | in and out while it runs; a LED restarts the Kode Dot |
+| Expansion header (J3) | 🟡 Espressif's virtual parts plugged into its positions from the window (a button, a knob, a thermistor, SHT31, SSD1306, TMP123, MH-Z19B, KY-040, SG90, DHT22, WS2812), and Kode's Camera and Robotics modules | in and out while it runs; a LED restarts the Kode Dot |
+| In a browser tab | 🟡 the whole Kode Dot in a tab, with no server behind it ([web-tab/](web-tab/README.md)): esp-emu's WebAssembly build, slower than on your computer; no building, no Bluetooth pairing | [esp-emulator#53](https://github.com/espressif/esp-emulator/issues/53) |
 | Speed | 🟡 kodeOS boots and runs in real time on an Apple M-series Mac; heavy apps and smaller computers go slower, since each emulator runs on one core. Settings shows the speed | [esp-emulator#53](https://github.com/espressif/esp-emulator/issues/53) |
 
 ✅ works · 🟡 works, through a stand-in or with limits · ❌ not yet
@@ -129,7 +130,10 @@ kode-emu review my-app.bin                             # boot it headless and ch
 - **The screen, the microSD and the C5** are esp-emu's: kode-emu takes the screen's frames from its MIPI-DSI link, gives it the card image, and starts a second esp-emu with Kode's C5 firmware on the other end of the SDIO link.
 - **The USB-C port** is esp-emu's too: the firmware's own TinyUSB runs on the P4's USB-OTG, and kode-emu is the computer on the cable (`crates/kode-emu/src/usbhost.rs`), over the co-simulation's USB host (`usblink.rs`).
 - **The console** is the firmware's USB-Serial/JTAG, through esp-emu's stdin and stdout, as the USB-C port's serial port is on the board. Apps are installed as an Arduino upload does: into the app_pending partition, then a reset, and kodeOS adopts the app as it boots.
-- **The window** (`web/`) is a page that kode-emu serves, connected by a WebSocket.
+- **The window** (`web/`) is a page that kode-emu serves, connected by a WebSocket: the Kode Dot on a 3D bench with what is plugged into J3 (or flat, in 2D), a project's code and the apps of apps.kode.diy.
+- **In a browser tab** (`web-tab/`), the same page runs the Kode Dot with nothing behind it: esp-emu's WebAssembly build and the same board (`crates/kodedot-board`), compiled to WebAssembly (`crates/kodedot-web`).
+
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) says how the pieces fit, on your computer and in a tab.
 
 ## Layout
 
@@ -137,8 +141,13 @@ kode-emu review my-app.bin                             # boot it headless and ch
 |---|---|
 | `crates/kode-emu/` | the `kode-emu` command: build, run, install, review, and the bridge to the window |
 | `crates/kodedot-chips/` | the board's chips, modelled |
+| `crates/kodedot-board/` | the board: the chips, the panel, NFC, RFID and the codec together, with no sockets or threads |
+| `crates/kodedot-usb/` | the computer on the USB-C cable |
+| `crates/kodedot-web/` | the board as WebAssembly, for a browser tab |
 | `crates/cosim/` | the client of esp-emu's co-simulation bus |
-| `web/` | the window: the page, the Kode Dot's picture, the audio |
+| `parts/` | what plugs into J3: Espressif's virtual parts and Kode's modules (Camera, Robotics) |
+| `web/` | the window: the page, the 3D bench and its models, the audio |
+| `web-tab/` | the Kode Dot in a browser tab, with no server |
 | `tests/` | the host suites and the emulator suite |
 | `docs/` | [the guide](docs/GUIDE.md), [the roadmap](docs/ROADMAP.md), [how a release is made](docs/RELEASING.md) |
 

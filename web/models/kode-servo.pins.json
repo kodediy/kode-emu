@@ -1,0 +1,34 @@
+{
+ "piece": "kode-servo",
+ "fingerprint": "5a8b1d5aa5bfeea6",
+ "units": "m",
+ "size_mm": [
+  12.3,
+  32.5,
+  32.5
+ ],
+ "frame": "glTF: Y up; a point (x, y, z) of the .blend is (x, z, -y)",
+ "pins": {
+  "SHAFT_TOP": [
+   [
+    0.0,
+    0.0325,
+    -0.0
+   ]
+  ],
+  "SHAFT_BOTTOM": [
+   [
+    0.0,
+    0.0129,
+    -0.0
+   ]
+  ],
+  "CABLE": [
+   [
+    0.0,
+    0.006,
+    0.0091
+   ]
+  ]
+ }
+}

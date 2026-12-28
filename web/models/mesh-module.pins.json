@@ -1,0 +1,11 @@
+{
+ "piece": "mesh-module",
+ "fingerprint": "951f4ee910c45548",
+ "units": "m",
+ "size_mm": [
+  46.6,
+  32.21,
+  99.5
+ ],
+ "frame": "glTF: Y up; a point (x, y, z) of the .blend is (x, z, -y)"
+}

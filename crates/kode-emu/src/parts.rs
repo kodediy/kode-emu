@@ -79,8 +79,7 @@ use Control::{Hold, Screen, Set, Tap, Webcam};
 use Wire::{Analog, Digital, I2c};
 
 /// The parts that make sense on J3: no audio (the Kode Dot's own codec
-/// holds the I2S), no watchdog (J3 has no EN). More can be given beside
-/// them ([`extra_dir`]).
+/// holds the I2S), no watchdog (J3 has no EN).
 pub const KINDS: &[Kind] = &[
     Kind {
         id: "pushbutton",
@@ -161,98 +160,51 @@ pub const KINDS: &[Kind] = &[
     },
     // Espressif has no LED: kode-emu reads its pin, a level or a PWM's duty.
     Kind { id: "led", module: None, label: "LED", pins: &[("A", Digital)], controls: &[] },
+    // Kode's modules, kode-emu's own parts (parts/ov5640, parts/at8833).
+    Kind {
+        id: "ov5640",
+        module: Some("ov5640.wasm"),
+        label: "Camera module (OV5640)",
+        pins: &[
+            ("SIOC", Digital),
+            ("SIOD", Digital),
+            ("VSYNC", Digital),
+            ("PWDN", Digital),
+            ("HREF", Digital),
+            ("PCLK", Digital),
+            ("D0", Digital),
+            ("D1", Digital),
+            ("D2", Digital),
+            ("D3", Digital),
+            ("D4", Digital),
+            ("D5", Digital),
+            ("D6", Digital),
+            ("D7", Digital),
+        ],
+        controls: &[Webcam],
+    },
+    Kind {
+        id: "robotics",
+        module: Some("at8833.wasm"),
+        label: "Robotics module (two TT motors and a servo)",
+        pins: &[
+            ("SCL", Digital),
+            ("SDA", Digital),
+            ("NFAULT", Digital),
+            ("BIN1", Digital),
+            ("BIN2", Digital),
+            ("AIN2", Digital),
+            ("NSLEEP", Digital),
+            ("AIN1", Digital),
+            ("SERVO", Digital),
+        ],
+        controls: &[],
+    },
 ];
 
-/// A folder of parts beyond these: `kinds.json` (the kinds, as the
-/// catalogue spells them, each with its module) and the modules, in it or
-/// one folder down. None unless `KODE_EMU_EXTRA_PARTS` names one.
-pub fn extra_dir() -> Option<PathBuf> {
-    std::env::var_os("KODE_EMU_EXTRA_PARTS").filter(|p| !p.is_empty()).map(PathBuf::from)
-}
-
-/// The kinds of [`extra_dir`]'s `kinds.json`, read once.
-fn extra() -> &'static [Kind] {
-    static EXTRA: std::sync::OnceLock<Vec<Kind>> = std::sync::OnceLock::new();
-    EXTRA.get_or_init(|| {
-        let Some(dir) = extra_dir() else { return vec![] };
-        let path = dir.join("kinds.json");
-        match std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|t| kinds_of(&t)) {
-            Ok(k) => k,
-            Err(e) => {
-                eprintln!("kode-emu: {}: {e}", path.display());
-                vec![]
-            }
-        }
-    })
-}
-
-/// Kinds as the catalogue spells them (`{"kinds": [...]}`), for good: a
-/// kind lives as long as kode-emu does.
-fn kinds_of(text: &str) -> Result<Vec<Kind>, String> {
-    let j: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
-    let leak = |s: &str| -> &'static str { Box::leak(s.to_string().into_boxed_str()) };
-    let str_of = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(leak);
-    let num = |v: &Value, k: &str| v.get(k).and_then(Value::as_f64).unwrap_or(0.0) as f32;
-    let mut out = vec![];
-    for k in j["kinds"].as_array().ok_or("no \"kinds\" list")? {
-        let id = str_of(k, "id").ok_or("a kind with no id")?;
-        let pins: Vec<(&'static str, Wire)> = k["pins"]
-            .as_array()
-            .ok_or(format!("{id}: no pins"))?
-            .iter()
-            .map(|p| {
-                let wire = match p.get("wire").and_then(Value::as_str) {
-                    Some("analog") => Wire::Analog,
-                    Some("i2c") => Wire::I2c,
-                    _ if p.get("analog").and_then(Value::as_bool) == Some(true) => Wire::Analog,
-                    _ => Wire::Digital,
-                };
-                Ok((str_of(p, "name").ok_or(format!("{id}: a pin with no name"))?, wire))
-            })
-            .collect::<Result<_, String>>()?;
-        let controls: Vec<Control> = k["controls"]
-            .as_array()
-            .map(|cs| {
-                cs.iter()
-                    .filter_map(|c| {
-                        if let Some(l) = str_of(c, "hold") {
-                            Some(Hold(l, str_of(c, "down")?, str_of(c, "up")?))
-                        } else if let Some(l) = str_of(c, "tap") {
-                            Some(Tap(l, str_of(c, "input")?))
-                        } else if let Some(q) = str_of(c, "set") {
-                            Some(Set(
-                                q,
-                                str_of(c, "label")?,
-                                num(c, "min"),
-                                num(c, "max"),
-                                num(c, "step"),
-                                num(c, "start"),
-                            ))
-                        } else if c.get("screen").is_some() {
-                            Some(Screen)
-                        } else if c.get("webcam").is_some() {
-                            Some(Webcam)
-                        } else {
-                            None
-                        }
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        out.push(Kind {
-            id,
-            module: str_of(k, "module"),
-            label: str_of(k, "label").unwrap_or(id),
-            pins: Box::leak(pins.into_boxed_slice()),
-            controls: Box::leak(controls.into_boxed_slice()),
-        });
-    }
-    Ok(out)
-}
-
-/// Every kind: these and [`extra_dir`]'s.
+/// Every kind.
 pub fn kinds() -> impl Iterator<Item = &'static Kind> {
-    KINDS.iter().chain(extra().iter())
+    KINDS.iter()
 }
 
 pub fn kind(id: &str) -> Option<&'static Kind> {
@@ -438,14 +390,11 @@ fn modules_in(from: &Path) -> BTreeMap<String, PathBuf> {
 /// copied again when it is not the same there, so a part rebuilt in parts/
 /// is the one the next run takes.
 pub fn ensure_kit() -> Result<PathBuf, String> {
-    sync_kit(&parts_dir(), extra_dir().as_deref(), &kit_dir())
+    sync_kit(&parts_dir(), &kit_dir())
 }
 
-fn sync_kit(from: &Path, extra: Option<&Path>, dir: &Path) -> Result<PathBuf, String> {
-    let mut have = modules_in(from);
-    if let Some(e) = extra {
-        have.extend(modules_in(e));
-    }
+fn sync_kit(from: &Path, dir: &Path) -> Result<PathBuf, String> {
+    let have = modules_in(from);
     if let Some(m) = kinds().filter_map(|k| k.module).find(|m| !have.contains_key(*m)) {
         return Err(format!("{m} is not in {}: the checkout has no parts/", from.display()));
     }
@@ -632,23 +581,14 @@ mod tests {
             std::fs::write(from.join("espressif").join(m), m).unwrap();
         }
         std::fs::write(from.join("mine/mine.wasm"), "one").unwrap();
-        assert_eq!(sync_kit(&from, None, &dir).unwrap(), dir);
+        assert_eq!(sync_kit(&from, &dir).unwrap(), dir);
         assert_eq!(std::fs::read_to_string(dir.join("pushbutton.wasm")).unwrap(), "pushbutton.wasm");
         assert_eq!(std::fs::read_to_string(dir.join("mine.wasm")).unwrap(), "one");
         std::fs::write(from.join("mine/mine.wasm"), "two").unwrap();
-        sync_kit(&from, None, &dir).unwrap();
+        sync_kit(&from, &dir).unwrap();
         assert_eq!(std::fs::read_to_string(dir.join("mine.wasm")).unwrap(), "two", "a rebuilt part is taken");
-        let extra = root.join("extra");
-        std::fs::create_dir_all(extra.join("theirs")).unwrap();
-        std::fs::write(extra.join("theirs/theirs.wasm"), "x").unwrap();
-        sync_kit(&from, Some(&extra), &dir).unwrap();
-        assert_eq!(
-            std::fs::read_to_string(dir.join("theirs.wasm")).unwrap(),
-            "x",
-            "an extra folder's modules are taken too"
-        );
         std::fs::remove_file(from.join("espressif/sg90.wasm")).unwrap();
-        assert!(sync_kit(&from, None, &dir).unwrap_err().contains("sg90.wasm"));
+        assert!(sync_kit(&from, &dir).unwrap_err().contains("sg90.wasm"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -673,19 +613,6 @@ mod tests {
         assert_eq!(c["kinds"].as_array().unwrap().len(), KINDS.len());
         assert_eq!(c["positions"][7], json!({"pos": 8, "gpio": 21, "analog": true}));
         assert_eq!(kind("pushbutton").unwrap().pins, &[("A", Wire::Digital)]);
-    }
-
-    #[test]
-    fn extra_kinds_are_read_as_the_catalogue_spells_them() {
-        let k = kinds_of(r#"{"kinds": [{"id": "cam", "module": "cam.wasm", "label": "A camera",
-            "pins": [{"name": "SIOC", "analog": false}, {"name": "W", "analog": true}],
-            "controls": [{"webcam": true}, {"set": "temperature", "label": "T", "min": 0, "max": 9, "step": 1, "start": 3}]}]}"#)
-        .unwrap();
-        assert_eq!(k[0].id, "cam");
-        assert_eq!(k[0].module, Some("cam.wasm"));
-        assert_eq!(k[0].pins, &[("SIOC", Wire::Digital), ("W", Wire::Analog)]);
-        assert_eq!(k[0].controls, &[Webcam, Set("temperature", "T", 0.0, 9.0, 1.0, 3.0)]);
-        assert!(kinds_of(r#"{"kinds": [{"label": "no id"}]}"#).is_err());
     }
 
     #[test]

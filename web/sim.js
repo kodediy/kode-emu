@@ -8,6 +8,7 @@ const T = {
   HELLO: 0x01, FB_RECT: 0x10, PANEL: 0x11, LED: 0x20, HAPTIC: 0x21,
   PCM_OUT: 0x30, MIC_START: 0x31, MIC_STOP: 0x32, POWER_OFF: 0x40,
   TOUCH: 0x80, BUTTONS: 0x81, PCM_IN: 0x82, BATTERY: 0x83, MOTION: 0x8D,
+  PICTURE: 0x8E,
 };
 const BTN = { top: 1, bot: 2, left: 4, right: 8, up: 16, down: 32 };
 const W = 410, H = 502;
@@ -17,6 +18,26 @@ const device = $("device"), canvas = $("screen"), ctx2d = canvas.getContext("2d"
 const image = ctx2d.createImageData(W, H);
 let ws = null;
 let state = "off";
+
+// What the 3D bench (bench.js, a module) reads and calls: the glass it lays
+// on the Dot, and the hands it lends the person. It hears the rest as events
+// ("kd-j3", "kd-part", "kd-render", "kd-led", "kd-catalogue").
+const kd = window.kd = {
+  canvas, W, H, dim: 0, drawn: 0, led: [0, 0, 0],
+  touch: (pressed, x, y) => touchAt(pressed, x, y),
+  button: (name, down) => button(name, down),
+  part: (name, input) => partSend(name, input),
+  plug: (list) => sendJson({ j3: list }),
+  j3: () => j3Now,
+  kinds: () => j3Kinds,
+  state: (name) => j3States[name] ?? {},
+  gpioOf: (pos) => [8, 9, 10, 11, 12, 13, 14, 21, 19, 20, 17, 18, 15, 16][pos - 1],
+  power: () => powerOn(),
+  log: (line) => log(line),
+};
+function kdSay(what, detail) {
+  if (typeof CustomEvent === "function") window.dispatchEvent(new CustomEvent(`kd-${what}`, { detail }));
+}
 
 // ---- Wire --------------------------------------------------------------
 
@@ -106,8 +127,9 @@ function onJson(j) {
   if ("usb" in j) usbPanel(j.usb);
   if ("ir" in j && j.ir.sent) $("irsent").textContent = `Sent: ${j.ir.sent.said}`;
   if ("ble" in j) blePhone(j.ble);
-  if ("j3_catalogue" in j) j3Catalogue(j.j3_catalogue);
+  if ("j3_catalogue" in j) { j3Catalogue(j.j3_catalogue); kdSay("catalogue", j.j3_catalogue); }
   if ("j3" in j) j3Plugged(j.j3);
+  if ("appinstall" in j) kdSay("appinstall", j.appinstall);
   if ("part_state" in j) for (const [name, shown] of Object.entries(j.part_state)) j3Shown(name, shown);
   if ("part_render" in j) j3Render(j.part_render.name, j.part_render.hex);
   if ("nfc" in j) $("nfcst").textContent = j.nfc ? `Tag ${j.nfc.uid}${j.nfc.text ? ` ("${j.nfc.text}")` : ""} held to the antenna.` : "No tag at the antenna.";
@@ -165,6 +187,8 @@ $("j3plug").onclick = () => {
 };
 function j3Plugged(list) {
   j3Now = list;
+  if (webcam.part && !list.some((p) => p.name === webcam.part)) webcamStop();
+  kdSay("j3", list);
   $("j3st").textContent = list.length
     ? `${list.length} part${list.length > 1 ? "s" : ""} on J3.`
     : "Nothing plugged in. Espressif's virtual parts, plugged in and out while the Kode Dot runs.";
@@ -212,6 +236,12 @@ function j3Item(p) {
     } else if (c.screen) {
       const cv = document.createElement("canvas"); cv.width = 128; cv.height = 64;
       li.append(cv);
+    } else if (c.webcam) {
+      const b = document.createElement("button");
+      b.textContent = webcam.part === p.name ? "Stop webcam" : "Webcam";
+      b.onclick = () => (webcam.part === p.name ? webcamStop() : webcamStart(p.name, b));
+      b.className = "webcam";
+      buttons.append(b);
     }
   }
   if (buttons.childElementCount) li.append(buttons);
@@ -219,7 +249,66 @@ function j3Item(p) {
   li.append(shown);
   return li;
 }
+// ---- The Mac's webcam, as a camera part's scene ------------------------------
+// The page asks for the camera (the browser asks the person), draws it 800 x
+// 600, the part's scene, and sends a JPEG of it a few times a second; kode-emu
+// shows it to the part, which scales it to whatever the firmware programs.
+
+const webcam = { part: null, stream: null, timer: 0, video: null, busy: false };
+const WEBCAM_W = 800, WEBCAM_H = 600, WEBCAM_MS = 150;
+
+/** A PICTURE's payload: the part's name's length, its name, the JPEG. */
+function pictureFrame(name, jpeg) {
+  const id = new TextEncoder().encode(name);
+  const p = new Uint8Array(1 + id.length + jpeg.length);
+  p[0] = id.length; p.set(id, 1); p.set(jpeg, 1 + id.length);
+  return p;
+}
+
+async function webcamStart(name, b) {
+  webcamStop();
+  try {
+    webcam.stream = await navigator.mediaDevices.getUserMedia({ video: { width: 1280, height: 720 }, audio: false });
+  } catch (e) {
+    b.textContent = "Webcam";
+    log(`[kode-emu] the webcam: ${e.message}`);
+    return;
+  }
+  const video = webcam.video = document.createElement("video");
+  Object.assign(video, { muted: true, playsInline: true, srcObject: webcam.stream });
+  await video.play();
+  webcam.part = name;
+  const cv = document.createElement("canvas");
+  cv.width = WEBCAM_W; cv.height = WEBCAM_H;
+  const g = cv.getContext("2d");
+  webcam.timer = setInterval(() => {
+    if (webcam.busy || !video.videoWidth) return;
+    // The middle of the picture, at the scene's 4:3.
+    const vw = video.videoWidth, vh = video.videoHeight;
+    const sw = Math.min(vw, (vh * WEBCAM_W) / WEBCAM_H), sh = (sw * WEBCAM_H) / WEBCAM_W;
+    g.drawImage(video, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, WEBCAM_W, WEBCAM_H);
+    webcam.busy = true;
+    cv.toBlob(async (blob) => {
+      webcam.busy = false;
+      if (!blob || webcam.part !== name) return;
+      send(T.PICTURE, pictureFrame(name, new Uint8Array(await blob.arrayBuffer())));
+    }, "image/jpeg", 0.8);
+  }, WEBCAM_MS);
+  for (const x of document.querySelectorAll(`#j3-${name} button.webcam`)) x.textContent = "Stop webcam";
+}
+
+function webcamStop() {
+  clearInterval(webcam.timer);
+  webcam.stream?.getTracks().forEach((t) => t.stop());
+  const was = webcam.part;
+  Object.assign(webcam, { part: null, stream: null, timer: 0, video: null, busy: false });
+  if (was) for (const x of document.querySelectorAll(`#j3-${was} button.webcam`)) x.textContent = "Webcam";
+}
+
+const j3States = {};
 function j3Shown(name, s) {
+  j3States[name] = s;
+  kdSay("part", { name, state: s });
   const li = $(`j3-${name}`);
   if (!li) return;
   const strip = Number(s.pixels) > 0
@@ -229,6 +318,7 @@ function j3Shown(name, s) {
 }
 // An SSD1306's picture: a bit a pixel, rows top to bottom, 16 bytes a row, MSB first.
 function j3Render(name, hex) {
+  kdSay("render", { name, hex });
   const cv = $(`j3-${name}`)?.querySelector("canvas");
   if (!cv) return;
   const ctx = cv.getContext("2d"), img = ctx.createImageData(128, 64);
@@ -265,6 +355,9 @@ function blePhone(e) {
       break;
     }
     case "connected":
+      // The phone stops scanning to connect, as a phone does: Scan is Scan again.
+      bleScanning = false;
+      $("blescan").textContent = "Scan";
       $("blest").textContent = `Connected to ${e.address}.`;
       $("blepair").hidden = $("bledisc").hidden = false;
       $("bledevs").textContent = "";
@@ -431,6 +524,7 @@ const R5 = new Uint8Array(32).map((_, i) => (i * 527 + 23) >> 6);
 const G6 = new Uint8Array(64).map((_, i) => (i * 259 + 33) >> 6);
 
 function drawRect(buf, off, len) {
+  kd.drawn++;
   const dv = new DataView(buf, off, 8);
   const x = dv.getUint16(0, true), y = dv.getUint16(2, true), w = dv.getUint16(4, true), h = dv.getUint16(6, true);
   if (!w || !h || x + w > W || y + h > H || len < 8 + w * h * 2) return;
@@ -448,10 +542,13 @@ function drawRect(buf, off, len) {
 
 function panel([on, brightness]) {
   // The AMOLED dims by brightness; at 0 % or off it is black.
-  $("dim").style.opacity = on ? String(1 - Math.pow(brightness / 100, 0.6)) : "1";
+  kd.dim = on ? 1 - Math.pow(brightness / 100, 0.6) : 1;
+  $("dim").style.opacity = String(kd.dim);
 }
 
 function led([r, g, b]) {
+  kd.led = [r, g, b];
+  kdSay("led", [r, g, b]);
   const el = $("led"), m = Math.max(r, g, b);
   if (!m) { el.style.opacity = 0; return; }
   const k = 255 / m, c = `rgb(${r * k | 0},${g * k | 0},${b * k | 0})`;
@@ -462,6 +559,7 @@ function led([r, g, b]) {
 
 let shakeTimer = 0;
 function haptic(strength, ms) {
+  kdSay("haptic", { strength, ms });
   clearTimeout(shakeTimer);
   if (!strength) { device.classList.remove("shake"); return; }
   device.style.setProperty("--amp", `${(1 + strength / 12).toFixed(1)}px`);
@@ -471,11 +569,16 @@ function haptic(strength, ms) {
 
 function setState(s, detail = "", local = false) {
   state = s;
+  kdSay("state", { state: s, detail });
   const el = $("state");
   el.className = s;
   el.textContent = { running: "on", off: "off", crashed: "crashed", busy: "waiting" }[s] || s;
   $("power").textContent = s === "running" ? "On" : "Power on";
   $("power").disabled = s === "running";
+  // The top bar's state and the dock's power button say the same.
+  const top = $("topstate"), dock = $("dockpower");
+  if (top) { top.className = s; top.textContent = { running: "On", off: "Off", crashed: "Crashed", busy: "Waiting" }[s] || s; }
+  if (dock) { dock.textContent = s === "running" ? "● On" : s === "crashed" ? "⟳ Restart" : "▶ Power on"; dock.disabled = s === "running"; }
   $("reset").disabled = s !== "running";
   const b = $("banner");
   b.innerHTML = "";
@@ -524,8 +627,13 @@ let fingerDown = false, lastMove = 0;
 
 function touch(e, pressed) {
   const r = glass.getBoundingClientRect();
-  const x = Math.max(0, Math.min(W - 1, Math.round((e.clientX - r.left) / r.width * W)));
-  const y = Math.max(0, Math.min(H - 1, Math.round((e.clientY - r.top) / r.height * H)));
+  touchAt(pressed, (e.clientX - r.left) / r.width * W, (e.clientY - r.top) / r.height * H);
+}
+
+// A finger at (x, y) on the glass, in its pixels: the window's and the bench's.
+function touchAt(pressed, gx, gy) {
+  const x = Math.max(0, Math.min(W - 1, Math.round(gx)));
+  const y = Math.max(0, Math.min(H - 1, Math.round(gy)));
   const p = new Uint8Array(5), dv = new DataView(p.buffer);
   p[0] = pressed ? 1 : 0; dv.setUint16(1, x, true); dv.setUint16(3, y, true);
   send(T.TOUCH, p);
@@ -582,6 +690,7 @@ function button(name, down) {
 }
 
 function setButton(name, down) {
+  kdSay("button", { name, down });
   const bit = BTN[name], next = down ? mask | bit : mask & ~bit;
   document.querySelector(`[data-btn="${name}"]`).classList.toggle("down", down);
   if (next === mask) return;
@@ -596,13 +705,31 @@ for (const el of document.querySelectorAll("[data-btn]")) {
   el.addEventListener("pointercancel", () => button(name, false));
 }
 
-const KEYS = { t: "top", T: "top", b: "bot", B: "bot", ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" };
-for (const [ev, down] of [["keydown", true], ["keyup", false]]) {
-  window.addEventListener(ev, (e) => {
-    if (e.target === $("cmd") || e.repeat || !(e.key in KEYS)) return;
-    e.preventDefault(); audioUnlock(); button(KEYS[e.key], down);
-  });
-}
+// A the blue one (top), B the red one (bottom), as the board's silkscreen
+// pairs them with a game pad's; T stays for the top one too.
+const KEYS = { a: "top", A: "top", t: "top", T: "top", b: "bot", B: "bot", ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" };
+// The keys held down now, by their code: each is let go wherever it is let
+// go (in a field too), and all of them when the window loses the keyboard.
+const keysDown = new Map();
+window.addEventListener("keydown", (e) => {
+  if (e.target?.closest?.("input, textarea, select, .CodeMirror") || e.repeat || !(e.key in KEYS)) return;
+  if (e.metaKey || e.ctrlKey || e.altKey) return;   // Cmd-A and the like stay the browser's
+  e.preventDefault(); audioUnlock();
+  keysDown.set(e.code, KEYS[e.key]);
+  button(KEYS[e.key], true);
+});
+window.addEventListener("keyup", (e) => {
+  const name = keysDown.get(e.code);
+  if (!name) return;
+  keysDown.delete(e.code);
+  e.preventDefault();
+  // Another key on the same button (A and T) keeps it down.
+  if (![...keysDown.values()].includes(name)) button(name, false);
+});
+window.addEventListener("blur", () => {
+  for (const name of new Set(keysDown.values())) button(name, false);
+  keysDown.clear();
+});
 
 // ---- Battery ---------------------------------------------------------------
 
@@ -732,6 +859,12 @@ let ac = null, speaker = null, micNode = null, micStream = null, micRate = 48000
 let audioReady = null;
 
 async function audioUnlock() {
+  // Over plain http from another machine the browser gives a page no
+  // worklets (nor the microphone): only https and localhost have them.
+  if (window.isSecureContext === false) {
+    $("sound").textContent = "No sound: this page needs https or localhost";
+    return;
+  }
   audioReady ||= (async () => {
     ac = new AudioContext({ sampleRate: 48000 });
     await ac.audioWorklet.addModule("audio-worklet.js");
@@ -841,3 +974,7 @@ if (window.parent !== window && document.documentElement.classList.contains("emb
   };
   for (const ev of ["pointerdown", "keydown"]) window.addEventListener(ev, activity, true);
 }
+
+// ---- The dock over the stage: power and reset, as the side panel's ----------
+$("dockpower").onclick = powerOn;
+$("dockreset").onclick = () => sendJson({ power: "reset" });

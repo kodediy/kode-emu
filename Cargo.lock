@@ -625,6 +625,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "kodedot-web"
+version = "0.0.1"
+dependencies = [
+ "cosim",
+ "kodedot-board",
+ "kodedot-chips",
+ "kodedot-usb",
+ "serde_json",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"

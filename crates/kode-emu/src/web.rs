@@ -22,14 +22,10 @@ const MAX_APP: usize = 16 * 1024 * 1024;
 /// The largest message a page may send (a microphone frame is 8 KB).
 const MAX_MSG: usize = 1 << 20;
 
-/// The page's files: `$KODE_EMU_WEB`, or web/ in the checkout this binary
-/// was built from. Read
+/// The page's files: web/ in the checkout this binary was built from. Read
 /// from disk on every request, so the page can be edited without a rebuild.
 pub fn web_dir() -> PathBuf {
-    match std::env::var_os("KODE_EMU_WEB") {
-        Some(p) if !p.is_empty() => PathBuf::from(p),
-        _ => PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web")),
-    }
+    PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web"))
 }
 
 pub fn app(bridge: Arc<Bridge>) -> Router {

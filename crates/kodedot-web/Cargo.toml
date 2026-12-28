@@ -1,0 +1,16 @@
+[package]
+name = "kodedot-web"
+version = "0.0.1"
+description = "The Kode Dot's board as a co-simulation peer inside a browser tab, for esp-emu's WebAssembly build"
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+kodedot-board = { path = "../kodedot-board" }
+kodedot-usb = { path = "../kodedot-usb" }
+serde_json = "1"
+kodedot-chips = { path = "../kodedot-chips" }
+cosim = { path = "../cosim" }

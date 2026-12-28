@@ -1,0 +1,11 @@
+{
+ "piece": "camera-module",
+ "fingerprint": "5f34103229337086",
+ "units": "m",
+ "size_mm": [
+  46.6,
+  7.99,
+  52.0
+ ],
+ "frame": "glTF: Y up; a point (x, y, z) of the .blend is (x, z, -y)"
+}

@@ -1,0 +1,11 @@
+{
+ "piece": "robotics-module",
+ "fingerprint": "591b6422609757e5",
+ "units": "m",
+ "size_mm": [
+  47.0,
+  12.0,
+  51.22
+ ],
+ "frame": "glTF: Y up; a point (x, y, z) of the .blend is (x, z, -y)"
+}

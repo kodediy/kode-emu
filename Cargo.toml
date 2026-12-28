@@ -1,7 +1,12 @@
 [workspace]
 resolver = "2"
-members = ["crates/kodedot-chips", "crates/cosim", "crates/kode-emu", "crates/kodedot-board", "crates/kodedot-usb"]
+members = ["crates/kodedot-chips", "crates/cosim", "crates/kode-emu", "crates/kodedot-board", "crates/kodedot-usb", "crates/kodedot-web"]
 
 [workspace.package]
 edition = "2021"
 license = "GPL-3.0-or-later"
+
+# The board in a browser tab (crates/kodedot-web, built by web-tab/assemble.sh).
+[profile.web]
+inherits = "release"
+lto = true

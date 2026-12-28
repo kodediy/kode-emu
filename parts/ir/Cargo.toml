@@ -1,0 +1,25 @@
+# The Kode Dot's infrared, on its ESP32-C5: the emitters on IO24 and the
+# TSOP75338 receiver on IO23, as an esp-emu virtual part compiled to
+# WebAssembly, for the tab. README.md says what it models.
+#
+# Its own workspace, so it builds on its own for wasm32.
+[workspace]
+
+[package]
+name = "kodedot-ir"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# Espressif's part SDK, at the esp-emu kode-emu runs.
+esp-part = { git = "https://github.com/espressif/esp-emulator", tag = "v1.6.0" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true

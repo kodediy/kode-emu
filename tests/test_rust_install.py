@@ -135,6 +135,20 @@ async def test_the_old_flags_still_work(exe, sim, tmp_path):
     assert r.returncode == 1 and "unexpected argument" not in r.stderr, r.stderr
 
 
+async def test_starting_again_puts_the_last_app_in_again(exe, sim, tmp_path):
+    """The table's "Start again": a reset alone would go back to kodeOS."""
+    r = await asyncio.to_thread(install, exe, sim.cache, app(tmp_path))
+    assert r.returncode == 0, r.stderr
+    wrote = f"fake: write-region 0x1a00000 {len(APP)}"
+    async with aiohttp.ClientSession() as s, s.ws_connect(f"{sim.url}ws") as ws:
+        await ws.send_str('{"power": "again"}')
+        for _ in range(100):
+            if sim.printed().count(wrote) == 2:
+                break
+            await asyncio.sleep(0.1)
+    assert sim.printed().count(wrote) == 2
+
+
 async def test_mailbox_without_app_pending_says_so(exe, fake_emu, tmp_path, monkeypatch):
     monkeypatch.setenv("FAKE_NO_MAILBOX", "1")
     s = await start(exe, tmp_path)

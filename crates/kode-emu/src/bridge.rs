@@ -7,7 +7,8 @@
 //!
 //! Page to bridge: binary KD frames for the Kode Dot's chips (TOUCH,
 //! BUTTONS, BATTERY, and PCM_IN for the codec's microphone), and JSON
-//! `{"console_in": line}`, `{"power": "on"|"reset"}`, `{"sd": bool}`,
+//! `{"console_in": line}`, `{"power": "on"|"reset"|"again"}`
+//! (`again`: the last app put in starts over, and the table with it), `{"sd": bool}`,
 //! `{"mic": bool}` (the Mac's microphone on or off, for every page),
 //! `{"ir": {"nec": {"addr": n, "cmd": n}}}` (a remote pointed at the Kode Dot),
 //! `{"rfid": {"em4100": "0102030405" | null}}` (a 125 kHz card held to it, or taken away),
@@ -556,6 +557,8 @@ pub struct Bridge {
     /// A project's app, as Run last built it: installed into kodeOS at every
     /// boot, as esp-emu starts each time from the factory kodeOS.
     app: Mutex<Option<PathBuf>>,
+    /// The last app put in through the mailbox, for [`Bridge::again`].
+    put_in: Mutex<Option<Vec<u8>>>,
     /// Set as [`Bridge::close`] begins: a boot under way gives up, and no
     /// other starts.
     closing: tokio::sync::watch::Sender<bool>,
@@ -591,6 +594,7 @@ impl Bridge {
         let j3 = cfg.j3.clone();
         let app = Mutex::new(cfg.app.clone());
         Arc::new(Bridge {
+            put_in: Mutex::new(None),
             firmware,
             app,
             cfg,
@@ -1143,6 +1147,23 @@ impl Bridge {
         }
     }
 
+    /// All as it started: the last app put in, again (a reset alone goes back
+    /// to kodeOS), and what is on the table back in its place.
+    pub async fn again(self: &Arc<Self>) {
+        let image = self.put_in.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        match image {
+            Some(image) => {
+                if let Err(e) = self.install_image(image).await {
+                    return self.line(&format!("[kode-emu] it did not start again: {}", e.0));
+                }
+            }
+            None => self.reset().await,
+        }
+        if let Some(t) = self.table() {
+            t.asked(&json!({"reset": true}));
+        }
+    }
+
     /// What an app sent through the infrared: said on the console and to
     /// every page.
     fn ir_sent(&self, frame: &[crate::ir::Symbol]) {
@@ -1608,6 +1629,11 @@ impl Bridge {
         match j.get("power").and_then(Value::as_str) {
             Some("on") => self.power_on_from_page().await,
             Some("reset") => self.reset().await,
+            Some("again") => {
+                // Its page can go on asking meanwhile.
+                let me = self.clone();
+                tokio::spawn(async move { me.again().await });
+            }
             _ => {}
         }
     }
@@ -1773,7 +1799,9 @@ impl Bridge {
         let me = self.clone();
         let work = tokio::spawn(async move {
             let _one = one;
-            me.to_mailbox(&emu, &image, &dir.0).await
+            let at = me.to_mailbox(&emu, &image, &dir.0).await?;
+            *me.put_in.lock().unwrap_or_else(PoisonError::into_inner) = Some(image);
+            Ok(at)
         });
         work.await.unwrap_or_else(|e| Err(format!("the mailbox upload stopped: {e}")))
     }

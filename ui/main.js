@@ -93,7 +93,7 @@ $("dock").append(...[
   button("dot", t("Kode Dot"), () => look("dot"), ".view"),
   world && button("scene", t("Scene"), () => look("scene"), ".view"),
   el("hr"),
-  world && button("back", t("Start again"), () => { world.clearTrail(); link.ask({ power: "reset" }); link.ask({ table: { reset: true } }); }),
+  world && button("back", t("Start again"), () => { world.clearTrail(); link.ask({ power: "again" }); }),
   speaker, more].filter(Boolean));
 
 // ---- How it goes ----
@@ -119,6 +119,7 @@ function listen() {
     if (/into the mailbox/.test(line)) { now.putting = true; now.ready = false; }
     // kodeOS says each program as it starts: its own, then the app.
     else if (/, an app$/.test(line.trim())) { now.ready = true; now.putting = false; }
+    else if (/did not (install|start again)/.test(line)) { now.ready = true; now.putting = false; }
     else return;
     show();
   });
@@ -131,6 +132,8 @@ setInterval(async () => {
     const at = performance.now(), ms = (await (await fetch("../api/stats")).json()).sim_ms;
     if (ms < (now.ms ?? 0)) read = [];   // it was reset
     now.ms = ms;
+    // Joined late, or in kodeOS itself: no app to wait for.
+    if (!now.putting && now.state === "running" && ms > 4000) now.ready = true;
     read.push({ ms, at });
     if (read.length > 4) read.shift();
     now.pace = read.length > 1 ? (ms - read[0].ms) / (at - read[0].at) : null;

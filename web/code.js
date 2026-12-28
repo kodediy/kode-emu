@@ -9,7 +9,7 @@
   let editor = null, path = null, saved = "", busy = false, app = "";
 
   const say = (t) => { st.textContent = t; };
-  const modeOf = (p) => /\.(c|h|cpp|hpp)$/i.test(p) ? "text/x-csrc" : /\.md$/i.test(p) ? "markdown"
+  const modeOf = (p) => /\.(c|h|cpp|hpp)$/i.test(p) ? "text/x-csrc" : /\.md$/i.test(p) ? { name: "markdown", xml: false }
     : /CMakeLists\.txt$|\.cmake$/i.test(p) ? "cmake" : null;
   const dirty = () => editor && path && editor.getValue() !== saved;
 

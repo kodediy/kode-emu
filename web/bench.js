@@ -836,8 +836,9 @@ async function plugged(list) {
     let it = parts.get(p.name);
     if (!it || it.kind !== p.kind) {
       if (it) scene.remove(it.group);
-      const make = SHAPES[p.kind];
-      if (!make) return;
+      // The kind comes from the bridge: only a shape of this table is called.
+      const make = Object.hasOwn(SHAPES, p.kind) ? SHAPES[p.kind] : null;
+      if (typeof make !== "function") return;
       const shape = make();
       const group = new THREE.Group();
       group.add(shape.g);

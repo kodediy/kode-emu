@@ -1,0 +1,33 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Kode Emu",
+  "version": "0.1.0",
+  "identifier": "diy.kode.emu",
+  "build": { "frontendDist": "opening" },
+  "app": {
+    "windows": [],
+    "security": { "csp": null }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["app"],
+    "category": "DeveloperTool",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
+    "externalBin": ["bin/kode-emu"],
+    "resources": {
+      "../ui/": "ui/",
+      "../web/": "web/",
+      "../parts/": "parts/",
+      "../examples/servo-arm/": "examples/servo-arm/",
+      "../LICENSE": "LICENSE",
+      "../NOTICE.md": "NOTICE.md",
+      "../target/mujoco/licenses/": "licenses/mujoco/"
+    },
+    "macOS": {
+      "minimumSystemVersion": "13.0",
+      "signingIdentity": "-",
+      "frameworks": ["../target/mujoco/lib/libmujoco.4.2.0.dylib"],
+      "infoPlist": "Info.plist"
+    }
+  }
+}

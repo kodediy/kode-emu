@@ -1,0 +1,59 @@
+# The Mac app (app/), built on a Mac and opened there: it has to turn the Kode
+# Dot on and show its table. The app is left as an artifact, to try it by hand.
+name: app
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["claude/project-thread-modqqp"]
+
+concurrency:
+  group: app-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            app
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Build
+        run: tools/make_app.sh --bundles app
+
+      - name: The checkout out of the way, so that only what the app carries is used
+        run: |
+          mkdir -p ~/try && ditto "app/target/release/bundle/macos/Kode Emu.app" ~/try/"Kode Emu.app"
+          mv target target-away
+          find ~/try -maxdepth 5 | head -60
+          otool -L ~/try/"Kode Emu.app"/Contents/MacOS/kode-emu
+          codesign --verify --deep --strict ~/try/"Kode Emu.app"
+
+      - name: Open it
+        run: tools/try_app.sh ~/try/"Kode Emu.app" shots
+
+      - name: Pack
+        if: always()
+        run: ditto -c -k --keepParent ~/try/"Kode Emu.app" kode-emu-mac.zip
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: kode-emu-mac
+          path: kode-emu-mac.zip
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: shots
+          path: shots

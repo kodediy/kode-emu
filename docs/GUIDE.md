@@ -78,8 +78,8 @@ configures nor solves its dependencies again.
    ```
    The binary uses the page (`web/`) and the parts (`parts/`) of the checkout
    it was built from, so keep the checkout where it is.
-3. `esp-emu` **1.3.0** - installed by kode-emu on its first run, with
-   Espressif's installer, into `~/Library/Caches/kode-emu/esp-emu-1.3.0`
+3. `esp-emu` **1.6.0** - installed by kode-emu on its first run, with
+   Espressif's installer, into `~/Library/Caches/kode-emu/esp-emu-1.6.0`
    (`$KODE_EMU_TOOLS` moves that folder; an `esp-emu` on PATH is left alone;
    `KODE_EMU_ESP_EMU` names another binary to run instead). Beside it, on the
    first run too, the C5's firmware: kode_slave_c5, fetched from GitHub and
@@ -385,12 +385,9 @@ python -m esptool --chip esp32p4 merge-bin --pad-to-size 32MB -o kodeos.bin \
 kode-emu run --firmware kodeos.bin
 ```
 
-Its console is its USB-Serial/JTAG through esp-emu's stdin and stdout. esp-emu
-drops what does not fit in the USB-Serial/JTAG's 64-byte receive FIFO
-([esp-emulator#86](https://github.com/espressif/esp-emulator/issues/86)), so
-kode-emu hands the console's input on 64 bytes at a time, 2 ms of the Kode
-Dot's own time apart: some 14 KB a second, so a `kcli.py file-put` of a
-megabyte takes over a minute. Installs go through the mailbox, which does
+Its console is its USB-Serial/JTAG through esp-emu's stdin and stdout. Since
+esp-emu 1.4.0 what does not fit in its 64-byte receive FIFO waits, as on a USB
+cable, so kode-emu hands the console's input on whole. Installs go through the mailbox, which does
 not use the console.
 
 With the computer plugged in on the page ("Computer (USB)"), kodeOS's dock
@@ -587,7 +584,7 @@ stop talking, not the cable go.
 | The C5's infrared | ✓ what an app sends is decoded, and a remote's keys reach the receiver (below) |
 | The C5's 32 kHz crystal | ✗ |
 | JPEG and PPA | ~ esp-emu's (not decoding to YUV); not yet tried by kode-emu's tests |
-| Light sleep | ✗ not in esp-emu 1.3.0 |
+| Light sleep | ~ the P4's is in esp-emu 1.6.0 (woken by the timer or a GPIO), not yet tried by kode-emu's tests; ✗ the C5's |
 | IMU (QMI8658A), magnetometer (QMC5883P) | ✓ the page poses the board (pitch, roll, heading), shakes it and brings a magnet near; the chips answer in the scales the driver asked for (below) |
 | 125 kHz RFID | ✓ an EM4100 card held to the antenna (below) |
 | NFC | ✓ a Type 2 tag held to the reader (below) |

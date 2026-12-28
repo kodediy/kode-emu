@@ -42,6 +42,7 @@ jobs:
           codesign --verify --deep --strict ~/try/"Kode Emu.app"
 
       - name: Open it
+        timeout-minutes: 5
         run: tools/try_app.sh ~/try/"Kode Emu.app" shots
 
       - name: Pack

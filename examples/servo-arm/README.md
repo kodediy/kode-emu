@@ -20,11 +20,13 @@ firmware/servo_arm/       the app: it works out both angles and sends the pulses
 # 1. The app, built outside kode-emu: either of these
 cd examples/servo-arm && kode build firmware/servo_arm && cd -
 cd examples/servo-arm/firmware/servo_arm && idf.py build && cd -
-# 2. The Kode Dot, with the app and its two servos
-kode-emu run examples/servo-arm
-# 3. The arm (on a Mac, --view needs mjpython in place of python)
-uv run --with mujoco --with websockets tools/physics.py examples/servo-arm --view
+# 2. The Kode Dot, with the app and the arm on its table
+tools/get_mujoco.sh          # once
+kode-emu run examples/servo-arm --no-open
 ```
+
+Then open `http://127.0.0.1:8765/ui/`. The Mac app (`tools/make_app.sh`) opens on
+this project by itself, with the app in `.kode/artifacts/` already built.
 
 Press the Kode Dot's top button: the arm writes KODE in the air and knocks the
 tower down.
@@ -43,14 +45,13 @@ kode-emu lays the parts out by itself.
 
 ## How they stay in step
 
-kode-emu says each servo's pulse on the page's WebSocket with the emulated time
-it changed at, `{"servo": {"name", "at_ns", "period_ns", "high_ns"}}`, and every
-5 ms how far that time has come, `{"clock": ns}`. The physics runs up to there
-and no further, so the result does not depend on how fast the computer emulates.
+MuJoCo runs inside kode-emu (`crates/kode-physics`). It takes each servo's pulse
+with the emulated time it changed at, and runs up to that time and no further, so
+the result does not depend on how fast the computer emulates. The page draws what
+it hears: where each body is, every 15 ms of emulated time.
 
 ## What it does not do yet
 
-- The arm shows in MuJoCo's window, not in kode-emu's.
 - Nothing comes back: no sensor of the Dot feels the arm.
 - Plugging a servo in or out restarts the Kode Dot (it did not before).
 - The servos' force, speed and weight are an MG90S's data sheet, not measured.

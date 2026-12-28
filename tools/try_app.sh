@@ -8,12 +8,19 @@ out=$2
 mkdir -p "$out"
 "$app/Contents/MacOS/kode-emu-app" > "$out/said.log" 2>&1 &
 pid=$!
+# A picture, but not at any price: the Mac may ask first who may take one.
+shot() {
+  screencapture -x "$1" &
+  s=$!
+  sleep 4
+  kill $s 2>/dev/null || true
+}
 n=0
 until grep -q 'the Kode Dot is at' "$out/said.log"; do
   n=$((n + 1))
   if [ $n -gt 120 ] || ! kill -0 $pid; then
     cat "$out/said.log"
-    screencapture -x "$out/failed.png" || true
+    shot "$out/failed.png" || true
     exit 1
   fi
   sleep 1
@@ -22,17 +29,21 @@ echo "the Kode Dot on after $n s"
 url=$(sed -n 's/.*the Kode Dot is at \([^ ]*\).*/\1/p' "$out/said.log" | head -1)
 for t in 5 20 35; do
   sleep 15
-  screencapture -x "$out/$t.png" || true
-  curl -s "${url}api/stats"
+  shot "$out/$t.png" || true
+  curl -s -m 10 "${url}api/stats"
   echo
 done
-curl -s "${url}api/scene" | head -c 300
+curl -s -m 10 "${url}api/scene" | head -c 300
 echo
-osascript -e 'tell application "Kode Emu" to quit' || kill $pid
+# Quit as Cmd-Q does. A Mac that asks first who may do so is not waited for.
+osascript -e 'with timeout of 10 seconds' -e 'tell application "Kode Emu" to quit' -e 'end timeout' &
+sleep 12
+kill $! 2>/dev/null || true
+if kill -0 $pid 2>/dev/null; then echo "it did not quit when asked"; kill $pid; fi
 n=0
-while pgrep -f 'kode-emu|esp-emu' >/dev/null; do
+while pgrep -f 'MacOS/kode-emu|esp-emu' >/dev/null; do
   n=$((n + 1))
-  [ $n -le 15 ] || { echo "left running:"; pgrep -fl 'kode-emu|esp-emu'; exit 1; }
+  [ $n -le 15 ] || { echo "left running:"; pgrep -fl 'MacOS/kode-emu|esp-emu'; exit 1; }
   sleep 1
 done
 echo "nothing left running"

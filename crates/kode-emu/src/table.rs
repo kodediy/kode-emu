@@ -49,7 +49,7 @@ impl Table {
                         }
                         Said::Clock(ns) => world.run_to(ns),
                         Said::Reset => {
-                            world.reset();
+                            world.restart();
                             told = None;
                         }
                     }
@@ -83,7 +83,7 @@ impl Table {
     }
 
     /// What a page asks of it: `{"grab": {"body", "at", "to"}}`, `{"grab":
-    /// null}` to let go, `{"reset": true}`.
+    /// null}` to let go, `{"reset": true}` as the Kode Dot is reset too.
     pub fn asked(&self, j: &Value) {
         if let Some(g) = j.get("grab") {
             let point = |k: &str| -> Option<[f64; 3]> {

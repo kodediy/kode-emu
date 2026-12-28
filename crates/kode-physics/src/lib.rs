@@ -342,6 +342,13 @@ impl World {
         unsafe { mj_forward(self.model, self.data) };
     }
 
+    /// Everything as the scene starts, for a Kode Dot that starts too: no
+    /// servo has been sent anywhere yet.
+    pub fn restart(&mut self) {
+        self.servos.iter_mut().for_each(|s| s.pulse_ns = None);
+        self.reset();
+    }
+
     /// The emulated time it has reached.
     pub fn at_ns(&self) -> u64 {
         self.at_ns.unwrap_or(0)
@@ -475,6 +482,35 @@ mod tests {
         assert!(!w.grab(g(0, 0.1)), "the table");
         assert!(!w.grab(g(999, 0.1)));
         assert!(!w.grab(g(1, f64::NAN)));
+    }
+
+    #[test]
+    fn a_hand_beats_a_servo_and_it_goes_back_when_let_go() {
+        let mut w = arm();
+        w.pulse("shoulder", 0, 1_500_000);
+        w.pulse("elbow", 0, 1_500_000);
+        run(&mut w, 0, 200);
+        let forearm = body(&w, "Forearm");
+        let [x, y, z] = at(&w, forearm).map(f64::from);
+        w.grab(Some(Grab { body: forearm, at: [0.0; 3], to: [x - 0.06, y, z - 0.03] }));
+        run(&mut w, 200, 600);
+        assert!(servo(&w, 0)[1].to_degrees().abs() > 10.0, "{:?}", servo(&w, 0));
+        w.grab(None);
+        run(&mut w, 800, 800);
+        assert!(servo(&w, 0)[1].to_degrees().abs() < 4.0, "{:?}", servo(&w, 0));
+    }
+
+    #[test]
+    fn a_restart_brings_the_tower_back_even_from_under_the_arm() {
+        let mut w = arm();
+        let start = w.poses();
+        // It lies down where the tower stands, as the app leaves it.
+        w.pulse("shoulder", 0, 1_970_000);
+        w.pulse("elbow", 0, 1_630_000);
+        run(&mut w, 0, 1000);
+        w.restart();
+        assert_eq!(w.poses()[8..], start[8..]);
+        assert!(w.servos.iter().all(|s| s.pulse_ns.is_none()));
     }
 
     #[test]

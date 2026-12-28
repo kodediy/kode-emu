@@ -160,7 +160,10 @@ void kp_pull(const mjModel* m, mjData* d, int body, const double at[3], const do
   mj_objectVelocity(m, d, mjOBJ_BODY, body, v, 0);
   mju_sub3(arm, p, d->xpos + 3 * body);
   mju_cross(spin, v, arm);
-  double mass = m->body_subtreemass[body], k = 900 * mass, c = 2 * mju_sqrt(k * mass);
+  double mass = m->body_subtreemass[body], k = 900 * mass;
+  /* What hangs from a joint is held by its servo: enough of a pull to beat it. */
+  if (m->body_dofnum[body] != 6 && k < 80) k = 80;
+  double c = 2 * mju_sqrt(k * mass);
   for (int a = 0; a < 3; a++) f[a] = k * (to[a] - p[a]) - c * (v[3 + a] + spin[a]);
   mjtNum n = mju_norm3(f);
   if (n > most) mju_scl3(f, f, most / n);

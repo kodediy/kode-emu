@@ -1,0 +1,153 @@
+// The window: one table, with the Kode Dot and what it moves on it.
+
+import * as THREE from "three";
+import { Advanced } from "./advanced.js";
+import { Cards } from "./cards.js";
+import { Dot } from "./dot.js";
+import { Hands } from "./hands.js";
+import { Link } from "./link.js";
+import { el } from "./make.js";
+import { Sound } from "./sound.js";
+import { Stage } from "./stage.js";
+import { num, t } from "./words.js";
+import { World } from "./world.js";
+
+const $ = (id) => document.getElementById(id);
+/** J3's positions, as kode-sdk's GPIOs. */
+const J3 = [8, 9, 10, 11, 12, 13, 14, 21, 19, 20, 17, 18, 15, 16];
+/** What there is to know of the Kode Dot now, for whoever draws it. */
+const now = { battery: { percent: 80, usb: true }, sd: true, j3: [], gpio: (pos) => `GPIO${J3[pos - 1]}`, state: "off", ready: false };
+
+const link = new Link(new URL("../ws", location.href).href.replace(/^http/, "ws"));
+link.on("battery", (b) => { now.battery = b; });
+link.on("sd", (s) => { now.sd = !!s; });
+const wired = new Promise((done) => link.on("j3", (list) => { now.j3 = list; done(); }));
+
+const stage = new Stage($("table"));
+const sound = new Sound(link);
+
+// ---- What is on the table ----
+//
+// All that listens is made first, and then the line is opened: the screen, the
+// console so far and what is plugged in come at once, as the page joins.
+
+const about = await fetch("../api/scene").then((r) => (r.ok ? r.json() : null)).catch(() => null);
+const world = about && new World(stage, about);
+const [x, y] = about?.scene.dot ?? [0, 0];
+const dot = new Dot(stage, link, x * 1000, -y * 1000);
+if (world) link.on("poses", (p) => world.hear(p));
+const advanced = new Advanced(stage, link, world, now);
+listen();
+link.connect();
+await wired;
+await Promise.all([dot.load(now.j3.length > 0), world?.load()]);
+// With no pose heard yet, the bodies are where the scene starts: the first pose comes with the clock.
+if (world) stage.moving.push(() => world.join(dot, (part) => { const p = now.j3.find((q) => q.name === part); return p && now.gpio(Object.values(p.pins)[0]); }));
+
+const boxes = {
+  dot: () => new THREE.Box3().setFromObject(dot.glass).expandByVector(new THREE.Vector3(8, 4, 26)).translate(new THREE.Vector3(0, 0, 10)),
+  scene: () => world.box().union(new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(-20, 80, 0), new THREE.Vector3(120, 160, 60))),
+};
+boxes.all = () => { const b = new THREE.Box3().setFromObject(dot.group); return world ? b.union(boxes.scene()) : b; };
+const from = { dot: new THREE.Vector3(0, 1, 0.42), scene: new THREE.Vector3(-0.12, 0.3, 1), all: new THREE.Vector3(0.06, 0.62, 1) };
+if (!world) from.all = from.dot;
+const look = (what, at_once) => { $("about").classList.toggle("away", what !== "all"); stage.look(boxes[what](), from[what], at_once); };
+{
+  // The mat's middle under the middle of it all, along the table.
+  const c = boxes.all().getCenter(new THREE.Vector3());
+  stage.mat.position.set(c.x, 0, world ? -6 : 11);
+}
+look("all", true);
+stage.host.classList.add("laid");
+
+if (about?.project) {
+  $("about").hidden = false;
+  $("about").querySelector("h1").textContent = about.project.title ?? "";
+  $("about").querySelector("p").textContent = about.project.summary ?? "";
+}
+
+// ---- What is over it ----
+
+const cards = new Cards(stage, link, dot, world, now);
+const hands = new Hands(stage, link, dot, world, { open: (id) => cards.open(id), title: (id) => cards.title(id) });
+
+const ICON = {
+  all: '<path d="M4 9V5a1 1 0 0 1 1-1h4M20 9V5a1 1 0 0 0-1-1h-4M4 15v4a1 1 0 0 0 1 1h4M20 15v4a1 1 0 0 1-1 1h-4"/>',
+  dot: '<rect x="6" y="2.5" width="12" height="19" rx="3"/><rect x="8.7" y="5.3" width="6.6" height="7.6" rx="1.6"/><path d="M9.7 17h.01M14.3 17h.01"/>',
+  scene: '<path d="M4 21h8M8 21v-5M8 16l4-8 6 3"/><circle cx="8" cy="16" r="1.6"/><circle cx="12" cy="8" r="1.6"/><path d="M18 9v4"/>',
+  back: '<path d="M4 5v5h5"/><path d="M4.6 10A8 8 0 1 1 4 13.5"/>',
+  sound: '<path d="M4 9.5v5h3.5L12 19V5L7.5 9.5z"/><path d="M16 9a4.5 4.5 0 0 1 0 6M18.7 6.5a8 8 0 0 1 0 11"/>',
+  advanced: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
+};
+const button = (icon, name, act, kind = "") => {
+  const b = el(`button${kind}`, { onclick: act, title: name });
+  b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[icon]}</svg>`;
+  b.append(el("span", {}, name));
+  return b;
+};
+const speaker = button("sound", t("Sound"), () => { sound.on = !sound.on; speaker.setAttribute("aria-pressed", String(!sound.on)); speaker.style.opacity = sound.on ? 1 : 0.55; }, ".quiet");
+const more = button("advanced", t("Advanced"), () => advanced.show(advanced.box.hidden), ".quiet");
+advanced.onshow = (on) => { more.setAttribute("aria-pressed", String(on)); document.body.classList.toggle("wide", on); };
+$("dock").append(...[
+  button("all", t("Everything"), () => look("all"), ".view"),
+  button("dot", t("Kode Dot"), () => look("dot"), ".view"),
+  world && button("scene", t("Scene"), () => look("scene"), ".view"),
+  el("hr"),
+  world && button("back", t("Start again"), () => { world.clearTrail(); link.ask({ power: "reset" }); link.ask({ table: { reset: true } }); }),
+  speaker, more].filter(Boolean));
+
+// ---- How it goes ----
+
+function status(text, act) {
+  const s = $("status");
+  s.hidden = !text;
+  s.className = act ? "bad" : "";
+  s.replaceChildren(text ?? "", ...(act ? [act] : []));
+}
+const turnOn = () => el("button", { onclick: () => link.ask({ power: "on" }) }, t("Turn on"));
+function show() {
+  if (now.state === "lost") status(t("Lost the emulator; looking for it…"));
+  else if (now.state === "crashed") status(t("The app crashed"), turnOn());
+  else if (now.state === "off" && now.known) status(t("The Kode Dot is off"), turnOn());
+  else if (!now.ready) status(t(now.putting ? "Putting the app in…" : "Turning the Kode Dot on…"));
+  else if (now.pace && now.pace < 0.85) status(t("Slower than a real one: {x}×", num(now.pace, 1)));
+  else status(null);
+}
+function listen() {
+  link.on("state", ({ state }) => { now.state = state; now.known = true; if (state !== "running") now.ready = now.putting = false; show(); });
+  link.on("console", (line) => {
+    if (/into the mailbox/.test(line)) { now.putting = true; now.ready = false; }
+    // kodeOS says each program as it starts: its own, then the app.
+    else if (/, an app$/.test(line.trim())) { now.ready = true; now.putting = false; }
+    else return;
+    show();
+  });
+}
+
+// Its pace: the emulated clock against this one, over the last few seconds.
+let read = [];
+setInterval(async () => {
+  try {
+    const at = performance.now(), ms = (await (await fetch("../api/stats")).json()).sim_ms;
+    if (ms < (now.ms ?? 0)) read = [];   // it was reset
+    now.ms = ms;
+    read.push({ ms, at });
+    if (read.length > 4) read.shift();
+    now.pace = read.length > 1 ? (ms - read[0].ms) / (at - read[0].at) : null;
+  } catch { read = []; }
+  show();
+}, 2000);
+show();
+
+// An app dropped on the table goes into the Kode Dot.
+addEventListener("dragover", (e) => e.preventDefault());
+addEventListener("drop", async (e) => {
+  e.preventDefault();
+  const file = e.dataTransfer.files[0];
+  if (!file) return;
+  now.ready = false; now.putting = true; show();
+  const r = await fetch("../api/install", { method: "POST", body: file, headers: { "Content-Type": "application/octet-stream" } });
+  if (!r.ok) { now.ready = true; now.putting = false; advanced.waiting.push(`!E ${file.name}: ${(await r.json()).error}`); advanced.show(true); show(); }
+});
+
+window.kode = { stage, dot, world, link, now, cards, look };   // for the console, and the tests

@@ -6,6 +6,42 @@ change how kode-emu is used, and says so here.
 
 ## [Unreleased]
 
+### Added
+
+- **The 3D bench, the Code tab and the Apps tab.** The window shows the Kode
+  Dot on a bench in 3D, with what is plugged into J3 and its wires (2D is one
+  click away); a project's files can be edited and run from the Code tab, and
+  the apps of apps.kode.diy installed from the Apps tab.
+- **Kode's Camera and Robotics modules on J3** (`parts/ov5640`,
+  `parts/at8833`): the camera is shown your webcam, and the wheels and the
+  servo of the Robotics module turn on the bench, on Kode's own DC motors and
+  micro servo.
+- **The Kode Dot in a browser tab** (`web-tab/`, `crates/kodedot-web`): the
+  same page with nothing behind it, on esp-emu's WebAssembly build, with the
+  C5 (Wi-Fi, the infrared) beside it. `web-tab/assemble.sh` lays it out as
+  static files.
+- **docs/ARCHITECTURE.md**: how the pieces fit, on your computer and in a tab.
+
+### Changed
+
+- **A page over plain http from another machine says it has no sound**
+  instead of failing on every key press: a browser gives it no worklets.
+
+### Fixed
+
+- **Chrome's "unsupported command-line flag" bar over the window** is gone:
+  the flag that gives the page the microphone and the webcam without asking
+  brought it.
+- **Stripes on the Kode Dot seen from close up on the bench**: the sun's
+  shadow fell on the very faces it lit.
+- **The desk seen through the Kode Dot** (round its buttons, through J3 and
+  the USB-C port): the models of the Kode Dot, the F*CK and the Mesh are
+  solid inside.
+- **The edge of the Kode Dot's screen in pieces, and shreds in its microSD
+  slot**: the glass of the model is whole, and the slot is closed in black.
+- **A ragged black edge round the Kode Dot's buttons**: the walls of their
+  holes in the model go all the way down.
+
 ## [0.5.0] - 2026-12-16
 
 One build: the image a Kode Dot runs is the one the emulator runs. kemu,

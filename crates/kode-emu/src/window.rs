@@ -48,6 +48,9 @@ pub fn app_args(url: &str, profile: &Path) -> Vec<String> {
         "--no-default-browser-check".into(),
         "--autoplay-policy=no-user-gesture-required".into(),
         "--use-fake-ui-for-media-stream".into(),
+        // Chrome puts a bar over the page for the flag above ("unsupported
+        // command-line flag"); this is what leaves it out.
+        "--test-type".into(),
         "--window-size=460,780".into(),
     ]
 }
@@ -86,5 +89,6 @@ mod tests {
         assert_eq!(a[1], "--user-data-dir=/c/window");
         assert!(a.contains(&"--autoplay-policy=no-user-gesture-required".to_string()));
         assert!(a.contains(&"--use-fake-ui-for-media-stream".to_string()));
+        assert!(a.contains(&"--test-type".to_string()), "or Chrome puts a warning about that flag over the page");
     }
 }

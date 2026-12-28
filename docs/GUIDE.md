@@ -76,8 +76,8 @@ configures nor solves its dependencies again.
    cargo build --release
    ln -sf "$PWD/target/release/kode-emu" ~/.local/bin/kode-emu
    ```
-   The binary uses the page (`web/`) of the checkout it was built from, so
-   keep the checkout where it is (`$KODE_EMU_WEB` points elsewhere).
+   The binary uses the page (`web/`) and the parts (`parts/`) of the checkout
+   it was built from, so keep the checkout where it is.
 3. `esp-emu` **1.3.0** - installed by kode-emu on its first run, with
    Espressif's installer, into `~/Library/Caches/kode-emu/esp-emu-1.3.0`
    (`$KODE_EMU_TOOLS` moves that folder; an `esp-emu` on PATH is left alone;
@@ -309,8 +309,8 @@ likes; EXP8 to EXP12 and EXP14 also reach the ADC.
 
 What goes on them are virtual parts: the `.wasm` modules esp-emu runs
 inside itself (its `--cosim-board`), the same ones its browser build runs.
-They live in the repository, in `parts/espressif/`, as the examples kit of
-the esp-emu kode-emu runs has them.
+Espressif's live in the repository, in `parts/espressif/`, as the examples
+kit of the esp-emu kode-emu runs has them; Kode's modules, beside them.
 kode-emu copies them where esp-emu looks for them when a part is plugged in,
 again whenever one in `parts/` changes. The window's **Expansion header
 (J3)** card plugs one in: pick the part, a position for each of its pins,
@@ -329,6 +329,12 @@ and **Plug in**. Those it has:
 | SG90 servo | SIG | what it is driven to |
 | DHT22 temperature and humidity | DATA | both |
 | WS2812 LED strip | DIN | its LEDs' colours |
+| Camera module (OV5640) | SIOC, SIOD, VSYNC, PWDN, HREF, PCLK, D0 to D7 | your webcam, as what it sees |
+| Robotics module (two TT motors and a servo) | SCL, SDA, NFAULT, AIN1, AIN2, BIN1, BIN2, NSLEEP, SERVO | its wheels and its servo turn on the bench |
+
+The last two are Kode's modules, kode-emu's own parts: their sources are in
+`parts/ov5640/` and `parts/at8833/`, each with what it models and what it
+does not.
 
 Two I2C parts may share a bus: the same SCL and SDA positions. An analog pin
 goes only where the ADC reaches. Each part's state shows under it as it

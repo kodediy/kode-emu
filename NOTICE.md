@@ -5,7 +5,11 @@ This file says which licence applies to each part of this repository. Read it be
 | Part | Owner | Licence |
 |---|---|---|
 | everything that this file does not name below | Kode | GPL-3.0-or-later |
-| `web/kode-dot.png` and the screenshots in `.github/img/` | Kode | the pictures of the Kode Dot and of Kody: see the trademarks below |
+| `web/kode-dot.png`, the 3D models in `web/models/`, the logos in `web/brand/logos/` and the screenshots in `.github/img/` | Kode | the pictures and shapes of Kode's products, its logos and Kody: see the trademarks below |
+| the yellow gear motor in `web/models/kode-dc-motor.glb` and the wheel in `web/models/tt-wheel.glb` | their author | used with permission; not under the GPL of this repository |
+| `web/vendor/three/` | three.js authors | MIT (`web/vendor/three/LICENSE`) |
+| `web/vendor/codemirror/` | Marijn Haverbeke and others | MIT (`web/vendor/codemirror/LICENSE`) |
+| `web/brand/web/dm-sans.woff2`, `web/brand/web/outfit.woff2` | the DM Sans and the Outfit project authors | SIL Open Font License 1.1 (`web/brand/OFL-dm-sans.txt`, `web/brand/OFL-outfit.txt`) |
 
 ## The code of Kode
 

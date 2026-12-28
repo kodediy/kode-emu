@@ -1,0 +1,21 @@
+/*
+ * Kode fonts for the web (manual 3.2): Outfit for text, DM Sans for numbers.
+ * Variable woff2 files in ./web, built from the TTFs in ./outfit and ./dm-sans.
+ */
+
+@font-face {
+  font-family: "Outfit";
+  src: url("./web/outfit.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "DM Sans";
+  src: url("./web/dm-sans.woff2") format("woff2");
+  font-weight: 100 1000;
+  font-style: normal;
+  font-display: swap;
+}
+

@@ -1,0 +1,11 @@
+{
+ "piece": "kode-dot",
+ "fingerprint": "75ba3d3e96ec59ee",
+ "units": "m",
+ "size_mm": [
+  46.6,
+  21.52,
+  77.04
+ ],
+ "frame": "glTF: Y up; a point (x, y, z) of the .blend is (x, z, -y)"
+}

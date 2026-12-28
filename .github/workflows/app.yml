@@ -39,6 +39,10 @@ jobs:
           mv target target-away
           find ~/try -maxdepth 5 | head -60
           otool -L ~/try/"Kode Emu.app"/Contents/MacOS/kode-emu
+          # With the hardened runtime and no Team ID a Mac refuses libmujoco;
+          # this runner does not, so its flag is looked at. It comes back
+          # with a Developer ID.
+          if codesign -dv ~/try/"Kode Emu.app"/Contents/MacOS/kode-emu 2>&1 | grep 'flags=.*runtime'; then exit 1; fi
           codesign --verify --deep --strict ~/try/"Kode Emu.app"
 
       - name: Open it

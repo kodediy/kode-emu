@@ -26,6 +26,7 @@
     "macOS": {
       "minimumSystemVersion": "13.0",
       "signingIdentity": "-",
+      "hardenedRuntime": false,
       "frameworks": ["../target/mujoco/lib/libmujoco.4.2.0.dylib"],
       "infoPlist": "Info.plist"
     }

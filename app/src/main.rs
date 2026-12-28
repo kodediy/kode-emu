@@ -83,6 +83,8 @@ fn follow(w: WebviewWindow, said: impl std::io::Read) {
         }
     }
     if !served {
+        // Gone at once, it may be gone before the opening page is there.
+        std::thread::sleep(Duration::from_secs(1));
         tell(&w, "failed", &last.join("\n"));
     }
 }

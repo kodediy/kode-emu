@@ -149,6 +149,25 @@ async def test_starting_again_puts_the_last_app_in_again(exe, sim, tmp_path):
     assert sim.printed().count(wrote) == 2
 
 
+async def test_a_look_is_what_the_page_with_the_table_answers(sim):
+    async with aiohttp.ClientSession() as s, s.ws_connect(f"{sim.url}ws") as ws:
+        async def page():
+            async for m in ws:
+                if m.type is aiohttp.WSMsgType.TEXT and (asked := json.loads(m.data).get("look")):
+                    assert asked["picture"] is False
+                    r = await s.post(f"{sim.url}api/look/{asked['id']}", data=b'{"ready": true}')
+                    assert r.status == 204
+                    r = await s.post(f"{sim.url}api/look/{asked['id']}", data=b"late")
+                    assert r.status == 410
+                    return
+        answers = asyncio.create_task(page())
+        r = await s.get(f"{sim.url}api/look")
+        assert (r.status, await r.json()) == (200, {"ready": True})
+        await answers
+        r = await s.get(f"{sim.url}api/look", headers={"Origin": "https://evil.example"})
+        assert r.status == 403
+
+
 async def test_mailbox_without_app_pending_says_so(exe, fake_emu, tmp_path, monkeypatch):
     monkeypatch.setenv("FAKE_NO_MAILBOX", "1")
     s = await start(exe, tmp_path)

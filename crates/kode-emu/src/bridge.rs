@@ -559,6 +559,8 @@ pub struct Bridge {
     app: Mutex<Option<PathBuf>>,
     /// The last app put in through the mailbox, for [`Bridge::again`].
     put_in: Mutex<Option<Vec<u8>>>,
+    /// Who waits for a page to say how it is, by the number it was asked with.
+    looks: Mutex<HashMap<u64, tokio::sync::oneshot::Sender<Bytes>>>,
     /// Set as [`Bridge::close`] begins: a boot under way gives up, and no
     /// other starts.
     closing: tokio::sync::watch::Sender<bool>,
@@ -595,6 +597,7 @@ impl Bridge {
         let app = Mutex::new(cfg.app.clone());
         Arc::new(Bridge {
             put_in: Mutex::new(None),
+            looks: Mutex::new(HashMap::new()),
             firmware,
             app,
             cfg,
@@ -1145,6 +1148,25 @@ impl Bridge {
                 eprintln!("kode-emu: the reset did not reach esp-emu: {e}");
             }
         }
+    }
+
+    /// How the 3D table is, out of the page that draws it: its own figures as
+    /// JSON, or a @picture of what it draws. The first page to answer; None,
+    /// none did.
+    pub async fn look(&self, picture: bool) -> Option<Bytes> {
+        let id = self.next_id.fetch_add(1, Ordering::SeqCst);
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.looks.lock().unwrap_or_else(PoisonError::into_inner).insert(id, tx);
+        self.lock().broadcast_json(json!({"look": {"id": id, "picture": picture}}));
+        let said = tokio::time::timeout(Duration::from_secs(10), rx).await;
+        self.looks.lock().unwrap_or_else(PoisonError::into_inner).remove(&id);
+        said.ok()?.ok()
+    }
+
+    /// A page's answer to the look @id. False: nobody waits for it any more.
+    pub fn looked(&self, id: u64, said: Bytes) -> bool {
+        let waits = self.looks.lock().unwrap_or_else(PoisonError::into_inner).remove(&id);
+        waits.is_some_and(|tx| tx.send(said).is_ok())
     }
 
     /// All as it started: the last app put in, again (a reset alone goes back

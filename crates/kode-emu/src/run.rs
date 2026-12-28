@@ -25,6 +25,8 @@ pub struct Args {
     pub exit_on_crash: bool,
     /// Its stdin is whoever started it: gone, it stops.
     pub until_eof: bool,
+    /// Where to keep how the 3D table goes.
+    pub looks: Option<PathBuf>,
     /// What its servos move, a MuJoCo scene, and what the project says of itself.
     pub table: Option<(PathBuf, serde_json::Value)>,
     pub save_state: bool,
@@ -157,6 +159,9 @@ pub async fn run(a: Args) -> i32 {
     if a.until_eof {
         read_until_eof(bridge.clone(), eof_tx);
     }
+    if let Some(dir) = a.looks.clone() {
+        tokio::spawn(keep_looks(bridge.clone(), dir));
+    }
     let mut stop = stopped();
     let code = tokio::select! {
         started = bridge.start() => match started {
@@ -278,6 +283,32 @@ fn read_terminal(typed: Arc<Bridge>) {
             }
         }
     });
+}
+
+/// `--looks`: the figures and the picture its page gives of itself, in @dir,
+/// from this run only. A page that does not answer leaves a line saying so.
+async fn keep_looks(bridge: Arc<Bridge>, dir: PathBuf) {
+    use std::io::Write;
+    let mut kept = match std::fs::File::create(dir.join("looks.jsonl")) {
+        Ok(f) => f,
+        Err(e) => return eprintln!("kode-emu: {}: {e}", dir.display()),
+    };
+    let mut every = tokio::time::interval(std::time::Duration::from_secs(10));
+    every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // A day of them, and no more.
+    let mut pictured = None::<std::time::Instant>;
+    for _ in 0..8640 {
+        every.tick().await;
+        let said = bridge.look(false).await;
+        let line = said.as_deref().unwrap_or(br#"{"no_answer":true}"#);
+        let _ = kept.write_all(line).and_then(|()| kept.write_all(b"\n"));
+        if said.is_some() && pictured.is_none_or(|p| p.elapsed().as_secs() >= 60) {
+            if let Some(picture) = bridge.look(true).await {
+                pictured = Some(std::time::Instant::now());
+                let _ = std::fs::write(dir.join("look.jpg"), picture);
+            }
+        }
+    }
 }
 
 /// `--until-eof`: what comes on stdin goes to the console, and its end, the

@@ -54,5 +54,6 @@ it hears: where each body is, every 15 ms of emulated time.
 
 - Nothing comes back: no sensor of the Dot feels the arm.
 - Plugging a servo in or out restarts the Kode Dot (it did not before).
-- The servos' force, speed and weight are an MG90S's data sheet, not measured.
+- The servos are drawn as Kode's micro servo, but their force, speed and weight are
+  an MG90S's data sheet, not measured.
 - The folder has not been through `kode check` or the console.

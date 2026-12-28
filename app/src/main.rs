@@ -38,17 +38,29 @@ fn home(app: &tauri::App) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/..")))
 }
 
+/// The folder "kode-emu-looks" beside the app, for whoever makes one: how the
+/// table goes on this Mac is kept there, and why it did not start.
+fn looks() -> Option<PathBuf> {
+    let here = std::env::current_exe().ok()?;
+    let app = here.ancestors().find(|p| p.extension().is_some_and(|e| e == "app"))?;
+    Some(app.with_file_name("kode-emu-looks")).filter(|d| d.is_dir())
+}
+
 fn start(app: &tauri::App) -> std::io::Result<Child> {
     let home = home(app);
     // A project given on the command line, or the example it comes with.
     let project = std::env::args_os().nth(1).map_or_else(|| home.join("examples/servo-arm"), PathBuf::from);
-    Command::new(engine())
-        .arg("run")
+    let mut c = Command::new(engine());
+    c.arg("run")
         .arg(project)
         // The C5's firmware is built with ESP-IDF, which whoever opens an app
         // does not have: no WiFi and no Bluetooth until it comes built.
-        .args(["--port", "0", "--no-open", "--no-wifi", "--until-eof"])
-        .env("KODE_EMU_HOME", home)
+        .args(["--port", "0", "--no-open", "--no-wifi", "--until-eof"]);
+    if let Some(dir) = looks() {
+        let _ = std::fs::remove_file(dir.join("failed.txt"));
+        c.arg("--looks").arg(dir);
+    }
+    c.env("KODE_EMU_HOME", home)
         // Its end is how it knows this app has gone, however it went.
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -85,7 +97,11 @@ fn follow(w: WebviewWindow, said: impl std::io::Read) {
     if !served {
         // Gone at once, it may be gone before the opening page is there.
         std::thread::sleep(Duration::from_secs(1));
-        tell(&w, "failed", &last.join("\n"));
+        let why = last.join("\n");
+        if let Some(dir) = looks() {
+            let _ = std::fs::write(dir.join("failed.txt"), &why);
+        }
+        tell(&w, "failed", &why);
     }
 }
 

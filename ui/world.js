@@ -4,6 +4,7 @@
 
 import * as THREE from "three";
 import { toCreasedNormals } from "three/addons/utils/BufferGeometryUtils.js";
+import { loader } from "./dot.js";
 import { RoundedBoxGeometry } from "./vendor/RoundedBoxGeometry.js";
 
 /** The picture is this far behind the last pose heard, so there is always a next one to go to. */
@@ -47,6 +48,7 @@ export class World {
       return toCreasedNormals(g, 0.7);   // flat faces flat, round ones round
     }));
     this.about.geoms.forEach((g, i) => this.draw(g, i, meshes));
+    await this.kodeServos();
     this.wire();
     const tip = this.about.sites.find((s) => /^tip/i.test(s.name ?? ""));
     if (tip) this.trail(tip);
@@ -100,6 +102,41 @@ export class World {
     this.pieces.set(id, piece);
   }
 
+  /**
+   * A Kode micro servo drawn as it is, from Kode's own model, in place of the
+   * plain shape its project moves: the shaft of both on one axis, the bottom
+   * of both at zero. The model is y up with its cable towards +z; the shape,
+   * z up with its cable towards -y. Its output turns with what it moves.
+   */
+  async kodeServos() {
+    const ours = [...this.pieces.values()].filter((p) => p.servo !== undefined && /kode.*servo/i.test(p.part.name));
+    if (!ours.length) return;
+    const [model, { pins }] = await Promise.all([loader.loadAsync("../models/kode-servo.glb"), fetch("../models/kode-servo.pins.json").then((r) => r.json())]);
+    for (const p of ours) {
+      const mesh = this.about.meshes[p.from], seat = new THREE.Group(), m = model.scene.clone(true);
+      m.rotation.x = Math.PI / 2;
+      seat.quaternion.copy(quat(mesh.quat).invert());
+      seat.position.set(...mesh.pos).negate().applyQuaternion(seat.quaternion);
+      seat.add(m);
+      p.mesh.add(seat);
+      m.traverse((o) => {
+        if (!o.isMesh) return;
+        // Its case lets the light in: only its outside takes shadows, and the
+        // plain shape casts the one of it all.
+        o.receiveShadow = /^(CASE|LABEL|OUTPUT)/.test(o.name);
+        o.userData.piece = p.id;
+        p.meshes.push(o);
+      });
+      p.output = m.getObjectByName("OUTPUT");
+      // The plain shape is what a hand takes, and is not drawn.
+      p.mesh.material = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
+      p.mesh.updateWorldMatrix(true, true);
+      const [x, y, z] = pins.CABLE[0], half = 0.0011;
+      p.wires = Object.fromEntries([["GND", -half], ["5V", 0], ["SIG", half]].map(([pin, at]) => [pin,
+        { at: new THREE.Vector3(x + at, -z, y).sub(new THREE.Vector3(...mesh.pos)).applyQuaternion(seat.quaternion), out: new THREE.Vector3(0, -1, 0).applyQuaternion(seat.quaternion) }]));
+    }
+  }
+
   /** Each servo's three wires, from where its model says they come out. */
   wire() {
     this.cables = [];
@@ -111,11 +148,11 @@ export class World {
       const box = p.mesh.geometry.boundingBox ?? (p.mesh.geometry.computeBoundingBox(), p.mesh.geometry.boundingBox);
       for (const pin of CABLE) {
         if (!p.part.pins[pin]) continue;
-        const at = inMesh(p.part.pins[pin]);
+        const at = p.wires?.[pin].at ?? inMesh(p.part.pins[pin]);
         // Straight out of the side it is on.
         const half = box.getSize(new THREE.Vector3()).multiplyScalar(0.5), off = at.clone().sub(box.getCenter(new THREE.Vector3())).divide(half);
         const axis = ["x", "y", "z"].sort((a, b) => Math.abs(off[b]) - Math.abs(off[a]))[0];
-        const out = new THREE.Vector3(); out[axis] = Math.sign(off[axis]);
+        const out = p.wires?.[pin].out ?? new THREE.Vector3().setComponent("xyz".indexOf(axis), Math.sign(off[axis]));
         const cable = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({ color: CABLE_COLOUR[pin], roughness: 0.5 }));
         cable.castShadow = true;
         cable.raycast = () => {};
@@ -138,13 +175,13 @@ export class World {
       const side = (CABLE.indexOf(pin) - 1) * 1.3;
       // Out of the servo, down to rest on the table behind, and up into its socket.
       const low = 2 + (i % 3) * 0.4;
-      const a = from.clone().addScaledVector(dir, 13), far = Math.min(from.z, to.z) - 18 - p.servo * 9 + side;
-      a.y = Math.max(a.y - 3, low);
-      const curve = new THREE.CatmullRomCurve3([from, from.clone().addScaledVector(dir, 4), a,
+      const a = from.clone().addScaledVector(dir, 20), far = Math.min(from.z, to.z) - 18 - p.servo * 9 + side;
+      a.y = Math.max(a.y - 6, low);
+      const curve = new THREE.CatmullRomCurve3([from, from.clone().addScaledVector(dir, 7), a,
         new THREE.Vector3(from.x + (to.x - from.x) * 0.35, Math.max(low, a.y * 0.3), Math.min(a.z, (a.z + far) / 2)),
         new THREE.Vector3(from.x + (to.x - from.x) * 0.72, low + 5, far), to.clone().add(new THREE.Vector3(0, 20, -4 + side)), to.clone().add(new THREE.Vector3(0, 9, 0)), to]);
       cable.geometry.dispose();
-      cable.geometry = new THREE.TubeGeometry(curve, 56, 0.62, 7);
+      cable.geometry = new THREE.TubeGeometry(curve, 110, 0.55, 10);
       if (!cable.parent) this.group.parent.add(cable);
     });
   }
@@ -225,6 +262,7 @@ export class World {
     });
     const from = this.bodies.length * POSE;
     this.servos = this.about.servos.map((_, n) => [...b.v.slice(from + n * SERVO, from + (n + 1) * SERVO)]);
+    for (const p of this.pieces.values()) if (p.output) p.output.rotation.y = this.servos[p.servo][1];
     this.group.updateMatrixWorld(true);
     this.drawTrail(this.at);
   }

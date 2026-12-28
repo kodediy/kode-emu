@@ -1,5 +1,6 @@
 // The window: one table, with the Kode Dot and what it moves on it.
 
+import { Look } from "./look.js";   // first: it hears what goes wrong in the rest
 import * as THREE from "three";
 import { Advanced } from "./advanced.js";
 import { Cards } from "./cards.js";
@@ -152,5 +153,7 @@ addEventListener("drop", async (e) => {
   const r = await fetch("../api/install", { method: "POST", body: file, headers: { "Content-Type": "application/octet-stream" } });
   if (!r.ok) { now.ready = true; now.putting = false; advanced.waiting.push(`!E ${file.name}: ${(await r.json()).error}`); advanced.show(true); show(); }
 });
+
+new Look(link, stage, world, now, () => $("status").hidden ? "" : $("status").textContent);
 
 window.kode = { stage, dot, world, link, now, cards, look };   // for the console, and the tests

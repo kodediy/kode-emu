@@ -22,14 +22,17 @@ export class Stage {
     const scene = this.scene = new THREE.Scene();
     scene.environment = new THREE.PMREMGenerator(r).fromScene(new RoomEnvironment(), 0.04).texture;
     scene.environmentIntensity = 0.55;
-    const sun = new THREE.DirectionalLight("#fff6e8", 1.35);
+    const sun = new THREE.DirectionalLight("#fff6e8", 1.15);
     sun.position.set(-170, 380, 210);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
     Object.assign(sun.shadow.camera, { left: -300, right: 300, top: 300, bottom: -300, near: 10, far: 1000 });
     sun.shadow.normalBias = 0.5;
     sun.shadow.radius = 5;
-    scene.add(sun);
+    // Light back off a warm room: without it a yellow side in the shade goes olive.
+    const back = new THREE.DirectionalLight("#fff1dd", 0.6);
+    back.position.set(260, 150, -300);
+    scene.add(sun, back, new THREE.HemisphereLight("#ffffff", "#f0dcc4", 0.45));
 
     // The table is the window's own background: only the shadows are drawn on it.
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000), new THREE.ShadowMaterial({ opacity: 0.2 }));
@@ -52,9 +55,11 @@ export class Stage {
       this.fly(dt);
       c.update();
       for (const f of this.moving) f(dt);
-      r.render(scene, this.camera);
+      this.draw();
     });
   }
+
+  draw() { this.renderer.render(this.scene, this.camera); }
 
   fit() {
     const w = this.host.clientWidth || 1, h = this.host.clientHeight || 1;

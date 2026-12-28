@@ -157,6 +157,11 @@ enum Cmd {
         /// Stop when stdin closes: whoever started it (the app) has gone
         #[arg(long, hide = true)]
         until_eof: bool,
+        /// Keep in this folder how the 3D table goes: a line of figures every
+        /// 10 s (looks.jsonl) and a picture of the table every minute
+        /// (look.jpg). Nothing is sent anywhere
+        #[arg(long, value_name = "DIR")]
+        looks: Option<PathBuf>,
         /// Keep the flash when esp-emu stops, so what was installed is there
         /// next time: written back into MERGED.bin with --firmware; for a
         /// PROJECT, into a flash of its own in the cache (beside its build),
@@ -205,6 +210,7 @@ fn main() -> ExitCode {
             no_sd,
             exit_on_crash,
             until_eof,
+            looks,
             save_state,
         } => {
             // Held until kode-emu exits: the saved flash is this run's.
@@ -332,6 +338,7 @@ fn main() -> ExitCode {
                 sd_in: !no_sd,
                 exit_on_crash,
                 until_eof,
+                looks,
                 save_state,
                 table,
                 project: opened,

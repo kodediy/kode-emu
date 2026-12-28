@@ -6,7 +6,7 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
 import { SCREEN } from "./link.js";
 
-const loader = new GLTFLoader().setDRACOLoader(new DRACOLoader().setDecoderPath("../vendor/three/draco/"));
+export const loader = new GLTFLoader().setDRACOLoader(new DRACOLoader().setDecoderPath("../vendor/three/draco/"));
 /** The Maker's middle from the middle of the screen, as Kode's CAD mounts it, in metres. */
 const MAKER_AT = [-0.000015, -0.01273, -0.058301];
 /** The table is this far under the front of the glass. */

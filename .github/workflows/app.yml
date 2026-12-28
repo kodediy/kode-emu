@@ -53,7 +53,7 @@ jobs:
       - name: Say what it looks like
         if: always()
         run: |
-          for f in shots/*.png; do
+          for f in shots/*.jpg shots/*.png; do
             sips -s format jpeg -s formatOptions 50 -Z 1000 "$f" --out small.jpg >/dev/null
             echo "PICTURE $(basename "$f") $(base64 -i small.jpg)"
           done
@@ -61,6 +61,13 @@ jobs:
       - name: Pack
         if: always()
         run: ditto -c -k --keepParent ~/try/"Kode Emu.app" kode-emu-mac.zip
+
+      # Whoever works on this branch from a place that reaches the log and not
+      # the artifacts takes the app out of here. To go with this branch.
+      - name: The app, in the log
+        run: |
+          shasum -a 256 kode-emu-mac.zip
+          base64 -b 4000 -i kode-emu-mac.zip | sed 's/^/APP /'
       - uses: actions/upload-artifact@v7
         if: always()
         with:

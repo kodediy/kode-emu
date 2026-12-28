@@ -38,6 +38,9 @@ pub fn app(bridge: Arc<Bridge>) -> Router {
     let mut r = Router::new()
         .route("/ws", get(ws))
         .route("/api/stats", get(stats))
+        .route("/api/look", get(look))
+        .route("/api/look.jpg", get(look_picture))
+        .route("/api/look/{id}", post(looked))
         .route("/api/install", post(install))
         .route("/api/mailbox", post(mailbox))
         .route("/api/scene", get(scene))
@@ -144,6 +147,41 @@ async fn stats(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Respons
         "sim_ms": bridge.sim_time_ns().unwrap_or(0) / 1_000_000,
     }))
     .into_response()
+}
+
+/// How the 3D table is doing, as the page that draws it says (ui/look.js), so
+/// that whoever changes something can see that it works with no hand on the
+/// screen: pictures a second, errors, where each thing is.
+async fn look(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Response {
+    looks(&bridge, &headers, false, "application/json").await
+}
+
+/// What it draws, now.
+async fn look_picture(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Response {
+    looks(&bridge, &headers, true, "image/jpeg").await
+}
+
+async fn looks(bridge: &Arc<Bridge>, headers: &HeaderMap, picture: bool, kind: &'static str) -> Response {
+    if !bridge.origin_ok(origin(headers)) {
+        return forbidden();
+    }
+    match bridge.look(picture).await {
+        Some(said) => ([(axum::http::header::CONTENT_TYPE, kind)], said).into_response(),
+        None => refuse(StatusCode::GATEWAY_TIMEOUT, "no page with the 3D table answered: is /ui/ open?"),
+    }
+}
+
+/// POST by the page: what it was asked in a `{"look": {"id", "picture"}}`.
+async fn looked(
+    State(bridge): State<Arc<Bridge>>,
+    headers: HeaderMap,
+    axum::extract::Path(id): axum::extract::Path<u64>,
+    said: Bytes,
+) -> Response {
+    if !bridge.origin_ok(origin(&headers)) {
+        return forbidden();
+    }
+    if bridge.looked(id, said) { StatusCode::NO_CONTENT } else { StatusCode::GONE }.into_response()
 }
 
 /// What the Kode Dot's servos move, and what the project says of itself.

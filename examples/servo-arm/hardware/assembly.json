@@ -1,0 +1,9 @@
+{
+  "steps": [
+    { "title": "Print the three pieces", "body": "The base, the upper arm and the forearm, in PLA." },
+    { "title": "Put the servos in", "body": "One in the base, the other at the end of the upper arm." },
+    { "title": "Plug the Maker module into the Kode Dot", "body": "Its sockets repeat the Dot's expansion header." },
+    { "title": "Wire the servos", "body": "The base's servo (shoulder) to GPIO12, the other (elbow) to GPIO13. Both to 5V and GND.",
+      "warning": "Never a servo's 5V wire on a GPIO." }
+  ]
+}

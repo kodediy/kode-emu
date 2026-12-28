@@ -1,12 +1,13 @@
 <?xml version="1.0"?>
-<!-- Exported by SolidCraft; units: m, kg, rad -->
+<!-- Exported by SolidCraft; units: m, kg, rad.
+     Its meshes are the files the project prints, ../models, which are in mm -->
 <mujoco model="arm">
-  <compiler angle="radian" autolimits="true"/>
+  <compiler meshdir="../models" angle="radian" autolimits="true"/>
   <asset>
-    <mesh name="arm-Base" file="arm-Base.stl"/>
-    <mesh name="arm-UpperArm" file="arm-UpperArm.stl"/>
-    <mesh name="arm-Forearm" file="arm-Forearm.stl"/>
-    <mesh name="arm-Servo" file="arm-Servo.stl"/>
+    <mesh name="arm-Base" file="base.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="arm-UpperArm" file="upper-arm.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="arm-Forearm" file="forearm.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="arm-Servo" file="micro-servo.stl" scale="0.001 0.001 0.001"/>
   </asset>
   <worldbody>
     <body name="Base" pos="0 0 0" xyaxes="1 0 0 0 1 0">

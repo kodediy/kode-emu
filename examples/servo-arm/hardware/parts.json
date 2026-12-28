@@ -1,0 +1,21 @@
+{
+  "title": "Servo arm",
+  "summary": "A small arm of two micro servos on a Kode Dot. Press the top button and it writes KODE in the air.",
+  "parts": [
+    { "id": "dot", "name": "Kode Dot", "kind": "board", "qty": 1, "owned": true, "model": "kode:dot" },
+    { "id": "maker", "name": "Maker module", "kind": "module", "qty": 1, "model": "kode:maker" },
+    { "id": "shoulder", "name": "Micro servo MG90S", "kind": "actuator", "qty": 1, "emulate": "sg90",
+      "model": "models/micro-servo.stl", "pins": { "SIG": [-2.5, -11, 4], "5V": [0, -11, 4], "GND": [2.5, -11, 4] },
+      "notes": "It moves the upper arm" },
+    { "id": "elbow", "name": "Micro servo MG90S", "kind": "actuator", "qty": 1, "emulate": "sg90",
+      "model": "models/micro-servo.stl", "pins": { "SIG": [-2.5, -11, 4], "5V": [0, -11, 4], "GND": [2.5, -11, 4] },
+      "notes": "It moves the forearm" },
+    { "id": "base", "name": "Base", "kind": "accessory", "qty": 1,
+      "print": { "file": "models/base.stl", "material": "PLA" } },
+    { "id": "upper-arm", "name": "Upper arm", "kind": "accessory", "qty": 1,
+      "print": { "file": "models/upper-arm.stl", "material": "PLA" } },
+    { "id": "forearm", "name": "Forearm", "kind": "accessory", "qty": 1,
+      "print": { "file": "models/forearm.stl", "material": "PLA" } },
+    { "id": "wires", "name": "Jumper wires", "kind": "cable", "qty": 6 }
+  ]
+}

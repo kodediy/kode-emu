@@ -16,6 +16,7 @@ mod emu;
 mod github;
 mod install;
 mod ir;
+mod kode_project;
 mod kodeos;
 mod panel;
 use kodedot_board::{nfc, proto};
@@ -102,15 +103,17 @@ enum Cmd {
     ///
     /// Or boot a firmware already built, with --firmware (and --elf).
     Run {
-        /// An ESP-IDF project: a kode-sdk app or kodeOS
+        /// A Kode project (hardware/parts.json), its app already built; or an
+        /// ESP-IDF project, built here: a kode-sdk app or kodeOS
         #[arg(required_unless_present_any = ["firmware", "app"], conflicts_with = "firmware")]
         project: Option<PathBuf>,
         /// An app already built (its .bin), installed into the official
-        /// kodeOS: nothing is compiled here
-        #[arg(long, value_name = "APP.bin", conflicts_with_all = ["project", "firmware", "sdk", "save_state"])]
+        /// kodeOS: nothing is compiled here. With a Kode project, instead of
+        /// the build found in its folder
+        #[arg(long, value_name = "APP.bin", conflicts_with_all = ["firmware", "sdk", "save_state"])]
         app: Option<PathBuf>,
         /// What is on J3, as a project's bench.json, for --app
-        #[arg(long, value_name = "bench.json", requires = "app")]
+        #[arg(long, value_name = "bench.json", requires = "app", conflicts_with = "project")]
         bench: Option<PathBuf>,
         /// Build against this kode-sdk checkout instead of the pinned one
         #[arg(long, value_name = "DIR", conflicts_with = "firmware")]
@@ -200,10 +203,38 @@ fn main() -> ExitCode {
         } => {
             // Held until kode-emu exits: the saved flash is this run's.
             let mut _flash_lock = None;
+            let mut project = project;
+            let mut app = built_app;
+            // A Kode project: its circuit is what J3 starts with, and its app
+            // is run as it was built, never built here.
+            let mut kode = None;
+            if let Some(read) = project.as_deref().and_then(kode_project::KodeProject::open) {
+                let found = read.and_then(|k| {
+                    if sdk.is_some() || save_state {
+                        return Err("--sdk and --save-state are for a project built here, not a Kode project".into());
+                    }
+                    Ok((app.take().map_or_else(|| k.app(), Ok)?, k))
+                });
+                match found {
+                    Ok((bin, k)) => {
+                        k.say(&bin);
+                        app = Some(bin);
+                        kode = Some(k);
+                    }
+                    Err(e) => {
+                        eprintln!("kode-emu: {e}");
+                        return ExitCode::FAILURE;
+                    }
+                }
+                project = None;
+            } else if project.is_some() && app.is_some() {
+                eprintln!("kode-emu: --app goes with a Kode project (one with hardware/parts.json), or alone");
+                return ExitCode::FAILURE;
+            }
             // A project (firmware/<app> and a bench.json): its app is what is
             // built, and its bench is what J3 starts with.
             let opened = project.as_deref().and_then(project::Project::open);
-            let j3 = match opened.as_ref().map(project::Project::bench) {
+            let j3 = match kode.map(|k| Ok(k.j3)).or_else(|| opened.as_ref().map(project::Project::bench)) {
                 Some(Err(e)) => {
                     eprintln!("kode-emu: {e}");
                     return ExitCode::FAILURE;
@@ -220,8 +251,6 @@ fn main() -> ExitCode {
             };
             // A project's app is installed into the official kodeOS, as on
             // the board: it boots kodeOS, and a reset goes back to it.
-            let mut app = built_app;
-            let mut project = project;
             let mut elf = elf;
             let mut app_build = None;
             if let Some(p) = &opened {

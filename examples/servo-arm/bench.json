@@ -1,0 +1,6 @@
+{
+  "parts": [
+    { "name": "shoulder", "kind": "sg90", "pins": { "SIG": "IO12" } },
+    { "name": "elbow", "kind": "sg90", "pins": { "SIG": "IO13" } }
+  ]
+}

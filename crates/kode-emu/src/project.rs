@@ -60,9 +60,11 @@ impl Project {
     /// What `bench.json` plugs into J3; nothing without one.
     pub fn bench(&self) -> Result<Vec<Plugged>, String> {
         let path = self.root.join(BENCH);
-        let Ok(text) = std::fs::read_to_string(&path) else { return Ok(vec![]) };
-        let j: Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-        parts::plan(&j["parts"]).map_err(|e| format!("{}: {e}", path.display()))
+        if path.is_file() {
+            read_bench(&path)
+        } else {
+            Ok(vec![])
+        }
     }
 
     /// The app's files a page lists, relative to the project: text a
@@ -114,6 +116,14 @@ impl Project {
         let app = self.app.strip_prefix(&self.root).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
         json!({"name": self.name(), "app": app, "files": self.files()})
     }
+}
+
+/// What the bench file at @path plugs into J3.
+pub fn read_bench(path: &Path) -> Result<Vec<Plugged>, String> {
+    let said = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+    let text = std::fs::read_to_string(path).map_err(|e| said(&e))?;
+    let j: Value = serde_json::from_str(&text).map_err(|e| said(&e))?;
+    parts::plan(&j["parts"]).map_err(|e| said(&e))
 }
 
 /// The text files under @dir, the build's folders and hidden ones left out.

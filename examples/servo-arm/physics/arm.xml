@@ -1,0 +1,46 @@
+<?xml version="1.0"?>
+<!-- Exported by SolidCraft; units: m, kg, rad -->
+<mujoco model="arm">
+  <compiler angle="radian" autolimits="true"/>
+  <asset>
+    <mesh name="arm-Base" file="arm-Base.stl"/>
+    <mesh name="arm-UpperArm" file="arm-UpperArm.stl"/>
+    <mesh name="arm-Forearm" file="arm-Forearm.stl"/>
+    <mesh name="arm-Servo" file="arm-Servo.stl"/>
+  </asset>
+  <worldbody>
+    <body name="Base" pos="0 0 0" xyaxes="1 0 0 0 1 0">
+      <inertial pos="-9.830818630364233e-18 0.010090913858589103 0.011589179991377645" mass="0.01921910619726354" fullinertia="4.576862346836074e-6 7.677340938694638e-6 7.0112171221729395e-6 1.4826781143220734e-21 2.952233815134213e-22 1.2811176143306025e-6"/>
+      <geom type="mesh" mesh="arm-Base" pos="0 0 0" xyaxes="1 0 0 0 1 0" rgba="1 0.8235294222831726 0.11764705926179886 1"/>
+      <body name="Servo_1" pos="-0.0054 0.0172 0.0363" xyaxes="0 0 -1 1 0 0">
+        <inertial pos="1.2087378980660532e-19 0.00444097046676291 0.015472027131613279" mass="0.0134" fullinertia="1.83378314783354e-6 1.1996465643375058e-6 1.0832259641407718e-6 2.3432288210481e-22 -3.5054639946313785e-23 1.3090635972798048e-7"/>
+        <geom type="mesh" mesh="arm-Servo" pos="0 0 0" xyaxes="1 0 0 0 1 0" rgba="0.14901961386203766 0.14901961386203766 0.16470588743686676 1" contype="0" conaffinity="0"/>
+        <geom type="box" size="0.0060999999999999995 0.0114 0.0029950000000000007" pos="0 0.0054 0.0029950000000000007" xyaxes="1 0 0 0 1 0" group="3"/>
+        <geom type="box" size="0.0060999999999999995 0.0114 0.005590000000000001" pos="0 0.0054 0.011600000000000001" xyaxes="1 0 0 0 1 0" group="3"/>
+        <geom type="box" size="0.0060999999999999995 0.01625 0.00564500000000089" pos="0 0.005399999999999999 0.02285499999999911" xyaxes="1 0 0 0 1 0" group="3"/>
+        <body name="UpperArm" pos="0 0 0.0172" xyaxes="0 1 0 -1 0 0">
+          <inertial pos="-0.0031848669921378577 0.02879057512402545 0.014305662681631" mass="0.009180749981718585" fullinertia="4.966849294162066e-6 3.890257052465105e-7 5.311173963013757e-6 4.56935612424886e-7 -1.6557379596432434e-10 1.4967547539812791e-9"/>
+          <joint name="Shoulder" type="hinge" pos="0 0 0" axis="0 0 1" ref="0" range="-1.5707963267948966 1.5707963267948966" damping="0.01686" armature="5e-5"/>
+          <geom type="mesh" mesh="arm-UpperArm" pos="0.0054 -0.0363 0" xyaxes="1 0 0 0 0 -1" rgba="1 0.8235294222831726 0.11764705926179886 1"/>
+          <body name="Servo_2" pos="0 0.06 -2e-4" xyaxes="-1 0 0 0 -1 0">
+            <inertial pos="1.2087378980660532e-19 0.00444097046676291 0.015472027131613279" mass="0.0134" fullinertia="1.83378314783354e-6 1.1996465643375058e-6 1.0832259641407718e-6 2.3432288210481e-22 -3.5054639946313785e-23 1.3090635972798048e-7"/>
+            <geom type="mesh" mesh="arm-Servo" pos="0 0 0" xyaxes="1 0 0 0 1 0" rgba="0.14901961386203766 0.14901961386203766 0.16470588743686676 1" contype="0" conaffinity="0"/>
+            <geom type="box" size="0.0060999999999999995 0.0114 0.0029950000000000007" pos="0 0.0054 0.0029950000000000007" xyaxes="1 0 0 0 1 0" group="3"/>
+            <geom type="box" size="0.0060999999999999995 0.0114 0.005590000000000001" pos="0 0.0054 0.011600000000000001" xyaxes="1 0 0 0 1 0" group="3"/>
+            <geom type="box" size="0.0060999999999999995 0.01625 0.00564500000000089" pos="0 0.005399999999999999 0.02285499999999911" xyaxes="1 0 0 0 1 0" group="3"/>
+            <body name="Forearm" pos="0 0 2e-4" xyaxes="0 1 0 -1 0 0">
+              <inertial pos="-0.02625776109103839 -4.440892098500626e-18 0.031307080561874395" mass="0.007342307743717932" fullinertia="1.7910173564693764e-7 2.9753034815495532e-6 3.1186391575029213e-6 3.1344766076373857e-22 -1.3650796683512102e-9 6.376919158155348e-24"/>
+              <joint name="Elbow" type="hinge" pos="0 0 0" axis="0 0 1" ref="0" range="-1.5707963267948966 1.5707963267948966" damping="0.01686" armature="5e-5"/>
+              <geom type="mesh" mesh="arm-Forearm" pos="0.0963 0.0054 0" xyaxes="0 1 0 0 0 -1" rgba="1 0.8235294222831726 0.11764705926179886 1"/>
+              <site name="Tip" pos="-0.06000000000000002 0 0.0313" xyaxes="-1 0 0 0 -1 0"/>
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+  <actuator>
+    <motor name="Shoulder" joint="Shoulder" ctrlrange="-0.1765 0.1765"/>
+    <motor name="Elbow" joint="Elbow" ctrlrange="-0.1765 0.1765"/>
+  </actuator>
+</mujoco>

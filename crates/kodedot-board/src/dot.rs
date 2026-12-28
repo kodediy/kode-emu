@@ -51,7 +51,7 @@ pub enum Out {
     /// One of the pins the caller reads for its own parts (a LED's): its level.
     Pin { pin: u8, level: bool },
     /// …or the PWM on it; a period of 0, none.
-    Pwm { pin: u8, period_ns: u64, high_ns: u64 },
+    Pwm { pin: u8, at_ns: u64, period_ns: u64, high_ns: u64 },
 }
 
 pub struct Dot {
@@ -195,7 +195,7 @@ impl Dot {
                 self.seen.push(Out::Pin { pin, level });
             }
             Payload::PwmState { pin, period_ns, high_ns } if pin < 64 && self.outs & (1 << pin) != 0 => {
-                self.seen.push(Out::Pwm { pin, period_ns, high_ns });
+                self.seen.push(Out::Pwm { pin, at_ns: now, period_ns, high_ns });
             }
             Payload::I2sFormat(f) => {
                 if let Some(rate) = self.codec.format(f, now) {

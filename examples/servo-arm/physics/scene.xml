@@ -1,0 +1,28 @@
+<!-- The arm SolidCraft exported (arm.xml) with a table, lights, three cubes and its servos.
+     Assumed, an MG90S at 4.8 V: 0.1765 N m at most and, by arm.xml's damping, 10.5 rad/s with no load. kp is a guess. -->
+<mujoco model="scene">
+  <include file="arm.xml"/>
+  <option timestep="0.0005" integrator="implicitfast" cone="elliptic"/>
+  <visual>
+    <global offwidth="1280" offheight="960"/>
+    <quality shadowsize="4096" offsamples="4"/>
+    <headlight ambient=".4 .4 .4" diffuse=".25 .25 .25" specular=".1 .1 .1"/>
+    <map znear="0.05" zfar="20"/>
+  </visual>
+  <statistic center="-0.03 0 0.07" extent="0.25"/>
+  <asset>
+    <texture name="sky" type="skybox" builtin="flat" rgb1=".72 .72 .70" rgb2=".72 .72 .70" width="32" height="32"/>
+    <material name="table" rgba=".80 .80 .78 1" specular=".1" shininess=".1"/>
+  </asset>
+  <worldbody>
+    <geom name="table" type="plane" size="6 6 .01" material="table"/>
+    <light directional="true" pos="-0.25 -0.45 0.6" dir="0.4 0.7 -1" diffuse=".5 .5 .5" specular=".1 .1 .1" castshadow="true"/>
+    <body name="cube1" pos="-0.1065 -0.0313 0.0075"><freejoint/><geom type="box" size=".0075 .0075 .0075" density="700" rgba=".15 .15 .16 1"/></body>
+    <body name="cube2" pos="-0.1065 -0.0313 0.0225"><freejoint/><geom type="box" size=".0075 .0075 .0075" density="700" rgba="1 .82 .12 1"/></body>
+    <body name="cube3" pos="-0.1065 -0.0313 0.0375"><freejoint/><geom type="box" size=".0075 .0075 .0075" density="700" rgba=".15 .15 .16 1"/></body>
+  </worldbody>
+  <actuator>
+    <position name="ServoShoulder" joint="Shoulder" kp="1.2" ctrlrange="-1.5708 1.5708" forcerange="-0.1765 0.1765"/>
+    <position name="ServoElbow" joint="Elbow" kp="1.2" ctrlrange="-1.5708 1.5708" forcerange="-0.1765 0.1765"/>
+  </actuator>
+</mujoco>

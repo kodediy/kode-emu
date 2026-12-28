@@ -39,7 +39,12 @@ pub enum Out {
     /// One of the pins kode-emu reads for its own parts (a LED's): its level.
     Pin { pin: u8, level: bool },
     /// …or the PWM on it; a period of 0, none.
-    Pwm { pin: u8, period_ns: u64, high_ns: u64 },
+    /// `at_ns` is the emulated time it changed at.
+    Pwm { pin: u8, at_ns: u64, period_ns: u64, high_ns: u64 },
+    /// The emulated time went on to this many ns, said every [`CLOCK_NS`]
+    /// after everything that happened before it: what a physics engine
+    /// outside may run up to.
+    Clock(u64),
 }
 
 impl From<kodedot_board::Out> for Out {
@@ -53,10 +58,13 @@ impl From<kodedot_board::Out> for Out {
             B::Reset => Out::Reset,
             B::Usb(p) => Out::Usb(p),
             B::Pin { pin, level } => Out::Pin { pin, level },
-            B::Pwm { pin, period_ns, high_ns } => Out::Pwm { pin, period_ns, high_ns },
+            B::Pwm { pin, at_ns, period_ns, high_ns } => Out::Pwm { pin, at_ns, period_ns, high_ns },
         }
     }
 }
+
+/// How often, in emulated time, [`Out::Clock`] is said.
+const CLOCK_NS: u64 = 5_000_000;
 
 /// What happens outside the bus, for whoever shows it (a page, a log).
 pub type Sink = Box<dyn FnMut(Out) + Send>;
@@ -150,11 +158,18 @@ impl Chips {
 
     /// Answer the bus until the emulator goes.
     pub fn run(mut self) -> io::Result<()> {
+        let mut said = 0;
         while let Some(m) = self.client.next_message()? {
-            self.shared.now_ns.store(m.sim_time_ns, Ordering::SeqCst);
+            let now = m.sim_time_ns;
+            self.shared.now_ns.store(now, Ordering::SeqCst);
             let mut dot = self.shared.dot();
             dot.handle(m);
             self.shared.flush(&mut dot)?;
+            // Going back is a reset: the time counts from 0 again.
+            if now < said || now - said >= CLOCK_NS {
+                said = now;
+                (self.shared.sink.lock().unwrap_or_else(PoisonError::into_inner))(Out::Clock(now));
+            }
         }
         Ok(())
     }

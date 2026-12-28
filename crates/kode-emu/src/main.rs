@@ -103,8 +103,15 @@ enum Cmd {
     /// Or boot a firmware already built, with --firmware (and --elf).
     Run {
         /// An ESP-IDF project: a kode-sdk app or kodeOS
-        #[arg(required_unless_present = "firmware", conflicts_with = "firmware")]
+        #[arg(required_unless_present_any = ["firmware", "app"], conflicts_with = "firmware")]
         project: Option<PathBuf>,
+        /// An app already built (its .bin), installed into the official
+        /// kodeOS: nothing is compiled here
+        #[arg(long, value_name = "APP.bin", conflicts_with_all = ["project", "firmware", "sdk", "save_state"])]
+        app: Option<PathBuf>,
+        /// What is on J3, as a project's bench.json, for --app
+        #[arg(long, value_name = "bench.json", requires = "app")]
+        bench: Option<PathBuf>,
         /// Build against this kode-sdk checkout instead of the pinned one
         #[arg(long, value_name = "DIR", conflicts_with = "firmware")]
         sdk: Option<PathBuf>,
@@ -176,6 +183,8 @@ fn main() -> ExitCode {
         }
         Cmd::Run {
             project,
+            app: built_app,
+            bench,
             sdk,
             firmware,
             elf,
@@ -200,11 +209,18 @@ fn main() -> ExitCode {
                     return ExitCode::FAILURE;
                 }
                 Some(Ok(j3)) => j3,
-                None => vec![],
+                None => match bench.as_deref().map(project::read_bench) {
+                    Some(Err(e)) => {
+                        eprintln!("kode-emu: {e}");
+                        return ExitCode::FAILURE;
+                    }
+                    Some(Ok(j3)) => j3,
+                    None => vec![],
+                },
             };
             // A project's app is installed into the official kodeOS, as on
             // the board: it boots kodeOS, and a reset goes back to it.
-            let mut app = None;
+            let mut app = built_app;
             let mut project = project;
             let mut elf = elf;
             let mut app_build = None;
@@ -220,7 +236,7 @@ fn main() -> ExitCode {
                 }
                 project = None;
             }
-            let kodeos_flash = if opened.is_some() {
+            let kodeos_flash = if opened.is_some() || app.is_some() {
                 match kodeos::ensure() {
                     Ok((tag, flash)) => {
                         eprintln!("kode-emu: the official kodeOS {tag}, the app installed into it");

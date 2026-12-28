@@ -358,6 +358,19 @@ impl State {
         }
     }
 
+    /// The pulses on a servo's pin changed: said with the emulated time they
+    /// changed at, for a physics engine that moves what the servo moves.
+    fn servo_heard(&self, pin: u8, at_ns: u64, period_ns: u64, high_ns: u64) {
+        let on_it = |p: &&crate::parts::Plugged| {
+            crate::parts::is_servo(p) && p.pins.values().any(|pos| crate::parts::gpio(*pos) == Some(pin))
+        };
+        for p in self.j3.iter().filter(on_it) {
+            self.broadcast_json(json!({"servo": {
+                "name": p.name, "at_ns": at_ns, "period_ns": period_ns, "high_ns": high_ns,
+            }}));
+        }
+    }
+
     /// The Mac's microphone on, at the receiver's rate, or off: every page
     /// is told, so the one with the microphone opens or shuts it and the
     /// rest show it.
@@ -676,7 +689,7 @@ impl Bridge {
         launch.sd = self.cfg.sd.clone().filter(|_| self.lock().sd_in);
         // J3 as it is at power-on; later, set_j3 plugs parts in and out.
         let j3 = self.lock().j3.clone();
-        launch.outputs = crate::parts::outputs(&j3);
+        launch.outputs = crate::parts::heard(&j3);
         {
             // A new boot: nothing drives the LEDs' pins yet.
             let mut st = self.lock();
@@ -841,8 +854,17 @@ impl Bridge {
                         me.lock().output_heard(pin, Some(level), None);
                         continue;
                     }
-                    Out::Pwm { pin, period_ns, high_ns } => {
-                        me.lock().output_heard(pin, None, Some((period_ns, high_ns)));
+                    Out::Pwm { pin, at_ns, period_ns, high_ns } => {
+                        let mut st = me.lock();
+                        st.output_heard(pin, None, Some((period_ns, high_ns)));
+                        st.servo_heard(pin, at_ns, period_ns, high_ns);
+                        continue;
+                    }
+                    Out::Clock(ns) => {
+                        let st = me.lock();
+                        if st.j3.iter().any(crate::parts::is_servo) {
+                            st.broadcast_json(json!({"clock": ns}));
+                        }
                         continue;
                     }
                 };

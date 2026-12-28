@@ -292,6 +292,17 @@ pub fn outputs(parts: &[Plugged]) -> Vec<u8> {
         .collect()
 }
 
+/// A servo: its pulses are said as they change, for a physics engine.
+pub fn is_servo(p: &Plugged) -> bool {
+    p.kind.id == "sg90"
+}
+
+/// Every GPIO kode-emu listens to: [`outputs`], and the servos' signals.
+pub fn heard(parts: &[Plugged]) -> Vec<u8> {
+    let servos = parts.iter().filter(|p| is_servo(p)).flat_map(|p| p.pins.values().filter_map(|pos| gpio(*pos)));
+    outputs(parts).into_iter().chain(servos).collect()
+}
+
 /// What a page asks to plug in, checked as J3 takes it: a known kind, every
 /// one of its pins on a position, an analog pin where the ADC reaches, and no
 /// position taken twice but by I2C parts sharing their bus.
@@ -428,7 +439,7 @@ pub fn write_board(parts: &[Plugged]) -> Result<PathBuf, String> {
 /// parts changed, or a module's path has a space, which the command cannot
 /// carry.
 pub fn hotplug(old: &[Plugged], new: &[Plugged], kit: &Path) -> Option<Vec<String>> {
-    if outputs(old) != outputs(new) {
+    if heard(old) != heard(new) {
         return None;
     }
     let same = |a: &Plugged, b: &Plugged| a.name == b.name && a.kind.id == b.kind.id && a.pins == b.pins;
@@ -468,6 +479,17 @@ pub fn state_of(answer: &str) -> Option<BTreeMap<String, String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn servos_are_heard_beside_kode_emu_s_own_parts() {
+        let two = plan(&json!([
+            {"name": "shoulder", "kind": "sg90", "pins": {"SIG": "IO12"}},
+            {"name": "elbow", "kind": "sg90", "pins": {"SIG": "IO13"}},
+        ]))
+        .unwrap();
+        assert_eq!(heard(&two), [12, 13]);
+        assert!(outputs(&two).is_empty(), "a servo is the kit's, not one kode-emu draws");
+    }
 
     #[test]
     fn j3_s_positions_are_kode_sdk_s_gpios() {

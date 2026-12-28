@@ -59,7 +59,7 @@ kode-emu runs on esp-emu 1.6.0, which models the Kode Dot's screen (MIPI-DSI), i
 | JPEG and PPA | 🟡 esp-emu has them; kode-emu's tests do not try them yet | |
 | USB port | ✅ esp-emu's USB-OTG, the firmware's own TinyUSB, in every binary (SD Reader and BadUSB from the store); kode-emu is the computer on the cable: disks, keyboards and mice | |
 | Infrared (on the ESP32-C5) | ✅ what an app sends is decoded in the window (NEC), and a remote's keys are played into its receiver | |
-| The 32 kHz crystal, light sleep | ❌ | esp-emu ([esp-emulator#54](https://github.com/espressif/esp-emulator/issues/54)) |
+| Light sleep, the 32 kHz crystal | 🟡 the P4's are in esp-emu 1.6.0, not yet tried by kode-emu's tests; the C5 has neither | esp-emu, for the C5 |
 | 125 kHz RFID | ✅ an EM4100 card held to the antenna from the window, read by the front end's own ADC | |
 | NFC | ✅ the ST25R3916B reader answered as ST's RFAL drives it; a Type 2 tag (a 4- or 7-byte UID and an NDEF text) held to it from the window | |
 | Expansion header (J3) | 🟡 Espressif's virtual parts plugged into its positions from the window (a button, a knob, a thermistor, SHT31, SSD1306, TMP123, MH-Z19B, KY-040, SG90, DHT22, WS2812), and Kode's Camera and Robotics modules | in and out while it runs; a LED restarts the Kode Dot |

@@ -13,6 +13,7 @@ mod build;
 mod c5;
 mod chips;
 mod emu;
+mod files;
 mod github;
 mod install;
 mod ir;
@@ -27,6 +28,7 @@ mod review;
 mod run;
 mod sdcard;
 mod serial;
+mod table;
 mod web;
 mod window;
 
@@ -152,6 +154,9 @@ enum Cmd {
         /// page so it can be restarted
         #[arg(long)]
         exit_on_crash: bool,
+        /// Stop when stdin closes: whoever started it (the app) has gone
+        #[arg(long, hide = true)]
+        until_eof: bool,
         /// Keep the flash when esp-emu stops, so what was installed is there
         /// next time: written back into MERGED.bin with --firmware; for a
         /// PROJECT, into a flash of its own in the cache (beside its build),
@@ -199,6 +204,7 @@ fn main() -> ExitCode {
             sd,
             no_sd,
             exit_on_crash,
+            until_eof,
             save_state,
         } => {
             // Held until kode-emu exits: the saved flash is this run's.
@@ -234,6 +240,7 @@ fn main() -> ExitCode {
             // A project (firmware/<app> and a bench.json): its app is what is
             // built, and its bench is what J3 starts with.
             let opened = project.as_deref().and_then(project::Project::open);
+            let table = kode.as_ref().and_then(|k| Some((k.scene()?, k.about())));
             let j3 = match kode.map(|k| Ok(k.j3)).or_else(|| opened.as_ref().map(project::Project::bench)) {
                 Some(Err(e)) => {
                     eprintln!("kode-emu: {e}");
@@ -324,7 +331,9 @@ fn main() -> ExitCode {
                 sd: sd.unwrap_or_else(sdcard::default_path),
                 sd_in: !no_sd,
                 exit_on_crash,
+                until_eof,
                 save_state,
+                table,
                 project: opened,
                 j3,
                 sdk,

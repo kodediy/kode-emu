@@ -31,6 +31,7 @@ const SCENE: &str = "hardware/physics/scene.xml";
 pub struct KodeProject {
     root: PathBuf,
     pub j3: Vec<Plugged>,
+    parts: Value,
     /// What a person should know of the reading: a part left out, one guessed.
     pub notes: Vec<String>,
 }
@@ -43,7 +44,7 @@ impl KodeProject {
             let parts = read(&root.join(PARTS))?;
             let circuit = if root.join(CIRCUIT).is_file() { read(&root.join(CIRCUIT))? } else { json!({}) };
             let (j3, notes) = wire(&parts, &circuit)?;
-            Ok(KodeProject { root, j3, notes })
+            Ok(KodeProject { root, j3, notes, parts })
         })
     }
 
@@ -59,16 +60,27 @@ impl KodeProject {
         for n in &self.notes {
             eprintln!("kode-emu:   {n}");
         }
-        if self.scene().is_some() {
-            // MuJoCo's window needs the main thread on a Mac: mjpython gives it.
-            let python = if cfg!(target_os = "macos") { "mjpython" } else { "python" };
-            let tool = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/physics.py");
-            eprintln!(
-                "kode-emu:   to see it move: uv run --with mujoco --with websockets {python} {} {} --view",
-                tool.canonicalize().unwrap_or(tool).display(),
-                self.root.display()
-            );
-        }
+    }
+
+    /// What a page says of it: its title, its summary, and its parts, each
+    /// with the name J3 has it by.
+    pub fn about(&self) -> Value {
+        let folder = self.root.file_name().unwrap_or_default().to_string_lossy();
+        let parts: Vec<Value> = self.parts["parts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|p| {
+                let mut p = p.clone();
+                p["j3"] = json!(p["id"].as_str().unwrap_or("").replace('-', "_"));
+                p
+            })
+            .collect();
+        json!({
+            "title": self.parts["title"].as_str().unwrap_or(&folder),
+            "summary": self.parts["summary"],
+            "parts": parts,
+        })
     }
 
     /// The MuJoCo scene its servos move, when it has one.

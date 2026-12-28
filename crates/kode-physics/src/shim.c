@@ -1,0 +1,170 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/*
+ * What lib.rs reads of MuJoCo's structs, whose layout changes with each
+ * release: here the headers of the release it links say where things are.
+ */
+#include <mujoco/mujoco.h>
+#include <string.h>
+
+/* How far the scene reaches to its right as it starts, planes apart. */
+static double reaches(const mjModel* m) {
+  mjData* d = mj_makeData(m);
+  if (!d) return 0;
+  mj_forward(m, d);
+  double most = 0;
+  for (int i = 0; i < m->ngeom; i++) {
+    if (m->geom_type[i] == mjGEOM_PLANE || m->geom_type[i] == mjGEOM_HFIELD) continue;
+    const mjtNum *box = m->geom_aabb + 6 * i, *R = d->geom_xmat + 9 * i;
+    double x = d->geom_xpos[3 * i];
+    for (int k = 0; k < 3; k++) x += R[k] * box[k] + mju_abs(R[k]) * box[3 + k];
+    most = mju_max(most, x);
+  }
+  mj_deleteData(d);
+  return most;
+}
+
+static int put_box(mjSpec* s, const char* name, double x, double y, double z, double w, double d, double h) {
+  mjsGeom* g = mjs_addGeom(mjs_findBody(s, "world"), NULL);
+  if (!g || mjs_setName(g->element, name)) return 0;
+  g->type = mjGEOM_BOX;
+  g->pos[0] = x, g->pos[1] = y, g->pos[2] = z;
+  g->size[0] = w / 2, g->size[1] = d / 2, g->size[2] = h / 2;
+  g->group = 4; /* what a page draws with its own model */
+  return 1;
+}
+
+/*
+ * The scene, with the Kode Dot and its Maker module on the table to the right
+ * of it, for things to bump into. `at` is where the middle of the Dot's screen
+ * is, on the table. Their sizes are their models' (web/models), in metres.
+ */
+mjModel* kp_load(const char* path, double at[2], char* err, int err_len) {
+  mjSpec* s = mj_parseXML(path, NULL, err, err_len);
+  if (!s) return NULL;
+  mjModel* m = mj_compile(s, NULL);
+  if (m) {
+    at[0] = reaches(m) + 0.065, at[1] = -0.02;
+    mj_deleteModel(m);
+    m = NULL;
+    if (put_box(s, "kode:dot", at[0], at[1] - 0.0112, 0.01075, 0.0466, 0.077, 0.0215) &&
+        put_box(s, "kode:maker", at[0], at[1] + 0.0573, 0.0112, 0.060, 0.058, 0.0121))
+      m = mj_compile(s, NULL);
+  }
+  if (!m) mju_strncpy(err, mjs_getError(s), err_len);
+  mj_deleteSpec(s);
+  return m;
+}
+
+enum { KP_BODY, KP_GEOM, KP_MESH, KP_SITE, KP_ACTUATOR };
+
+int kp_count(const mjModel* m, int what) {
+  switch (what) {
+    case KP_BODY: return (int)m->nbody;
+    case KP_GEOM: return (int)m->ngeom;
+    case KP_MESH: return (int)m->nmesh;
+    case KP_SITE: return (int)m->nsite;
+    case KP_ACTUATOR: return (int)m->nu;
+  }
+  return 0;
+}
+
+const char* kp_name(const mjModel* m, int what, int i) {
+  static const int type[] = {mjOBJ_BODY, mjOBJ_GEOM, mjOBJ_MESH, mjOBJ_SITE, mjOBJ_ACTUATOR};
+  return mj_id2name(m, type[what], i);
+}
+
+double kp_timestep(const mjModel* m) { return m->opt.timestep; }
+double kp_time(const mjData* d) { return d->time; }
+
+/* A body: its parent, its mass, and whether nothing holds it (a free joint). */
+void kp_body(const mjModel* m, int i, int* parent, double* mass, int* loose) {
+  *parent = m->body_parentid[i];
+  *mass = m->body_mass[i];
+  *loose = m->body_jntnum[i] == 1 && m->jnt_type[m->body_jntadr[i]] == mjJNT_FREE;
+}
+
+typedef struct {
+  int type, body, mesh, group, collides;
+  double size[3], pos[3], quat[4];
+  float rgba[4];
+} kp_geom_t;
+
+void kp_geom(const mjModel* m, int i, kp_geom_t* g) {
+  g->type = m->geom_type[i];
+  g->body = m->geom_bodyid[i];
+  g->mesh = g->type == mjGEOM_MESH ? m->geom_dataid[i] : -1;
+  g->group = m->geom_group[i];
+  g->collides = m->geom_contype[i] || m->geom_conaffinity[i];
+  mju_copy(g->size, m->geom_size + 3 * i, 3);
+  mju_copy(g->pos, m->geom_pos + 3 * i, 3);
+  mju_copy(g->quat, m->geom_quat + 4 * i, 4);
+  int mat = m->geom_matid[i];
+  memcpy(g->rgba, mat >= 0 ? m->mat_rgba + 4 * mat : m->geom_rgba + 4 * i, sizeof g->rgba);
+}
+
+void kp_site(const mjModel* m, int i, int* body, double pos[3]) {
+  *body = m->site_bodyid[i];
+  mju_copy(pos, m->site_pos + 3 * i, 3);
+}
+
+/*
+ * A mesh as MuJoCo keeps it: centred on its mass and turned to its inertia.
+ * `pos` and `quat` say what was done to its file's points, scaled by `scale`.
+ */
+void kp_mesh(const mjModel* m, int i, const float** vert, int* nvert, const int** face, int* nface,
+             double scale[3], double pos[3], double quat[4], const char** file) {
+  *vert = m->mesh_vert + 3 * m->mesh_vertadr[i];
+  *nvert = m->mesh_vertnum[i];
+  *face = m->mesh_face + 3 * m->mesh_faceadr[i];
+  *nface = m->mesh_facenum[i];
+  mju_copy(scale, m->mesh_scale + 3 * i, 3);
+  mju_copy(pos, m->mesh_pos + 3 * i, 3);
+  mju_copy(quat, m->mesh_quat + 4 * i, 4);
+  *file = m->mesh_pathadr[i] >= 0 ? m->paths + m->mesh_pathadr[i] : NULL;
+}
+
+/* An actuator that turns a hinge: the hinge's body and its range; 0 if it is another kind. */
+int kp_hinge(const mjModel* m, int i, int* body, double range[2]) {
+  int j = m->actuator_trnid[2 * i];
+  if (m->actuator_trntype[i] != mjTRN_JOINT || j < 0 || m->jnt_type[j] != mjJNT_HINGE) return 0;
+  *body = m->jnt_bodyid[j];
+  mju_copy(range, m->actuator_ctrlrange + 2 * i, 2);
+  return 1;
+}
+
+void kp_ctrl(mjData* d, int i, double v) { d->ctrl[i] = v; }
+
+/* The hinge of actuator i put at an angle, at once. */
+void kp_place(const mjModel* m, mjData* d, int i, double v) { d->qpos[m->jnt_qposadr[m->actuator_trnid[2 * i]]] = v; }
+
+void kp_servo(const mjModel* m, const mjData* d, int i, double* angle, double* force) {
+  *angle = d->qpos[m->jnt_qposadr[m->actuator_trnid[2 * i]]];
+  *force = d->actuator_force[i];
+}
+
+void kp_pose(const mjData* d, int body, double pos[3], double quat[4]) {
+  mju_copy(pos, d->xpos + 3 * body, 3);
+  mju_copy(quat, d->xquat + 4 * body, 4);
+}
+
+/*
+ * A hand on a point of a body, pulling it towards `to` as a spring with a
+ * damper, both in keeping with what it pulls, so a cube comes along and an arm
+ * gives as far as its servos let it.
+ */
+void kp_pull(const mjModel* m, mjData* d, int body, const double at[3], const double to[3], double most) {
+  mjtNum p[3], v[6], f[3], none[3] = {0, 0, 0}, arm[3], spin[3];
+  mju_mulMatVec3(p, d->xmat + 9 * body, at);
+  mju_addTo3(p, d->xpos + 3 * body);
+  /* The point's own speed: the body's, and its turning about its middle. */
+  mj_objectVelocity(m, d, mjOBJ_BODY, body, v, 0);
+  mju_sub3(arm, p, d->xpos + 3 * body);
+  mju_cross(spin, v, arm);
+  double mass = m->body_subtreemass[body], k = 900 * mass, c = 2 * mju_sqrt(k * mass);
+  for (int a = 0; a < 3; a++) f[a] = k * (to[a] - p[a]) - c * (v[3 + a] + spin[a]);
+  mjtNum n = mju_norm3(f);
+  if (n > most) mju_scl3(f, f, most / n);
+  mj_applyFT(m, d, f, none, p, body, d->qfrc_applied);
+}
+
+void kp_let_go(const mjModel* m, mjData* d) { mju_zero(d->qfrc_applied, (int)m->nv); }

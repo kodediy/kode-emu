@@ -1,0 +1,524 @@
+//! What a Kode Dot's servos move: a MuJoCo scene, stepped on the emulated
+//! clock. No threads and no sockets here: kode-emu carries it.
+//!
+//! The scene is MuJoCo's own format, and the one thing asked of it is that an
+//! actuator is called as the servo that drives it. Its unit is the metre and
+//! its Z goes up; what looks at it turns that into its own.
+
+use std::ffi::{c_char, c_int, CStr, CString};
+use std::path::Path;
+
+use serde_json::{json, Value};
+
+/// A servo's pulse: from one end of its actuator's range to the other.
+const PULSE_NS: (f64, f64) = (1_000_000.0, 2_000_000.0);
+/// The most a hand pulls with, in newtons: enough to stall a micro servo,
+/// far from what would throw the scene.
+const HAND_N: f64 = 4.0;
+/// An emulated clock this far back is a Kode Dot that was reset.
+const RESET_NS: u64 = 1_000_000_000;
+/// The most emulated time taken in one go: past it the clock jumped, and
+/// what it jumped over is not worth holding everything else up for.
+const MOST_NS: u64 = 500_000_000;
+
+#[repr(C)]
+struct Model {
+    _p: [u8; 0],
+}
+#[repr(C)]
+struct Data {
+    _p: [u8; 0],
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct Geom {
+    kind: c_int,
+    body: c_int,
+    mesh: c_int,
+    group: c_int,
+    collides: c_int,
+    size: [f64; 3],
+    pos: [f64; 3],
+    quat: [f64; 4],
+    rgba: [f32; 4],
+}
+
+extern "C" {
+    fn kp_load(path: *const c_char, at: *mut f64, err: *mut c_char, len: c_int) -> *mut Model;
+    fn kp_count(m: *const Model, what: c_int) -> c_int;
+    fn kp_name(m: *const Model, what: c_int, i: c_int) -> *const c_char;
+    fn kp_timestep(m: *const Model) -> f64;
+    fn kp_body(m: *const Model, i: c_int, parent: *mut c_int, mass: *mut f64, loose: *mut c_int);
+    fn kp_geom(m: *const Model, i: c_int, g: *mut Geom);
+    fn kp_site(m: *const Model, i: c_int, body: *mut c_int, pos: *mut f64);
+    #[allow(clippy::too_many_arguments)]
+    fn kp_mesh(
+        m: *const Model,
+        i: c_int,
+        vert: *mut *const f32,
+        nvert: *mut c_int,
+        face: *mut *const c_int,
+        nface: *mut c_int,
+        scale: *mut f64,
+        pos: *mut f64,
+        quat: *mut f64,
+        file: *mut *const c_char,
+    );
+    fn kp_hinge(m: *const Model, i: c_int, body: *mut c_int, range: *mut f64) -> c_int;
+    fn kp_ctrl(d: *mut Data, i: c_int, v: f64);
+    fn kp_place(m: *const Model, d: *mut Data, i: c_int, v: f64);
+    fn kp_servo(m: *const Model, d: *const Data, i: c_int, angle: *mut f64, force: *mut f64);
+    fn kp_pose(d: *const Data, body: c_int, pos: *mut f64, quat: *mut f64);
+    fn kp_pull(m: *const Model, d: *mut Data, body: c_int, at: *const f64, to: *const f64, most: f64);
+    fn kp_let_go(m: *const Model, d: *mut Data);
+
+    fn mj_makeData(m: *const Model) -> *mut Data;
+    fn mj_deleteData(d: *mut Data);
+    fn mj_deleteModel(m: *mut Model);
+    fn mj_resetData(m: *const Model, d: *mut Data);
+    fn mj_forward(m: *const Model, d: *mut Data);
+    fn mj_step(m: *const Model, d: *mut Data);
+}
+
+const BODY: c_int = 0;
+const GEOM: c_int = 1;
+const MESH: c_int = 2;
+const SITE: c_int = 3;
+const ACTUATOR: c_int = 4;
+
+/// One servo of the scene: the part that sends its pulses, and its actuator.
+#[derive(Debug)]
+struct Servo {
+    part: String,
+    actuator: c_int,
+    /// The body its hinge turns.
+    moves: c_int,
+    range: (f64, f64),
+    pulse_ns: Option<u64>,
+}
+
+impl Servo {
+    fn angle(&self, pulse_ns: u64) -> f64 {
+        let f = ((pulse_ns as f64 - PULSE_NS.0) / (PULSE_NS.1 - PULSE_NS.0)).clamp(0.0, 1.0);
+        self.range.0 + f * (self.range.1 - self.range.0)
+    }
+}
+
+/// A hand on something: which body, where on it, and where it is pulled to.
+#[derive(Clone, Copy, Debug)]
+pub struct Grab {
+    pub body: usize,
+    pub at: [f64; 3],
+    pub to: [f64; 3],
+}
+
+/// The scene, and how far it has come.
+pub struct World {
+    model: *mut Model,
+    data: *mut Data,
+    servos: Vec<Servo>,
+    dot: [f64; 2],
+    grab: Option<Grab>,
+    /// The emulated time it has reached; None until one is heard.
+    at_ns: Option<u64>,
+    step_ns: u64,
+}
+
+// MuJoCo's model and data are plain memory, only ever touched through this.
+unsafe impl Send for World {}
+
+impl World {
+    /// The scene of @xml, moved by the servos called @parts: those with an
+    /// actuator of their name.
+    pub fn open(xml: &Path, parts: &[String]) -> Result<World, String> {
+        let path = CString::new(xml.to_string_lossy().as_bytes()).map_err(|e| e.to_string())?;
+        let (mut err, mut dot) = ([0 as c_char; 1000], [0.0; 2]);
+        // SAFETY: a NUL-terminated path, and a buffer of the length said.
+        let model = unsafe { kp_load(path.as_ptr(), dot.as_mut_ptr(), err.as_mut_ptr(), err.len() as c_int) };
+        if model.is_null() {
+            let said = unsafe { CStr::from_ptr(err.as_ptr()) }.to_string_lossy();
+            return Err(format!("{}: {said}", xml.display()));
+        }
+        let data = unsafe { mj_makeData(model) };
+        if data.is_null() {
+            unsafe { mj_deleteModel(model) };
+            return Err("MuJoCo has no memory for the scene".into());
+        }
+        let step_ns = ((unsafe { kp_timestep(model) } * 1e9).round() as u64).max(1);
+        let mut w = World { model, data, servos: vec![], dot, grab: None, at_ns: None, step_ns };
+        for i in 0..w.count(ACTUATOR) {
+            let Some(name) = w.name(ACTUATOR, i) else { continue };
+            // kode-emu's part is called without dashes.
+            let Some(part) = parts.iter().find(|p| p.replace('-', "_") == name.replace('-', "_")) else { continue };
+            let (mut moves, mut range) = (0, [0.0; 2]);
+            // SAFETY: an actuator of this model, and room for what it writes.
+            if unsafe { kp_hinge(model, i, &mut moves, range.as_mut_ptr()) } != 0 {
+                w.servos.push(Servo {
+                    part: part.clone(),
+                    actuator: i,
+                    moves,
+                    range: (range[0], range[1]),
+                    pulse_ns: None,
+                });
+            }
+        }
+        unsafe { mj_forward(w.model, w.data) };
+        Ok(w)
+    }
+
+    fn count(&self, what: c_int) -> c_int {
+        unsafe { kp_count(self.model, what) }
+    }
+
+    fn name(&self, what: c_int, i: c_int) -> Option<String> {
+        let p = unsafe { kp_name(self.model, what, i) };
+        (!p.is_null()).then(|| unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned())
+    }
+
+    /// Everything a page needs to draw it: bodies, what they are made of, the
+    /// servos, the marked points, and where on the table the middle of the Kode
+    /// Dot's screen is. The meshes' own points: [`World::mesh`].
+    pub fn scene(&self) -> Value {
+        let bodies: Vec<Value> = (0..self.count(BODY))
+            .map(|i| {
+                let (mut parent, mut mass, mut loose) = (0, 0.0, 0);
+                unsafe { kp_body(self.model, i, &mut parent, &mut mass, &mut loose) };
+                json!({"name": self.name(BODY, i), "parent": parent, "mass": mass, "loose": loose != 0})
+            })
+            .collect();
+        let geoms: Vec<Value> = (0..self.count(GEOM))
+            .map(|i| {
+                let mut g = Geom::default();
+                unsafe { kp_geom(self.model, i, &mut g) };
+                // mjtGeom's order.
+                const KINDS: [&str; 8] =
+                    ["plane", "hfield", "sphere", "capsule", "ellipsoid", "cylinder", "box", "mesh"];
+                json!({
+                    "name": self.name(GEOM, i), "kind": KINDS.get(g.kind as usize), "body": g.body,
+                    "mesh": (g.mesh >= 0).then_some(g.mesh), "group": g.group, "collides": g.collides != 0,
+                    "size": g.size, "pos": g.pos, "quat": g.quat, "rgba": g.rgba,
+                })
+            })
+            .collect();
+        let sites: Vec<Value> = (0..self.count(SITE))
+            .map(|i| {
+                let (mut body, mut pos) = (0, [0.0; 3]);
+                unsafe { kp_site(self.model, i, &mut body, pos.as_mut_ptr()) };
+                json!({"name": self.name(SITE, i), "body": body, "pos": pos})
+            })
+            .collect();
+        let meshes: Vec<Value> = (0..self.count(MESH))
+            .map(|i| {
+                let m = self.raw_mesh(i);
+                json!({"name": self.name(MESH, i), "file": m.file, "scale": m.scale, "pos": m.pos, "quat": m.quat})
+            })
+            .collect();
+        let servos: Vec<Value> = self
+            .servos
+            .iter()
+            .map(|s| json!({"part": s.part, "moves": s.moves, "range": [s.range.0, s.range.1]}))
+            .collect();
+        json!({"bodies": bodies, "geoms": geoms, "sites": sites, "meshes": meshes, "servos": servos, "dot": self.dot})
+    }
+
+    fn raw_mesh(&self, i: c_int) -> RawMesh<'_> {
+        let (mut vert, mut face, mut file) = (std::ptr::null(), std::ptr::null(), std::ptr::null());
+        let (mut nvert, mut nface) = (0, 0);
+        let (mut scale, mut pos, mut quat) = ([0.0; 3], [0.0; 3], [0.0; 4]);
+        // SAFETY: @i is one of the model's meshes; what it hands out lives as
+        // long as the model, which self holds.
+        unsafe {
+            kp_mesh(
+                self.model,
+                i,
+                &mut vert,
+                &mut nvert,
+                &mut face,
+                &mut nface,
+                scale.as_mut_ptr(),
+                pos.as_mut_ptr(),
+                quat.as_mut_ptr(),
+                &mut file,
+            );
+            RawMesh {
+                vert: std::slice::from_raw_parts(vert, nvert as usize * 3),
+                face: std::slice::from_raw_parts(face, nface as usize * 3),
+                scale,
+                pos,
+                quat,
+                file: (!file.is_null()).then(|| CStr::from_ptr(file).to_string_lossy().into_owned()),
+            }
+        }
+    }
+
+    /// Mesh @i's points and triangles, little-endian: how many of each (u32,
+    /// u32), the points (three f32 each), the triangles (three u32 each).
+    pub fn mesh(&self, i: usize) -> Option<Vec<u8>> {
+        let i = c_int::try_from(i).ok().filter(|i| *i < self.count(MESH))?;
+        let m = self.raw_mesh(i);
+        let mut out = Vec::with_capacity(8 + 4 * (m.vert.len() + m.face.len()));
+        out.extend(((m.vert.len() / 3) as u32).to_le_bytes());
+        out.extend(((m.face.len() / 3) as u32).to_le_bytes());
+        out.extend(m.vert.iter().flat_map(|v| v.to_le_bytes()));
+        out.extend(m.face.iter().flat_map(|f| f.to_le_bytes()));
+        Some(out)
+    }
+
+    /// The pulses on servo @part's wire last @high_ns from the emulated time
+    /// @at_ns on; 0, there are none, and it stays where it was sent.
+    pub fn pulse(&mut self, part: &str, at_ns: u64, high_ns: u64) {
+        self.run_to(at_ns);
+        let Some(i) = self.servos.iter().position(|s| s.part == part) else { return };
+        if high_ns == 0 {
+            return;
+        }
+        let angle = self.servos[i].angle(high_ns);
+        let first = self.servos[i].pulse_ns.replace(high_ns).is_none();
+        // SAFETY: a servo's actuator is one of the model's, on a hinge.
+        unsafe {
+            kp_ctrl(self.data, self.servos[i].actuator, angle);
+            if first {
+                // Where someone left it before it had power, nobody knows:
+                // where it is first sent.
+                kp_place(self.model, self.data, self.servos[i].actuator, angle);
+                mj_forward(self.model, self.data);
+            }
+        }
+    }
+
+    /// On to the emulated time @ns, and no further: how fast the computer
+    /// emulates does not change what happens.
+    pub fn run_to(&mut self, ns: u64) {
+        let at = match self.at_ns {
+            Some(at) if ns + RESET_NS > at && ns <= at + MOST_NS => at,
+            // The first time heard, a reset, or a jump: from here on.
+            _ => {
+                self.at_ns = Some(ns);
+                return;
+            }
+        };
+        let steps = ns.saturating_sub(at) / self.step_ns;
+        for _ in 0..steps {
+            // SAFETY: the grab's body was checked as it was taken.
+            unsafe {
+                if let Some(g) = &self.grab {
+                    kp_let_go(self.model, self.data);
+                    kp_pull(self.model, self.data, g.body as c_int, g.at.as_ptr(), g.to.as_ptr(), HAND_N);
+                }
+                mj_step(self.model, self.data);
+            }
+        }
+        self.at_ns = Some(at + steps * self.step_ns);
+    }
+
+    /// A hand takes something, moves it, or lets go. False: there is no such
+    /// thing, or the place is not a place.
+    pub fn grab(&mut self, g: Option<Grab>) -> bool {
+        if let Some(g) = &g {
+            let real = g.at.iter().chain(&g.to).all(|v| v.is_finite());
+            if g.body == 0 || g.body >= self.count(BODY) as usize || !real {
+                return false;
+            }
+        }
+        self.grab = g;
+        unsafe { kp_let_go(self.model, self.data) };
+        true
+    }
+
+    /// Everything back where the scene puts it, the servos where they are
+    /// being sent.
+    pub fn reset(&mut self) {
+        self.grab = None;
+        unsafe { mj_resetData(self.model, self.data) };
+        for s in &self.servos {
+            if let Some(ns) = s.pulse_ns {
+                unsafe {
+                    kp_ctrl(self.data, s.actuator, s.angle(ns));
+                    kp_place(self.model, self.data, s.actuator, s.angle(ns));
+                }
+            }
+        }
+        unsafe { mj_forward(self.model, self.data) };
+    }
+
+    /// The emulated time it has reached.
+    pub fn at_ns(&self) -> u64 {
+        self.at_ns.unwrap_or(0)
+    }
+
+    /// Where everything is, little-endian: the emulated time in ms (f64);
+    /// each body's place and turn (w first) in the world, seven f32; each
+    /// servo's angle sent, angle and torque, three f32.
+    pub fn poses(&self) -> Vec<u8> {
+        let mut out = (self.at_ns() as f64 / 1e6).to_le_bytes().to_vec();
+        let mut put = |v: f64| out.extend((v as f32).to_le_bytes());
+        for i in 0..self.count(BODY) {
+            let (mut pos, mut quat) = ([0.0; 3], [0.0; 4]);
+            unsafe { kp_pose(self.data, i, pos.as_mut_ptr(), quat.as_mut_ptr()) };
+            pos.into_iter().chain(quat).for_each(&mut put);
+        }
+        for s in &self.servos {
+            let (mut angle, mut force) = (0.0, 0.0);
+            unsafe { kp_servo(self.model, self.data, s.actuator, &mut angle, &mut force) };
+            [s.pulse_ns.map_or(angle, |ns| s.angle(ns)), angle, force].into_iter().for_each(&mut put);
+        }
+        out
+    }
+}
+
+struct RawMesh<'a> {
+    vert: &'a [f32],
+    face: &'a [c_int],
+    scale: [f64; 3],
+    pos: [f64; 3],
+    quat: [f64; 4],
+    file: Option<String>,
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        // SAFETY: both are this world's own, made in open().
+        unsafe {
+            mj_deleteData(self.data);
+            mj_deleteModel(self.model);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MS: u64 = 1_000_000;
+
+    fn arm() -> World {
+        let xml = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/servo-arm/hardware/physics/scene.xml");
+        World::open(&xml, &["shoulder".into(), "elbow".into()]).unwrap()
+    }
+
+    fn body(w: &World, name: &str) -> usize {
+        w.scene()["bodies"].as_array().unwrap().iter().position(|b| b["name"] == name).unwrap()
+    }
+
+    /// Body @i's place, out of the poses a page gets.
+    fn at(w: &World, i: usize) -> [f32; 3] {
+        let p = w.poses();
+        [0, 1, 2].map(|k| f32::from_le_bytes(p[8 + 28 * i + 4 * k..][..4].try_into().unwrap()))
+    }
+
+    fn servo(w: &World, i: usize) -> [f32; 3] {
+        let p = w.poses();
+        let from = 8 + 28 * w.count(BODY) as usize + 12 * i;
+        [0, 1, 2].map(|k| f32::from_le_bytes(p[from + 4 * k..][..4].try_into().unwrap()))
+    }
+
+    fn run(w: &mut World, from_ms: u64, ms: u64) {
+        for t in (from_ms..=from_ms + ms).step_by(5) {
+            w.run_to(t * MS);
+        }
+    }
+
+    #[test]
+    fn a_servo_goes_where_its_pulse_says() {
+        let mut w = arm();
+        w.pulse("shoulder", 0, 1_500_000);
+        w.pulse("elbow", 0, 1_500_000);
+        run(&mut w, 0, 100);
+        w.pulse("elbow", 100 * MS, 1_750_000); // half of the way to 90 degrees
+        run(&mut w, 100, 600);
+        let [sent, is, _] = servo(&w, 1);
+        assert!((sent.to_degrees() - 45.0).abs() < 0.1, "{sent}");
+        assert!((is.to_degrees() - 45.0).abs() < 3.0, "sent to 45, it is at {}", is.to_degrees());
+    }
+
+    #[test]
+    fn the_same_pulses_do_the_same_however_the_clock_comes() {
+        let end = |every: u64| {
+            let mut w = arm();
+            w.pulse("shoulder", 0, 1_500_000);
+            w.pulse("elbow", 0, 1_500_000);
+            for t in (0..=400).step_by(every as usize) {
+                w.run_to(t * MS);
+            }
+            w.pulse("shoulder", 400 * MS, 1_900_000);
+            for t in (400..=800).step_by(every as usize) {
+                w.run_to(t * MS);
+            }
+            w.poses()
+        };
+        assert_eq!(end(1), end(100));
+    }
+
+    #[test]
+    fn a_hand_lifts_a_cube_and_a_reset_puts_it_back() {
+        let mut w = arm();
+        let cube = body(&w, "cube3");
+        run(&mut w, 0, 200);
+        let was = at(&w, cube);
+        let to = [was[0] as f64, was[1] as f64, 0.12];
+        assert!(w.grab(Some(Grab { body: cube, at: [0.0; 3], to })));
+        run(&mut w, 200, 1000);
+        assert!((at(&w, cube)[2] - 0.12).abs() < 0.02, "{:?}", at(&w, cube));
+        w.grab(None);
+        run(&mut w, 1200, 1000);
+        assert!(at(&w, cube)[2] < 0.06, "let go, it falls: {:?}", at(&w, cube));
+        w.reset();
+        let back = at(&w, cube);
+        assert!((back[2] - 0.0375).abs() < 1e-3, "{back:?}");
+    }
+
+    #[test]
+    fn what_is_not_there_cannot_be_held() {
+        let mut w = arm();
+        let g = |body, z| Some(Grab { body, at: [0.0; 3], to: [0.0, 0.0, z] });
+        assert!(!w.grab(g(0, 0.1)), "the table");
+        assert!(!w.grab(g(999, 0.1)));
+        assert!(!w.grab(g(1, f64::NAN)));
+    }
+
+    #[test]
+    fn a_reset_clock_or_a_jump_does_not_run_the_physics_through_it() {
+        let mut w = arm();
+        run(&mut w, 0, 100);
+        w.run_to(3_600_000 * MS);
+        assert_eq!(w.at_ns(), 3_600_000 * MS);
+        w.run_to(0);
+        assert_eq!(w.at_ns(), 0);
+    }
+
+    #[test]
+    fn a_scene_that_is_wrong_says_so() {
+        let e = World::open(Path::new("/no/such/scene.xml"), &[]).err().unwrap();
+        assert!(e.contains("/no/such/scene.xml"), "{e}");
+    }
+
+    #[test]
+    fn the_kode_dot_is_beside_it_and_in_the_way() {
+        let mut w = arm();
+        let dot = w.scene()["dot"].clone();
+        let (x, y) = (dot[0].as_f64().unwrap(), dot[1].as_f64().unwrap());
+        assert!((0.07..0.12).contains(&x), "right of the arm, near it: {x}");
+        // A cube let go over its screen rests on it.
+        let cube = body(&w, "cube3");
+        w.grab(Some(Grab { body: cube, at: [0.0; 3], to: [x, y, 0.05] }));
+        run(&mut w, 0, 1500);
+        w.grab(None);
+        run(&mut w, 1500, 800);
+        let z = at(&w, cube)[2];
+        assert!((z - 0.029).abs() < 0.002, "{z}");
+    }
+
+    #[test]
+    fn its_meshes_come_whole() {
+        let w = arm();
+        let scene = w.scene();
+        for (i, m) in scene["meshes"].as_array().unwrap().iter().enumerate() {
+            let b = w.mesh(i).unwrap();
+            let n = |at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap()) as usize;
+            assert_eq!(b.len(), 8 + 12 * n(0) + 12 * n(4));
+            assert!(m["file"].as_str().unwrap().ends_with(".stl"), "{m}");
+        }
+        assert!(w.mesh(99).is_none());
+    }
+}

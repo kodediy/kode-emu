@@ -23,6 +23,8 @@ pub const MIC_START: u8 = 0x31;
 /// It is off.
 pub const MIC_STOP: u8 = 0x32;
 pub const POWER_OFF: u8 = 0x40;
+/// Where everything the servos move is: kode-physics's World::poses.
+pub const POSES: u8 = 0x50;
 pub const TOUCH: u8 = 0x80;
 pub const BUTTONS: u8 = 0x81;
 /// s16le at the last MIC_START's rate: the Mac's microphone, page to

@@ -23,6 +23,10 @@ pub struct Args {
     pub sd: PathBuf,
     pub sd_in: bool,
     pub exit_on_crash: bool,
+    /// Its stdin is whoever started it: gone, it stops.
+    pub until_eof: bool,
+    /// What its servos move, a MuJoCo scene, and what the project says of itself.
+    pub table: Option<(PathBuf, serde_json::Value)>,
     pub save_state: bool,
     /// The project it runs, its bench and the kode-sdk to build it again with.
     pub project: Option<crate::project::Project>,
@@ -136,6 +140,7 @@ pub async fn run(a: Args) -> i32 {
         project: a.project.clone(),
         sdk: a.sdk.clone(),
         j3: a.j3.clone(),
+        table: a.table.clone(),
         app: a.app.clone(),
     });
     // Not println!, which panics once the terminal's pipe is closed
@@ -148,6 +153,10 @@ pub async fn run(a: Args) -> i32 {
 
     let app = web::app(bridge.clone());
     let server = tokio::spawn(async move { axum::serve(listener, app).await });
+    let (eof_tx, mut eof) = watch::channel(false);
+    if a.until_eof {
+        read_until_eof(bridge.clone(), eof_tx);
+    }
     let mut stop = stopped();
     let code = tokio::select! {
         started = bridge.start() => match started {
@@ -159,6 +168,7 @@ pub async fn run(a: Args) -> i32 {
             }
         },
         _ = stop.changed() => 0,
+        _ = eof.wait_for(|e| *e), if a.until_eof => 0,
     };
     install::withdraw();
     server.abort();
@@ -210,30 +220,9 @@ async fn serve(
     // the simulator.
     let mut window = if a.open { crate::window::open(&url) } else { None };
 
-    // The terminal is the device's console too. A thread of its own: a
-    // read from a terminal cannot be abandoned, and the process exits
-    // without waiting for it.
-    // Run in the background of a shell (`kode-emu run &`), a read from the
-    // terminal would stop the whole process (SIGTTIN): ignored, the read
-    // fails with EIO instead, and is tried again until the job is in front.
-    unsafe { libc::signal(libc::SIGTTIN, libc::SIG_IGN) };
-    let typed = bridge.clone();
-    std::thread::spawn(move || {
-        let stdin = std::io::stdin();
-        let mut line = String::new();
-        loop {
-            line.clear();
-            match stdin.lock().read_line(&mut line) {
-                Ok(0) => break, // stdin closed: keep serving
-                Ok(_) => typed.console_in(line.trim_end_matches(['\n', '\r'])),
-                Err(e) if e.raw_os_error() == Some(libc::EIO) => {
-                    std::thread::sleep(std::time::Duration::from_millis(500))
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-                Err(_) => break,
-            }
-        }
-    });
+    if !a.until_eof {
+        read_terminal(bridge.clone());
+    }
 
     // A browser that outlives its last window (Chrome on a Mac does) is told
     // closed by its page: gone, and not back within WINDOW_GONE.
@@ -264,6 +253,42 @@ async fn serve(
             }
         }
     }
+}
+
+/// The terminal is the device's console too. A thread of its own: a read from
+/// a terminal cannot be abandoned, and the process exits without waiting for it.
+fn read_terminal(typed: Arc<Bridge>) {
+    // Run in the background of a shell (`kode-emu run &`), a read from the
+    // terminal would stop the whole process (SIGTTIN): ignored, the read
+    // fails with EIO instead, and is tried again until the job is in front.
+    unsafe { libc::signal(libc::SIGTTIN, libc::SIG_IGN) };
+    std::thread::spawn(move || {
+        let stdin = std::io::stdin();
+        let mut line = String::new();
+        loop {
+            line.clear();
+            match stdin.lock().read_line(&mut line) {
+                Ok(0) => break, // stdin closed: keep serving
+                Ok(_) => typed.console_in(line.trim_end_matches(['\n', '\r'])),
+                Err(e) if e.raw_os_error() == Some(libc::EIO) => {
+                    std::thread::sleep(std::time::Duration::from_millis(500))
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(_) => break,
+            }
+        }
+    });
+}
+
+/// `--until-eof`: what comes on stdin goes to the console, and its end, the
+/// app gone, however it went, is said on @end.
+fn read_until_eof(typed: Arc<Bridge>, end: watch::Sender<bool>) {
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+            typed.console_in(&line);
+        }
+        let _ = end.send(true);
+    });
 }
 
 #[cfg(test)]

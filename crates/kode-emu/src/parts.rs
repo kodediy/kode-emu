@@ -367,7 +367,7 @@ pub fn board_json(parts: &[Plugged]) -> Value {
 pub fn parts_dir() -> PathBuf {
     match std::env::var_os("KODE_EMU_PARTS") {
         Some(p) if !p.is_empty() => PathBuf::from(p),
-        _ => PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../parts")),
+        _ => crate::files::home().join("parts"),
     }
 }
 

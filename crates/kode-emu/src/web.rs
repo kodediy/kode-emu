@@ -22,10 +22,16 @@ const MAX_APP: usize = 16 * 1024 * 1024;
 /// The largest message a page may send (a microphone frame is 8 KB).
 const MAX_MSG: usize = 1 << 20;
 
-/// The page's files: web/ in the checkout this binary was built from. Read
-/// from disk on every request, so the page can be edited without a rebuild.
+/// The page's files. Read from disk on every request, so the page can be
+/// edited without a rebuild.
 pub fn web_dir() -> PathBuf {
-    PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web"))
+    crate::files::home().join("web")
+}
+
+/// The new page's, served at /ui/ until it takes the old one's place; it
+/// takes the models, the fonts and three.js from web/.
+fn ui_dir() -> PathBuf {
+    crate::files::home().join("ui")
 }
 
 pub fn app(bridge: Arc<Bridge>) -> Router {
@@ -34,6 +40,8 @@ pub fn app(bridge: Arc<Bridge>) -> Router {
         .route("/api/stats", get(stats))
         .route("/api/install", post(install))
         .route("/api/mailbox", post(mailbox))
+        .route("/api/scene", get(scene))
+        .route("/api/scene/mesh/{i}", get(scene_mesh))
         .route("/api/project", get(project))
         .route("/api/project/file", get(project_read).put(project_write))
         .route("/api/project/run", post(project_run))
@@ -43,13 +51,14 @@ pub fn app(bridge: Arc<Bridge>) -> Router {
     if web.exists() {
         // Asked again every time: the page is read from disk on every request
         // so it can be edited without a rebuild, and a cached copy hides that.
-        let files = axum::Router::new().fallback_service(ServeDir::new(web)).layer(axum::middleware::map_response(
-            |mut res: Response| async move {
+        let files = axum::Router::new()
+            .nest_service("/ui", ServeDir::new(ui_dir()))
+            .fallback_service(ServeDir::new(web))
+            .layer(axum::middleware::map_response(|mut res: Response| async move {
                 res.headers_mut()
                     .insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-cache"));
                 res
-            },
-        ));
+            }));
         r = r.fallback_service(files);
     }
     r.with_state(bridge)
@@ -135,6 +144,33 @@ async fn stats(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Respons
         "sim_ms": bridge.sim_time_ns().unwrap_or(0) / 1_000_000,
     }))
     .into_response()
+}
+
+/// What the Kode Dot's servos move, and what the project says of itself.
+async fn scene(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Response {
+    if !bridge.origin_ok(origin(&headers)) {
+        return forbidden();
+    }
+    match bridge.table() {
+        Some(t) => Json(json!({"scene": t.scene(), "project": bridge.cfg.table.as_ref().map(|(_, about)| about)}))
+            .into_response(),
+        None => refuse(StatusCode::NOT_FOUND, "nothing on this table moves"),
+    }
+}
+
+/// One mesh of it: kode_physics::World::mesh's bytes.
+async fn scene_mesh(
+    State(bridge): State<Arc<Bridge>>,
+    headers: HeaderMap,
+    axum::extract::Path(i): axum::extract::Path<usize>,
+) -> Response {
+    if !bridge.origin_ok(origin(&headers)) {
+        return forbidden();
+    }
+    match bridge.table().and_then(|t| t.mesh(i)) {
+        Some(m) => m.clone().into_response(),
+        None => refuse(StatusCode::NOT_FOUND, "no such mesh"),
+    }
 }
 
 /// The project kode-emu runs: its name, its app, the app's files.

@@ -13,3 +13,5 @@ dist/
 target/
 .claude/worktrees/
 .kode/
+# The app a project shows, built outside: the example runs with no compiler.
+!examples/*/.kode/

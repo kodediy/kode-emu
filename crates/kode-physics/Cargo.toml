@@ -1,0 +1,13 @@
+[package]
+links = "mujoco"
+name = "kode-physics"
+version = "0.1.0"
+description = "What a Kode Dot's servos move: a MuJoCo scene on the emulated clock"
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[build-dependencies]
+cc = "1"

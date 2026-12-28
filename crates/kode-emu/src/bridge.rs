@@ -76,7 +76,7 @@ const STUCK: Duration = Duration::from_secs(120);
 /// The frames a page that falls behind may lose: it is sent the whole
 /// picture again once it catches up, and a lost sound is a moment's gap.
 fn droppable(m: &Msg) -> bool {
-    matches!(m, Msg::Bin(b) if b.len() > 2 && (b[2] == proto::FB_RECT || b[2] == proto::PCM_OUT))
+    matches!(m, Msg::Bin(b) if b.len() > 2 && (b[2] == proto::FB_RECT || b[2] == proto::PCM_OUT || b[2] == proto::POSES))
 }
 
 /// One message to a page.
@@ -246,6 +246,8 @@ pub struct Config {
     pub sdk: Option<PathBuf>,
     /// What J3 starts with (a project's bench.json).
     pub j3: Vec<crate::parts::Plugged>,
+    /// What its servos move: a MuJoCo scene, and what the project says of itself.
+    pub table: Option<(PathBuf, Value)>,
     /// A project's app: installed into the kodeOS it boots, at every boot.
     pub app: Option<PathBuf>,
 }
@@ -358,17 +360,11 @@ impl State {
         }
     }
 
-    /// The pulses on a servo's pin changed: said with the emulated time they
-    /// changed at, for a physics engine that moves what the servo moves.
-    fn servo_heard(&self, pin: u8, at_ns: u64, period_ns: u64, high_ns: u64) {
-        let on_it = |p: &&crate::parts::Plugged| {
+    /// The servos on @pin.
+    fn servos_on(&self, pin: u8) -> impl Iterator<Item = &crate::parts::Plugged> {
+        self.j3.iter().filter(move |p| {
             crate::parts::is_servo(p) && p.pins.values().any(|pos| crate::parts::gpio(*pos) == Some(pin))
-        };
-        for p in self.j3.iter().filter(on_it) {
-            self.broadcast_json(json!({"servo": {
-                "name": p.name, "at_ns": at_ns, "period_ns": period_ns, "high_ns": high_ns,
-            }}));
-        }
+        })
     }
 
     /// The Mac's microphone on, at the receiver's rate, or off: every page
@@ -567,6 +563,8 @@ pub struct Bridge {
     /// that asked for it, which may go before the work does).
     installing: Arc<tokio::sync::Mutex<()>>,
     serial: Mutex<Option<Arc<Serial>>>,
+    /// What the servos move, laid with the first boot.
+    table: std::sync::OnceLock<crate::table::Table>,
     /// The computer at the other end of the USB cable, started with the first boot.
     usb: std::sync::OnceLock<UsbHost>,
     /// The USB host's frames, as esp-emu's transfers on the USB-C port.
@@ -629,6 +627,7 @@ impl Bridge {
             closing: tokio::sync::watch::Sender::new(false),
             installing: Arc::new(tokio::sync::Mutex::new(())),
             serial: Mutex::new(None),
+            table: std::sync::OnceLock::new(),
             usb: std::sync::OnceLock::new(),
             usb_link: Mutex::new(crate::usblink::Link::new()),
             next_id: AtomicU64::new(1),
@@ -641,6 +640,29 @@ impl Bridge {
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
         self.st.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// What the servos move, if the project has it.
+    pub fn table(&self) -> Option<&crate::table::Table> {
+        self.table.get()
+    }
+
+    /// The table laid, once: a scene that is wrong is said, and the Kode Dot
+    /// runs without it.
+    fn lay_table(self: &Arc<Self>) {
+        let Some((xml, _)) = self.cfg.table.as_ref().filter(|_| self.table.get().is_none()) else { return };
+        let servos: Vec<String> =
+            self.cfg.j3.iter().filter(|p| crate::parts::is_servo(p)).map(|p| p.name.clone()).collect();
+        let pages = Arc::downgrade(self);
+        let said = move |poses: Vec<u8>| {
+            if let Some(me) = pages.upgrade() {
+                me.lock().broadcast(Msg::Bin(proto::encode(proto::POSES, &poses).into()));
+            }
+        };
+        match crate::table::Table::open(xml, &servos, said) {
+            Ok(t) => drop(self.table.set(t)),
+            Err(e) => self.line(&format!("[kode-emu] the table: {e}")),
+        }
     }
 
     pub fn on_line(&self, f: OnLine) {
@@ -659,6 +681,7 @@ impl Bridge {
 
     /// Boot, unless it is running already.
     pub async fn power_on(self: &Arc<Self>) -> Result<(), String> {
+        self.lay_table();
         let _one = self.powering.lock().await;
         if *self.closing.borrow() {
             return Err("kode-emu is stopping".into());
@@ -857,13 +880,15 @@ impl Bridge {
                     Out::Pwm { pin, at_ns, period_ns, high_ns } => {
                         let mut st = me.lock();
                         st.output_heard(pin, None, Some((period_ns, high_ns)));
-                        st.servo_heard(pin, at_ns, period_ns, high_ns);
+                        if let Some(t) = me.table() {
+                            let high_ns = if period_ns == 0 { 0 } else { high_ns };
+                            st.servos_on(pin).for_each(|p| t.pulse(&p.name, at_ns, high_ns));
+                        }
                         continue;
                     }
                     Out::Clock(ns) => {
-                        let st = me.lock();
-                        if st.j3.iter().any(crate::parts::is_servo) {
-                            st.broadcast_json(json!({"clock": ns}));
+                        if let Some(t) = me.table() {
+                            t.clock(ns);
                         }
                         continue;
                     }
@@ -1516,6 +1541,9 @@ impl Bridge {
         if let Some(p) = j.get("part") {
             let s = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or("").to_string();
             self.part_input(&s("name"), &s("input")).await;
+        }
+        if let (Some(t), Some(asked)) = (self.table(), j.get("table")) {
+            t.asked(asked);
         }
         if let Some(c) = j.get("ble") {
             let sent = match self.lock().running_emu() {

@@ -45,6 +45,15 @@ jobs:
         timeout-minutes: 5
         run: tools/try_app.sh ~/try/"Kode Emu.app" shots
 
+      # Small, in the log: whoever reads it may not reach the artifacts.
+      - name: Say what it looks like
+        if: always()
+        run: |
+          for f in shots/*.png; do
+            sips -s format jpeg -s formatOptions 50 -Z 1000 "$f" --out small.jpg >/dev/null
+            echo "PICTURE $(basename "$f") $(base64 -i small.jpg)"
+          done
+
       - name: Pack
         if: always()
         run: ditto -c -k --keepParent ~/try/"Kode Emu.app" kode-emu-mac.zip

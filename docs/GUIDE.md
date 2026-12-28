@@ -73,6 +73,7 @@ configures nor solves its dependencies again.
    `$IDF_PATH/export.sh`; with none, a build says what it looked for).
 2. Rust (stable), and kode-emu built, with a link so any terminal finds it:
    ```
+   tools/get_mujoco.sh
    cargo build --release
    ln -sf "$PWD/target/release/kode-emu" ~/.local/bin/kode-emu
    ```

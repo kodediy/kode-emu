@@ -82,6 +82,7 @@ kode-emu is made for macOS on Apple silicon. It also builds and runs firmware on
 ```bash
 git clone https://github.com/kodediy/kode-emu.git
 cd kode-emu
+tools/get_mujoco.sh
 cargo build --release
 ln -sf "$PWD/target/release/kode-emu" ~/.local/bin/kode-emu
 ```
@@ -140,6 +141,7 @@ kode-emu review my-app.bin                             # boot it headless and ch
 | Folder | What it holds |
 |---|---|
 | `crates/kode-emu/` | the `kode-emu` command: build, run, install, review, and the bridge to the window |
+| `crates/kode-physics/` | the physics of what the servos move, by MuJoCo |
 | `crates/kodedot-chips/` | the board's chips, modelled |
 | `crates/kodedot-board/` | the board: the chips, the panel, NFC, RFID and the codec together, with no sockets or threads |
 | `crates/kodedot-usb/` | the computer on the USB-C cable |
@@ -147,6 +149,7 @@ kode-emu review my-app.bin                             # boot it headless and ch
 | `crates/cosim/` | the client of esp-emu's co-simulation bus |
 | `parts/` | what plugs into J3: Espressif's virtual parts and Kode's modules (Camera, Robotics) |
 | `web/` | the window: the page, the 3D bench and its models, the audio |
+| `ui/`, `app/` | the new 3D table and the Mac app that opens it, in the making |
 | `web-tab/` | the Kode Dot in a browser tab, with no server |
 | `tests/` | the host suites and the emulator suite |
 | `docs/` | [the guide](docs/GUIDE.md), [the roadmap](docs/ROADMAP.md), [how a release is made](docs/RELEASING.md) |

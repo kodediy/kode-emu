@@ -26,18 +26,23 @@ fn dir() -> PathBuf {
     crate::emu::tools_dir().join("kodeos")
 }
 
-/// The newest release's tag, as GitHub says it; None offline.
+/// The newest release's tag, as GitHub says it; None offline. Out of where the
+/// release page sends one on to, and not from GitHub's API: that one answers a
+/// person who is not signed in only 60 times an hour, all of an office's Macs
+/// together.
 fn latest() -> Option<String> {
     let out = Command::new("curl")
-        .args(["-fsSL", "--connect-timeout", "5", "--max-time", "15", "-H", "Accept: application/vnd.github+json"])
-        .arg(format!("https://api.github.com/repos/{REPO}/releases/latest"))
+        .args(["-fsSI", "--connect-timeout", "5", "--max-time", "15", "-o", "/dev/null", "-w", "%{redirect_url}"])
+        .arg(format!("https://github.com/{REPO}/releases/latest"))
         .output()
         .ok()?;
-    let j: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
-    j["tag_name"]
-        .as_str()
-        .filter(|t| t.starts_with('v') && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '.'))
-        .map(str::to_string)
+    tag_in(&String::from_utf8_lossy(&out.stdout))
+}
+
+fn tag_in(url: &str) -> Option<String> {
+    let (_, tag) = url.trim().split_once("/releases/tag/")?;
+    let plain = tag.starts_with('v') && tag.chars().all(|c| c.is_ascii_alphanumeric() || c == '.');
+    plain.then(|| tag.to_string())
 }
 
 /// The newest kodeOS kept here, for when GitHub cannot be asked.
@@ -137,6 +142,14 @@ pub fn assemble(parts: &Path) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_newest_release_is_the_one_its_page_sends_on_to() {
+        assert_eq!(tag_in("https://github.com/kodediy/KodeOS/releases/tag/v0.1.6"), Some("v0.1.6".into()));
+        for not in ["", "https://github.com/kodediy/KodeOS/releases", "https://github.com/a/b/releases/tag/v1/../x"] {
+            assert_eq!(tag_in(not), None, "{not}");
+        }
+    }
 
     #[test]
     fn the_factory_pack_lies_where_flash_sh_writes_it_the_rest_erased() {

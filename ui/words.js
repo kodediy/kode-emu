@@ -44,6 +44,7 @@ const ES = {
   "Read Kode Emu's guide and make me something for the Kode Dot: open it in Kode Emu and test it until it works.": "Lee la guía de Kode Emu y hazme algo para el Kode Dot: ábrelo en Kode Emu y pruébalo hasta que funcione.",
   "Any that takes a local MCP server: put this in its settings.": "Vale cualquiera que admita un servidor MCP local: pon esto en sus ajustes.",
   "Copy": "Copiar", "Copied": "Copiado", "Select it and copy it": "Selecciónalo y cópialo",
+  "{x} is designing the pieces…": "{x} está diseñando las piezas…",
   "{x} is opening a project…": "{x} está abriendo un proyecto…", "{x} is testing it…": "{x} lo está probando…", "{x} is looking at the table…": "{x} está mirando la mesa…",
 
   // What kode-emu says of what is opened and of the AIs (open.rs, kode_project.rs, connect.rs), one a line: a test looks for each.
@@ -56,6 +57,8 @@ const ES = {
   "{0} is not something to open: it takes a Kode project's folder, or an app's .bin": "{0} no se puede abrir: vale la carpeta de un proyecto de Kode, o el .bin de una app",
   "The app in {0} is not built yet, and Kode Emu does not build it: build it and open it again": "La app de {0} está sin compilar, y Kode Emu no compila: compílala y vuelve a abrirla",
   "{0} is not a Kode project: it has no hardware/parts.json": "{0} no es un proyecto de Kode: no tiene hardware/parts.json",
+  "The pieces were not taken from their design: {0}": "No se han podido sacar las piezas de su diseño: {0}",
+  "In the design: {0}": "En el diseño: {0}",
   "How it moves cannot be read (hardware/physics/scene.xml): {0}": "No se entiende cómo se mueve (hardware/physics/scene.xml): {0}",
   "{0} moves nothing: hardware/physics/scene.xml has no motor called like it": "{0} no mueve nada: en hardware/physics/scene.xml no hay ningún motor que se llame así",
   "{0} sees nothing: hardware/physics/scene.xml has no site called like it": "{0} no ve nada: en hardware/physics/scene.xml no hay ningún site que se llame así",

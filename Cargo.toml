@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-exclude = ["app"]
+exclude = ["app", "cad"]
 members = ["crates/kodedot-chips", "crates/cosim", "crates/kode-emu", "crates/kode-physics", "crates/kodedot-board", "crates/kodedot-usb", "crates/kodedot-web"]
 
 [workspace.package]

@@ -166,8 +166,8 @@ static double linear(double v) { return v <= 0.04045 ? v / 12.92 : pow((v + 0.05
 /*
  * What is seen from a site along `way`, in the site's own frame: how far it is
  * (-1, nothing), how light its colour is, from 0 to 1, and the cosine it is
- * seen at. Neither what carries the site nor what only the physics has
- * (groups 3 and up) is seen.
+ * seen at. Neither what carries the site, with all that is fixed to it, nor
+ * what only the physics has (groups 3 and up) is seen.
  */
 double kp_look(const mjModel* m, const mjData* d, int site, const double way[3], double* light, double* facing) {
   static const mjtByte groups[mjNGROUP] = {1, 1, 1, 0, 0, 0};
@@ -175,8 +175,19 @@ double kp_look(const mjModel* m, const mjData* d, int site, const double way[3],
   int geom = -1;
   mju_mulMatVec3(dir, d->site_xmat + 9 * site, way);
   mju_normalize3(dir);
-  double far = mj_ray(m, d, d->site_xpos + 3 * site, dir, groups, 1, m->site_bodyid[site], &geom, normal);
-  if (geom < 0) return -1;
+  const int own = m->site_bodyid[site], fixed = m->body_weldid[own];
+  mjtNum from[3];
+  mju_copy3(from, d->site_xpos + 3 * site);
+  double far = 0;
+  /* Past each face of its own, a hair further on. */
+  for (int faces = 0; faces < 64; faces++) {
+    double on = mj_ray(m, d, from, dir, groups, 1, own, &geom, normal);
+    if (geom < 0) return -1;
+    far += on;
+    if (!fixed || m->body_weldid[m->geom_bodyid[geom]] != fixed) break;
+    far += 1e-6;
+    mju_addToScl3(from, dir, on + 1e-6);
+  }
   const float* c = m->geom_matid[geom] >= 0 ? m->mat_rgba + 4 * m->geom_matid[geom] : m->geom_rgba + 4 * geom;
   *light = 0.2126 * linear(c[0]) + 0.7152 * linear(c[1]) + 0.0722 * linear(c[2]);
   *facing = mju_abs(mju_dot3(dir, normal));

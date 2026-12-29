@@ -24,6 +24,8 @@ bytes = "1"
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 toml_edit = "0.23"
 regex = "1"
+roxmltree = "0.21"
+parry3d-f64 = "0.31"
 fancy-regex = "0.21"
 flate2 = "1"
 sha1 = "0.11"

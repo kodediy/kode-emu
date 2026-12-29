@@ -14,6 +14,7 @@ mod build;
 mod c5;
 mod chips;
 mod connect;
+mod design;
 mod emu;
 mod files;
 mod github;
@@ -35,6 +36,7 @@ mod run;
 mod sdcard;
 mod serial;
 mod table;
+mod touch;
 mod web;
 mod window;
 
@@ -147,6 +149,21 @@ enum Cmd {
         #[arg(long)]
         follow: bool,
     },
+    /// Draw a project's pieces with the CAD that kode-emu carries: one of the
+    /// CAD's tools on hardware/design/<name>.sc, saved if it changes. With no
+    /// tool, what the table and the physics take from the design is made again.
+    Design {
+        /// The project's folder
+        project: PathBuf,
+        /// The tool: skill_reference, find_commands, call_command, batch, inspect_design, screenshot...
+        tool: Option<String>,
+        /// What it takes, as a JSON object
+        #[arg(default_value = "{}")]
+        args: String,
+        /// Where a picture goes, if it gives one
+        #[arg(long, value_name = "FILE.png", default_value = "design.png")]
+        picture: PathBuf,
+    },
     /// The same for an AI, over the Model Context Protocol on stdin and
     /// stdout: Claude, ChatGPT, Codex, Antigravity and others start it themselves.
     Mcp,
@@ -237,6 +254,7 @@ fn main() -> ExitCode {
         Cmd::Look { out } => agent::look_command(out.as_deref()),
         Cmd::Log { since, is, last, follow } => agent::log_command(journal::Wanted { since, is, last }, follow),
         Cmd::Test { test, on } => agent::test_command(&test, on),
+        Cmd::Design { project, tool, args, picture } => design::command(&project, tool.as_deref(), &args, &picture),
         Cmd::Mcp => {
             let rt = tokio::runtime::Runtime::new().expect("a tokio runtime");
             let code = rt.block_on(mcp::serve());

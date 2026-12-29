@@ -12,7 +12,7 @@
     "targets": ["app"],
     "category": "DeveloperTool",
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
-    "externalBin": ["bin/kode-emu"],
+    "externalBin": ["bin/kode-emu", "bin/kode-cad"],
     "resources": {
       "../ui/": "ui/",
       "../web/": "web/",
@@ -21,7 +21,8 @@
       "../examples/dimmer/": "examples/dimmer/",
       "../LICENSE": "LICENSE",
       "../NOTICE.md": "NOTICE.md",
-      "../target/mujoco/licenses/": "licenses/mujoco/"
+      "../target/mujoco/licenses/": "licenses/mujoco/",
+      "../target/cad/licenses/": "licenses/solidcraft/"
     },
     "macOS": {
       "minimumSystemVersion": "13.0",

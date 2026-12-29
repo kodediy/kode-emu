@@ -46,7 +46,7 @@ def client(exe, tmp_path):
 def test_it_says_what_it_does_to_any_client(client):
     assert client.hello["serverInfo"]["name"] == "kode-emu"
     tools = client.ask("tools/list", {})["tools"]
-    assert sorted(t["name"] for t in tools) == ["close", "guide", "log", "look", "open", "test", "wait"]
+    assert sorted(t["name"] for t in tools) == ["close", "design", "guide", "log", "look", "open", "test", "wait"]
     said = client.hello["instructions"] + json.dumps(tools)
     assert not [name for name in ("Claude", "ChatGPT", "Codex", "Gemini") if name in said]
 

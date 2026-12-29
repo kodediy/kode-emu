@@ -6,6 +6,7 @@
 //! as an Arduino upload does; `review` puts an app through a scenario,
 //! headless.
 
+mod agent;
 mod appinstall;
 mod ble;
 mod bridge;
@@ -19,6 +20,7 @@ mod install;
 mod ir;
 mod kode_project;
 mod kodeos;
+mod mcp;
 mod panel;
 use kodedot_board::{nfc, proto};
 use kodedot_usb::{usbhost, usblink};
@@ -85,7 +87,8 @@ enum Cmd {
     /// Exits 0 when every check passed, 1 when one failed, 2 when the review
     /// could not run at all.
     Review {
-        /// The app (kode-emu build's <app>.bin), or its project to build
+        /// The app (kode-emu build's <app>.bin), its project to build, or a
+        /// Kode project (hardware/parts.json), its app already built
         app: PathBuf,
         /// The scenario (JSON); without one, the checks every review makes
         scenario: Option<PathBuf>,
@@ -93,10 +96,36 @@ enum Cmd {
         #[arg(long, default_value = "review")]
         out: PathBuf,
         /// kodeOS built (a folder with merged-binary.bin
-        /// and kodeos.elf), or a KodeOS checkout [default: $KODE_EMU_KODEOS]
+        /// and kodeos.elf), or a KodeOS checkout [default: $KODE_EMU_KODEOS, or
+        /// the official kodeOS]
         #[arg(long, env = "KODE_EMU_KODEOS")]
-        kodeos: PathBuf,
+        kodeos: Option<PathBuf>,
     },
+    /// How to make an invention and see that it works, for whoever makes it: a
+    /// person or an AI. The project's folder, the parts, the steps of a test.
+    Guide,
+    /// How the kode-emu that is running is, as JSON: its app, its parts, where
+    /// each thing on the table is, what is wrong, the end of the console.
+    Look {
+        /// Also leave pictures in this folder: screen.png and table.jpg
+        #[arg(long, value_name = "DIR")]
+        out: Option<PathBuf>,
+    },
+    /// Play a test on the kode-emu that is running, in its window, and say as
+    /// JSON whether all went as it should. `review` does it with no window.
+    ///
+    /// Exits 0 when every check passed, 1 when one failed, 2 when the test
+    /// could not be played.
+    Test {
+        /// The test (JSON): see `kode-emu guide`
+        test: PathBuf,
+        /// Go on from how things are, instead of starting again
+        #[arg(long)]
+        on: bool,
+    },
+    /// The same for an AI, over the Model Context Protocol on stdin and
+    /// stdout: Claude, ChatGPT, Codex, Antigravity and others start it themselves.
+    Mcp,
     /// The parts J3 takes, as the page's catalogue (JSON): what a page that
     /// runs the Kode Dot by itself needs to plug them in.
     #[command(hide = true)]
@@ -179,6 +208,18 @@ fn main() -> ExitCode {
         Cmd::Install { project, sdk, port, mailbox: _, board: _ } => {
             ExitCode::from(install::command(&project, sdk.as_deref(), port) as u8)
         }
+        Cmd::Guide => {
+            println!("{}", agent::guide());
+            ExitCode::SUCCESS
+        }
+        Cmd::Look { out } => agent::look_command(out.as_deref()),
+        Cmd::Test { test, on } => agent::test_command(&test, on),
+        Cmd::Mcp => {
+            let rt = tokio::runtime::Runtime::new().expect("a tokio runtime");
+            let code = rt.block_on(mcp::serve());
+            // Not waiting on the thread that reads stdin.
+            std::process::exit(code);
+        }
         Cmd::Catalogue => {
             println!("{}", parts::catalogue());
             ExitCode::SUCCESS
@@ -187,7 +228,7 @@ fn main() -> ExitCode {
             let rt = tokio::runtime::Runtime::new().expect("a tokio runtime");
             let code = rt.block_on(async {
                 // review stops itself on SIGTERM, SIGINT and SIGHUP (128 + it).
-                let code = review::command(&app, scenario.as_deref(), &out, &kodeos).await;
+                let code = review::command(&app, scenario.as_deref(), &out, kodeos.as_deref()).await;
                 // An esp-emu outlives the process that started it.
                 emu::stop_all().await;
                 code

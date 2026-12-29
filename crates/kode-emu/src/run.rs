@@ -163,10 +163,11 @@ pub async fn run(a: Args) -> i32 {
         tokio::spawn(keep_looks(bridge.clone(), dir));
     }
     let mut stop = stopped();
+    let mut ended = eof.clone();
     let code = tokio::select! {
         started = bridge.start() => match started {
             // A project's app is installed by every boot (Bridge::boot).
-            Ok(()) => serve(&bridge, &a, &mut states, &mut stop).await,
+            Ok(()) => serve(&bridge, &a, &mut states, &mut stop, &mut ended).await,
             Err(e) => {
                 eprintln!("kode-emu: {e}");
                 1
@@ -202,6 +203,7 @@ async fn serve(
     a: &Args,
     states: &mut mpsc::UnboundedReceiver<(String, String)>,
     stop: &mut watch::Receiver<bool>,
+    eof: &mut watch::Receiver<bool>,
 ) -> i32 {
     let url = format!("http://127.0.0.1:{}/", bridge.cfg.http_port);
     let serial = bridge.serial_path().unwrap_or_default();
@@ -236,6 +238,7 @@ async fn serve(
     loop {
         tokio::select! {
             _ = stop.changed() => return 0,
+            _ = eof.wait_for(|e| *e), if a.until_eof => return 0,
             _ = tick.tick(), if window.is_some() => {
                 if bridge.page_count() > 0 || !bridge.ever_joined() {
                     empty_since = None;

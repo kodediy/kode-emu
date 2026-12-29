@@ -49,7 +49,11 @@ pub fn app(bridge: Arc<Bridge>) -> Router {
         .route("/api/project/file", get(project_read).put(project_write))
         .route("/api/project/run", post(project_run))
         .route("/api/apps", get(apps))
-        .route("/api/apps/install", post(apps_install));
+        .route("/api/apps/install", post(apps_install))
+        .route("/api/how", get(how))
+        .route("/api/screen.png", get(screen))
+        .route("/api/picture.jpg", get(picture_of_table))
+        .route("/api/try", post(try_it));
     let web = web_dir();
     if web.exists() {
         // Asked again every time: the page is read from disk on every request
@@ -379,6 +383,71 @@ async fn apps_install(
         bridge.broadcast(end);
     });
     Json(json!({"ok": true, "started": true})).into_response()
+}
+
+/// How all of it is: see [`Bridge::how`].
+async fn how(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Response {
+    if !bridge.origin_ok(origin(&headers)) {
+        return forbidden();
+    }
+    Json(bridge.how().await).into_response()
+}
+
+/// The Kode Dot's screen, now.
+async fn screen(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Response {
+    if !bridge.origin_ok(origin(&headers)) {
+        return forbidden();
+    }
+    let png = crate::review::png(&bridge.framebuffer(), crate::bridge::W, crate::bridge::H);
+    ([(axum::http::header::CONTENT_TYPE, "image/png")], png).into_response()
+}
+
+/// The 3D table, now, whether or not a page has it open.
+async fn picture_of_table(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Response {
+    if !bridge.origin_ok(origin(&headers)) {
+        return forbidden();
+    }
+    match bridge.picture_of_table().await {
+        Ok(p) => ([(axum::http::header::CONTENT_TYPE, "image/jpeg")], p).into_response(),
+        Err(e) => refuse(StatusCode::SERVICE_UNAVAILABLE, &e),
+    }
+}
+
+/// How many tries' pictures are kept.
+const TRIES_KEPT: usize = 20;
+
+/// A folder of its own for a try's pictures, in the cache; the oldest go.
+fn try_dir() -> PathBuf {
+    let all = crate::emu::cache_dir().join("tries");
+    let name = |t: std::time::SystemTime| t.duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
+    let mut kept: Vec<PathBuf> = std::fs::read_dir(&all).into_iter().flatten().flatten().map(|e| e.path()).collect();
+    kept.sort();
+    for old in kept.iter().take((kept.len() + 1).saturating_sub(TRIES_KEPT)) {
+        let _ = std::fs::remove_dir_all(old);
+    }
+    all.join(name(std::time::SystemTime::now()).to_string())
+}
+
+/// POST a scenario, as `kode-emu review` takes: played here and now, in front
+/// of whoever has the page open. Its verdict: see [`crate::review::try_on`].
+/// `"on": true` goes on from how things are, instead of starting again.
+async fn try_it(
+    State(bridge): State<Arc<Bridge>>,
+    headers: HeaderMap,
+    Json(mut scenario): Json<serde_json::Value>,
+) -> Response {
+    static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    if !bridge.origin_ok(origin(&headers)) {
+        return forbidden();
+    }
+    let Ok(_one) = ONE.try_lock() else {
+        return refuse(StatusCode::CONFLICT, "another try is under way");
+    };
+    let on = scenario.as_object_mut().and_then(|s| s.remove("on")).is_some_and(|v| v == true);
+    match crate::review::try_on(&bridge, &scenario, on, &try_dir()).await {
+        Ok(verdict) => Json(verdict).into_response(),
+        Err(e) => refuse(StatusCode::UNPROCESSABLE_ENTITY, &e.0),
+    }
 }
 
 fn refuse(code: StatusCode, error: &str) -> Response {

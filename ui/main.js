@@ -11,6 +11,7 @@ import { el } from "./make.js";
 import { Sound } from "./sound.js";
 import { Stage } from "./stage.js";
 import { num, t } from "./words.js";
+import { Tries } from "./tries.js";
 import { World } from "./world.js";
 
 const $ = (id) => document.getElementById(id);
@@ -38,6 +39,7 @@ const [x, y] = about?.scene.dot ?? [0, 0];
 const dot = new Dot(stage, link, x * 1000, -y * 1000);
 if (world) link.on("poses", (p) => world.hear(p));
 const advanced = new Advanced(stage, link, world, now);
+new Tries(link);
 listen();
 link.connect();
 await wired;

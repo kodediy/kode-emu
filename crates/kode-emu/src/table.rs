@@ -13,16 +13,23 @@ use serde_json::{json, Value};
 const POSES_NS: u64 = 15_000_000;
 
 enum Said {
-    Pulse { part: String, at_ns: u64, high_ns: u64 },
+    Pulse {
+        part: String,
+        at_ns: u64,
+        high_ns: u64,
+    },
     Clock(u64),
     Grab(Option<Grab>),
     Reset,
+    /// How it is, for whoever asked; and with true, count what happens from here.
+    State(bool, tokio::sync::oneshot::Sender<Value>),
 }
 
 pub struct Table {
     tx: Sender<Said>,
     scene: Value,
     meshes: Vec<Vec<u8>>,
+    undriven: Vec<String>,
 }
 
 impl Table {
@@ -32,6 +39,7 @@ impl Table {
         let mut world = World::open(xml, servos)?;
         let scene = world.scene();
         let meshes = (0..).map_while(|i| world.mesh(i)).collect();
+        let undriven = world.undriven();
         let (tx, rx) = channel();
         std::thread::Builder::new()
             .name("table".into())
@@ -45,6 +53,13 @@ impl Table {
                         }
                         Said::Grab(g) => {
                             world.grab(g);
+                            continue;
+                        }
+                        Said::State(anew, to) => {
+                            if anew {
+                                world.watch();
+                            }
+                            let _ = to.send(world.state());
                             continue;
                         }
                         Said::Clock(ns) => world.run_to(ns),
@@ -61,12 +76,38 @@ impl Table {
                 }
             })
             .map_err(|e| e.to_string())?;
-        Ok(Table { tx, scene, meshes })
+        Ok(Table { tx, scene, meshes, undriven })
     }
 
     /// What a page draws: see [`World::scene`].
     pub fn scene(&self) -> &Value {
         &self.scene
+    }
+
+    /// How it is now: see [`World::state`]. @anew, what has happened is
+    /// counted from here on.
+    pub async fn state(&self, anew: bool) -> Value {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let _ = self.tx.send(Said::State(anew, tx));
+        rx.await.unwrap_or_default()
+    }
+
+    /// See [`World::undriven`].
+    pub fn undriven(&self) -> &[String] {
+        &self.undriven
+    }
+
+    /// A hand takes the middle of the body called @name to @to, in metres.
+    /// False: nothing of that name can be moved.
+    pub fn take(&self, name: &str, to: [f64; 3]) -> bool {
+        let Some(body) = self.scene["bodies"].as_array().and_then(|b| b.iter().position(|b| b["name"] == name)) else {
+            return false;
+        };
+        body > 0 && self.tx.send(Said::Grab(Some(Grab { body, at: [0.0; 3], to }))).is_ok()
+    }
+
+    pub fn let_go(&self) {
+        let _ = self.tx.send(Said::Grab(None));
     }
 
     /// See [`World::mesh`].

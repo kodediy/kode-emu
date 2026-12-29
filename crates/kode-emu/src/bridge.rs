@@ -253,6 +253,8 @@ pub struct Config {
     pub app: Option<PathBuf>,
 }
 
+/// How [`State::wrong`] says that the app is not in.
+const NOT_IN: &str = "the app did not install: ";
 /// How often J3's parts are asked what they show.
 const PART_POLL: Duration = Duration::from_millis(200);
 /// How long esp-emu has to answer a `part` command.
@@ -301,6 +303,10 @@ struct State {
     part_state: serde_json::Map<String, Value>,
     /// kode-emu's own parts' pins: each level, and the PWM on it.
     outputs: HashMap<u8, Output>,
+    /// The app that is running, by its name; None, kodeOS or nothing yet.
+    app: Option<String>,
+    /// Why what the servos move is not on the table, or the app not in it.
+    wrong: Vec<String>,
 }
 
 /// One pin kode-emu reads for its own parts: what the firmware drives on it.
@@ -561,6 +567,8 @@ pub struct Bridge {
     put_in: Mutex<Option<Vec<u8>>>,
     /// Who waits for a page to say how it is, by the number it was asked with.
     looks: Mutex<HashMap<u64, tokio::sync::oneshot::Sender<Bytes>>>,
+    /// The browser with no window that draws the 3D table when no page does.
+    eyes: tokio::sync::Mutex<Option<tokio::process::Child>>,
     /// Set as [`Bridge::close`] begins: a boot under way gives up, and no
     /// other starts.
     closing: tokio::sync::watch::Sender<bool>,
@@ -598,6 +606,7 @@ impl Bridge {
         Arc::new(Bridge {
             put_in: Mutex::new(None),
             looks: Mutex::new(HashMap::new()),
+            eyes: tokio::sync::Mutex::new(None),
             firmware,
             app,
             cfg,
@@ -625,6 +634,8 @@ impl Bridge {
                 j3,
                 part_state: serde_json::Map::new(),
                 outputs: HashMap::new(),
+                app: None,
+                wrong: vec![],
             }),
             powering: tokio::sync::Mutex::new(()),
             rebuilding: tokio::sync::Mutex::new(()),
@@ -668,7 +679,10 @@ impl Bridge {
         };
         match crate::table::Table::open(xml, &servos, said) {
             Ok(t) => drop(self.table.set(t)),
-            Err(e) => self.line(&format!("[kode-emu] the table: {e}")),
+            Err(e) => {
+                self.lock().wrong.push(format!("the table is empty, as its scene does not load: {e}"));
+                self.line(&format!("[kode-emu] the table: {e}"));
+            }
         }
     }
 
@@ -711,6 +725,7 @@ impl Bridge {
             st.led = None;
             st.mic = None;
             st.powering_off = false;
+            st.app = None;
             st.recent.clear();
         }
         // The card in the slot at power-on; later, set_card_in.
@@ -771,6 +786,7 @@ impl Bridge {
             match std::fs::read(&app) {
                 Ok(image) => {
                     if let Err(e) = me.install_image(image).await {
+                        me.lock().wrong.push(format!("{NOT_IN}{}", e.0));
                         me.line(&format!("[kode-emu] the app did not install: {}", e.0));
                     }
                 }
@@ -978,6 +994,12 @@ impl Bridge {
         {
             let mut st = self.lock();
             join = st.join.heard(line);
+            if line.contains("into the mailbox") {
+                st.app = None;
+                st.wrong.retain(|w| !w.starts_with(NOT_IN));
+            } else if let Some(name) = crate::review::project_in(line) {
+                st.app = (name != crate::review::KODEOS).then_some(name);
+            }
             st.recent.push_back(line.to_string());
             while st.recent.len() > CONSOLE_KEPT {
                 st.recent.pop_front();
@@ -1161,6 +1183,95 @@ impl Bridge {
         let said = tokio::time::timeout(Duration::from_secs(10), rx).await;
         self.looks.lock().unwrap_or_else(PoisonError::into_inner).remove(&id);
         said.ok()?.ok()
+    }
+
+    /// [`Bridge::look`]'s picture, even with no page open: a browser with no
+    /// window opens it, and stays for the next one.
+    pub async fn picture_of_table(self: &Arc<Self>) -> Result<Bytes, String> {
+        const NONE: &str = "no page draws the 3D table, and there is no Chrome, Edge, Chromium or Brave to open one in";
+        if self.page_count() > 0 {
+            if let Some(p) = self.look(true).await {
+                return Ok(p);
+            }
+        }
+        self.open_eyes().await?;
+        // It loads the models first: a look asked meanwhile is asked of nobody.
+        for _ in 0..6 {
+            if let Some(p) = self.look(true).await {
+                return Ok(p);
+            }
+        }
+        Err(NONE.into())
+    }
+
+    /// The browser of [`Bridge::picture_of_table`], if it is not there yet.
+    pub async fn open_eyes(&self) -> Result<(), String> {
+        let mut eyes = self.eyes.lock().await;
+        if eyes.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None))) {
+            return Ok(());
+        }
+        *eyes = Some(crate::window::unseen(&format!("http://127.0.0.1:{}/ui/?unseen", self.cfg.http_port))?);
+        Ok(())
+    }
+
+    /// Every console line from here on.
+    pub fn hear(&self) -> mpsc::UnboundedReceiver<String> {
+        let (tx, rx) = mpsc::unbounded_channel();
+        self.line_watch.lock().unwrap_or_else(PoisonError::into_inner).push(tx);
+        rx
+    }
+
+    /// How all of it is, to read: the Kode Dot and its app, what is on J3 and
+    /// what it shows, the table ([`kode_physics::World::state`]), what is
+    /// wrong, and the end of the console.
+    pub async fn how(&self) -> Value {
+        let table = match self.table() {
+            Some(t) => t.state(false).await,
+            None => Value::Null,
+        };
+        let sim_ms = self.sim_time_ns().unwrap_or(0) / 1_000_000;
+        let st = self.lock();
+        let mut wrong = st.wrong.clone();
+        if let Some(t) = self.table() {
+            let has = |p: &str| table["servos"].get(p).is_some();
+            for p in st.j3.iter().filter(|p| crate::parts::is_servo(p) && !has(&p.name)) {
+                wrong.push(format!(
+                    "the servo {} moves nothing: the scene has no actuator called {0} that turns a hinge",
+                    p.name
+                ));
+            }
+            for a in t.undriven() {
+                wrong.push(format!("the scene's actuator {a} is driven by no servo of the circuit"));
+            }
+            for (name, s) in table["servos"].as_object().into_iter().flatten() {
+                if st.app.is_some() && s["sent_deg"].is_null() {
+                    wrong.push(format!("the servo {name} has had no pulse from the app yet"));
+                }
+            }
+        }
+        if st.state == "crashed" {
+            wrong.push(format!("the Kode Dot crashed: {}", st.detail.lines().next().unwrap_or("")));
+        }
+        let parts: serde_json::Map<String, Value> = st
+            .j3
+            .iter()
+            .map(|p| {
+                let pins: serde_json::Map<String, Value> = p
+                    .pins
+                    .iter()
+                    .map(|(n, pos)| (n.clone(), json!(format!("IO{}", crate::parts::gpio(*pos).unwrap_or_default()))))
+                    .collect();
+                (p.name.clone(), json!({"is": p.kind.id, "pins": pins, "shows": st.part_state.get(&p.name)}))
+            })
+            .collect();
+        let tail = st.recent.len().saturating_sub(30);
+        json!({
+            "version": env!("CARGO_PKG_VERSION"),
+            "dot": st.state, "app": st.app, "sim_ms": sim_ms,
+            "project": self.cfg.table.as_ref().map(|(_, about)| about["title"].clone()),
+            "parts": parts, "table": table, "wrong": wrong,
+            "console": st.recent.iter().skip(tail).collect::<Vec<_>>(),
+        })
     }
 
     /// A page's answer to the look @id. False: nobody waits for it any more.
@@ -1527,15 +1638,29 @@ impl Bridge {
         });
     }
 
+    /// The names of J3's parts.
+    pub fn part_names(&self) -> Vec<String> {
+        self.lock().j3.iter().map(|p| p.name.clone()).collect()
+    }
+
+    /// What the part @name shows, once it has shown something.
+    pub fn part_shows(&self, name: &str) -> Option<Value> {
+        self.lock().part_state.get(name).cloned()
+    }
+
     async fn part_input(&self, name: &str, input: &str) {
-        let ok = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_graphic());
-        if !ok(name) || !ok(input) {
-            return;
-        }
-        let Some(emu) = self.lock().running_emu().cloned() else { return };
-        if let Err(e) = emu.control(&format!("part {name} input {input}"), PART_WAIT).await {
+        if let Err(e) = self.part_do(name, input).await {
             self.line(&format!("[kode-emu] J3: {name}: {e}"));
         }
+    }
+
+    pub async fn part_do(&self, name: &str, input: &str) -> Result<(), String> {
+        let ok = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_graphic());
+        if !ok(name) || !ok(input) {
+            return Err("not an interaction".into());
+        }
+        let emu = self.lock().running_emu().cloned().ok_or("the Kode Dot is off")?;
+        emu.control(&format!("part {name} input {input}"), PART_WAIT).await.map(|_| ()).map_err(|e| e.to_string())
     }
 
     /// What J3's parts show, and what those that draw draw, to the pages,
@@ -1882,6 +2007,10 @@ impl Bridge {
         };
         if let Some(emu) = emu {
             emu.stop().await;
+        }
+        if let Some(mut eyes) = self.eyes.lock().await.take() {
+            let _ = eyes.kill().await;
+            let _ = std::fs::remove_dir_all(crate::window::unseen_profile());
         }
         self.serial.lock().unwrap_or_else(PoisonError::into_inner).take();
         self.lock().card = None;

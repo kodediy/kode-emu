@@ -44,6 +44,24 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 @keyframes beat { to { transform: scale(.45); opacity: .5; } }
 #name { padding: 4px 11px; font-size: 13px; font-weight: 600; transform: translate(-50%, calc(-100% - 14px)); white-space: nowrap; }
 
+/* What is being tested on it, step by step. */
+#tries {
+  position: absolute; left: 24px; top: 144px; width: 268px; max-height: calc(100% - 262px); display: flex; flex-direction: column; padding: 14px 16px;
+  border-radius: 22px; background: var(--paper); box-shadow: var(--shade); animation: pop .22s var(--ease);
+}
+#tries header { display: flex; align-items: baseline; gap: 8px; }
+#tries h2 { margin: 0; flex: 1; font-size: 16px; font-weight: 700; }
+#tries.bad h2 { color: #A33B3F; }
+#tries .num { color: var(--kode-text-muted); font-size: 13px; }
+#tries ol { list-style: none; margin: 8px 0 0; padding: 0; overflow-y: auto; }
+#tries li { padding: 4px 0 4px 26px; position: relative; color: var(--kode-text-muted); }
+#tries li::before { content: ""; position: absolute; left: 1px; top: 6px; width: 16px; height: 16px; border-radius: 50%; background: #1919191a; font: 700 11px/16px var(--kode-font-text); text-align: center; color: var(--kode-soft-black); }
+#tries li.now { color: var(--kode-text); font-weight: 600; }
+#tries li.now::before { background: var(--kode-bold-yellow); animation: beat .7s ease-in-out infinite alternate; }
+#tries li.ok::before { content: "✓"; background: var(--kode-bold-yellow); }
+#tries li.bad { color: #A33B3F; font-weight: 600; }
+#tries li.bad::before { content: "✕"; background: #DA7C7F; }
+
 /* A piece's card, beside the piece. */
 #card {
   position: absolute; left: 0; top: 0; width: 268px; padding: 16px; border-radius: 22px; background: var(--paper);

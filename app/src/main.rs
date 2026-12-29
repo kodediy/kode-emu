@@ -95,6 +95,7 @@ fn follow(w: WebviewWindow, said: impl std::io::Read) {
         }
     }
     if !served {
+        eprintln!("kode-emu: the Kode Dot is not on");
         // Gone at once, it may be gone before the opening page is there.
         std::thread::sleep(Duration::from_secs(1));
         let why = last.join("\n");

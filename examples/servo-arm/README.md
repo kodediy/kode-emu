@@ -40,7 +40,9 @@ tower down.
   says so.
 - **`hardware/physics/scene.xml`**: the joints, weights and motors, in MJCF, as
   SolidCraft exports it. An actuator is tied to a part by having its `id`: there
-  is no table between them. Its meshes are those of `hardware/models/`.
+  is no table between them. Its meshes are the STL of `hardware/models/`; what is
+  seen is the GLB beside each, with the design's colours and finer curves. Both
+  come from `hardware/design/arm.sc` (docs/MAKING.md says how).
 
 `sim.json` is not used. `canvas.json`, `scene.json` and `shape` are not read yet:
 kode-emu lays the parts out by itself.

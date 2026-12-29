@@ -45,6 +45,7 @@ pub fn app(bridge: Arc<Bridge>) -> Router {
         .route("/api/mailbox", post(mailbox))
         .route("/api/scene", get(scene))
         .route("/api/scene/mesh/{i}", get(scene_mesh))
+        .route("/api/scene/look/{i}", get(scene_look))
         .route("/api/project", get(project))
         .route("/api/project/file", get(project_read).put(project_write))
         .route("/api/project/run", post(project_run))
@@ -306,6 +307,21 @@ async fn scene_mesh(
     match bridge.table().and_then(|t| t.mesh(i)) {
         Some(m) => m.clone().into_response(),
         None => refuse(StatusCode::NOT_FOUND, "no such mesh"),
+    }
+}
+
+/// The GLB that one is drawn from: see [`crate::table::Table::look`].
+async fn scene_look(
+    State(bridge): State<Arc<Bridge>>,
+    headers: HeaderMap,
+    axum::extract::Path(i): axum::extract::Path<usize>,
+) -> Response {
+    if !bridge.origin_ok(origin(&headers)) {
+        return forbidden();
+    }
+    match bridge.table().and_then(|t| std::fs::read(t.look(i)?).ok()) {
+        Some(glb) => glb.into_response(),
+        None => refuse(StatusCode::NOT_FOUND, "nothing to draw it from"),
     }
 }
 

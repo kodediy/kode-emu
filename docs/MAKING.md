@@ -32,9 +32,12 @@ kode-emu review PROJECT test.json --out result/   # the same with no window
 ```text
 hardware/parts.json          the parts
 hardware/circuit.json        the wires
-hardware/models/*.stl        the pieces, in millimetres
+hardware/design/*.sc         the design (SolidCraft): the original, the rest comes from it
+hardware/models/X.stl        each piece as the physics takes it, in millimetres
+hardware/models/X.glb        the same piece as it is seen, with its colours
 hardware/physics/scene.xml   what moves, and how (only if something moves)
 firmware/<app>/              the app: an ESP-IDF project with kode-sdk
+tests/*.json                 what must happen when it works
 .kode/artifacts/firmware/<app>/<app>.bin   the app compiled by `kode build`
 ```
 
@@ -130,6 +133,29 @@ SolidCraft exports it.
   its place (`group="3"`, which is not drawn, with `contype="0"
   conaffinity="0"` on the mesh).
 
+## How the pieces look
+
+Beside each piece's `X.stl` put an `X.glb` taken from the same design: it is
+drawn in its place, with the design's colours and smooth curves. The physics
+goes on with the STL. The scene names only the STL, and with no GLB beside it
+that is what is drawn, in its `rgba`. Call both as the piece's `id`.
+
+In SolidCraft, give each body its colour (`appearance.assign`), and then for
+each printed body, from the same pose:
+
+```json
+{ "command": "file.export", "params": { "path": "models/base.stl", "bodies": ["Base"], "chord": 0.05, "flat_faces": "compact", "curved_faces": "chord" } }
+{ "command": "file.export", "params": { "path": "models/base.glb", "bodies": ["Base"], "chord": 0.005, "hierarchy": false } }
+```
+
+- `chord` is how far, in mm, a curve may be from the real one. 0.005 looks round
+  from very near, and a flat face gets no more triangles than its edges ask for:
+  the seven pieces of `examples/line-follower` are 54 000 between them.
+- Export both again whenever the design changes. A GLB that is over 1 mm from
+  its STL is not drawn, and `look` says so in its `errors`.
+- From another CAD: glTF's own axes and units, y up and metres, where the STL is
+  z up.
+
 ## Compiling the app
 
 It is an ESP-IDF project with kode-sdk, for the `esp32p4`, and needs ESP-IDF
@@ -219,6 +245,8 @@ fails the test if the console says it.
 
 A good test also tries what should not happen: the barrier stays down until
 the button is pressed (`"moved_mm": {"below": 1}, "for_s": 2`).
+
+Keep it in the project's `tests/`, so that it is played again after each change.
 
 When it fails:
 

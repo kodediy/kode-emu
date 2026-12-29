@@ -26,6 +26,10 @@ bad() {
   tail -n 15 "$(ls "$logs"/*.jsonl | tail -1)" | cut -c1-300
   ps -axo pid=,etime=,command= | grep -i 'kode\|esp-emu' | grep -v grep
   curl -sS -m 5 "$(page)api/open" | cut -c1-300
+  curl -sSI -m 15 https://github.com/kodediy/KodeOS/releases/latest | head -5
+  echo "its kode-emu by itself, from / as a double click does:"
+  (cd / && sleep 25 | KODE_EMU_HOME="$there/Contents/Resources" "$there/Contents/MacOS/kode-emu" run \
+    "$there/Contents/Resources/examples/servo-arm" --port 0 --no-open --until-eof 2>&1 | head -40)
   exit 1
 }
 # Up to $1 seconds for the rest to be true.
@@ -58,6 +62,8 @@ J
 build $old
 ditto "$bundle" "$out/old.app"
 build $new
+# As for other Macs, but with no certificate (tools/sign_mac.sh).
+TAURI_SIGNING_PRIVATE_KEY=$(cat "$out/key") tools/sign_mac.sh "$bundle" -
 mkdir -p "$out/feed"
 cp "$bundle.tar.gz" "$out/feed/good.tar.gz"
 cp "$bundle.tar.gz.sig" "$out/feed/good.tar.gz.sig"
@@ -79,6 +85,7 @@ open "/Volumes/Kode Emu"; sleep 4; picture installer
 "/Volumes/Kode Emu/Kode Emu.app/Contents/MacOS/kode-emu-app" > "$out/asks.log" 2>&1 &
 asks=$!
 sleep 5; picture asks; kill $asks; within 20 stopped
+killall UserNotificationCenter || true # its question stays on the screen without it
 "/Volumes/Kode Emu/Kode Emu.app/Contents/MacOS/kode-emu-app" --to-applications > "$out/moving.log" 2>&1 || bad "from the disk image"
 within 120 on || bad "it did not open from Applications"
 is $old || bad "another version in Applications"

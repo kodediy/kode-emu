@@ -38,6 +38,20 @@ release for them: `app.yml` leaves the app in its log, encrypted for
 disk image, which is what a person downloads. The app is for Apple silicon only,
 as esp-emu and MuJoCo are.
 
+So that any Mac opens it, it is signed and Apple is asked to look at it, on the
+Mac that has the certificate (its keys never leave its keychain):
+
+```
+tools/make_app.sh --bundles app
+tools/sign_mac.sh "app/target/release/bundle/macos/Kode Emu.app" "Developer ID Application: ..." NOTARY_PROFILE
+```
+
+It leaves the disk image beside the app, both signed, notarized and stapled, and
+makes the update package again if there is one: run it with the key of the
+updates in `TAURI_SIGNING_PRIVATE_KEY` then. The build by itself signs ad hoc and
+without the hardened runtime, with which a Mac would refuse libmujoco: it wants
+the program and its libraries to be of one team.
+
 The app looks for a newer one only if its build says where and with which key it
 must be signed. Those are settings of the build, given to it in a file:
 

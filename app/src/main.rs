@@ -181,7 +181,7 @@ fn failed(w: &WebviewWindow, why: &str) {
     std::thread::sleep(Duration::from_secs(1));
     // Beside kode-emu's own journals, for whoever has to find out.
     let logs = w.app_handle().path().home_dir().unwrap_or_default().join("Library/Logs/Kode Emu");
-    if logs.is_dir() {
+    if std::fs::create_dir_all(&logs).is_ok() {
         let _ = std::fs::write(logs.join("failed.txt"), why);
     }
     tell(w, "failed", why);

@@ -344,7 +344,9 @@ impl Expect {
             Thing::Part => (&how["parts"], "part on J3"),
             Thing::Pair => unreachable!("found above"),
         };
-        all.get(&self.name).cloned().ok_or_else(|| {
+        // J3 has a part by its id with no hyphens (servo-door is servo_door): either is it.
+        let j3 = self.name.replace('-', "_");
+        all.get(&self.name).or_else(|| all.get(&j3)).cloned().ok_or_else(|| {
             let names: Vec<&str> = all.as_object().into_iter().flatten().map(|(k, _)| k.as_str()).collect();
             let names = if names.is_empty() { "there is none".into() } else { names.join(", ") };
             format!("there is no {what} called {:?} ({names})", self.name)

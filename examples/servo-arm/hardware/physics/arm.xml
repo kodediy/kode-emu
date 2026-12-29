@@ -7,7 +7,7 @@
     <mesh name="arm-Base" file="base.stl" scale="0.001 0.001 0.001"/>
     <mesh name="arm-UpperArm" file="upper-arm.stl" scale="0.001 0.001 0.001"/>
     <mesh name="arm-Forearm" file="forearm.stl" scale="0.001 0.001 0.001"/>
-    <mesh name="arm-Servo" file="micro-servo.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="arm-Servo" file="servo.stl" scale="0.001 0.001 0.001"/>
   </asset>
   <worldbody>
     <body name="Base" pos="0 0 0" xyaxes="1 0 0 0 1 0">

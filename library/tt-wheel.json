@@ -11,6 +11,8 @@
   "acts_as": null,
   "pins": [],
   "options": {},
-  "figures": {"weight": {"value": 23, "unit": "g", "origin": "estimate", "source": "Claude's guess: to be weighed"}},
+  "figures": {
+    "weight": {"value": 23, "unit": "g", "origin": "estimate", "source": {"en": "Not weighed yet", "es": "Sin pesar todavía"}}
+  },
   "shapes": [{"type": "cylinder", "pos": [0, 0, -0.0125], "size": [0.03446, 0.0062], "friction": [0.9, 0.005, 0.0001]}]
 }

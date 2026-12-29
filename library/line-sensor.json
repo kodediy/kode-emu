@@ -18,11 +18,6 @@
   ],
   "options": {},
   "figures": {
-    "voltage": {
-      "value": 3.3,
-      "unit": "V",
-      "origin": "estimate",
-      "source": "Not chosen yet: a stand-in until Kode picks the one it sells"
-    }
+    "voltage": {"value": 3.3, "unit": "V", "origin": "estimate", "source": {"en": "Not chosen yet", "es": "Sin elegir todavía"}}
   }
 }

@@ -956,7 +956,7 @@ mod tests {
 
     fn arm() -> World {
         let xml = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/servo-arm/hardware/physics/scene.xml");
-        World::open(&xml, &Wired { servos: vec!["shoulder".into(), "elbow".into()], ..Wired::default() }).unwrap()
+        World::open(&xml, &Wired { servos: vec!["servo-shoulder".into(), "servo-elbow".into()], ..Wired::default() }).unwrap()
     }
 
     fn follower() -> World {
@@ -993,10 +993,10 @@ mod tests {
     #[test]
     fn a_servo_goes_where_its_pulse_says() {
         let mut w = arm();
-        w.pulse("shoulder", 0, 1_500_000);
-        w.pulse("elbow", 0, 1_500_000);
+        w.pulse("servo-shoulder", 0, 1_500_000);
+        w.pulse("servo-elbow", 0, 1_500_000);
         run(&mut w, 0, 100);
-        w.pulse("elbow", 100 * MS, 1_750_000); // half of the way to 90 degrees
+        w.pulse("servo-elbow", 100 * MS, 1_750_000); // half of the way to 90 degrees
         run(&mut w, 100, 600);
         let [sent, is, _] = servo(&w, 1);
         assert!((sent.to_degrees() - 45.0).abs() < 0.1, "{sent}");
@@ -1007,12 +1007,12 @@ mod tests {
     fn the_same_pulses_do_the_same_however_the_clock_comes() {
         let end = |every: u64| {
             let mut w = arm();
-            w.pulse("shoulder", 0, 1_500_000);
-            w.pulse("elbow", 0, 1_500_000);
+            w.pulse("servo-shoulder", 0, 1_500_000);
+            w.pulse("servo-elbow", 0, 1_500_000);
             for t in (0..=400).step_by(every as usize) {
                 w.run_to(t * MS);
             }
-            w.pulse("shoulder", 400 * MS, 1_900_000);
+            w.pulse("servo-shoulder", 400 * MS, 1_900_000);
             for t in (400..=800).step_by(every as usize) {
                 w.run_to(t * MS);
             }
@@ -1113,8 +1113,8 @@ mod tests {
     #[test]
     fn a_hand_beats_a_servo_and_it_goes_back_when_let_go() {
         let mut w = arm();
-        w.pulse("shoulder", 0, 1_500_000);
-        w.pulse("elbow", 0, 1_500_000);
+        w.pulse("servo-shoulder", 0, 1_500_000);
+        w.pulse("servo-elbow", 0, 1_500_000);
         run(&mut w, 0, 200);
         let forearm = body(&w, "Forearm");
         let [x, y, z] = at(&w, forearm).map(f64::from);
@@ -1131,8 +1131,8 @@ mod tests {
         let mut w = arm();
         let start = w.poses();
         // It lies down where the tower stands, as the app leaves it.
-        w.pulse("shoulder", 0, 1_970_000);
-        w.pulse("elbow", 0, 1_630_000);
+        w.pulse("servo-shoulder", 0, 1_970_000);
+        w.pulse("servo-elbow", 0, 1_630_000);
         run(&mut w, 0, 1000);
         w.restart();
         assert_eq!(w.poses()[8..], start[8..]);
@@ -1194,39 +1194,39 @@ mod tests {
     #[test]
     fn it_says_what_has_happened_in_a_person_s_units() {
         let mut w = arm();
-        w.pulse("shoulder", 0, 1_500_000);
-        w.pulse("elbow", 0, 1_500_000);
+        w.pulse("servo-shoulder", 0, 1_500_000);
+        w.pulse("servo-elbow", 0, 1_500_000);
         run(&mut w, 0, 200);
         let s = w.state();
-        assert_eq!(s["servos"]["elbow"]["sent_deg"], 0.0);
+        assert_eq!(s["servos"]["servo-elbow"]["sent_deg"], 0.0);
         assert!(s["bodies"]["cube1"]["moved_mm"].as_f64().unwrap() < 1.0, "it sits down: {s}");
         let on = s["bodies"]["cube2"]["touches"].as_array().unwrap();
         assert!(on.contains(&json!("cube1")) && on.contains(&json!("cube3")), "{s}");
         assert_eq!(s["bodies"]["cube1"]["touches"][0], "table", "{s}");
         // Into the tower: it leans over and comes down.
         w.watch();
-        w.pulse("shoulder", 200 * MS, 1_970_000);
-        w.pulse("elbow", 200 * MS, 1_630_000);
+        w.pulse("servo-shoulder", 200 * MS, 1_970_000);
+        w.pulse("servo-elbow", 200 * MS, 1_630_000);
         run(&mut w, 200, 1500);
         let s = w.state();
         assert!(s["bodies"]["cube3"]["moved_mm"].as_f64().unwrap() > 15.0, "{s}");
-        assert_eq!(s["servos"]["shoulder"]["so_far"]["sent_deg"], json!([84.6, 84.6]), "{s}");
+        assert_eq!(s["servos"]["servo-shoulder"]["so_far"]["sent_deg"], json!([84.6, 84.6]), "{s}");
         assert!(w.undriven().is_empty(), "{:?}", w.undriven());
     }
 
     #[test]
     fn a_servo_held_back_is_said_to_be_overcome() {
         let mut w = arm();
-        w.pulse("shoulder", 0, 1_500_000);
-        w.pulse("elbow", 0, 1_500_000);
+        w.pulse("servo-shoulder", 0, 1_500_000);
+        w.pulse("servo-elbow", 0, 1_500_000);
         run(&mut w, 0, 200);
-        assert_eq!(w.state()["servos"]["shoulder"]["so_far"]["overcome_ms"], 0);
+        assert_eq!(w.state()["servos"]["servo-shoulder"]["so_far"]["overcome_ms"], 0);
         let forearm = body(&w, "Forearm");
         let [x, y, z] = at(&w, forearm).map(f64::from);
         w.grab(Some(Grab { body: forearm, at: [0.0; 3], to: [x - 0.06, y, z - 0.03] }));
         run(&mut w, 200, 600);
         let s = w.state();
-        assert!(s["servos"]["shoulder"]["so_far"]["overcome_ms"].as_u64().unwrap() > 100, "{s}");
+        assert!(s["servos"]["servo-shoulder"]["so_far"]["overcome_ms"].as_u64().unwrap() > 100, "{s}");
     }
 
     #[test]

@@ -1962,6 +1962,8 @@ impl Bridge {
             return Err("not an interaction".into());
         }
         let emu = self.lock().running_emu().cloned().ok_or("the Kode Dot is off")?;
+        // esp-emu has it with no hyphens: servo-door is servo_door.
+        let name = name.replace('-', "_");
         self.note("part", json!({"part": name, "input": input}));
         emu.control(&format!("part {name} input {input}"), PART_WAIT).await.map(|_| ()).map_err(|e| e.to_string())
     }

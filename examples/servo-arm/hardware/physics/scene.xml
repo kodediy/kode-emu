@@ -23,7 +23,7 @@
   </worldbody>
   <!-- A servo is the part of ../parts.json with its name; its pulse, 1000 to 2000 us, goes over ctrlrange. -->
   <actuator>
-    <position name="shoulder" joint="Shoulder" kp="1.2" ctrlrange="-1.5708 1.5708" forcerange="-0.1765 0.1765"/>
-    <position name="elbow" joint="Elbow" kp="1.2" ctrlrange="-1.5708 1.5708" forcerange="-0.1765 0.1765"/>
+    <position name="servo-shoulder" joint="Shoulder" kp="1.2" ctrlrange="-1.5708 1.5708" forcerange="-0.1765 0.1765"/>
+    <position name="servo-elbow" joint="Elbow" kp="1.2" ctrlrange="-1.5708 1.5708" forcerange="-0.1765 0.1765"/>
   </actuator>
 </mujoco>

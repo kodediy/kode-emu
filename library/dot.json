@@ -29,6 +29,8 @@
     {"name": "IO21", "type": "analog", "group": "signals"}
   ],
   "options": {},
-  "figures": {"weight": {"value": 85, "unit": "g", "origin": "estimate", "source": "Claude's guess: to be weighed"}},
+  "figures": {
+    "weight": {"value": 85, "unit": "g", "origin": "estimate", "source": {"en": "Not weighed yet", "es": "Sin pesar todavía"}}
+  },
   "shapes": [{"type": "box", "pos": [0, -0.01118, -0.00975], "size": [0.0233, 0.03852, 0.00975]}]
 }

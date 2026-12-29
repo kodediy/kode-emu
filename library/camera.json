@@ -8,5 +8,6 @@
   "acts_as": "ov5640",
   "pins": [],
   "options": {},
-  "figures": {}
+  "figures": {},
+  "shown_only": true
 }

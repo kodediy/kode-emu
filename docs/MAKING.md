@@ -201,7 +201,7 @@ MuJoCo's own format, in metres, kilograms and radians, z up.
   track is black tape drawn on something white, 0.3 mm thick.
 - What a servo turns is a child of the servo's own body, whose mesh is the
   file its part has as `"model"`. For a Kode micro servo that is
-  `examples/servo-arm/hardware/models/micro-servo.stl` of kode-emu: its shaft
+  `examples/servo-arm/hardware/models/servo.stl` of kode-emu: its shaft
   is the z axis, its bottom is at 0 and its cable comes out towards -y. It is
   drawn then as it really is, with its wires, for which the part also has
   `"pins": { "SIG": [-2.5, -11, 4], "5V": [0, -11, 4], "GND": [2.5, -11, 4] }`.
@@ -315,7 +315,7 @@ nothing.
   { "picture": "before" },
   { "button": "top", "say": "Press the top button" },
   { "expect": { "body": "cube3", "z_mm": { "below": 25 } }, "timeout_s": 40, "say": "The tower comes down" },
-  { "expect": { "servo": "shoulder", "off_deg": { "below": 5 } }, "timeout_s": 3, "for_s": 1 },
+  { "expect": { "servo": "servo-shoulder", "off_deg": { "below": 5 } }, "timeout_s": 3, "for_s": 1 },
   { "picture": "after" } ] }
 ```
 

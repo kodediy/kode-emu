@@ -294,7 +294,7 @@ mod tests {
         let (tx, rx) = channel();
         let t = Table::open(
             &xml,
-            &Wired { servos: vec!["shoulder".into(), "elbow".into()], ..Wired::default() },
+            &Wired { servos: vec!["servo-shoulder".into(), "servo-elbow".into()], ..Wired::default() },
             move |p| {
                 let _ = tx.send(f64::from_le_bytes(p[..8].try_into().unwrap()));
             },
@@ -302,7 +302,7 @@ mod tests {
             |_| {},
         )
         .unwrap();
-        t.pulse("shoulder", 0, 1_500_000);
+        t.pulse("servo-shoulder", 0, 1_500_000);
         for ms in (0..=60).step_by(5) {
             t.clock(ms * 1_000_000);
         }
@@ -310,6 +310,6 @@ mod tests {
         assert_eq!([times(), times(), times()], [0.0, 15.0, 30.0]);
         assert!(!t.scene()["servos"].as_array().unwrap().is_empty());
         assert!(t.mesh(0).is_some());
-        assert!(t.drawn("shoulder") && t.drawn("elbow"));
+        assert!(t.drawn("servo-shoulder") && t.drawn("servo-elbow"));
     }
 }

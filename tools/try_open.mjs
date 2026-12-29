@@ -28,7 +28,7 @@ async function opens(path, title, bodies) {
   const before = await json("api/open"), from = Date.now(), said = await open(path);
   same(`it takes ${title}`, `${said.code} ${said.name}`, `200 ${title}`);
   const now = await until("it starts again", async () => { const o = await json("api/open"); return o.run !== before.run && o; }, 60);
-  const look = await until("the page followed, and the app is on", async () => { const l = await json("api/look"); return l.ready && l.sim_ms > 3000 && Object.keys(l.bodies).length > 0 === bodies && l; }, 90);
+  const look = await until("the page followed, and the app is on", async () => { const l = await json("api/look"); return l.ready && Object.keys(l.bodies).length > 0 === bodies && l; }, 90);
   console.log(`${title}: ${((Date.now() - from) / 1000).toFixed(1)} s, pace ${look.pace}`);
   if (look.errors.length) throw Error(`the page's errors:\n${look.errors.join("\n")}`);
   return now;

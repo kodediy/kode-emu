@@ -448,6 +448,10 @@ When it fails:
 - *`angle_deg` right and the thing in the wrong place*: the scene's geometry,
   or the turn goes the other way.
 
+`POST /api/show` with `{"library": true}` takes the window to the library of
+parts, and `false` back to the table. While it is open, the figures of
+`GET /api/look` say `library` and are the library's own.
+
 ## The log
 
 All that happens is kept as it happens, whatever the project: `kode-emu log`

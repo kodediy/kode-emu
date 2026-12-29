@@ -20,17 +20,10 @@ console.error = (...a) => { note(a.join(" ")); said.apply(console, a); };
 
 export class Look {
   /** @status gives what the page tells the person, if anything. */
-  constructor(link, stage, world, now, status) {
-    Object.assign(this, { stage, world, now, status, at: [], answered: new Set() });
-    const canvas = stage.renderer.domElement;
-    canvas.addEventListener("webglcontextlost", () => note("the graphics were lost"));
-    stage.moving.push(() => {
-      const at = performance.now();
-      this.at.push(at);
-      while (at - this.at[0] > OVER_MS) this.at.shift();
-      // Hidden, it only draws when it is asked: what goes by between is nobody's wait.
-      if (!UNSEEN && !document.hidden) this.keep(link, at);
-    });
+  constructor(link, stage, world, now, status, shelf) {
+    Object.assign(this, { link, stage, world, now, status, shelf, at: [], answered: new Set() });
+    this.watch(stage);
+    shelf.onlaid = (its) => this.watch(its);
     const seen = () => {
       this.second = null;
       if (!UNSEEN) link.ask({ log: { is: "hidden", hidden: document.hidden } });
@@ -46,11 +39,28 @@ export class Look {
     });
   }
 
+  /** The table in front: the project's, or the library's over it. */
+  get front() { return this.shelf.open && this.shelf.stage || this.stage; }
+
+  /** Counts @stage's pictures while it is the one in front. */
+  watch(stage) {
+    stage.renderer.domElement.addEventListener("webglcontextlost", () => note("the graphics were lost"));
+    stage.moving.push(() => {
+      if (stage !== this.front) return;
+      if (stage !== this.counted) { this.counted = stage; this.at.length = 0; this.second = null; }
+      const at = performance.now();
+      this.at.push(at);
+      while (at - this.at[0] > OVER_MS) this.at.shift();
+      // Hidden, it only draws when it is asked: what goes by between is nobody's wait.
+      if (!UNSEEN && !document.hidden) this.keep(this.link, at);
+    });
+  }
+
   /** For kode-emu's journal: each second's pictures, and at once the ones that came late.
    *  `ours_ms` is what the page itself took to draw: the rest was waited for. */
   keep(link, at) {
     const s = this.second ??= { from: at, last: at, n: 0, worst: 0, ours: 0, errors: errors.length };
-    const gap = at - s.last, ours = this.stage.took;
+    const gap = at - s.last, ours = this.front.took;
     if (gap > LATE_MS) link.ask({ log: { is: "slow", for_ms: Math.round(gap), ours_ms: Math.round(ours) } });
     if (errors.length > s.errors) link.ask({ log: { is: "page_error", text: errors.at(-1) } });
     s.last = at;
@@ -65,6 +75,7 @@ export class Look {
 
   figures() {
     const { now, world, stage, at } = this;
+    const front = this.front, library = front !== stage;
     if (performance.now() - stage.last > 200) stage.step(performance.now());
     const gaps = at.slice(1).map((t, i) => t - at[i]).sort((a, b) => a - b);
     const gl = stage.renderer.getContext(), info = gl.getExtension("WEBGL_debug_renderer_info");
@@ -73,6 +84,8 @@ export class Look {
       version: now.version, ready: now.ready, state: now.state, status: this.status(), errors,
       // Hidden, a window draws nothing, and its pictures say nothing.
       hidden: document.hidden,
+      // The library is over the table: the pictures counted, and their cost, are its own.
+      library,
       // What a picture costs is known all the same: under 16 ms, there is time for 60 a second.
       draw_ms: document.hidden ? this.cost() : null,
       pictures: gaps.length ? { per_second: of(1000 * gaps.length / (at.at(-1) - at[0])), usual_ms: of(gaps[gaps.length >> 1]), slow_ms: of(gaps[Math.floor(gaps.length * 0.99)]), worst_ms: of(gaps.at(-1)) } : null,
@@ -87,10 +100,10 @@ export class Look {
 
   /** How long a picture takes, in ms, to its last dot: the usual one of some. */
   cost() {
-    const gl = this.stage.renderer.getContext(), dot = new Uint8Array(4);
+    const stage = this.front, gl = stage.renderer.getContext(), dot = new Uint8Array(4);
     const took = Array.from({ length: 15 }, () => {
       const t = performance.now();
-      this.stage.draw();
+      stage.draw();
       gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, dot);
       return performance.now() - t;
     }).sort((a, b) => a - b);

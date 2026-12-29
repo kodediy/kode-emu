@@ -60,6 +60,7 @@ export class Library {
     this.tags = el("div.tags"); this.spots = el("div.spots"); this.sheet = el("aside.sheet", { hidden: true });
     this.box.append(host, el("header", {}, el("h1", {}, t("Library")), say), this.tags, this.spots, this.sheet);
     const stage = this.stage = new Stage(host);
+    this.onlaid?.(stage);
     this.smoke = new Smoke(stage);
     stage.lay(new THREE.Box3(V(-210, 0, -135), V(210, 40, 135)));
     // Its words are over the mat once it is seen from nearer.

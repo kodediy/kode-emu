@@ -214,6 +214,7 @@ async function put(file) {
 }
 const opener = new Opener(now, show, put);
 
-new Look(link, stage, world, now, () => $("status").hidden ? "" : $("status").textContent);
+new Look(link, stage, world, now, () => $("status").hidden ? "" : $("status").textContent, shelf);
+link.on("show", ({ library }) => shelve(!!library));
 
 window.kode = { stage, dot, world, link, now, cards, look, shelf };   // for the console, and the tests

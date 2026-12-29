@@ -1,0 +1,49 @@
+# The installer and the updates, tried on a Mac between two test versions
+# (tools/try_installer.sh). Nothing is left to download.
+name: installer
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["claude/project-thread-0e8zxd"]
+
+concurrency:
+  group: installer-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            app
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: The app's own tests
+        run: |
+          tools/get_mujoco.sh && tools/get_cad.sh
+          mkdir -p app/bin && for b in kode-emu solidcraft-cli; do touch "app/bin/$b-aarch64-apple-darwin"; done
+          cd app && cargo test
+
+      - name: Try it
+        run: tools/try_installer.sh shots
+
+      # Small, in the log: whoever reads it may not reach the artifacts.
+      - name: Say what it looks like
+        if: always()
+        run: |
+          for f in shots/*.png; do
+            sips -s format jpeg -s formatOptions 60 -Z 1200 "$f" --out small.jpg >/dev/null
+            echo "PICTURE $(basename "$f") $(base64 -i small.jpg)"
+          done

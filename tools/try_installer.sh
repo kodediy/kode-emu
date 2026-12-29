@@ -1,0 +1,141 @@
+#!/bin/bash
+# The installer and the updates, tried whole on a Mac that nobody uses (a CI
+# machine: it writes in /Applications and quits Kode Emu). Two versions are
+# built, with a key made for this and a feed on this same Mac; nothing is
+# published.
+#     tools/try_installer.sh FOLDER
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[ -n "${CI:-}" ] || { echo "only on a CI machine: it replaces the Kode Emu in /Applications" >&2; exit 2; }
+mkdir -p "$1"
+out=$(cd "$1" && pwd)
+old=1.0.0-alpha.901 new=1.0.0-alpha.902 port=8123
+there="/Applications/Kode Emu.app"
+logs="$HOME/Library/Logs/Kode Emu"
+cache="$HOME/Library/Caches/kode-emu"
+bundle="app/target/release/bundle/macos/Kode Emu.app"
+
+ok() { echo "ok: $*"; }
+bad() { echo "BAD: $*"; tail -5 "$logs/update.txt" "$out"/*.log 2>/dev/null || true; exit 1; }
+# Up to $1 seconds for the rest to be true.
+within() { local n=$1; shift; while ! "$@" 2>/dev/null; do n=$((n - 1)); [ $n -gt 0 ] || return 1; sleep 1; done; }
+version() { /usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$there/Contents/Info.plist"; }
+is() { [ "$(version)" = "$1" ]; }
+said() { grep -q "$1" "$logs/update.txt"; }
+running() { pgrep -f 'MacOS/kode-emu|esp-emu' >/dev/null; }
+stopped() { ! running; }
+page() { cat "$cache"/running/*.json | python3 -c 'import json,sys; print(json.load(sys.stdin)["url"])'; }
+on() { curl -fsS "$(page)api/open" > "$out/open.json"; }
+quit() {
+  osascript -e 'with timeout of 20 seconds' -e 'tell application "Kode Emu" to quit' -e 'end timeout' || true
+  within 60 stopped || { pgrep -fl 'MacOS/kode-emu|esp-emu'; bad "it did not quit"; }
+}
+picture() { screencapture -x "$out/$1.png" & local s=$!; sleep 4; kill $s 2>/dev/null || true; }
+old_one() { rm -rf "$there" "$logs/update.txt"; ditto "$out/old.app" "$there"; }
+
+# ---- The two versions ----
+npx --yes @tauri-apps/cli@2.13.1 signer generate --ci -p "" -w "$out/key" >/dev/null
+npx --yes @tauri-apps/cli@2.13.1 signer generate --ci -p "" -w "$out/other-key" >/dev/null
+export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
+build() {
+  cat > "$out/build.json" <<J
+{"version": "$1", "bundle": {"createUpdaterArtifacts": true}, "plugins": {"updater": {
+  "pubkey": "$(cat "$out/key.pub")", "endpoints": ["http://127.0.0.1:$port/latest.json"], "dangerousInsecureTransportProtocol": true}}}
+J
+  TAURI_SIGNING_PRIVATE_KEY=$(cat "$out/key") tools/make_app.sh --bundles app --config "$out/build.json"
+}
+build $old
+ditto "$bundle" "$out/old.app"
+build $new
+mkdir -p "$out/feed"
+cp "$bundle.tar.gz" "$out/feed/good.tar.gz"
+cp "$bundle.tar.gz.sig" "$out/feed/good.tar.gz.sig"
+du -m "$bundle" "$out/feed/good.tar.gz" | grep -v Contents/
+# The checkout out of the way: only what the app carries is used.
+mv target target-away; mkdir target; mv target-away/installer target/ 2>/dev/null || true
+python3 -m http.server -d "$out/feed" -b 127.0.0.1 $port > "$out/feed.log" 2>&1 &
+trap 'kill %1 2>/dev/null || true' EXIT
+# The feed says $new, and sends the package $1.
+feed() { node tools/make_feed.mjs $new "$out/feed/$1" "http://127.0.0.1:$port/$1" > "$out/feed/latest.json"; }
+
+# ---- The disk image, and from it to Applications ----
+tools/make_installer.sh "$out/old.app" "$out/Kode-Emu.dmg"
+rm -rf "$there"
+xattr -w com.apple.quarantine "0083;$(printf %x "$(date +%s)");Safari;" "$out/Kode-Emu.dmg"
+hdiutil attach -quiet "$out/Kode-Emu.dmg"
+open "/Volumes/Kode Emu"; sleep 4; picture installer
+"/Volumes/Kode Emu/Kode Emu.app/Contents/MacOS/kode-emu-app" --to-applications > "$out/moving.log" 2>&1 || bad "from the disk image"
+within 120 on || bad "it did not open from Applications"
+is $old || bad "another version in Applications"
+pgrep -fl "^$there" >/dev/null || bad "what runs is not the one in Applications"
+if xattr -r "$there" | grep -q quarantine; then bad "it is still marked as a download"; fi
+codesign --verify --deep --strict "$there"
+[ "$(ls -A /Applications | grep -c '^\.kode-emu')" = 0 ] || bad "something left beside it"
+ok "from the disk image to Applications, and it opens there"
+quit
+hdiutil detach -quiet "/Volumes/Kode Emu"
+
+# ---- By itself, as it closes ----
+feed good.tar.gz
+open "$there"
+within 120 on || bad "the old one did not open"
+within 90 said "$new is ready" || bad "it did not find the new one"
+is $old || bad "it was put in place under a page that is open"
+picture ready
+quit
+is $new || bad "it was not put in place"
+codesign --verify --deep --strict "$there"
+[ ! -e "$cache/update" ] || bad "the package was left behind"
+open "$there"
+within 120 on || bad "the new one does not open"
+sleep 30
+if said "is ready"; then bad "it wants to be updated again"; fi
+quit
+ok "from $old to $new by itself"
+
+# ---- With the button, and the same project open again ----
+old_one
+# Who presses it. (The seal of this copy is broken by it; the new one brings its own.)
+echo 'setInterval(() => { const b = document.getElementById("newer"); if (!b.hidden && !b.disabled) b.click(); }, 3000);' >> "$there/Contents/Resources/ui/main.js"
+"$there/Contents/MacOS/kode-emu-app" "$there/Contents/Resources/examples/dimmer" > "$out/button.log" 2>&1 &
+within 150 is $new || bad "the button did nothing"
+within 120 on || bad "it did not open again"
+grep -q dimmer "$out/open.json" || { cat "$out/open.json"; bad "it opened something else"; }
+codesign --verify --deep --strict "$there"
+quit
+ok "with the button, and what was open is open again"
+
+# ---- What is not to be trusted ----
+refused() {
+  old_one
+  feed "$1"
+  open "$there"
+  within 120 on || bad "it did not open"
+  within 90 said "no update" || bad "$1: it said nothing"
+  cat "$logs/update.txt"
+  quit
+  is $old || bad "$1 was put in place"
+  [ ! -e "$cache/update" ] || bad "$1 was kept"
+  ok "refused: $1"
+}
+python3 - "$out/feed" <<'P'
+import shutil, sys
+d = sys.argv[1]
+shutil.copy(f"{d}/good.tar.gz", f"{d}/changed.tar.gz")
+shutil.copy(f"{d}/good.tar.gz.sig", f"{d}/changed.tar.gz.sig")
+with open(f"{d}/changed.tar.gz", "r+b") as f:
+    f.seek(5_000_000)
+    b = f.read(1)
+    f.seek(5_000_000)
+    f.write(bytes([b[0] ^ 1]))
+P
+refused changed.tar.gz
+cp "$out/feed/good.tar.gz" "$out/feed/strange.tar.gz"
+TAURI_SIGNING_PRIVATE_KEY=$(cat "$out/other-key") npx --yes @tauri-apps/cli@2.13.1 signer sign "$out/feed/strange.tar.gz" >/dev/null
+refused strange.tar.gz
+rm "$out/feed/latest.json"
+old_one
+open "$there"
+within 120 on || bad "with no feed it does not open"
+quit
+ok "with no one to answer, it opens as always"

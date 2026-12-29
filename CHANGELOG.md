@@ -38,6 +38,11 @@ change how kode-emu is used, and says so here.
   same page with nothing behind it, on esp-emu's WebAssembly build, with the
   C5 (Wi-Fi, the infrared) beside it. `web-tab/assemble.sh` lays it out as
   static files.
+- **An installer for the Mac app**, a disk image that opens with a double click.
+  Opened from there, the app offers to go to Applications.
+- **The Mac app can update itself**: a newer one is downloaded by itself and put
+  in place as the app closes, or with "Restart and update". Only one signed with
+  Kode's key is taken.
 - **An AI makes something and checks that it works** (`kode-emu mcp`): any
   program that speaks the Model Context Protocol opens a project, looks at the
   3D table and plays a test on it, step by step in the window. `kode-emu

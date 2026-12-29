@@ -33,6 +33,8 @@ const ES = {
   "TMP123 thermometer (SPI)": "termómetro TMP123", "MH-Z19B CO₂ (UART)": "sensor de CO₂ MH-Z19B", "KY-040 rotary encoder": "mando giratorio KY-040",
   "DHT22 temperature and humidity": "sensor de temperatura y humedad DHT22", "WS2812 LED strip": "tira de luces WS2812",
 
+  "Restart and update": "Reiniciar y actualizar", "Kode Emu {x} is here. If you do not press, it is put in place when you close the app.": "Ya está aquí Kode Emu {x}. Si no pulsas, se pone sola al cerrar la app.",
+
   "Connect an AI": "Conectar una IA", "An AI": "Una IA", "Connect": "Conectar", "Disconnect": "Desconectar", "Connected": "Conectada", "Here now": "Está aquí ahora",
   "Connected to another Kode Emu": "Conectada a otro Kode Emu", "Disconnected.": "Desconectada.", "Another AI": "Otra IA",
   "It opens what it makes on this table and tests it, and you see it here.": "Abre en esta mesa lo que hace y lo prueba, y tú lo ves aquí.",

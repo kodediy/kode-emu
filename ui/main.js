@@ -168,6 +168,18 @@ $("dock").append(...[
   button("back", t("Start again"), () => { world?.clearTrail(); link.ask({ power: "again" }); }, ".of-table"),
   speaker, more].filter(Boolean));
 
+// ---- A newer Kode Emu ----
+//
+// The app says it (app/src/update.rs), before this page is made or after.
+window.onnewer = () => {
+  const b = $("newer");
+  b.textContent = t("Restart and update");
+  b.title = t("Kode Emu {x} is here. If you do not press, it is put in place when you close the app.", window.newer);
+  b.onclick = () => { b.disabled = true; location.href = `kode-emu://update?open=${encodeURIComponent(now.opened?.path ?? "")}`; };
+  b.hidden = false;
+};
+if (window.newer) window.onnewer();
+
 // ---- How it goes ----
 
 function status(text, act) {

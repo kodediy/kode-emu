@@ -102,6 +102,9 @@ your own files:
 | `~/Library/Application Support/Kode Emu` | the microSD card, and what `--save-state` keeps | the card's files are lost |
 | `~/Library/Logs/Kode Emu` | the last 20 runs, and what was measured in the last 20 versions, in `measures/` | nothing is missed |
 
+The app downloads a newer one, where its build says there may be one, into
+`update/` of that cache, and puts it in place as it closes.
+
 On Linux: the cache above, `~/.local/share/kode-emu` for the card, and the logs
 in the cache.
 

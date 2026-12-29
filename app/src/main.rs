@@ -6,6 +6,10 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod mac;
+mod place;
+mod update;
+
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -85,6 +89,12 @@ fn tell(w: &WebviewWindow, name: &str, what: impl Into<serde_json::Value>) {
     let _ = w.eval(format!("window.{name}?.({})", what.into()));
 }
 
+/// There is a newer Kode Emu: kept for the page, which may still be being laid, and said.
+fn tell_update(w: &WebviewWindow, version: &str) {
+    let version = serde_json::Value::from(version);
+    let _ = w.eval(format!("window.newer = {version}; window.onnewer?.()"));
+}
+
 /// The Kode Dot with @what, instead of the one there is, from the page that waits.
 fn start(w: &WebviewWindow, what: PathBuf) {
     let app = w.app_handle();
@@ -136,7 +146,8 @@ fn follow(w: &WebviewWindow, said: impl std::io::Read, turn: u32) {
             }
             match line.split(SERVED).nth(1).and_then(|r| r.split_whitespace().next()) {
                 Some(url) if e.served.is_none() => {
-                    e.served = format!("{url}ui/").parse().ok().filter(|url: &tauri::Url| w.navigate(url.clone()).is_ok());
+                    e.served =
+                        format!("{url}ui/").parse().ok().filter(|url: &tauri::Url| w.navigate(url.clone()).is_ok());
                     continue;
                 }
                 _ => e.served.is_some(),
@@ -261,6 +272,9 @@ fn main() {
             }
         })
         .setup(|app| {
+            if place::moved() {
+                std::process::exit(0);
+            }
             let h = app.handle().clone();
             let w = WebviewWindowBuilder::new(app, "table", WebviewUrl::App("index.html".into()))
                 .title("Kode Emu")
@@ -275,10 +289,27 @@ fn main() {
                         let served = h.try_state::<State>().and_then(|_| engine_of(&h).served.clone());
                         return may_go(served.as_ref(), url);
                     }
-                    if let Some(w) = h.get_webview_window("table") {
-                        pick(&w);
+                    match (url.host_str(), h.get_webview_window("table")) {
+                        (Some("open"), Some(w)) => pick(&w),
+                        // The page says what is open, to open it again.
+                        (Some("update"), _) => {
+                            update::now(
+                                &h,
+                                url.query_pairs()
+                                    .find(|(k, _)| k == "open")
+                                    .map(|(_, v)| v.into_owned())
+                                    .filter(|v| !v.is_empty()),
+                            );
+                        }
+                        _ => {}
                     }
                     false
+                })
+                // A page that comes when one is already waiting is told too.
+                .on_page_load(|w, _| {
+                    if let Some(version) = w.try_state::<update::Updates>().and_then(|u| u.version()) {
+                        tell_update(&w, &version);
+                    }
                 })
                 .build()?;
             app.manage(State { engine: Mutex::default(), opening: w.url()? });
@@ -297,6 +328,9 @@ fn main() {
                     _ => {}
                 }
             });
+            app.manage(update::Updates::default());
+            let shown = w.clone();
+            update::watch(app.handle(), move |version| tell_update(&shown, version));
             // Something given on the command line, or the example it comes with.
             let what = std::env::args_os().nth(1).map(PathBuf::from);
             start(&w, what.unwrap_or_else(|| home(app.handle()).join("examples/servo-arm")));
@@ -308,6 +342,7 @@ fn main() {
         if let RunEvent::Exit = e {
             engine_of(app).turn += 1; // its end is no failure
             stop(app);
+            update::finish(app);
         }
     });
 }

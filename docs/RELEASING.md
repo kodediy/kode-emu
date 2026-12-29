@@ -32,6 +32,35 @@ do, then `1.0.0`. Each one handed over takes the next number. No tag and no
 release for them: `app.yml` leaves the app in its log, encrypted for
 `app/build-cert.pem`, as this repository's logs are public.
 
+## The installer and the updates
+
+`tools/make_installer.sh` puts the app that `tools/make_app.sh` built in a
+disk image, which is what a person downloads. The app is for Apple silicon only,
+as esp-emu and MuJoCo are.
+
+The app looks for a newer one only if its build says where and with which key it
+must be signed. Those are settings of the build, given to it in a file:
+
+```json
+{
+  "bundle": { "createUpdaterArtifacts": true },
+  "plugins": { "updater": { "pubkey": "THE PUBLIC KEY", "endpoints": ["https://WHERE/latest.json"] } }
+}
+```
+
+1. Once and for all: `npx @tauri-apps/cli signer generate -w FILE` makes the key.
+   **The private one never comes into this repository, nor into a log.** If it is
+   lost, no app out there can be updated again, only downloaded again.
+2. `TAURI_SIGNING_PRIVATE_KEY="$(cat FILE)" tools/make_app.sh --bundles app --config THAT.json`
+   leaves `Kode Emu.app.tar.gz` and its `.sig` beside the app.
+3. `node tools/make_feed.mjs VERSION PACKAGE URL > latest.json`, and up go the
+   package first and `latest.json` last.
+
+`tools/try_installer.sh`, which `installer.yml` runs on a Mac, tries all of it
+between two test versions: from the disk image to Applications, an update as the
+app closes and one with the button, and that a changed package or one signed
+with another key is refused.
+
 ## From the checkout
 
 kode-emu is installed from its checkout (`cargo build --release`), so a

@@ -8,6 +8,7 @@ import { Smoke } from "./smoke.js";
 import { called } from "./words.js";
 import { RoundedBoxGeometry } from "./vendor/RoundedBoxGeometry.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { creased } from "./crease.js";
 
 /** The picture is this far behind the last pose heard, so there is always a next one to go to. */
 const BEHIND_MS = 34;
@@ -25,37 +26,6 @@ const SERVO_SHAPE = [[-0.0061, -0.01085, 0], [0.0061, 0.02165, 0.0325]];
 
 const quat = ([w, x, y, z]) => new THREE.Quaternion(x, y, z, w);
 
-/**
- * Flat faces flat, round ones round: at each corner, the normals of the faces
- * around it that turn less than @angle, the big ones weighing more. three's
- * toCreasedNormals counts them all the same, and the slivers of a rounded edge
- * then dent the flat wall beside it.
- */
-function creased(indexed, angle) {
-  const g = indexed.toNonIndexed(), p = g.attributes.position, n = p.count, least = Math.cos(angle);
-  const faces = [], at = new Map(), keys = [];
-  const [a, b, c] = [0, 1, 2].map(() => new THREE.Vector3());
-  for (let i = 0; i < n; i += 3) {
-    a.fromBufferAttribute(p, i); b.fromBufferAttribute(p, i + 1); c.fromBufferAttribute(p, i + 2);
-    const area = b.clone().sub(a).cross(c.clone().sub(a)), f = { area, unit: area.clone().normalize() };
-    faces.push(f);
-    for (const v of [a, b, c]) {
-      const k = `${Math.round(v.x * 1e6)},${Math.round(v.y * 1e6)},${Math.round(v.z * 1e6)}`;   // to the micron
-      keys.push(k);
-      if (at.has(k)) at.get(k).push(f); else at.set(k, [f]);
-    }
-  }
-  const out = new Float32Array(n * 3), sum = new THREE.Vector3();
-  for (let i = 0; i < n; i++) {
-    const own = faces[(i / 3) | 0].unit;
-    sum.set(0, 0, 0);
-    for (const f of at.get(keys[i])) if (f.unit.dot(own) > least) sum.add(f.area);
-    sum.normalize().toArray(out, i * 3);
-  }
-  g.setAttribute("normal", new THREE.BufferAttribute(out, 3));
-  return g;
-}
-
 /** Is @o under @top? */
 const under = (o, top) => { for (; o; o = o.parent) if (o === top) return true; return false; };
 
@@ -67,7 +37,7 @@ function dim(model, room, cases = []) {
       // clone() leaves these two behind, and the smoked case is made of them.
       // The room is given to each: of the scene's own, three.js does not heed how much.
       const { onBeforeCompile, customProgramCacheKey } = from;
-      done.set(from, Object.assign(from.clone(), { envMap: room, envMapIntensity: 0.14, onBeforeCompile, customProgramCacheKey }));
+      done.set(from, Object.assign(from.clone(), { envMap: room, envMapIntensity: 0.4, onBeforeCompile, customProgramCacheKey }));
     }
     return done.get(from);
   };

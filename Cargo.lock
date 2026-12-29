@@ -267,7 +267,7 @@ checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
 
 [[package]]
 name = "cosim"
-version = "1.0.0-alpha.1"
+version = "1.0.0-alpha.2"
 
 [[package]]
 name = "cpufeatures"
@@ -595,7 +595,7 @@ checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
 
 [[package]]
 name = "kode-emu"
-version = "1.0.0-alpha.1"
+version = "1.0.0-alpha.2"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -620,7 +620,7 @@ dependencies = [
 
 [[package]]
 name = "kode-physics"
-version = "1.0.0-alpha.1"
+version = "1.0.0-alpha.2"
 dependencies = [
  "cc",
  "serde_json",
@@ -628,7 +628,7 @@ dependencies = [
 
 [[package]]
 name = "kodedot-board"
-version = "1.0.0-alpha.1"
+version = "1.0.0-alpha.2"
 dependencies = [
  "cosim",
  "kodedot-chips",
@@ -636,11 +636,11 @@ dependencies = [
 
 [[package]]
 name = "kodedot-chips"
-version = "1.0.0-alpha.1"
+version = "1.0.0-alpha.2"
 
 [[package]]
 name = "kodedot-usb"
-version = "1.0.0-alpha.1"
+version = "1.0.0-alpha.2"
 dependencies = [
  "base64 0.23.1",
  "cosim",
@@ -651,7 +651,7 @@ dependencies = [
 
 [[package]]
 name = "kodedot-web"
-version = "1.0.0-alpha.1"
+version = "1.0.0-alpha.2"
 dependencies = [
  "cosim",
  "kodedot-board",

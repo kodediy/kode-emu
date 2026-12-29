@@ -104,16 +104,16 @@ def robot(work: Path, p: dict) -> str:
         drawn = "\n    ".join(f'<mesh name="{f}" file="{f}.stl" scale="0.001 0.001 0.001"/>' for f in PRINTED.values())
     draw = lambda f, c, at="0 0 0": f'<geom class="drawn" mesh="{f}" pos="{at}" rgba="{c}"/>'
     back = mm(-px, 0, -pz)
-    motor = lambda s, side: f'<site name="kode:dc-motor/{side}" pos="{mm(0, s * p["motor_face"], axle)}" xyaxes="0 0 {-s} -1 0 0"/>'
+    motor = lambda s, side: f'<site name="kode:tt-motor/tt-motor-{side}" pos="{mm(0, s * p["motor_face"], axle)}" xyaxes="0 0 {-s} -1 0 0"/>'
     wheel = lambda s, side, joint, body: f"""
       <body name="{side} wheel" pos="{mm(0, s * 48.2, axle)}">
         {inertial(m, d, [ids[body]], (0, s * .0482, axle / 1000))}
         <joint name="{joint}" class="gearbox" axis="0 1 0"/>
         <geom name="{side} tyre" class="touch" type="cylinder" size="{mm(axle, 6.2)}" quat="1 1 0 0" friction="0.9 .005 .0001"/>
-        <site name="kode:tt-wheel/{side}" pos="{mm(0, s * 12.5, 0)}" xyaxes="0 0 {-s} -1 0 0"/>
+        <site name="kode:tt-wheel/tt-wheel-{side}" pos="{mm(0, s * 12.5, 0)}" xyaxes="0 0 {-s} -1 0 0"/>
       </body>"""
     eyes = "\n      ".join(
-        f'<site name="line:OUT{i + 1}" pos="{mm(p["eyes"], y, p["eye"])}" quat="0 1 0 0" size="0.0012"/>' for i, y in enumerate((8, 0, -8)))
+        f'<site name="line-sensor:OUT{i + 1}" pos="{mm(p["eyes"], y, p["eye"])}" quat="0 1 0 0" size="0.0012"/>' for i, y in enumerate((8, 0, -8)))
     hull = lambda n, x, z, wide: f'<geom name="{n}" class="touch" type="box" pos="{mm(sum(x) / 2, 0, sum(z) / 2)}" size="{mm((x[1] - x[0]) / 2, wide / 2, (z[1] - z[0]) / 2)}"/>'
     # The distance sensor looks up a little, over the floor.
     lean = math.radians(p["lean"]) if p["lean"] > 1 else p["lean"]
@@ -156,10 +156,10 @@ def robot(work: Path, p: dict) -> str:
       <site name="kode:robotics" pos="{mm(*robotics)}" xyaxes="{axes}"/>
       {motor(1, "left")}
       {motor(-1, "right")}
-      <site name="kode:servo/lift" pos="{mm(px, 4, pz)}" xyaxes="0 0 -1 -1 0 0"/>
+      <site name="kode:servo/servo" pos="{mm(px, 4, pz)}" xyaxes="0 0 -1 -1 0 0"/>
       <!-- The line sensor's eyes: each looks along its own z. -->
       {eyes}
-      <site name="distance" pos="{mm(nose, 0, p["tof"])}" quat="{look}" size="0.0012"/>{wheel(1, "left", "LeftWheel", "Wheel_L")}{wheel(-1, "right", "RightWheel", "Wheel_R")}
+      <site name="distance-sensor" pos="{mm(nose, 0, p["tof"])}" quat="{look}" size="0.0012"/>{wheel(1, "left", "LeftWheel", "Wheel_L")}{wheel(-1, "right", "RightWheel", "Wheel_R")}
       <body name="lift" pos="{mm(px, 0, pz)}">
         {inertial(m, d, [ids["Arm"]], (px / 1000, 0, pz / 1000))}
         <joint name="Lift" axis="0 -1 0" range="0 .6109" damping=".01686" armature="5e-5"/>

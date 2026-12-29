@@ -1,20 +1,20 @@
 {
   "connections": [
-    {"from": "left.1", "to": "robotics.AOUT1", "function": "motor"},
-    {"from": "left.2", "to": "robotics.AOUT2", "function": "motor"},
-    {"from": "right.1", "to": "robotics.BOUT1", "function": "motor"},
-    {"from": "right.2", "to": "robotics.BOUT2", "function": "motor"},
-    {"from": "lift.SIG", "to": "robotics.GPIO11", "function": "pwm"},
-    {"from": "lift.5V", "to": "robotics.5V", "function": "power"},
-    {"from": "lift.GND", "to": "robotics.GND", "function": "ground"},
-    {"from": "line.OUT1", "to": "robotics.GPIO16", "function": "analog"},
-    {"from": "line.OUT2", "to": "robotics.GPIO17", "function": "analog"},
-    {"from": "line.OUT3", "to": "robotics.GPIO18", "function": "analog"},
-    {"from": "line.VCC", "to": "robotics.3V3", "function": "power"},
-    {"from": "line.GND", "to": "robotics.GND", "function": "ground"},
-    {"from": "distance.SCL", "to": "robotics.GPIO8", "function": "i2c"},
-    {"from": "distance.SDA", "to": "robotics.GPIO9", "function": "i2c"},
-    {"from": "distance.VCC", "to": "robotics.3V3", "function": "power"},
-    {"from": "distance.GND", "to": "robotics.GND", "function": "ground"}
+    { "from": "tt-motor-left.1", "to": "robotics.AOUT1" },
+    { "from": "tt-motor-left.2", "to": "robotics.AOUT2" },
+    { "from": "tt-motor-right.1", "to": "robotics.BOUT1" },
+    { "from": "tt-motor-right.2", "to": "robotics.BOUT2" },
+    { "from": "servo.SIG", "to": "robotics.GPIO11" },
+    { "from": "servo.5V", "to": "robotics.5V" },
+    { "from": "servo.GND", "to": "robotics.GND" },
+    { "from": "line-sensor.OUT1", "to": "robotics.GPIO16" },
+    { "from": "line-sensor.OUT2", "to": "robotics.GPIO17" },
+    { "from": "line-sensor.OUT3", "to": "robotics.GPIO18" },
+    { "from": "line-sensor.VCC", "to": "robotics.3V3" },
+    { "from": "line-sensor.GND", "to": "robotics.GND" },
+    { "from": "distance-sensor.SCL", "to": "robotics.GPIO8" },
+    { "from": "distance-sensor.SDA", "to": "robotics.GPIO9" },
+    { "from": "distance-sensor.VCC", "to": "robotics.3V3" },
+    { "from": "distance-sensor.GND", "to": "robotics.GND" }
   ]
 }

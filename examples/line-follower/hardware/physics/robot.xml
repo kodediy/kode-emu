@@ -40,25 +40,25 @@
       <!-- Kode's own models: a page draws them here. -->
       <site name="kode:dot" pos="0.0540926 0 0.0869528" xyaxes="0 1 0 -0.642788 0 0.766044"/>
       <site name="kode:robotics" pos="0.012098 0 0.117196" xyaxes="0 1 0 -0.642788 0 0.766044"/>
-      <site name="kode:dc-motor/left" pos="0 0.03 0.03446" xyaxes="0 0 -1 -1 0 0"/>
-      <site name="kode:dc-motor/right" pos="0 -0.03 0.03446" xyaxes="0 0 1 -1 0 0"/>
-      <site name="kode:servo/lift" pos="0.032 0.004 0.06" xyaxes="0 0 -1 -1 0 0"/>
+      <site name="kode:tt-motor/tt-motor-left" pos="0 0.03 0.03446" xyaxes="0 0 -1 -1 0 0"/>
+      <site name="kode:tt-motor/tt-motor-right" pos="0 -0.03 0.03446" xyaxes="0 0 1 -1 0 0"/>
+      <site name="kode:servo/servo" pos="0.032 0.004 0.06" xyaxes="0 0 -1 -1 0 0"/>
       <!-- The line sensor's eyes: each looks along its own z. -->
-      <site name="line:OUT1" pos="0.051 0.008 0.005" quat="0 1 0 0" size="0.0012"/>
-      <site name="line:OUT2" pos="0.051 0 0.005" quat="0 1 0 0" size="0.0012"/>
-      <site name="line:OUT3" pos="0.051 -0.008 0.005" quat="0 1 0 0" size="0.0012"/>
-      <site name="distance" pos="0.08 0 0.02" quat="0.75471 0 0.656059 0" size="0.0012"/>
+      <site name="line-sensor:OUT1" pos="0.051 0.008 0.005" quat="0 1 0 0" size="0.0012"/>
+      <site name="line-sensor:OUT2" pos="0.051 0 0.005" quat="0 1 0 0" size="0.0012"/>
+      <site name="line-sensor:OUT3" pos="0.051 -0.008 0.005" quat="0 1 0 0" size="0.0012"/>
+      <site name="distance-sensor" pos="0.08 0 0.02" quat="0.75471 0 0.656059 0" size="0.0012"/>
       <body name="left wheel" pos="0 0.0482 0.03446">
         <inertial pos="-2.05611e-14 0.000627097 -3.76303e-13" mass="0.0230002" fullinertia="9.27911e-06 1.55964e-05 9.27961e-06 -3.92414e-19 -6.211e-18 -1.45181e-17"/>
         <joint name="LeftWheel" class="gearbox" axis="0 1 0"/>
         <geom name="left tyre" class="touch" type="cylinder" size="0.03446 0.0062" quat="1 1 0 0" friction="0.9 .005 .0001"/>
-        <site name="kode:tt-wheel/left" pos="0 0.0125 0" xyaxes="0 0 -1 -1 0 0"/>
+        <site name="kode:tt-wheel/tt-wheel-left" pos="0 0.0125 0" xyaxes="0 0 -1 -1 0 0"/>
       </body>
       <body name="right wheel" pos="0 -0.0482 0.03446">
         <inertial pos="-2.05611e-14 -0.000627097 3.76317e-13" mass="0.0230002" fullinertia="9.27911e-06 1.55964e-05 9.27961e-06 3.92414e-19 6.211e-18 -1.45181e-17"/>
         <joint name="RightWheel" class="gearbox" axis="0 1 0"/>
         <geom name="right tyre" class="touch" type="cylinder" size="0.03446 0.0062" quat="1 1 0 0" friction="0.9 .005 .0001"/>
-        <site name="kode:tt-wheel/right" pos="0 -0.0125 0" xyaxes="0 0 1 -1 0 0"/>
+        <site name="kode:tt-wheel/tt-wheel-right" pos="0 -0.0125 0" xyaxes="0 0 1 -1 0 0"/>
       </body>
       <body name="lift" pos="0.032 0 0.06">
         <inertial pos="0.0593008 0.000240257 -0.0388781" mass="0.0268442" fullinertia="2.627e-05 2.00333e-05 3.70787e-05 3.82461e-07 6.7071e-06 -2.50745e-07"/>

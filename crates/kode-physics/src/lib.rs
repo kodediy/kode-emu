@@ -961,7 +961,7 @@ mod tests {
 
     fn follower() -> World {
         let xml = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/line-follower/hardware/physics/scene.xml");
-        World::open(&xml, &Wired { servos: vec!["lift".into()], ..Wired::default() }).unwrap()
+        World::open(&xml, &Wired { servos: vec!["servo".into()], ..Wired::default() }).unwrap()
     }
 
     fn tilt(w: &World, name: &str) -> f64 {

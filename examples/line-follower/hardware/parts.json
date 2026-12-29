@@ -1,23 +1,20 @@
 {
+  "version": 1,
   "title": "Line follower",
   "summary": "A robot that follows a line, takes a pot from one stop to the next and waits if something is in its way. Press the top button.",
   "parts": [
-    {"id": "dot", "name": "Kode Dot", "kind": "board", "qty": 1, "owned": true, "model": "kode:dot"},
-    {"id": "robotics", "name": "Robotics module", "kind": "module", "qty": 1, "model": "kode:robotics"},
-    {"id": "left", "name": "TT motor", "kind": "actuator", "qty": 1, "emulate": "tt_motor", "notes": "Yellow, two shafts, 1:48. Swap its two wires if it turns backwards"},
-    {"id": "right", "name": "TT motor", "kind": "actuator", "qty": 1, "emulate": "tt_motor"},
-    {"id": "wheels", "name": "TT motor wheel", "kind": "accessory", "qty": 2},
-    {"id": "lift", "name": "Kode micro servo", "kind": "actuator", "qty": 1, "emulate": "sg90", "notes": "It lifts the fork"},
-    {"id": "line", "name": "Line sensor", "kind": "sensor", "qty": 1, "emulate": "line_sensor", "model": "models/line-sensor.stl",
-      "pins": {"VCC": [64.4, 5.08, 13.6], "OUT1": [64.4, 2.54, 13.6], "OUT2": [64.4, 0, 13.6], "OUT3": [64.4, -2.54, 13.6], "GND": [64.4, -5.08, 13.6]},
-      "notes": "Three analog eyes 8 mm apart, 3.3 V. The size of a Pololu QTR-MD-03A"},
-    {"id": "distance", "name": "VL53L1X distance sensor", "kind": "sensor", "qty": 1, "emulate": "vl53l1x", "model": "models/distance-sensor.stl",
-      "pins": {"GND": [73.46, -3, 19.16], "SDA": [73.46, -1, 19.16], "SCL": [73.46, 1, 19.16], "VCC": [73.46, 3, 19.16]}},
-    {"id": "chassis", "name": "Chassis", "kind": "accessory", "qty": 1, "print": {"file": "print/chassis.3mf", "material": "PLA"}},
-    {"id": "cradle", "name": "Cradle", "kind": "accessory", "qty": 1, "print": {"file": "print/cradle.3mf", "material": "PLA"}},
-    {"id": "lift-arm", "name": "Lift arm", "kind": "accessory", "qty": 1, "print": {"file": "print/lift-arm.3mf", "material": "PLA"}},
-    {"id": "pivot", "name": "Right pivot of the arm", "kind": "accessory", "qty": 1, "print": {"file": "print/pivot.3mf", "material": "PLA"}},
-    {"id": "fork", "name": "Fork", "kind": "accessory", "qty": 1, "notes": "It slides down on the arm's two rails, with no screws", "print": {"file": "print/fork.3mf", "material": "PLA"}},
-    {"id": "wires", "name": "Jumper wires", "kind": "cable", "qty": 16, "notes": "One for each line of circuit.json: a few more do no harm"}
+    { "id": "dot", "part": "kode:dot" },
+    { "id": "robotics", "part": "kode:robotics" },
+    { "id": "tt-motor-left", "part": "kode:tt-motor" },
+    { "id": "tt-motor-right", "part": "kode:tt-motor" },
+    { "id": "tt-wheel", "part": "kode:tt-wheel", "qty": 2 },
+    { "id": "servo", "part": "kode:servo" },
+    { "id": "line-sensor", "part": "kode:line-sensor" },
+    { "id": "distance-sensor", "part": "kode:distance-sensor" },
+    { "id": "chassis", "print": { "file": "print/chassis.3mf", "material": "PLA" } },
+    { "id": "cradle", "print": { "file": "print/cradle.3mf", "material": "PLA" } },
+    { "id": "lift-arm", "print": { "file": "print/lift-arm.3mf", "material": "PLA" } },
+    { "id": "pivot", "print": { "file": "print/pivot.3mf", "material": "PLA" } },
+    { "id": "fork", "print": { "file": "print/fork.3mf", "material": "PLA" } }
   ]
 }

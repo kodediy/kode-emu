@@ -95,8 +95,15 @@ def robot(work: Path, p: dict) -> str:
         [(lug - 2.9, 8), (lug + 2.9, 8), (lug + 2.9, 14.2), (lug - 2.9, 14.2)],
         [(lug + 1.3, 8), (fx + p["tine_l"] - 2, 8), (fx + 4 + p["tine_l"], 11), (fx + 4 + p["tine_l"], 13), (lug + 7, 20), (lug + 2.9, ramp(lug + 2.9)), (lug + 2.9, 16), (lug + 1.3, 14.2)],
     ]
+    # Its mouth, a funnel: each side opens towards the tip and gets lower.
+    a, b, y0, open_ = fx + 4 + p["tine_l"], fx + 4 + p["tine_l"] + p["mouth_l"], p["tine_in"], p["mouth_out"]
+    mouth = [(a, y0, 20), (b, y0 + open_, 16.2), (b - 3.5, y0 + open_ + 3.9, 16.8), (a, y0 + p["tine_t"], 20)]
     meshes = []
     for side in (1, -1):
+        n = f"mouth{'L' if side > 0 else 'R'}"
+        pts = [(x - px, side * y, z - pz) for x, y, top in mouth for z in (8, top)]
+        meshes.append(f'<mesh name="{n}" vertex="{"  ".join(mm(*q) for q in pts)}"/>')
+        fork.append(f'<geom class="touch" type="mesh" mesh="{n}"/>')
         for i, poly in enumerate(pieces):
             n = f"tine{'L' if side > 0 else 'R'}{i}"
             pts = [(x - px, side * y, z - pz) for x, z in poly for y in (p["tine_in"], p["tine_in"] + p["tine_t"])]

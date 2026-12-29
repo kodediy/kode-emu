@@ -227,7 +227,7 @@ What kode-emu goes by is names:
   detailed one makes each change slower to take.
 - To measure it alone, with the design as it is, any of the CAD's tools takes
   `"in": "kode:servo"`: `{"tool": "measure", "args": {"in": "kode:servo"}}`.
-- **A piece touches as it is**, holes and inner corners too, to about 0.06 mm. If
+- **A piece touches as it is**, holes and inner corners too, to about 0.05 mm. If
   a simple shape will do, `body.collision` gives it one, or none. When what two
   pieces touch with goes further into each other than the pieces do, `open` says
   which, where and how deep.

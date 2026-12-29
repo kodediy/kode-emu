@@ -22,7 +22,7 @@ export class Advanced {
       el("div.facts", {}, paceBox, fpsBox, clockBox),
       servos.length ? el("table", {}, el("thead", {}, el("tr", {}, ...["Servo", "sent", "is at", "force"].map((h) => el("th", {}, t(h))))), rows) : null,
       world ? el("div", {}, el("h3", {}, t("Show")),
-        toggle(t("What the physics sees"), false, (on) => world.shapes.forEach((s) => { s.visible = on; })),
+        toggle(t("What the physics sees"), false, (on) => world.see(on)),
         toggle(t("Wires"), true, (on) => world.wires?.show(on))) : null,
       el("div.console", {}, el("h3", {}, t("Console")), this.log, type)].filter(Boolean));
 

@@ -21,7 +21,7 @@ pub const FIRST_LBA: u64 = 2048;
 
 /// The card `kode-emu run` uses unless told otherwise.
 pub fn default_path() -> PathBuf {
-    crate::emu::cache_dir().join("sd").join("card.img")
+    crate::emu::kept(Path::new("sd/card.img"))
 }
 
 /// A blank card: a sparse file of `size_mb`, an MBR, and one FAT32 volume

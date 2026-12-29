@@ -5,12 +5,13 @@
 // the mat and is held is written here.
 
 import * as THREE from "three";
-import { glaze, loader } from "./dot.js";
+import { glaze, loader, UNLIT } from "./dot.js";
+import { finish } from "./finish.js";
 import { el, slider, toggle } from "./make.js";
 import { Smoke } from "./smoke.js";
 import { Stage } from "./stage.js";
 import { mine, num, t } from "./words.js";
-import { SERVO_OUTSIDE, drawnOnce } from "./world.js";
+import { SERVO_OUTSIDE } from "./world.js";
 
 const V = (...a) => new THREE.Vector3(...a);
 /** Where each lies: the back row is Kode's hardware, the front one what moves. Middle x, middle z, in mm. */
@@ -91,8 +92,8 @@ export class Library {
     group.position.copy(p.rest);
     const servo = about.part === "kode:servo";
     model.traverse((o) => { if (o.isMesh) { o.castShadow = o.receiveShadow = !servo || SERVO_OUTSIDE.test(o.name); o.userData.piece = p; } });
+    if (servo) this.smoke.add(model); else await finish(model, about.model.replace(".glb", ""));
     if (about.part === "kode:dot") this.off(model);
-    if (servo) this.smoke.add(model); else drawnOnce(model);
     p.tag = el("button", { onclick: () => this.take(p) }, mine(about.name));
     p.tag.onpointerenter = () => this.hover(p); p.tag.onpointerleave = () => this.hover(null);
     return p;
@@ -103,7 +104,7 @@ export class Library {
     glaze(model);
     const paint = (n, m) => { const o = model.getObjectByName(n); if (o) o.material = m; };
     paint("DISPLAY_ACTIVE_AREA", new THREE.MeshBasicMaterial({ color: "#000", side: THREE.DoubleSide }));
-    const guide = new THREE.MeshStandardMaterial({ color: "#f3f2ee", roughness: 0.55 });
+    const guide = new THREE.MeshStandardMaterial({ color: UNLIT, roughness: 0.55 });
     paint("LIGHT_GUIDE", guide); paint("LIGHT_GUIDE_RUNNER", guide);
   }
 

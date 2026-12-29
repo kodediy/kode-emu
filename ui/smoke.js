@@ -36,12 +36,12 @@ const GRAIN = 0.5;
 
 /** The grain of its walls scatters light: this much of the case is seen as a
  *  dull grey, of this colour, and not through it. */
-const FROST = { part: 0.15, color: "#9a9896" };
+const FROST = { part: 0.04, color: "#9a9896" };
 /** What is left of what is seen right through it, both walls and all the turns
  *  in between: what the pigment takes in a straight line is not half of it. */
-const THROUGH = 0.12;
+const THROUGH = 0.1;
 /** How much light gets to what is inside: its metals mirror the walls around them, too. */
-const INSIDE = 0.3, METAL = 0.6, SCREW = 0.15;
+const INSIDE = 0.2, METAL = 0.6, SCREW = 0.15;
 /** What is on the case, or comes out of it: in the full light. */
 const ON_IT = /^(LABEL|OUTPUT|EXIT_WIRE|CONDUCTOR|GROMMET)/;
 

@@ -3,7 +3,8 @@
 // own frame; the group turns them into the table's millimetres, y up.
 
 import * as THREE from "three";
-import { GLASS, loader } from "./dot.js";
+import { loader } from "./dot.js";
+import { finish } from "./finish.js";
 import { Smoke } from "./smoke.js";
 import { called } from "./words.js";
 import { RoundedBoxGeometry } from "./vendor/RoundedBoxGeometry.js";
@@ -43,17 +44,6 @@ function dim(model, room, cases = []) {
   };
   model.traverse((o) => { if (o.isMesh) o.material = dimmed(o.material); });
   for (const c of cases) Object.assign(c, { clear: dimmed(c.clear), plain: dimmed(c.plain) });
-}
-
-/** A small see-through part, in the simple way: light bent through it would
- *  have the whole table drawn a second time. Milky, as a motor's clamp, or
- *  clear, as a camera's lens: of that, only its shine is seen. */
-export function drawnOnce(model) {
-  model.traverse((o) => {
-    if (!(o.isMesh && o.material.transmission > 0)) return;
-    if (o.material.roughness < 0.1) o.material = GLASS;
-    else o.material = Object.assign(o.material.clone(), { transmission: 0, transparent: true, opacity: 0.75 });
-  });
 }
 
 /**
@@ -274,7 +264,7 @@ export class World {
         piece.meshes.push(o);
       });
       if (file === MODELS.servo) this.smoke.add(m);
-      else drawnOnce(m);
+      else await finish(m, file);
     }));
   }
 

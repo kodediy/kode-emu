@@ -217,7 +217,7 @@ enum Cmd {
         #[arg(long)]
         no_internet: bool,
         /// The microSD's card image, made (1 GB, FAT32) if it does not exist
-        /// [default: <cache>/sd/card.img]
+        /// [default: sd/card.img in ~/Library/Application Support/Kode Emu]
         #[arg(long, value_name = "CARD.img")]
         sd: Option<PathBuf>,
         /// Start with the slot empty (the page's "SD insertada" puts the card in)

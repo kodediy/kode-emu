@@ -90,8 +90,20 @@ configures nor solves its dependencies again.
 kode-emu is made for the Mac (Apple silicon). Its host suites also run on
 Linux, where the cache is `$XDG_CACHE_HOME/kode-emu` (or
 `~/.cache/kode-emu`) and a card image is formatted with mtools' `mformat`
-(on the Mac, `diskutil` when mtools is not installed). `$KODE_EMU_CACHE` moves the cache: the builds, the
-card and the notes of the emulators running.
+(on the Mac, `diskutil` when mtools is not installed). `$KODE_EMU_CACHE` moves it all to one
+folder.
+
+Each thing is where a Mac's programs keep it, and nothing is written among
+your own files:
+
+| Where | What | If you delete it |
+|---|---|---|
+| `~/Library/Caches/kode-emu` | esp-emu, kodeOS, builds, pictures of tries | it is fetched or made again |
+| `~/Library/Application Support/Kode Emu` | the microSD card, and what `--save-state` keeps | the card's files are lost |
+| `~/Library/Logs/Kode Emu` | the last 20 runs, and what was measured in the last 20 versions, in `measures/` | nothing is missed |
+
+On Linux: the cache above, `~/.local/share/kode-emu` for the card, and the logs
+in the cache.
 
 ### Linux
 
@@ -190,9 +202,9 @@ reach the Mac and the internet. Inbound, only the ports `--forward` opens:
 link finds no card, and the radio fails as it does on the board.
 `--no-internet` keeps the network but lets nothing out except DNS.
 `--save-state` keeps the C5's flash too (its vault: the networks it joined),
-in `~/Library/Caches/kode-emu/c5/flash.bin`; without it every run starts
+in `~/Library/Application Support/Kode Emu/c5/flash.bin`; without it every run starts
 with a C5 that has joined nothing. The C5's own console goes to
-`~/Library/Caches/kode-emu/c5.log`. `$KODE_EMU_C5` names a folder with
+`~/Library/Logs/Kode Emu/c5.log`. `$KODE_EMU_C5` names a folder with
 another C5 image (`merged-binary.bin` and `kode_c5.elf`).
 
 What the C5 does not have in esp-emu: its 32 kHz crystal (it says so at
@@ -378,7 +390,7 @@ push button and a potentiometer there are what it reads.
 ## The microSD
 
 The slot holds a card: a card image on the Mac, by default
-`~/Library/Caches/kode-emu/sd/card.img` (1 GB, made on the first run as a
+`~/Library/Application Support/Kode Emu/sd/card.img` (1 GB, made on the first run as a
 Mac formats a card - MBR, one FAT32 volume called KODEDOT; sparse, so it
 takes a few MB). `--sd my-card.img` uses another, making it if it is not
 there; `--no-sd` starts with the slot empty.
@@ -392,7 +404,7 @@ card in** takes the card out and puts it back while the Kode Dot runs
 (esp-emu's `sd eject` and `sd insert`), as one would pull it from the slot.
 
 To look at the card from the Mac, with the emulator stopped:
-`diskutil image attach --readOnly ~/Library/Caches/kode-emu/sd/card.img`
+`diskutil image attach --readOnly ~/Library/Application\ Support/Kode\ Emu/sd/card.img`
 (and `diskutil eject` it afterwards). Not while it runs: two writers on one
 FAT break it. Files kodeOS writes before its clock is set are dated 1980.
 

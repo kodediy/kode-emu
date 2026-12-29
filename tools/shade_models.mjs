@@ -1,0 +1,107 @@
+// How much of the room each vertex of Kode's models sees, for ui/finish.js:
+// one byte each, beside the model (web/models/NAME.shade). To be run again when
+// a model changes; the micro servo has its own way of it, in ui/smoke.js.
+//
+//   node tools/shade_models.mjs http://127.0.0.1:8765 [NAME...]
+//
+// with kode-emu running there, for its pages have three.js and the models.
+
+import { createRequire } from "node:module";
+import { writeFileSync } from "node:fs";
+
+const { chromium } = createRequire(import.meta.url)("playwright");
+const ALL = ["kode-dot", "maker-module", "robotics-module", "camera-module", "mesh-module", "fck-module", "kode-dc-motor", "tt-wheel"];
+const [url, ...names] = process.argv.slice(2);
+if (!url) { console.error("node tools/shade_models.mjs URL [NAME...]"); process.exit(2); }
+
+const browser = await chromium.launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
+const page = await browser.newPage();
+await page.goto(`${url}/ui/`);
+await page.waitForFunction(() => window.kode?.stage);
+await page.evaluate(() => kode.stage.sleep(true));   // the table would take half the time
+for (const name of names.length ? names : ALL) {
+  const bytes = await page.evaluate(async (name) => {
+    const { Vector3 } = await import("three"), { loader } = await import("./dot.js");
+    const REACH = 0.012, RAYS = 48;   // what is further than 12 mm takes no light away
+    const { scene } = await loader.loadAsync(`../models/${name}.glb`), meshes = [], v = new Vector3();
+    scene.updateMatrixWorld(true);
+    scene.traverse((o) => { if (o.isMesh) meshes.push(o); });
+    const tris = [];
+    for (const o of meshes) {
+      if (o.material.transmission > 0) continue;   // light goes through it
+      const p = o.geometry.attributes.position, ix = o.geometry.index;
+      for (let i = 0; i < (ix ?? p).count; i++) { v.fromBufferAttribute(p, ix ? ix.getX(i) : i).applyMatrix4(o.matrixWorld); tris.push(v.x, v.y, v.z); }
+    }
+    // Boxes within boxes, four triangles in the last ones.
+    const T = new Float64Array(tris), order = Uint32Array.from({ length: T.length / 9 }, (_, i) => i), nodes = [];
+    const mid = (t, a) => T[t * 9 + a] + T[t * 9 + 3 + a] + T[t * 9 + 6 + a];
+    const build = (from, to) => {
+      const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity], id = nodes.length, node = { box, from, to, a: 0, b: 0 };
+      for (let i = from; i < to; i++) for (let k = 0; k < 9; k++) { const x = T[order[i] * 9 + k], a = k % 3; if (x < box[a]) box[a] = x; if (x > box[a + 3]) box[a + 3] = x; }
+      nodes.push(node);
+      if (to - from > 4) {
+        const wide = [0, 1, 2].map((a) => box[a + 3] - box[a]), a = wide.indexOf(Math.max(...wide)), half = (from + to) >> 1;
+        order.subarray(from, to).sort((x, y) => mid(x, a) - mid(y, a));
+        node.a = build(from, half); node.b = build(half, to);
+      }
+      return id;
+    };
+    build(0, order.length);
+    /** How far the first thing is from @o towards @d, up to REACH. */
+    const cast = (ox, oy, oz, dx, dy, dz) => {
+      let near = REACH;
+      const todo = [0], ix = 1 / dx, iy = 1 / dy, iz = 1 / dz;
+      while (todo.length) {
+        const n = nodes[todo.pop()], b = n.box;
+        const x0 = (b[0] - ox) * ix, x1 = (b[3] - ox) * ix, y0 = (b[1] - oy) * iy, y1 = (b[4] - oy) * iy, z0 = (b[2] - oz) * iz, z1 = (b[5] - oz) * iz;
+        const enter = Math.max(Math.min(x0, x1), Math.min(y0, y1), Math.min(z0, z1), 0), leave = Math.min(Math.max(x0, x1), Math.max(y0, y1), Math.max(z0, z1), near);
+        if (enter > leave) continue;
+        if (n.a) { todo.push(n.a, n.b); continue; }
+        for (let i = n.from; i < n.to; i++) {
+          const t = order[i] * 9, ax = T[t], ay = T[t + 1], az = T[t + 2], e1x = T[t + 3] - ax, e1y = T[t + 4] - ay, e1z = T[t + 5] - az, e2x = T[t + 6] - ax, e2y = T[t + 7] - ay, e2z = T[t + 8] - az;
+          const px = dy * e2z - dz * e2y, py = dz * e2x - dx * e2z, pz = dx * e2y - dy * e2x, det = e1x * px + e1y * py + e1z * pz;
+          if (Math.abs(det) < 1e-18) continue;
+          const sx = ox - ax, sy = oy - ay, sz = oz - az, u = (sx * px + sy * py + sz * pz) / det;
+          if (u < 0 || u > 1) continue;
+          const qx = sy * e1z - sz * e1y, qy = sz * e1x - sx * e1z, qz = sx * e1y - sy * e1x, w = (dx * qx + dy * qy + dz * qz) / det;
+          if (w < 0 || u + w > 1) continue;
+          const far = (e2x * qx + e2y * qy + e2z * qz) / det;
+          if (far > 0 && far < near) near = far;
+        }
+      }
+      return near;
+    };
+    // The same rays for all, more of them the more they face out: a sunflower's seeds.
+    const seeds = Array.from({ length: RAYS }, (_, i) => { const r = Math.sqrt((i + 0.5) / RAYS), a = i * 2.39996; return [r * Math.cos(a), r * Math.sin(a), Math.sqrt(1 - r * r)]; });
+    const n = new Vector3(), s = new Vector3(), t = new Vector3();
+    /** How open @p is towards @n, from 0 to 1: something near takes more than something far. */
+    const open = (p, n) => {
+      s.set(Math.abs(n.x) > 0.7 ? 0 : 1, Math.abs(n.x) > 0.7 ? 1 : 0, 0).cross(n).normalize();
+      t.crossVectors(n, s);
+      const x = p.x + n.x * 3e-5, y = p.y + n.y * 3e-5, z = p.z + n.z * 3e-5;
+      let sum = 0;
+      for (const [a, b, c] of seeds) sum += (cast(x, y, z, a * s.x + b * t.x + c * n.x, a * s.y + b * t.y + c * n.y, a * s.z + b * t.z + c * n.z) / REACH) ** 0.5;
+      return sum / RAYS;
+    };
+    // Each vertex takes what the triangles around it see from their middles, by their size: a flat face has
+    // its vertices at its edges alone, and one down in a corner would darken it all.
+    const out = [], P = [0, 1, 2].map(() => new Vector3()), N = [0, 1, 2].map(() => new Vector3()), side = new Vector3();
+    for (const o of meshes) {
+      const p = o.geometry.attributes.position, normal = o.geometry.attributes.normal, ix = o.geometry.index;
+      const sum = new Float64Array(p.count), size = new Float64Array(p.count);
+      for (let i = 0; i < (ix ?? p).count; i += 3) {
+        const at = [0, 1, 2].map((k) => (ix ? ix.getX(i + k) : i + k));
+        at.forEach((a, k) => { P[k].fromBufferAttribute(p, a).applyMatrix4(o.matrixWorld); N[k].fromBufferAttribute(normal, a).transformDirection(o.matrixWorld); });
+        v.copy(P[0]).add(P[1]).add(P[2]).divideScalar(3);
+        n.copy(N[0]).add(N[1]).add(N[2]).normalize();
+        const area = side.subVectors(P[1], P[0]).cross(P[2].sub(P[0])).length() + 1e-15, sees = open(v, n);
+        for (const a of at) { sum[a] += sees * area; size[a] += area; }
+      }
+      for (let i = 0; i < p.count; i++) out.push(Math.round(255 * (size[i] ? sum[i] / size[i] : 1)));
+    }
+    return out;
+  }, name);
+  writeFileSync(new URL(`../web/models/${name}.shade`, import.meta.url), Uint8Array.from(bytes));
+  console.log(name, bytes.length, "vertices, on average", Math.round(bytes.reduce((a, b) => a + b, 0) / bytes.length / 2.55), "%");
+}
+await browser.close();

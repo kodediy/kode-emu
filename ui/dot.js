@@ -4,6 +4,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
+import { GLASS, finish } from "./finish.js";
 import { SCREEN } from "./link.js";
 
 export const loader = new GLTFLoader().setDRACOLoader(new DRACOLoader().setDecoderPath("../vendor/three/draco/"));
@@ -12,13 +13,13 @@ const MODULES = { maker: [-0.000015, -0.01273, -0.058301], robotics: [-0.000015,
 /** The table is this far under the front of the glass. */
 const HEIGHT = 19.5;
 const TRAVEL = 0.0006, ROCK = THREE.MathUtils.degToRad(3);
-/** Clear glass over something dark: only its shine is seen. */
-export const GLASS = new THREE.MeshPhysicalMaterial({ color: "#000", transparent: true, opacity: 0.16, roughness: 0.05, clearcoat: 1, clearcoatRoughness: 0.03, depthWrite: false, side: THREE.DoubleSide });
+/** The light's window while it is off: frosted, over the dark inside. */
+export const UNLIT = "#3d3e3f";
 const RB = Uint8Array.from({ length: 32 }, (_, i) => (i * 527 + 23) >> 6), G = Uint8Array.from({ length: 64 }, (_, i) => (i * 259 + 33) >> 6);
 
 /** The Kode Dot's glass: its edge and its print black, its surface clear and shiny over the panel. */
 export function glaze(model) {
-  const black = (extra) => new THREE.MeshStandardMaterial({ color: "#030303", roughness: 0.5, envMapIntensity: 0.2, side: THREE.DoubleSide, ...extra });
+  const black = (extra) => new THREE.MeshBasicMaterial({ color: "#000", side: THREE.DoubleSide, ...extra });
   const paint = (n, m) => { const o = model.getObjectByName(n); if (o) o.material = m; };
   paint("DISPLAY_COVER_GLASS_1", black());
   paint("DISPLAY_BLACK_PRINT", black({ polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
@@ -71,6 +72,7 @@ export class Dot {
     const part = (n) => dot.scene.getObjectByName(n);
     dot.scene.traverse((o) => { if (o.isMesh) o.castShadow = o.receiveShadow = true; o.userData.piece = "dot"; });
 
+    await Promise.all([finish(dot.scene, "kode-dot"), maker && finish(maker.scene, `${module}-module`)]);
     glaze(dot.scene);
     this.model.add(dot.scene);
     this.group.updateMatrixWorld(true);   // nothing is drawn yet, nor will be in a covered window
@@ -83,7 +85,7 @@ export class Dot {
     this.glass.userData.piece = "dot";
     this.group.add(this.glass);
 
-    this.guide = new THREE.MeshStandardMaterial({ color: "#f3f2ee", roughness: 0.55, toneMapped: false });
+    this.guide = new THREE.MeshStandardMaterial({ color: UNLIT, roughness: 0.55, toneMapped: false });
     for (const n of ["LIGHT_GUIDE", "LIGHT_GUIDE_RUNNER"]) { const o = part(n); if (o) o.material = this.guide; }
     this.light();
 
@@ -125,7 +127,7 @@ export class Dot {
   light() {
     if (!this.guide || !this.rgb) return;
     const [r, g, b] = this.rgb, m = Math.max(r, g, b);
-    this.guide.color.set(m ? "#1c1c1c" : "#f3f2ee");
+    this.guide.color.set(m ? "#1c1c1c" : UNLIT);
     if (m) this.guide.emissive.setRGB(r / m, g / m, b / m);
     this.guide.emissiveIntensity = m / 255;
   }

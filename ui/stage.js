@@ -3,7 +3,7 @@
 
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import { light } from "./light.js";
 import { mat, sizeFor, THICK } from "./mat.js";
 
 /** Opened by kode-emu for its pictures alone (window.rs): drawn when one is asked for, and not all the time. */
@@ -18,24 +18,15 @@ export class Stage {
     r.setPixelRatio(Math.min(devicePixelRatio, 2));
     r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.PCFShadowMap;
-    r.toneMapping = THREE.NeutralToneMapping;   // it keeps a product's colours as they are
     host.append(r.domElement);
 
     const scene = this.scene = new THREE.Scene();
-    scene.environment = new THREE.PMREMGenerator(r).fromScene(new RoomEnvironment(), 0.04).texture;
-    scene.environmentIntensity = 0.55;
-    const sun = new THREE.DirectionalLight("#fff6e8", 1.15);
-    sun.position.set(-170, 380, 210);
+    const sun = this.sun = light(r, scene);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
     Object.assign(sun.shadow.camera, { left: -300, right: 300, top: 300, bottom: -300, near: 10, far: 1000 });
     sun.shadow.normalBias = 0.5;
     sun.shadow.radius = 5;
-    // Light back off a warm room: without it a yellow side in the shade goes olive.
-    const back = new THREE.DirectionalLight("#fff1dd", 0.6);
-    back.position.set(260, 150, -300);
-    this.sun = sun;
-    scene.add(sun, back, new THREE.HemisphereLight("#ffffff", "#f0dcc4", 0.45));
 
     // The table is the window's own background: only the shadows are drawn on it.
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000), new THREE.ShadowMaterial({ opacity: 0.2 }));

@@ -62,7 +62,7 @@ pub fn parse_forward(text: &str) -> Result<(u16, u16), String> {
 /// over the other's (and seed it under the other's feet).
 pub fn saved_flash(merged: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
     let work = merged.parent().and_then(Path::parent).unwrap_or(Path::new("."));
-    kept_flash(merged, &work.join("flash.bin"))
+    kept_flash(merged, &for_good(work, "flash.bin"))
 }
 
 /// [`saved_flash`] for a project, which boots the official kodeOS with its
@@ -71,7 +71,19 @@ pub fn saved_flash(merged: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
 /// when kodeOS's release changes.
 pub fn saved_kodeos(kodeos: &Path, app_merged: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
     let work = app_merged.parent().and_then(Path::parent).unwrap_or(Path::new("."));
-    kept_flash(kodeos, &work.join("kodeos-flash.bin"))
+    kept_flash(kodeos, &for_good(work, "kodeos-flash.bin"))
+}
+
+/// Where @flash of the build in @work is kept, with its stamp: by itself in
+/// [`crate::emu::kept`], when the build is in the cache, and beside it if not.
+fn for_good(work: &Path, flash: &str) -> PathBuf {
+    match work.strip_prefix(crate::emu::cache_dir()) {
+        Ok(of) => {
+            crate::emu::kept(&of.join(format!("{flash}.sha1")));
+            crate::emu::kept(&of.join(flash))
+        }
+        Err(_) => work.join(flash),
+    }
 }
 
 /// @flash, seeded from @seed, with its lock held: see [`saved_flash`].
@@ -84,6 +96,9 @@ fn kept_flash(seed: &Path, flash: &Path) -> std::io::Result<(PathBuf, std::fs::F
         name.push(ext);
         flash.with_file_name(name)
     };
+    if let Some(dir) = flash.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
     let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(with(".lock"))?;
     if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
         return Err(std::io::Error::other(format!(

@@ -40,7 +40,8 @@ const C5_WAIT: Duration = Duration::from_secs(10);
 /// The P4's pin on the C5's EN (CONFIG_ESP_HOSTED_SDIO_GPIO_RESET_SLAVE).
 const PIN_C5_RESET: &str = "23";
 
-/// kode-emu's cache: built firmware, its own esp-emu, the card, the notes.
+/// kode-emu's cache: what it can build or fetch again, and the notes of the
+/// ones running. What cannot be had again is in [`kept`].
 /// `$KODE_EMU_CACHE`, or the user's cache ([`user_cache`]).
 pub fn cache_dir() -> PathBuf {
     match std::env::var_os("KODE_EMU_CACHE") {
@@ -61,6 +62,44 @@ fn user_cache(home: &std::path::Path) -> PathBuf {
         }
     };
     adopt_old_cache(dir)
+}
+
+/// Where @file, a path within [`cache_dir`], is kept for good, for the system
+/// may empty the caches: the person's card, and a Kode Dot's memory. It is the
+/// same path in ~/Library/Application Support/Kode Emu on the Mac, or in
+/// $XDG_DATA_HOME/kode-emu (~/.local/share/kode-emu) elsewhere; one from
+/// before, when they were in the cache, is moved there. With `$KODE_EMU_CACHE`
+/// all is in that folder.
+pub fn kept(file: &std::path::Path) -> PathBuf {
+    let old = cache_dir().join(file);
+    if std::env::var_os("KODE_EMU_CACHE").is_some_and(|p| !p.is_empty()) {
+        return old;
+    }
+    let data = if cfg!(target_os = "macos") {
+        home().join("Library/Application Support/Kode Emu")
+    } else {
+        match std::env::var_os("XDG_DATA_HOME").filter(|p| !p.is_empty()) {
+            Some(x) => PathBuf::from(x).join("kode-emu"),
+            None => home().join(".local/share/kode-emu"),
+        }
+    };
+    moved(old, data.join(file))
+}
+
+/// @new, with @old moved there the first time. Where it cannot be, @old: a
+/// card is never left behind for an empty one.
+fn moved(old: PathBuf, new: PathBuf) -> PathBuf {
+    if new.exists() || !old.exists() {
+        return new;
+    }
+    let made = new.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::rename(&old, &new));
+    match made {
+        Ok(()) => new,
+        Err(e) => {
+            eprintln!("kode-emu: {} stays where it is, and not in {}: {e}", old.display(), new.display());
+            old
+        }
+    }
 }
 
 /// `dir`, taking over the cache kode-emu had when it was kode-sim (its
@@ -543,10 +582,10 @@ async fn start_c5(exe: &std::path::Path, cfg: &Launch, ble_port: Option<u16>) ->
     let sock = c5_scratch("h.sock");
     let _ = std::fs::remove_file(&sock);
     let run = c5_scratch("flash.bin");
-    let kept = cfg.save_state.then(|| cache_dir().join("c5").join("flash.bin"));
+    let kept = cfg.save_state.then(|| kept(std::path::Path::new("c5/flash.bin")));
     let flash = crate::c5::flash_for(&img, kept.as_deref(), &run).map_err(|e| format!("the C5's flash: {e}"))?;
-    let log_path = cache_dir().join("c5.log");
-    let _ = std::fs::create_dir_all(cache_dir());
+    let log_path = crate::journal::folder().join("c5.log");
+    let _ = std::fs::create_dir_all(crate::journal::folder());
     let log = std::fs::File::create(&log_path).map_err(|e| format!("{}: {e}", log_path.display()))?;
     let log2 = log.try_clone().map_err(|e| e.to_string())?;
     let cosim_socket = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
@@ -771,6 +810,24 @@ mod tests {
         adopt_old_cache(caches.join("kode-emu"));
         assert!(caches.join("kode-sim").exists());
         let _ = std::fs::remove_dir_all(&caches);
+    }
+
+    #[test]
+    fn what_is_kept_is_moved_once_and_never_lost() {
+        let root = std::env::temp_dir().join(format!("kode-emu-test-{}-kept", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (old, new) = (root.join("caches/sd/card.img"), root.join("support/sd/card.img"));
+        assert_eq!(moved(old.clone(), new.clone()), new, "a first run: nothing to move");
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        std::fs::write(&old, b"mine").unwrap();
+        assert_eq!(moved(old.clone(), new.clone()), new);
+        assert_eq!((std::fs::read(&new).unwrap().as_slice(), old.exists()), (b"mine".as_slice(), false));
+        std::fs::write(&old, b"another").unwrap();
+        assert_eq!(moved(old.clone(), new.clone()), new);
+        assert_eq!(std::fs::read(&new).unwrap(), b"mine", "the one kept is not written over");
+        std::fs::write(root.join("a-file"), b"").unwrap();
+        assert_eq!(moved(old.clone(), root.join("a-file/card.img")), old, "it cannot be moved: the old one goes on");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// A control port that answers every command with `answer`.

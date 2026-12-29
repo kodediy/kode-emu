@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 
 /// How many of the last events are kept in memory: half an hour of a robot that drives.
 const KEPT: usize = 20_000;
-/// How many files are kept, and the most that one takes.
+/// How many files are kept, and folders of measures; and the most that one file takes.
 const FILES: usize = 20;
 const MOST: usize = 100 << 20;
 /// How many events are answered, unless told.
@@ -97,6 +97,22 @@ fn files(dir: &Path) -> Vec<PathBuf> {
     all
 }
 
+/// What was measured of each version, a folder each in `measures/`: the oldest
+/// go, as the files do.
+fn drop_old_measures(dir: &Path) {
+    let mut all: Vec<(SystemTime, PathBuf)> = std::fs::read_dir(dir.join("measures"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .collect();
+    all.sort();
+    for (_, old) in &all[..all.len().saturating_sub(FILES)] {
+        let _ = std::fs::remove_dir_all(old);
+    }
+}
+
 /// Now, as a file's name: 2026-12-29_14-03-22, on this computer's clock.
 fn stamp() -> String {
     // SAFETY: localtime_r writes the whole of what it is given, or says that it did not.
@@ -139,6 +155,7 @@ impl Journal {
         for f in &old[..old.len().saturating_sub(FILES)] {
             let _ = std::fs::remove_file(f);
         }
+        drop_old_measures(&dir);
         opened.unwrap_or_else(|e| {
             eprintln!("kode-emu: its journal is not written: {}: {e}", file.display());
             Journal::unwritten()
@@ -225,6 +242,22 @@ pub fn read_newest(wanted: &Wanted) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_oldest_measures_go() {
+        let dir = std::env::temp_dir().join(format!("kode-emu-measures-{}", std::process::id()));
+        for i in 0..FILES + 2 {
+            let one = dir.join(format!("measures/alpha{i}"));
+            std::fs::create_dir_all(&one).unwrap();
+            std::fs::write(one.join("fps.json"), "").unwrap();
+            let at = SystemTime::now() - Duration::from_secs(1000 - i as u64);
+            std::fs::File::open(&one).unwrap().set_modified(at).unwrap();
+        }
+        drop_old_measures(&dir);
+        let there = |i: usize| dir.join(format!("measures/alpha{i}")).exists();
+        assert_eq!((there(0), there(1), there(2), there(FILES + 1)), (false, false, true, true));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn what_happens_is_read_on_from_where_one_was_and_the_figures_only_if_asked_for() {

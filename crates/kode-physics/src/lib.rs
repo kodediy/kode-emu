@@ -763,7 +763,8 @@ impl World {
     /// read and to check: millimetres (z up) and degrees.
     ///
     /// A body: `at_mm`, `moved_mm` (how far from where it was), `tilt_deg` (how
-    /// far it leans from how it stood), and what it `touches` (the bodies, and
+    /// far it leans from how it stood), `design_tilt_deg` (the same, from how the
+    /// scene has it: something already crooked by then is seen), and what it `touches` (the bodies, and
     /// the shapes fixed to the table by their names). A servo: where it was
     /// `sent_deg`, its `angle_deg`, its torque, and each of them over all this time.
     /// A motor: its `rpm`, its coil's current and its torque. What both take
@@ -791,12 +792,15 @@ impl World {
             let ((pos, quat), (from, stood)) = (self.pose(i), self.from[i as usize]);
             let moved = pos.iter().zip(from).map(|(a, b)| (a - b).powi(2)).sum::<f64>().sqrt();
             // What pointed up as it stood, and how far from up it points now.
-            let up = turn(quat, turn(back(stood), [0.0, 0.0, 1.0]));
+            let lean = |stood| {
+                let up = turn(quat, turn(back(stood), [0.0, 0.0, 1.0]));
+                round(up[2].clamp(-1.0, 1.0).acos().to_degrees())
+            };
             bodies.insert(
                 self.body_name(i),
                 json!({
                     "at_mm": pos.map(|v| round(v * 1000.0)), "moved_mm": round(moved * 1000.0),
-                    "tilt_deg": round(up[2].clamp(-1.0, 1.0).acos().to_degrees()), "touches": touches[i as usize],
+                    "tilt_deg": lean(stood), "design_tilt_deg": lean(self.starts[i as usize].1), "touches": touches[i as usize],
                 }),
             );
         }
@@ -1135,6 +1139,11 @@ mod tests {
         w.pulse("servo-shoulder", 0, 1_970_000);
         w.pulse("servo-elbow", 0, 1_630_000);
         run(&mut w, 0, 1000);
+        // Watched from now on it has not leaned, and it is not as the scene has it.
+        w.watch();
+        let arm = &w.state()["bodies"]["Forearm"];
+        assert_eq!(arm["tilt_deg"], 0.0, "{arm}");
+        assert!(arm["design_tilt_deg"].as_f64().unwrap() > 45.0, "{arm}");
         w.restart();
         assert_eq!(w.poses()[8..], start[8..]);
         assert!(w.servos.iter().all(|s| s.pulse_ns.is_none()));

@@ -393,8 +393,10 @@ What is checked. The test ends at the first check that fails:
 | `{"expect_console": "regex", "timeout_s": 10}` | the app has said it, or does before then |
 
 - `"body"`: `x_mm`, `y_mm`, `z_mm` (its place), `moved_mm` (how far from where
-  it was as the test began), `tilt_deg` (how far it leans from how it stood)
-  and `touches` (the name of what it touches).
+  it was as the test began), `tilt_deg` (how far it leans from how it stood as
+  the test began), `design_tilt_deg` (how far it leans from how the design has
+  it: ask this of a lid that must close, since `tilt_deg` says 0 of one that
+  was already ajar) and `touches` (the name of what it touches).
 - `"servo"`: `sent_deg`, `angle_deg`, `off_deg` (between the two),
   `torque_mNm` and `overcome_ms` (how long it pulled all it could and was
   still over 5 degrees away).

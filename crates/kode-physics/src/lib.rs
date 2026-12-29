@@ -8,6 +8,7 @@
 //! metre and its Z goes up; what looks at it turns that into its own.
 
 mod motor;
+mod news;
 
 use std::collections::BTreeMap;
 
@@ -85,6 +86,11 @@ extern "C" {
     fn kp_most(m: *const Model, i: c_int) -> f64;
     fn kp_touches(d: *const Data) -> c_int;
     fn kp_touch(m: *const Model, d: *const Data, i: c_int, geom: *mut c_int, body: *mut c_int);
+    fn kp_root(m: *const Model, i: c_int) -> c_int;
+    fn kp_moves(m: *const Model, i: c_int) -> c_int;
+    fn kp_apart(m: *const Model, d: *const Data, a: c_int, b: c_int, most: f64) -> f64;
+    fn kp_going(m: *const Model, d: *const Data, i: c_int, speed: *mut f64, spin: *mut f64);
+    fn kp_put(m: *const Model, d: *mut Data, i: c_int, pos: *const f64, quat: *const f64) -> c_int;
 
     fn mj_makeData(m: *const Model) -> *mut Data;
     fn mj_deleteData(d: *mut Data);
@@ -261,6 +267,8 @@ pub struct World {
     /// The emulated time it has reached; None until one is heard.
     at_ns: Option<u64>,
     step_ns: u64,
+    /// What happens, for the journal.
+    heed: news::Heed,
 }
 
 // MuJoCo's model and data are plain memory, only ever touched through this.
@@ -302,6 +310,7 @@ impl World {
             starts: vec![],
             at_ns: None,
             step_ns,
+            heed: news::Heed::default(),
         };
         // kode-emu's part is called without dashes.
         let same = |a: &str, b: &str| a.replace('-', "_") == b.replace('-', "_");
@@ -352,6 +361,7 @@ impl World {
         unsafe { mj_forward(w.model, w.data) };
         w.watch();
         w.starts = w.from.clone();
+        w.heed = news::Heed::of(&w);
         Ok(w)
     }
 
@@ -613,8 +623,9 @@ impl World {
                 mj_step(self.model, self.data);
             }
             self.see();
+            self.at_ns = Some(self.at_ns() + self.step_ns);
+            self.heed_touches();
         }
-        self.at_ns = Some(at + steps * self.step_ns);
     }
 
     /// A hand takes something, moves it, or lets go. False: there is no such
@@ -629,9 +640,31 @@ impl World {
         if let Some(g) = g.filter(|g| self.grab.is_none_or(|was| was.body != g.body)) {
             self.held = self.pose(g.body as c_int).1;
         }
+        self.heed_hand(g.as_ref().map(|g| g.body as c_int));
         self.grab = g;
         unsafe { kp_let_go(self.model, self.data) };
         true
+    }
+
+    /// The loose body called @name put there at once, still and as it stood when
+    /// the scene started, turned by @turn (radians, seen from above). Without a
+    /// height, the one it started at. False: there is none, or it is not loose.
+    pub fn put(&mut self, name: &str, at: [f64; 2], z: Option<f64>, turn: f64) -> bool {
+        let Some(i) = (1..self.count(BODY)).find(|i| self.name(BODY, *i).as_deref() == Some(name)) else {
+            return false;
+        };
+        let (pos, [w, x, y, z0]) = self.starts[i as usize];
+        let (s, c) = (turn / 2.0).sin_cos();
+        // The turn about up, after how it stood.
+        let quat = [c * w - s * z0, c * x - s * y, c * y + s * x, c * z0 + s * w];
+        let pos = [at[0], at[1], z.unwrap_or(pos[2])];
+        // SAFETY: a body of this model, and the numbers it reads.
+        let put = pos.iter().all(|v| v.is_finite())
+            && unsafe { kp_put(self.model, self.data, i, pos.as_ptr(), quat.as_ptr()) } != 0;
+        if put {
+            self.heed_put(name, pos);
+        }
+        put
     }
 
     /// Everything back where the scene puts it, the servos where they are
@@ -648,6 +681,7 @@ impl World {
             }
         }
         unsafe { mj_forward(self.model, self.data) };
+        self.heed = news::Heed::of(self);
         self.watch();
     }
 
@@ -672,6 +706,7 @@ impl World {
         }
         self.taken = Taken { now: self.taken.now, ..Taken::default() };
         self.from = (0..self.count(BODY)).map(|i| self.pose(i)).collect();
+        self.heed_from_here();
     }
 
     fn see(&mut self) {
@@ -733,6 +768,7 @@ impl World {
     /// `sent_deg`, its `angle_deg`, its torque, and each of them over all this time.
     /// A motor: its `rpm`, its coil's current and its torque. What both take
     /// from J3's 5 V, estimated; a line sensor's eyes, and a distance sensor's mm.
+    /// `nearest`: how far each two things are now, and were at the least.
     pub fn state(&self) -> Value {
         let mut touches: Vec<Vec<String>> = vec![vec![]; self.count(BODY) as usize];
         for i in 0..unsafe { kp_touches(self.data) } {
@@ -813,6 +849,7 @@ impl World {
                 },
             });
         }
+        out["nearest"] = json!(self.nearest());
         let mut sensors = serde_json::Map::new();
         for (e, site) in &self.eyes {
             sensors.entry(e.part.clone()).or_insert_with(|| json!({}))[&e.pin] = json!(self.eye(*site));
@@ -1021,6 +1058,47 @@ mod tests {
         w.grab(None);
         run(&mut w, 1300, 1000);
         assert!(tilt(&w, "robot") < 2.0, "it stands on its wheels: {}", tilt(&w, "robot"));
+    }
+
+    #[test]
+    fn what_happens_is_told_and_how_near_things_come() {
+        let mut w = follower();
+        let mut told = vec![];
+        let mut on = |w: &mut World, from: u64, for_ms: u64| {
+            for ms in (from..=from + for_ms).step_by(5) {
+                w.run_to(ms * MS);
+                told.extend(w.news());
+            }
+        };
+        on(&mut w, 0, 600);
+        let [x, y, _] = at(&w, body(&w, "robot")).map(f64::from);
+        // Clear of it; then put into the hand's way, and carried over to it.
+        assert!(w.put("post", [x, y + 0.25], None, 0.5));
+        assert!(!w.put("post", [f64::NAN, 0.0], None, 0.0) && !w.put("nothing", [0.0; 2], None, 0.0));
+        w.watch();
+        on(&mut w, 605, 400);
+        assert!(told.iter().all(|t| t["is"] != "touch" || t["b"] != "post"), "{told:?}");
+        let far = |w: &World| {
+            let all = w.state()["nearest"].as_array().unwrap().clone();
+            let it = all.iter().find(|n| n["between"] == json!(["robot", "post"])).unwrap().clone();
+            (it["mm"].as_f64().unwrap(), it["closest_mm"].as_f64().unwrap())
+        };
+        let (now, least) = far(&w);
+        assert!(now > 50.0 && (now - least).abs() < 1.0, "{now} {least}");
+        let post = body(&w, "post");
+        let z = at(&w, post)[2] as f64;
+        let mut told = vec![];
+        for i in 0..200u64 {
+            let to = [x, y + 0.25 - 0.2 * (i as f64 / 100.0).min(1.0), z + 0.01];
+            w.grab(Some(Grab { body: post, at: [0.0; 3], to }));
+            w.run_to((1010 + 5 * i) * MS);
+            told.extend(w.news());
+        }
+        let is = |k: &str| told.iter().find(|t| t["is"] == k);
+        let touch = is("touch").expect("it knocks the robot");
+        assert!(touch["speed_mm_s"].as_f64().unwrap() > 10.0, "{touch}");
+        assert!(is("goes").is_some() && is("table").is_some(), "{told:?}");
+        assert!(far(&w).1 < 1.0, "{:?}", far(&w));
     }
 
     #[test]

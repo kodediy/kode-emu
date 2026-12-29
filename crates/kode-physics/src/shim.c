@@ -241,3 +241,53 @@ void kp_touch(const mjModel* m, const mjData* d, int i, int geom[2], int body[2]
     body[k] = geom[k] >= 0 ? m->geom_bodyid[geom[k]] : 0;
   }
 }
+
+/* The body fixed to the table, or loose on it, that body i hangs from: itself, if it is one. */
+int kp_root(const mjModel* m, int i) { return m->body_rootid[i]; }
+
+/* Does anything of what hangs from body i move? */
+int kp_moves(const mjModel* m, int i) {
+  for (int b = i; b < m->nbody; b++)
+    if (m->body_rootid[b] == i && m->body_dofnum[b]) return 1;
+  return 0;
+}
+
+/*
+ * How far all that hangs from body a is from all that hangs from body b, where
+ * they are nearest, of what collides (a mesh by its hull); below 0, one is in
+ * the other. `most`: that far, or further.
+ */
+double kp_apart(const mjModel* m, const mjData* d, int a, int b, double most) {
+  double least = most;
+  for (int i = 0; i < m->ngeom; i++) {
+    if (m->body_rootid[m->geom_bodyid[i]] != a || !(m->geom_contype[i] || m->geom_conaffinity[i])) continue;
+    for (int j = 0; j < m->ngeom; j++) {
+      if (m->body_rootid[m->geom_bodyid[j]] != b) continue;
+      if (!((m->geom_contype[i] & m->geom_conaffinity[j]) || (m->geom_contype[j] & m->geom_conaffinity[i]))) continue;
+      double far = mju_dist3(d->geom_xpos + 3 * i, d->geom_xpos + 3 * j) - m->geom_rbound[i] - m->geom_rbound[j];
+      if (far >= least) continue;
+      far = mj_geomDistance(m, d, i, j, least, NULL);
+      if (far < least) least = far;
+    }
+  }
+  return least;
+}
+
+/* How fast body i goes (m/s) and turns (rad/s). */
+void kp_going(const mjModel* m, const mjData* d, int i, double* speed, double* spin) {
+  mjtNum v[6];
+  mj_objectVelocity(m, d, mjOBJ_BODY, i, v, 0);
+  *spin = mju_norm3(v);
+  *speed = mju_norm3(v + 3);
+}
+
+/* Body i, if it is loose, still and at once there, turned so (w first). 0: it is not loose. */
+int kp_put(const mjModel* m, mjData* d, int i, const double pos[3], const double quat[4]) {
+  if (m->body_jntnum[i] != 1 || m->jnt_type[m->body_jntadr[i]] != mjJNT_FREE) return 0;
+  mjtNum* q = d->qpos + m->jnt_qposadr[m->body_jntadr[i]];
+  mju_copy(q, pos, 3);
+  mju_copy(q + 3, quat, 4);
+  mju_zero(d->qvel + m->body_dofadr[i], 6);
+  mj_forward(m, d);
+  return 1;
+}

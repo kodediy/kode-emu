@@ -28,6 +28,13 @@ enum Said {
     Power(bool),
     Clock(u64),
     Grab(Option<Grab>),
+    Put {
+        name: String,
+        at: [f64; 2],
+        z: Option<f64>,
+        turn: f64,
+        done: tokio::sync::oneshot::Sender<bool>,
+    },
     Reset,
     /// How it is, for whoever asked; and with true, count what happens from here.
     State(bool, tokio::sync::oneshot::Sender<Value>),
@@ -42,6 +49,7 @@ pub struct Table {
 
 impl Table {
     /// The scene of @xml, moved and looked at by the parts of @wired (J3's).
+    /// @news takes what happens ([`World::news`]), and
     /// @poses takes where everything is, each time it is said, and @senses
     /// what the sensors see, each time that
     /// changes, and says whether it reached the Kode Dot.
@@ -50,6 +58,7 @@ impl Table {
         wired: &Wired,
         poses: impl Fn(Vec<u8>) + Send + 'static,
         senses: impl Fn(&Senses) -> bool + Send + 'static,
+        news: impl Fn(Value) + Send + 'static,
     ) -> Result<Table, String> {
         let mut world = World::open(xml, wired)?;
         let scene = world.scene();
@@ -79,6 +88,10 @@ impl Table {
                             world.grab(g);
                             continue;
                         }
+                        Said::Put { name, at, z, turn, done } => {
+                            let _ = done.send(world.put(&name, at, z, turn));
+                            continue;
+                        }
                         Said::State(anew, to) => {
                             if anew {
                                 world.watch();
@@ -98,6 +111,7 @@ impl Table {
                             felt = None;
                         }
                     }
+                    world.news().into_iter().for_each(&news);
                     let feels = world.senses();
                     if felt.as_ref() != Some(&feels) {
                         felt = senses(&feels).then_some(feels);
@@ -152,6 +166,13 @@ impl Table {
             return false;
         };
         body > 0 && self.tx.send(Said::Grab(Some(Grab { body, at: [0.0; 3], to }))).is_ok()
+    }
+
+    /// See [`World::put`].
+    pub async fn put(&self, name: &str, at: [f64; 2], z: Option<f64>, turn: f64) -> bool {
+        let (done, put) = tokio::sync::oneshot::channel();
+        let _ = self.tx.send(Said::Put { name: name.into(), at, z, turn, done });
+        put.await.unwrap_or(false)
     }
 
     pub fn let_go(&self) {
@@ -223,7 +244,7 @@ mod tests {
         )
         .unwrap();
         let wired = Wired { motors: vec![motor(1), motor(3)], ..Wired::default() };
-        let t = Table::open(&dir.join("scene.xml"), &wired, |_| {}, |_| true).unwrap();
+        let t = Table::open(&dir.join("scene.xml"), &wired, |_| {}, |_| true, |_| {}).unwrap();
         assert_eq!([t.drawn("m1"), t.drawn("m3")], [true, false]);
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -239,6 +260,7 @@ mod tests {
                 let _ = tx.send(f64::from_le_bytes(p[..8].try_into().unwrap()));
             },
             |_| true,
+            |_| {},
         )
         .unwrap();
         t.pulse("shoulder", 0, 1_500_000);

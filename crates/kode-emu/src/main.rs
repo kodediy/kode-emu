@@ -20,6 +20,7 @@ mod github;
 mod install;
 mod installed;
 mod ir;
+mod journal;
 mod kode_project;
 mod kodeos;
 mod mcp;
@@ -127,6 +128,25 @@ enum Cmd {
         #[arg(long)]
         on: bool,
     },
+    /// What has happened, one JSON object a line: what touches what, what
+    /// starts and stops moving, how near things came, what the console said,
+    /// the steps of a test, the pictures that came late. Of the kode-emu that
+    /// is running, or with none, of the last one that ran.
+    Log {
+        /// Only what comes after the event with this number (its "n")
+        #[arg(long, value_name = "N")]
+        since: Option<u64>,
+        /// Only these, with commas between them; "all" is everything, the
+        /// figures too ("table", ten times a second, and "pictures", every second)
+        #[arg(long, value_name = "KIND,...", value_delimiter = ',')]
+        is: Vec<String>,
+        /// Only the last so many (default 200)
+        #[arg(long, value_name = "N")]
+        last: Option<usize>,
+        /// Go on saying what happens, until Ctrl-C
+        #[arg(long)]
+        follow: bool,
+    },
     /// The same for an AI, over the Model Context Protocol on stdin and
     /// stdout: Claude, ChatGPT, Codex, Antigravity and others start it themselves.
     Mcp,
@@ -190,11 +210,6 @@ enum Cmd {
         /// Stop when stdin closes: whoever started it (the app) has gone
         #[arg(long, hide = true)]
         until_eof: bool,
-        /// Keep in this folder how the 3D table goes: a line of figures every
-        /// 10 s (looks.jsonl) and a picture of the table every minute
-        /// (look.jpg). Nothing is sent anywhere
-        #[arg(long, value_name = "DIR")]
-        looks: Option<PathBuf>,
         /// Its window is open already: it was running something else
         #[arg(long, hide = true)]
         window_open: bool,
@@ -220,6 +235,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Cmd::Look { out } => agent::look_command(out.as_deref()),
+        Cmd::Log { since, is, last, follow } => agent::log_command(journal::Wanted { since, is, last }, follow),
         Cmd::Test { test, on } => agent::test_command(&test, on),
         Cmd::Mcp => {
             let rt = tokio::runtime::Runtime::new().expect("a tokio runtime");
@@ -258,7 +274,6 @@ fn main() -> ExitCode {
             no_sd,
             exit_on_crash,
             until_eof,
-            looks,
             window_open,
             save_state,
         } => {
@@ -398,7 +413,6 @@ fn main() -> ExitCode {
                 sd_in: !no_sd,
                 exit_on_crash,
                 until_eof,
-                looks,
                 save_state,
                 table,
                 about,

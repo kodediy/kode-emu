@@ -4,6 +4,10 @@
 
 /** Pictures are counted over this long. */
 const OVER_MS = 5000;
+/** A picture this late is seen: the journal says so. */
+const LATE_MS = 50;
+/** Not a page that a person looks at: it draws when it is asked. */
+const UNSEEN = new URLSearchParams(location.search).has("unseen");
 
 const errors = [];
 const note = (what) => { if (errors.length < 50) errors.push(String(what).slice(0, 500)); };
@@ -22,6 +26,11 @@ export class Look {
       const at = performance.now();
       this.at.push(at);
       while (at - this.at[0] > OVER_MS) this.at.shift();
+      if (!UNSEEN) this.keep(link, at);
+    });
+    document.addEventListener("visibilitychange", () => {
+      this.second = null;
+      if (!UNSEEN) link.ask({ log: { is: "hidden", hidden: document.hidden } });
     });
     link.on("look", async ({ id, picture }) => {
       if (this.answered.has(id)) return;   // asked again meanwhile
@@ -29,6 +38,23 @@ export class Look {
       const body = picture ? await this.picture() : JSON.stringify(this.figures());
       await fetch(`../api/look/${id}`, { method: "POST", body });
     });
+  }
+
+  /** For kode-emu's journal: each second's pictures, and at once the ones that came late.
+   *  `ours_ms` is what the page itself took to draw: the rest was waited for. */
+  keep(link, at) {
+    const s = this.second ??= { from: at, last: at, n: 0, worst: 0, ours: 0, errors: errors.length };
+    const gap = at - s.last, ours = this.stage.took;
+    if (gap > LATE_MS) link.ask({ log: { is: "slow", for_ms: Math.round(gap), ours_ms: Math.round(ours) } });
+    if (errors.length > s.errors) link.ask({ log: { is: "page_error", text: errors.at(-1) } });
+    s.last = at;
+    s.n++;
+    s.worst = Math.max(s.worst, gap);
+    s.ours = Math.max(s.ours, ours);
+    s.errors = errors.length;
+    if (at - s.from < 1000) return;
+    link.ask({ log: { is: "pictures", per_second: Math.round(1000 * (s.n - 1) / (at - s.from)), worst_ms: Math.round(s.worst), ours_ms: Math.round(s.ours * 10) / 10 } });
+    this.second = { from: at, last: at, n: 1, worst: 0, ours: 0, errors: errors.length };
   }
 
   figures() {

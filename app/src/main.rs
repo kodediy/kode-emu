@@ -60,14 +60,6 @@ fn home(app: &AppHandle) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/..")))
 }
 
-/// The folder "kode-emu-looks" beside the app, for whoever makes one: how the
-/// table goes on this Mac is kept there, and why it did not start.
-fn looks() -> Option<PathBuf> {
-    let here = std::env::current_exe().ok()?;
-    let app = here.ancestors().find(|p| p.extension().is_some_and(|e| e == "app"))?;
-    Some(app.with_file_name("kode-emu-looks")).filter(|d| d.is_dir())
-}
-
 /// kode-emu with @what, a project's folder or an app's .bin.
 fn spawn(app: &AppHandle, what: &Path) -> std::io::Result<Child> {
     let home = home(app);
@@ -80,10 +72,6 @@ fn spawn(app: &AppHandle, what: &Path) -> std::io::Result<Child> {
         // The C5's firmware is built with ESP-IDF, which whoever opens an app
         // does not have: no WiFi and no Bluetooth until it comes built.
         .args(["--port", "0", "--no-open", "--no-wifi", "--until-eof"]);
-    if let Some(dir) = looks() {
-        let _ = std::fs::remove_file(dir.join("failed.txt"));
-        c.arg("--looks").arg(dir);
-    }
     c.env("KODE_EMU_HOME", home)
         // Its end is how it knows this app has gone, however it went.
         .stdin(Stdio::piped())
@@ -179,8 +167,10 @@ fn failed(w: &WebviewWindow, why: &str) {
     eprintln!("kode-emu: the Kode Dot is not on");
     // The opening page may not be there yet.
     std::thread::sleep(Duration::from_secs(1));
-    if let Some(dir) = looks() {
-        let _ = std::fs::write(dir.join("failed.txt"), why);
+    // Beside kode-emu's own journals, for whoever has to find out.
+    let logs = w.app_handle().path().home_dir().unwrap_or_default().join("Library/Logs/Kode Emu");
+    if logs.is_dir() {
+        let _ = std::fs::write(logs.join("failed.txt"), why);
     }
     tell(w, "failed", why);
 }

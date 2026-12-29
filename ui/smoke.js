@@ -8,18 +8,28 @@
 // plastic crossed. Where a part inside stops the light within the plastic, one
 // way in has no way out: the count of them says so, and the part's own
 // distance closes it.
+//
+// Two things of the real one that a straight line through it misses. Light
+// bends as it goes in, away from an edge: there it is the plastic further in
+// that counts, or edges would fade to clear. And what is inside is seen by
+// light that crossed the case to get to it, too.
 
 import * as THREE from "three";
 
 const vertexShader = `varying vec3 at;
 void main() { vec4 p = modelViewMatrix * vec4(position, 1.0); at = p.xyz; gl_Position = projectionMatrix * p; }`;
 const inside = `varying vec3 at; uniform float near;
-void main() { gl_FragColor = vec4(0.0, 0.0, length(at) - near, 0.0); }`;
+void main() { gl_FragColor = vec4(0.0, 0.0, length(at) - near, 1.0); }`;
 const plastic = `varying vec3 at; uniform float near;
 void main() { float way = gl_FrontFacing ? -1.0 : 1.0; gl_FragColor = vec4(way * (length(at) - near), -way, 0.0, 0.0); }`;
 
 /** What is too small to stop much light: not worth a second drawing. */
 const SMALL = /^(LEAD|PASSIVE|SOLDER|BOARD_|CHIP|CONDUCTOR|POT_LEG|LABEL_PRINT|EXIT_WIRE|MOTOR_TERMINAL)/;
+
+/** How far in bent light is looked for, in mm: some of a case's walls. */
+const IN = 2.5;
+/** How far behind the case what is inside lies, in mm: how much its finish blurs it. */
+const BEHIND = 3;
 
 /** Light kept after each millimetre, where the model does not say. The pigment
  *  of renders-3d's translucent_black_plastic: 0.75 per mm, (0.17, 0.13, 0.09). */
@@ -61,17 +71,24 @@ export class Smoke {
     const kept = Number.isFinite(from.attenuationDistance)
       ? from.attenuationColor.toArray().map((c) => c ** (1 / (from.attenuationDistance * 1000))) : KEPT;
     m.attenuationDistance = Infinity;
-    m.thickness = 0;
+    m.thickness = 0;   // the picture itself stays where it is
     m.side = THREE.FrontSide;   // both sides would cost a second picture of the table
     const lost = { value: new THREE.Vector3(...kept.map((k) => -Math.log(Math.max(k, 1e-4)))) };
     m.onBeforeCompile = (s) => {
       Object.assign(s.uniforms, { across: this.across, acrossSize: this.size, lost });
       s.fragmentShader = s.fragmentShader
-        .replace("#include <transmission_pars_fragment>", "#include <transmission_pars_fragment>\nuniform sampler2D across; uniform vec2 acrossSize; uniform vec3 lost;")
+        .replace("#include <transmission_pars_fragment>", `#include <transmission_pars_fragment>
+uniform sampler2D across; uniform vec2 acrossSize; uniform vec3 lost;
+float crossed( vec2 uv ) {
+	vec4 way = texture2D( across, uv );
+	return max( way.r + way.g * way.b, 0.0 ) * ( 1.0 + clamp( way.a, 0.0, 1.0 ) );
+}`)
         .replace("#include <transmission_fragment>", THREE.ShaderChunk.transmission_fragment
           .replace("material.diffuseContribution", "vec3( 1.0 )")
-          .replace("material.transmissionAlpha = mix", `vec4 way = texture2D( across, gl_FragCoord.xy / acrossSize );
-	transmitted.rgb *= exp( - lost * max( way.r + way.g * way.b, 0.0 ) );
+          // three.js blurs by the picture's width, whatever the distance: here, by the millimetre.
+          .replace("v, material.roughness,", `v, log2( max( 1.0, material.roughness * ${BEHIND.toFixed(1)} * transmissionSamplerSize.y * projectionMatrix[ 1 ][ 1 ] * 0.5 / length( cameraPosition - pos ) ) ) / ( log2( transmissionSamplerSize.x ) * clamp( material.ior * 2.0 - 2.0, 0.01, 1.0 ) ),`)
+          .replace("material.transmissionAlpha = mix", `vec4 bent = projectionMatrix * viewMatrix * vec4( pos + refract( - v, n, 1.0 / material.ior ) * ${IN.toFixed(1)}, 1.0 );
+	transmitted.rgb *= exp( - lost * max( crossed( gl_FragCoord.xy / acrossSize ), crossed( bent.xy / bent.w * 0.5 + 0.5 ) ) );
 	material.transmissionAlpha = mix`));
     };
     m.customProgramCacheKey = () => "smoke";

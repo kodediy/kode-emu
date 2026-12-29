@@ -1,4 +1,4 @@
-//! What a project's pieces are drawn with: the CAD, `kode-cad`
+//! What a project's pieces are drawn with: the CAD, `solidcraft-cli`
 //! (tools/get_cad.sh), which kode-emu carries beside itself as it carries
 //! MuJoCo. An AI draws with it through [`crate::mcp`], a person in the CAD's
 //! own program, and the original is one file either way:
@@ -42,8 +42,8 @@ fn program() -> Option<PathBuf> {
         return Some(p.into());
     }
     let me = std::env::current_exe().ok()?.canonicalize().ok()?;
-    let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/cad/kode-cad");
-    [me.with_file_name("kode-cad"), checkout].into_iter().find(|p| p.is_file())
+    let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/cad/solidcraft-cli");
+    [me.with_file_name("solidcraft-cli"), checkout].into_iter().find(|p| p.is_file())
 }
 
 /// A picture, or the words of an answer.
@@ -76,6 +76,7 @@ impl Cad {
     fn open(root: &Path, file: &Path) -> Result<Cad, String> {
         let program = program().ok_or("this kode-emu has no CAD beside it (tools/get_cad.sh fetches it)")?;
         let mut child = Command::new(program)
+            .args(["mcp", "--headless", "--structured", "--compact", "--allow-path"])
             .arg(root)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

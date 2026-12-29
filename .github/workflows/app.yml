@@ -6,7 +6,7 @@ name: app
 on:
   workflow_dispatch:
   push:
-    branches: ["claude/project-thread-modqqp", "claude/project-thread-0bwce9"]
+    branches: ["claude/project-thread-modqqp", "claude/project-thread-0bwce9", "claude/project-thread-40gcu6"]
 
 concurrency:
   group: app-${{ github.ref }}
@@ -18,8 +18,7 @@ permissions:
 jobs:
   mac:
     runs-on: macos-15
-    # The design engine takes most of it, the first time.
-    timeout-minutes: 120
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -31,14 +30,6 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: "22"
-
-      - uses: actions/cache@v5
-        with:
-          path: |
-            target/cad/kode-cad
-            target/cad/licenses
-            target/cad/version
-          key: cad-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('cad/**', 'tools/get_cad.sh') }}
 
       - name: Build
         run: tools/make_app.sh --bundles app
@@ -54,6 +45,17 @@ jobs:
           # with a Developer ID.
           if codesign -dv ~/try/"Kode Emu.app"/Contents/MacOS/kode-emu 2>&1 | grep 'flags=.*runtime'; then exit 1; fi
           codesign --verify --deep --strict ~/try/"Kode Emu.app"
+
+      - name: Draw a piece with the CAD it carries
+        timeout-minutes: 3
+        run: |
+          mkdir -p ~/try/piece
+          emu=~/try/"Kode Emu.app"/Contents/MacOS/kode-emu
+          "$emu" design ~/try/piece batch '{"commands": [{"command": "component.create", "params": {"name": "block"}}, {"command": "solid.box", "params": {"length": 20, "width": 10, "height": 5}}]}'
+          echo '{"parts": []}' > ~/try/piece/hardware/parts.json
+          "$emu" design ~/try/piece
+          ls -l ~/try/piece/hardware/*
+          test -s ~/try/piece/hardware/models/block.glb && test -s ~/try/piece/hardware/physics/design.xml
 
       - name: Open it
         timeout-minutes: 5

@@ -54,12 +54,12 @@ const ws = new WebSocket(`${url.replace(/^http/, "ws")}ws`), parts = {};
 ws.onmessage = (m) => { if (typeof m.data === "string") Object.assign(parts, JSON.parse(m.data).part_state); };
 await new Promise((r, no) => { ws.onopen = r; ws.onerror = () => no(Error("no WebSocket")); });
 const part = (name, input) => ws.send(JSON.stringify({ part: { name, input } }));
-const light = (about) => () => Math.abs(Number(parts.light?.brightness) - about) < 0.04 && parts.light;
+const light = (about) => () => Math.abs(Number(parts.led?.brightness) - about) < 0.04 && parts.led;
 await until("the light is at half, as the knob", light(0.5), 30);
-part("knob", "set:position=90");
+part("potentiometer", "set:position=90");
 await until("the knob brings it up", light(0.9), 30);
 await picture("1-dimmer");
-part("switch", "press"); await wait(400); part("switch", "release");
+part("button", "press"); await wait(400); part("button", "release");
 await until("the button turns it off", light(0), 30);
 ws.close();
 

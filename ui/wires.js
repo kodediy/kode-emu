@@ -33,6 +33,7 @@ export class Wires {
     this.frame = ride ? world.bodies[ride.body] : world.group;
     this.material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.48 });
     this.black = new THREE.MeshStandardMaterial({ color: "#1b1b1d", roughness: 0.55 });
+    this.boxes = {};   // the plugs, one shape for all those as big
     this.group = new THREE.Group();
     this.group.scale.setScalar(0.001);
     this.frame.add(this.group);
@@ -61,6 +62,9 @@ export class Wires {
     return chain;
   }
 
+  /** The body, standing on its own, that body @i is of. */
+  root(i) { const { bodies } = this.world.about; while (i && !bodies[i].loose) i = bodies[i].parent; return i; }
+
   // ---- What goes with what ----
 
   read() {
@@ -78,7 +82,7 @@ export class Wires {
       const has = start && Object.keys(start.pins);
       for (const w of wires) w.a = start?.pins[has.find((n) => n.toLowerCase() === w.pin.toLowerCase())];
       const all = wires.filter((w) => w.a && w.b);
-      if (!all.length || all.length < wires.length) this.notDrawn.push(id);
+      if (all.length < wires.length) this.notDrawn.push({ part: id, why: this.why(id, start, wires.filter((w) => !w.a || !w.b)) });
       if (!all.length) continue;
       // In the order they come out of the part.
       const far = all.flatMap((p) => all.map((q) => [p.a.distanceTo(q.a), q.a.clone().sub(p.a)])).sort((p, q) => q[0] - p[0])[0][1];
@@ -92,6 +96,15 @@ export class Wires {
       const via = about.sites.filter((s) => s.name?.split("/")[0] === `wire:${id}`).sort((p, q) => p.name.localeCompare(q.name, "en", { numeric: true }));
       this.ribbons.push({ id, wires: all, start, end, via, chain: this.joints(start.body) });
     }
+  }
+
+  /** Why @wires of part @id, which leaves from @start, have no two ends to go between. */
+  why(id, start, wires) {
+    const part = this.world.project.parts.find((p) => p.id === id), { model } = part ?? {};
+    if (!part) return "it is not in parts.json";
+    if (!start) return /^kode:(servo|tt-motor|dc-motor)$/.test(model ?? "") ? `it has no place on the table: the scene has no site ${model}/${id}` : "nothing on the table is it, or its pins are not known";
+    const no = (end) => wires.filter((w) => !w[end]).map((w) => (end === "a" ? w.pin : w.to)).join(", "), of = no("a"), at = no("b");
+    return [of && `it has no pin ${of}`, at && `the ${this.dot.module} module has no pin ${at}`].filter(Boolean).join("; ");
   }
 
   /** Where @part's wires leave it, in the frame of one of the things drawn: { on, body, out, long, pins }. */
@@ -174,14 +187,17 @@ export class Wires {
     // Everything from where the scene starts, wherever it has gone meanwhile.
     const fixed = [], moving = [];
     this.moving = [];
+    // Other things that stand on their own, and that a wire comes from: a hand may take them elsewhere.
+    const others = new Set(this.ribbons.filter((r) => !r.chain).map((r) => this.root(r.start.body)));
     world.bodies.forEach((b, i) => {
-      const chain = this.joints(i), own = MM.clone().multiply(M().copy(b.matrixWorld).invert());
-      if (!chain && on) return;   // it is not on this machine
+      const chain = this.joints(i), own = MM.clone().multiply(M().copy(b.matrixWorld).invert()), other = !chain && others.has(this.root(i));
+      if (!chain && !other && on) return;   // it is not on this machine
       const mine = (o) => { for (let p = o; p && p !== b; p = p.parent) if (p === this.group) return true; return false; };
-      if (!chain?.length) { fixed.push(...this.meshes(b, zero.clone().multiply(this.start(i)).multiply(own), mine)); return; }
+      if (!chain?.length && !other) { fixed.push(...this.meshes(b, zero.clone().multiply(this.start(i)).multiply(own), mine)); return; }
       const meshes = this.meshes(b, own);
       if (!meshes.length) return;
-      moving.push({ meshes, start: zero.clone().multiply(this.start(i)).elements, poses: this.poses(i, chain).map((m) => m.elements) });
+      const start = zero.clone().multiply(this.start(i)).elements;
+      moving.push({ meshes, start, poses: other ? [start] : this.poses(i, chain).map((m) => m.elements) });
       this.moving.push({ b });
     });
     const live = MM.clone().multiply(M().copy(this.frame.matrixWorld).invert());
@@ -238,7 +254,7 @@ export class Wires {
     r.mesh = new THREE.Mesh(g, this.material);
     Object.assign(r.mesh, { castShadow: true, receiveShadow: true, frustumCulled: false, raycast: () => {} });
     this.group.add(r.mesh);
-    const box = (w, h) => { const o = new THREE.Mesh(new RoundedBoxGeometry(w, h, 2.5, 2, 0.35), this.black); Object.assign(o, { castShadow: true, receiveShadow: true, raycast: () => {} }); this.group.add(o); return o; };
+    const box = (w, h) => { const o = new THREE.Mesh(this.boxes[`${w} ${h}`] ??= new RoundedBoxGeometry(w, h, 2.5, 2, 0.35), this.black); Object.assign(o, { castShadow: true, receiveShadow: true, raycast: () => {} }); this.group.add(o); return o; };
     r.plugs = r.end.plug === "row" ? [box(PITCH + 2.54 * k - 1.25, PLUG)] : r.end.plug ? r.wires.map(() => box(2.46, PLUG)) : [];
     if (r.start.long) r.head = box(r.wires[0].a.distanceTo(r.wires[k - 1].a) * 1000 + 2.4, r.start.long);
     this.place(r);
@@ -277,7 +293,7 @@ export class Wires {
 
   /** What the wires go round, where it is now. */
   grids() {
-    return [{ grid: this.still }, ...this.moving.filter((m) => m.grid).map(({ b, grid }) => { const from = this.into(b).multiply(M().copy(MM).invert()); return { grid, from: from.elements, to: from.clone().invert().elements }; })];
+    return [{ grid: this.still }, ...this.moving.filter((m) => m.grid).map(({ b, grid }) => { const from = this.into(b).multiply(M().copy(MM).invert()); return { b, grid, from: from.elements, to: from.clone().invert().elements }; })];
   }
 
   /** The two ends of @r's wires, one by one, as strands takes them. */
@@ -327,7 +343,9 @@ export class Wires {
 
   /** How many points of @r's wires are inside something now, away from its ends. */
   touching(r) {
-    return inside(this.grids(), r.s.lines, [r.start.long + 9, r.end.long + 16].map((v) => Math.ceil(v / r.each)));
+    const at = this.world.bodies[r.start.body], all = this.grids(), skip = (a) => [r.start.long + a, r.end.long + 16].map((v) => Math.ceil(v / r.each));
+    // On the piece they come out of they may lie for a while, as on a sensor's board.
+    return inside(all.filter((g) => g.b !== at), r.s.lines, skip(9)) + inside(all.filter((g) => g.b === at), r.s.lines, skip(25));
   }
 
   /** Whose wires go through whose, now: [part, part, how many times]. */
@@ -338,7 +356,7 @@ export class Wires {
 
   /** For whoever looks from outside: mm, the points of each that are inside something, and whose wires go through whose. */
   figures() {
-    return { ms: this.ms ?? null, laying: this.ms === undefined && this.ribbons.length > 0, not_drawn: this.notDrawn, crossed: this.crossed(), ribbons: Object.fromEntries(this.ribbons.map((r) => [r.id, r.path ? { mm: Math.round(r.long), wires: r.wires.length, inside: this.touching(r), tightest_mm: Math.round(tightest(r.path)) } : null])) };
+    return { ms: this.ms ?? null, laying: this.ms === undefined && this.ribbons.length > 0, not_drawn: [...this.notDrawn, ...(this.ms === undefined ? [] : this.ribbons.filter((r) => !r.path)).map((r) => ({ part: r.id, why: "there is no way that does not go through a piece: it needs an opening" }))], crossed: this.crossed(), ribbons: Object.fromEntries(this.ribbons.map((r) => [r.id, r.path ? { mm: Math.round(r.long), wires: r.wires.length, inside: this.touching(r), tightest_mm: Math.round(tightest(r.path)) } : null])) };
   }
 }
 

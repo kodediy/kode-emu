@@ -26,6 +26,13 @@ change how kode-emu is used, and says so here.
   wires find their way in two thirds of the time, and with a tenth of the
   memory.
 
+- **Wires no longer go through a hollow piece whose walls slope**, nor through
+  one that stands apart from what carries the Kode Dot.
+- **A Robotics that no scene places is drawn as what it is**, not as the Maker,
+  and `look` says why a wire is not drawn.
+- **A test's `expect_console` only hears the Kode Dot**, not the emulator's own
+  lines, and `look` calls each part by its `id`.
+
 ### Added
 
 - **WiFi with nothing to install**: the firmware of the Kode Dot's ESP32-C5

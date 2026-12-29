@@ -139,6 +139,11 @@ fn pattern(v: &Value) -> Result<(String, Pattern), ReviewError> {
     Ok((p.to_string(), re))
 }
 
+/// A line of the emulator's own (`[INFO  user-net] backend ready`, `[kode-emu] ...`), and not of what runs in it.
+fn of_emulator(line: &str) -> bool {
+    ["[kode-emu]", "[TRACE ", "[DEBUG ", "[INFO ", "[WARN ", "[ERROR "].iter().any(|s| line.trim_start().starts_with(s))
+}
+
 /// Does `re` find something in `line`? A line that takes it past its
 /// backtracking limit is a line it did not find anything in.
 fn matches(re: &Pattern, line: &str) -> bool {
@@ -345,8 +350,9 @@ impl Expect {
             Thing::Pair => unreachable!("found above"),
         };
         // J3 has a part by its id with no hyphens (servo-door is servo_door): either is it.
-        let j3 = self.name.replace('-', "_");
-        all.get(&self.name).or_else(|| all.get(&j3)).cloned().ok_or_else(|| {
+        let bare = |name: &str| name.replace('-', "_");
+        let near = || all.as_object()?.iter().find(|(k, _)| bare(k) == bare(&self.name)).map(|(_, v)| v);
+        all.get(&self.name).or_else(near).cloned().ok_or_else(|| {
             let names: Vec<&str> = all.as_object().into_iter().flatten().map(|(k, _)| k.as_str()).collect();
             let names = if names.is_empty() { "there is none".into() } else { names.join(", ") };
             format!("there is no {what} called {:?} ({names})", self.name)
@@ -938,7 +944,7 @@ impl Run {
         true
     }
 
-    /// The first line, of all said so far and within `timeout_s` more of the
+    /// The first line of the Kode Dot, of all said so far and within `timeout_s` more of the
     /// firmware's time, that the pattern finds something in.
     async fn said_in(&self, re: &Pattern, timeout_s: f64) -> Option<String> {
         let b = self.bridge.clone();
@@ -950,7 +956,7 @@ impl Run {
             let over = !self.running() || ran.past(duration(timeout_s), slack(timeout_s));
             {
                 let lines = self.lines.lock().unwrap();
-                if let Some((_, l)) = lines[seen..].iter().find(|(_, l)| matches(re, l)) {
+                if let Some((_, l)) = lines[seen..].iter().find(|(_, l)| !of_emulator(l) && matches(re, l)) {
                     return Some(l.clone());
                 }
                 seen = lines.len();
@@ -1512,6 +1518,13 @@ mod tests {
         let mut out = vec![];
         flate2::read::ZlibDecoder::new(data).read_to_end(&mut out).unwrap();
         out
+    }
+
+    #[test]
+    fn what_the_emulator_says_is_not_the_app() {
+        assert!(of_emulator("[INFO  host::net_user] user-net: backend ready"));
+        assert!(of_emulator("[kode-emu] IR in: NEC"));
+        assert!(!of_emulator("I (1240) app: ready") && !of_emulator("[line] ready"));
     }
 
     #[test]

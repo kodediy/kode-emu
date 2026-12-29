@@ -221,7 +221,8 @@ What kode-emu goes by is names:
   | `line-sensor:OUT1`…, or a sensor's `id` | where it looks from, along z |
 - To see how something of Kode's fits, and measure against it, put it in the
   design where its point is: `component.insert_design {"path": "kode:servo",
-  "translate": [0, 0, 31]}`, with `axis` and `angle` to turn it, in a script too.
+  "translate": [0, 0, 31]}`, with `axis` and `angle` (`"90 deg"`: a bare number is
+  radians) to turn it, in a script too.
   Insert it after a piece of your own: the first one is fixed to the table. Any component
   whose name begins with `kode:` is left out of the table and the physics. A
   detailed one makes each change slower to take.
@@ -281,6 +282,13 @@ MuJoCo's own format, in metres, kilograms and radians, z up.
   `id` for a distance sensor. It does not see what it is fixed to, only what is
   beyond or moves apart. An eye sees the colour of what is in front of it, so a
   track is black tape drawn on something white, 0.3 mm thick.
+- **A distance sensor sees in a cone, not along a line**: 13.5 degrees to each
+  side of its axis, and up to 1.3 m. Of all in it, it says how far what sends
+  most light back is. Looking level it sees the table too, from about 4 times
+  its height on: at 22 mm up it says some 97 mm with nothing in front. Put it
+  higher, or tilt it up 15 to 20 degrees, and see that no piece of yours that
+  moves gets in its cone. With nothing in front, `look` must give its `mm` as
+  `null`.
 - What a servo turns is a child of the body the servo is fixed to, and a
   `<site name="kode:servo/ID">` there says where the servo is.
 - Give each body its real weight: a `density` of 1240 for solid PLA, less for
@@ -313,8 +321,8 @@ MuJoCo's own format, in metres, kilograms and radians, z up.
   kode-emu says so and draws no wire, rather than one through the wall.
   Wires that share an opening go beside or over each other: when they do not
   all fit, only `look` says it. In what it gives, `wires.crossed` is whose wires
-  go through whose, `inside`, those that go into a piece, and `not_drawn`, those
-  that found no way: all three should be empty. They come with the picture of the
+  go through whose, `inside`, those that go into a piece, and `not_drawn`, the
+  parts with a wire left out and `why`: all three should be empty. They come with the picture of the
   table, with a window or without one.
 - Only if you want one to go by a certain place: a `<site name="wire:servo/1">`
   there, and `/2`, `/3`… for more, for the wires of the part `servo`.
@@ -391,6 +399,14 @@ How to write it is in <https://docs.kode.diy/agents.md>.
 In the app, a servo wants a pulse every 20 ms from ESP-IDF's MCPWM. kode-sdk's
 `kode_pin_write_pwm()` goes in whole percents: 18 degrees or more a step.
 
+kode-sdk and the Robotics SDK have no driver for the distance sensor, a
+VL53L1X. The example `line-follower` has a small one: copy `distance.c` and
+`distance.h` from its `firmware/line_follower/main/`, licence lines and all, and
+add `distance.c` to `SRCS` and `esp_driver_i2c` to `REQUIRES`. `distance_begin()` starts it and `distance_mm()` gives
+the last measure. They wait for the bus, so an app of several states calls them
+from its worker, as that one does. It takes the Robotics' I2C; with a Maker,
+make the bus with ESP-IDF's `i2c_new_master_bus()` on the pins of `pins.h`.
+
 J3's 5 V, which feed the servos, come from the USB cable. On the battery there
 are none until the app calls `kode_pin_power_5v(true)`: call it before moving
 anything, and go on if it says false. With the cable in it always does, as on
@@ -434,7 +450,7 @@ What is checked. The test ends at the first check that fails:
 | step | what must be so |
 |---|---|
 | `{"expect": {...}, "timeout_s": 10, "for_s": 0}` | it is so before `timeout_s`, and stays so for `for_s` on end |
-| `{"expect_console": "regex", "timeout_s": 10}` | the app has said it, or does before then |
+| `{"expect_console": "regex", "timeout_s": 10}` | the app has said it, or does before then; the emulator's own lines do not count |
 
 - `"body"`: `x_mm`, `y_mm`, `z_mm` (its place), `moved_mm` (how far from where
   it was as the test began), `tilt_deg` (how far it leans from how it stood as

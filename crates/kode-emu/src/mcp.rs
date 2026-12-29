@@ -97,13 +97,15 @@ impl Server {
     }
 
     #[tool(
-        description = "Put a project on the emulator's table and turn the Kode Dot on with its compiled app. Call it again after any change to the project's files or to the app. It does not compile. If something is miswired or missing, it says what.",
+        description = "Put a project on the emulator's table and turn the Kode Dot on with its compiled app. Call it again after any change to the project's files or to the app. It does not compile. If something is miswired or missing, it says what. `tests` are the files of the project's own tests: play their steps with `test` after a change.",
         annotations(title = "Open a project", read_only_hint = false, destructive_hint = false)
     )]
     async fn open(&self, Parameters(o): Parameters<Open>) -> CallToolResult {
         let desk = self.desk.clone();
         self.begin("open", move || {
-            let opened = lock(&desk).open(&PathBuf::from(o.path), o.window.unwrap_or(true))?;
+            let path = PathBuf::from(o.path);
+            let opened = lock(&desk).open(&path, o.window.unwrap_or(true))?;
+            let tests = crate::kode_project::KodeProject::open(&path).and_then(Result::ok).map(|k| k.tests());
             let url = opened["url"].as_str().unwrap_or("").to_string();
             // Until the app runs, or it is known that it will not.
             let until = std::time::Instant::now() + Duration::from_secs(120);
@@ -116,7 +118,10 @@ impl Server {
                 std::thread::sleep(Duration::from_millis(300));
             };
             let ok = !how["app"].is_null() && how["dot"] == "running";
-            Ok(Done { said: json!({"ok": ok, "notes": opened["notes"], "how": how}), pictures: vec![] })
+            Ok(Done {
+                said: json!({"ok": ok, "notes": opened["notes"], "tests": tests.unwrap_or_default(), "how": how}),
+                pictures: vec![],
+            })
         })
         .await
     }

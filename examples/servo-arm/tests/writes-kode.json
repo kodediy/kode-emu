@@ -1,0 +1,6 @@
+{ "settle_s": 2, "timeout_s": 240, "steps": [
+  { "expect": { "body": "cube3", "z_mm": { "above": 30 } }, "for_s": 1, "say": "The tower stands until the button is pressed" },
+  { "button": "top", "say": "Press the top button" },
+  { "expect": { "body": "cube3", "z_mm": { "below": 25 } }, "timeout_s": 40, "say": "The arm writes, and the tower comes down" },
+  { "expect": { "servo": "shoulder", "off_deg": { "below": 5 } }, "timeout_s": 3, "for_s": 1, "say": "The shoulder is where it is told" },
+  { "picture": "after" } ] }

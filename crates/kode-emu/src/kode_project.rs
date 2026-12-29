@@ -8,9 +8,10 @@
 //!   hardware/circuit.json       the wires, pin by pin: what is on J3, and where
 //!   hardware/physics/scene.xml  how it moves (MuJoCo's MJCF); kode-emu's proposal
 //!   firmware/<app>/             the app, built outside kode-emu
+//!   tests/*.json                what must happen when it works (kode-emu's too)
 //! ```
 //!
-//! Two things are not in Kode's contract today: `hardware/physics/`, and a
+//! Three things are not in Kode's contract today: `hardware/physics/`, `tests/` and a
 //! part's `"emulate": "sg90"`, which says which of kode-emu's parts it is.
 //! Without `emulate`, a part is taken by its name or its `kind`, and one that
 //! is not recognised is said and left out.
@@ -26,6 +27,8 @@ use crate::parts::{self, Kind, Plugged};
 const PARTS: &str = "hardware/parts.json";
 const CIRCUIT: &str = "hardware/circuit.json";
 const SCENE: &str = "hardware/physics/scene.xml";
+/// What `kode push` leaves out of a project, by its size (Kode's files.md).
+const TOO_BIG: u64 = 10_000_000;
 
 /// What kode-emu takes from the folder.
 #[derive(Debug)]
@@ -103,6 +106,33 @@ impl KodeProject {
     /// The MuJoCo scene its servos move, when it has one.
     pub fn scene(&self) -> Option<PathBuf> {
         Some(self.root.join(SCENE)).filter(|p| p.is_file())
+    }
+
+    /// Its tests, by name: what `kode-emu review` plays when given none.
+    pub fn tests(&self) -> Vec<PathBuf> {
+        let mut tests = entries(&self.root.join("tests"));
+        tests.retain(|p| p.extension().is_some_and(|x| x == "json"));
+        tests.sort();
+        tests
+    }
+
+    /// Its files in `hardware/` that Kode's cloud would leave behind.
+    pub fn too_big(&self) -> Vec<Said> {
+        let mut out = vec![];
+        let mut folders = vec![self.root.join("hardware")];
+        while let Some(dir) = folders.pop() {
+            for p in entries(&dir) {
+                // A link may go round, and does not travel either.
+                let Ok(m) = p.symlink_metadata() else { continue };
+                if m.is_dir() {
+                    folders.push(p);
+                } else if m.len() > TOO_BIG {
+                    let file = p.strip_prefix(&self.root).unwrap_or(&p).display().to_string();
+                    out.push(said!("{0} weighs {1} MB, and kode push leaves out what is over 10: whoever gets the project will not have it", file, m.len() / 1_000_000));
+                }
+            }
+        }
+        out
     }
 
     /// The app, already built: the newest of what `kode build` downloaded and
@@ -219,6 +249,10 @@ fn kind_of(part: &Value) -> Result<Option<(&'static Kind, bool)>, Said> {
             )
         })?;
         return Ok(Some((kind, false)));
+    }
+    // One of Kode's own models is that part: nothing to guess.
+    if part["model"] == "kode:tt-motor" {
+        return Ok(parts::kind("tt_motor").map(|k| (k, false)));
     }
     // By its name, letters and digits only: "KY-040" is ky040.
     let name: String = part["name"].as_str().unwrap_or("").chars().filter(char::is_ascii_alphanumeric).collect();
@@ -405,6 +439,31 @@ mod tests {
         json!([{"id": "dot", "name": "Kode Dot", "kind": "board"},
                {"id": "maker", "name": "Maker", "kind": "module", "model": "kode:maker"},
                {"id": "r", "name": "330", "kind": "passive"}, part])
+    }
+
+    #[test]
+    fn kode_s_own_motor_needs_no_emulate() {
+        let part = |model: &str| json!({"id": "m", "name": "Left", "kind": "actuator", "model": model});
+        assert_eq!(kind_of(&part("kode:tt-motor")).unwrap().map(|(k, g)| (k.id, g)), Some(("tt_motor", false)));
+        assert!(kind_of(&part("kode:tt-wheel")).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_project_s_tests_and_what_is_too_big_to_travel_are_found() {
+        let t = crate::build::tests::Tmp::new("project-extras");
+        for d in ["hardware/design", "tests"] {
+            std::fs::create_dir_all(t.0.join(d)).unwrap();
+        }
+        std::fs::write(t.0.join(PARTS), r#"{"parts": []}"#).unwrap();
+        for f in ["b.json", "a.json", "notes.txt"] {
+            std::fs::write(t.0.join("tests").join(f), "{}").unwrap();
+        }
+        std::fs::File::create(t.0.join("hardware/design/big.sc")).unwrap().set_len(TOO_BIG + 1).unwrap();
+        std::fs::File::create(t.0.join("hardware/design/fits.sc")).unwrap().set_len(TOO_BIG).unwrap();
+        let k = KodeProject::open(&t.0).unwrap().unwrap();
+        assert_eq!(k.tests().iter().map(|p| name(p)).collect::<Vec<_>>(), ["a.json", "b.json"]);
+        let said: Vec<String> = k.too_big().iter().map(ToString::to_string).collect();
+        assert!(said.len() == 1 && said[0].starts_with("hardware/design/big.sc weighs 10 MB"), "{said:?}");
     }
 
     #[test]

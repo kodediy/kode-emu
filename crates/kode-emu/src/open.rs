@@ -129,6 +129,7 @@ pub fn project(dir: &Path, app: Option<PathBuf>) -> Result<Opened, Said> {
     let kode = KodeProject::open(dir)
         .unwrap_or_else(|| Err(said!("{0} is not a Kode project: it has no hardware/parts.json", name(dir))))?;
     let mut notes = kode.notes.clone();
+    notes.extend(kode.too_big());
     let app = match app {
         Some(app) => app,
         None => kode.app(&mut notes)?,

@@ -93,7 +93,8 @@ enum Cmd {
         /// The app (kode-emu build's <app>.bin), its project to build, or a
         /// Kode project (hardware/parts.json), its app already built
         app: PathBuf,
-        /// The scenario (JSON); without one, the checks every review makes
+        /// The scenario (JSON); without one, a Kode project's own (each of
+        /// its tests/*.json), or the checks every review makes
         scenario: Option<PathBuf>,
         /// Where the verdict goes
         #[arg(long, default_value = "review")]

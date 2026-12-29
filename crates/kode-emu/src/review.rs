@@ -1298,7 +1298,30 @@ fn kodeos(path: &Path) -> Result<KodeOs, ReviewError> {
 
 /// `kode-emu review`: 0 when every check passed, 1 when one failed, 2 when
 /// the review could not run.
+///
+/// A Kode project with tests of its own (tests/*.json) and no scenario given
+/// goes through each, its verdict in a folder of @out with its name.
 pub async fn command(app: &Path, scenario: Option<&Path>, out: &Path, kodeos_at: Option<&Path>) -> i32 {
+    let own = match (scenario, crate::kode_project::KodeProject::open(app)) {
+        (None, Some(Ok(k))) => k.tests(),
+        _ => vec![],
+    };
+    if own.is_empty() {
+        return one(app, scenario, out, kodeos_at).await;
+    }
+    let mut worst = 0;
+    for test in &own {
+        eprintln!("kode-emu review: {}", crate::open::name(test));
+        let code = one(app, Some(test), &out.join(test.file_stem().unwrap_or_default()), kodeos_at).await;
+        if code > 2 {
+            return code; // stopped by a signal
+        }
+        worst = worst.max(code);
+    }
+    worst
+}
+
+async fn one(app: &Path, scenario: Option<&Path>, out: &Path, kodeos_at: Option<&Path>) -> i32 {
     let verdict = async {
         let io = |p: &Path, e: std::io::Error| ReviewError(format!("{}: {e}", p.display()));
         let mut scenario: Value = match scenario {

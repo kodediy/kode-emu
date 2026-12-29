@@ -304,7 +304,7 @@ the computer's clock.
 | `state` | the Kode Dot runs, is off, or crashed |
 | `step` | a test's step began or ended |
 | `slow` | a picture of the window came late: after `for_ms`, of which its own work was `ours_ms` |
-| `page_error`, `hidden` | something failed in the window; it was covered, or seen again |
+| `page_error`, `hidden` | something failed in the window; it was covered (it draws nothing then), or seen again |
 
 Two more are figures, and are only given when they are asked for:
 

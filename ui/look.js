@@ -26,12 +26,16 @@ export class Look {
       const at = performance.now();
       this.at.push(at);
       while (at - this.at[0] > OVER_MS) this.at.shift();
-      if (!UNSEEN) this.keep(link, at);
+      // Hidden, it only draws when it is asked: what goes by between is nobody's wait.
+      if (!UNSEEN && !document.hidden) this.keep(link, at);
     });
-    document.addEventListener("visibilitychange", () => {
+    const seen = () => {
       this.second = null;
       if (!UNSEEN) link.ask({ log: { is: "hidden", hidden: document.hidden } });
-    });
+    };
+    document.addEventListener("visibilitychange", seen);
+    // It may open hidden, and then nothing changes to say so.
+    link.addEventListener("state", () => { if (document.hidden) seen(); }, { once: true });
     link.on("look", async ({ id, picture }) => {
       if (this.answered.has(id)) return;   // asked again meanwhile
       this.answered.add(id);
@@ -67,6 +71,8 @@ export class Look {
       version: now.version, ready: now.ready, state: now.state, status: this.status(), errors,
       // Hidden, a window draws nothing, and its pictures say nothing.
       hidden: document.hidden,
+      // What a picture costs is known all the same: under 16 ms, there is time for 60 a second.
+      draw_ms: document.hidden ? this.cost() : null,
       pictures: gaps.length ? { per_second: of(1000 * gaps.length / (at.at(-1) - at[0])), usual_ms: of(gaps[gaps.length >> 1]), slow_ms: of(gaps[Math.floor(gaps.length * 0.99)]), worst_ms: of(gaps.at(-1)) } : null,
       pace: now.pace ?? null, sim_ms: now.ms ?? null,
       size: [c.width, c.height], graphics: gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER),
@@ -75,6 +81,18 @@ export class Look {
       // Metres, z up, as in the project's scene.
       bodies: Object.fromEntries((world?.bodies ?? []).map((b) => [b.name, b.position.toArray().map(of)])),
     };
+  }
+
+  /** How long a picture takes, in ms, to its last dot: the usual one of some. */
+  cost() {
+    const gl = this.stage.renderer.getContext(), dot = new Uint8Array(4);
+    const took = Array.from({ length: 15 }, () => {
+      const t = performance.now();
+      this.stage.draw();
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, dot);
+      return performance.now() - t;
+    }).sort((a, b) => a - b);
+    return +took[7].toFixed(1);
   }
 
   /** What is drawn, on the window's background; the cards and buttons over it are not in it. Nothing, if it came out empty. */

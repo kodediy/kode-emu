@@ -126,8 +126,10 @@ What kode-emu goes by is names:
   | `kode:dot` | the middle of its screen, x to its right, y up it, z out of it. Only if it rides on what you make |
   | `kode:robotics` | the same for the Robotics module |
   | `line:OUT1`…, or a sensor's `id` | where it looks from, along z |
-- To see how something of Kode's fits, a component whose name begins with
-  `kode:` may hold a model of it: it is left out of the table and the physics. A
+- To see how something of Kode's fits, and measure against it, put it in the
+  design where its point is: `component.insert_design {"path": "kode:servo",
+  "translate": [0, 0, 31]}`, with `axis` and `angle` to turn it. Any component
+  whose name begins with `kode:` is left out of the table and the physics. A
   detailed one makes each change slower to take.
 - **A piece touches as it is**, hollows too. If a simple shape will do,
   `body.collision` gives it one, or none.

@@ -75,9 +75,13 @@ impl Cad {
     /// With @file open, or a new design that will be @file, of the project in @root.
     fn open(root: &Path, file: &Path) -> Result<Cad, String> {
         let program = program().ok_or("this kode-emu has no CAD beside it (tools/get_cad.sh fetches it)")?;
-        let mut child = Command::new(program)
-            .args(["mcp", "--headless", "--structured", "--compact", "--allow-path"])
-            .arg(root)
+        let mut run = Command::new(program);
+        run.args(["mcp", "--headless", "--structured", "--compact", "--allow-path"]).arg(root);
+        let library = library();
+        if library.is_dir() {
+            run.arg("--allow-path").arg(library);
+        }
+        let mut child = run
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -218,6 +222,30 @@ const ELSEWHERE: [&str; 8] = [
     "document.close",
 ];
 
+/// Kode's own things, drawn: `servo.sc` and its like.
+fn library() -> PathBuf {
+    let at = crate::files::home().join("library");
+    at.canonicalize().unwrap_or(at)
+}
+
+/// @args with each `"path": "kode:servo"` as that file of @library's, called
+/// the same if it has no name: so it is left out of the table and the physics.
+fn from_library(args: &mut Value, library: &Path) {
+    match args {
+        Value::Array(all) => all.iter_mut().for_each(|a| from_library(a, library)),
+        Value::Object(all) => {
+            let asked = all.get("path").and_then(Value::as_str).filter(|p| p.starts_with(KODES)).map(str::to_string);
+            if let Some(what) = asked {
+                let file = library.join(format!("{}.sc", &what[KODES.len()..]));
+                all.insert("path".into(), json!(file));
+                all.entry("name").or_insert(json!(what));
+            }
+            all.values_mut().for_each(|a| from_library(a, library));
+        }
+        _ => {}
+    }
+}
+
 /// Tool @tool of the CAD on the design of the project in @root, and the design
 /// saved if that changed it.
 pub fn draw(root: &Path, tool: &str, args: &Value) -> Result<Answer, String> {
@@ -243,7 +271,9 @@ pub fn draw(root: &Path, tool: &str, args: &Value) -> Result<Answer, String> {
     };
     let mut on = drawing();
     let cad = with(&mut on, &root, &file)?;
-    let mut answer = cad.tool(tool, args);
+    let mut args = args.clone();
+    from_library(&mut args, &library());
+    let mut answer = cad.tool(tool, &args);
     // A tool can fail and leave the design changed, and says so.
     let saved = cad.save();
     if let Ok(a) = &mut answer {
@@ -906,6 +936,17 @@ mod tests {
 
     fn names(all: &[&str]) -> Vec<String> {
         all.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn a_thing_of_kode_s_is_drawn_from_the_library() {
+        let insert = |params: Value| json!({"commands": [{"command": "component.insert_design", "params": params}]});
+        let mut asked = insert(json!({"path": "kode:servo", "translate": [0, 0, 31]}));
+        from_library(&mut asked, Path::new("/library"));
+        assert_eq!(asked, insert(json!({"path": "/library/servo.sc", "name": "kode:servo", "translate": [0, 0, 31]})));
+        let mut own = insert(json!({"path": "hardware/design/foot.sc"}));
+        from_library(&mut own, Path::new("/library"));
+        assert_eq!(own, insert(json!({"path": "hardware/design/foot.sc"})));
     }
 
     /// A car as the CAD writes it: its frame of two pieces, a wheel, a leg placed twice.

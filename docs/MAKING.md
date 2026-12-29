@@ -4,14 +4,16 @@ For whoever makes something with a Kode Dot, a person or an AI: how to put it
 on kode-emu's table, run it and check it, before buying or building anything.
 kode-emu runs the real app in an emulated Kode Dot, and what its servos move
 follows real physics (MuJoCo). The pieces are drawn in it too, in the CAD it
-carries ([how](#the-design)). It does not compile: the app comes compiled
-([how](#compiling-the-app)).
+carries ([how](#the-design)). It does not compile: the app comes compiled, with
+`idf.py build` ([how](#compiling-the-app)).
 
 ## The loop
 
-1. Make the project's folder (below), draw its pieces, and compile its app
-   outside kode-emu.
+1. Make the project's folder (below) and draw its pieces.
 2. Open it. What is miswired or missing is said: put it right and open it again.
+   With no app compiled yet the table opens too, to see the pieces and the
+   wires; the Kode Dot has only its own system and moves nothing. Then write the
+   app, compile it and open the project again.
 3. Look at it: a picture shows a piece that is upside down, inside another or
    in the air better than any figure.
 4. Test it: do what a person would do to it, and check what must happen.
@@ -33,6 +35,10 @@ kode-emu log --follow              # what happens, as it happens
 kode-emu review PROJECT test.json --out result/   # the same with no window
 ```
 
+If the terminal does not find `kode-emu`, write its whole path: in the Mac's app
+it is `"/Applications/Kode Emu.app/Contents/MacOS/kode-emu"`, with the quotes.
+<!-- HERE -->
+
 ## The project's folder
 
 ```text
@@ -47,11 +53,11 @@ hardware/physics/design.xml  its weights, its joints and what each piece touches
 hardware/physics/scene.xml   the table: design.xml, and what is on it besides
 firmware/<app>/              the app: an ESP-IDF project with kode-sdk
 tests/*.json                 what must happen when it works
-.kode/artifacts/firmware/<app>/<app>.bin   the app compiled by `kode build`
+firmware/<app>/build/        the app compiled, as `idf.py build` leaves it
 ```
 
-`firmware/<app>/build/`, where `idf.py build` leaves it, is looked at too; the
-newest of the two runs. `examples/servo-arm` in kode-emu is a whole one.
+A project from Kode's cloud may bring its app compiled in `.kode/artifacts/`: the
+newest of the two runs. The example `servo-arm` is a whole project.
 
 Each thing has one original: change that, and take the rest from it again. The
 design is the `.sc`; its models, its prints and its weights are never edited.
@@ -87,7 +93,9 @@ design is the `.sc`; its models, its prints and its weights are never edited.
 - `qty` is for what has no wires. Each part that is wired has its own line.
 - The wires are only in `circuit.json`, and are counted from there. `note` is
   the only other thing a wire may have.
-- How it goes together is said in `assembly.json` and the `README.md`.
+- A `print`'s `file` is said from `hardware/`: `print/barrier-arm.3mf` is
+  `hardware/print/barrier-arm.3mf`. It is only for the slicer: without it the
+  piece is on the table all the same.
 - `version` is a whole number, 1 today. A project with none is an earlier one
   and opens as it did.
 
@@ -103,7 +111,21 @@ A provisional one works, but its shape and its figures will change.
 - With a Robotics module in place of the Maker, a motor's wires go from
   `tt-motor-left.1` and `.2` to `robotics.AOUT1` and `AOUT2` (or `BOUT1` and
   `BOUT2`), a servo's to `robotics.GPIO11`, analog eyes to `GPIO16` to `18`, I2C
-  to `GPIO8` (SCL) and `GPIO9` (SDA). `examples/line-follower` has them all.
+  to `GPIO8` (SCL) and `GPIO9` (SDA). The example `line-follower` has them all.
+
+### How it goes together
+
+`assembly.json` has the steps for the person who builds it, in order. kode-emu
+does not read it nor miss it yet: write it for them.
+
+```json
+{ "steps": [
+    { "title": "Print the arm", "body": "In PLA, lying flat, with no supports." },
+    { "title": "Wire the servo", "body": "Its signal to GPIO12, and 5V and GND.",
+      "warning": "Never its 5V wire on a GPIO." } ] }
+```
+
+Each step has a `title` and a `body`, and a `warning` if something can break.
 
 ### What a part is called
 
@@ -128,7 +150,7 @@ the app takes its pins from there, never from numbers of its own:
 ```
 
 - Include it in one `.c`, after the libraries, and compile the app after the
-  project has been opened once. That first time it says the app is not built.
+  project has been opened once.
 - Through a Robotics module it has what its library takes: `TT_MOTOR_LEFT` is
   `ROBOTICS_MOTOR_A`, and `robotics_header_position(LINE_SENSOR_OUT1_POSITION)`
   gives that pin.
@@ -285,8 +307,9 @@ MuJoCo's own format, in metres, kilograms and radians, z up.
   kode-emu says so and draws no wire, rather than one through the wall.
   Wires that share an opening go beside or over each other: when they do not
   all fit, that is said too. In what `look` gives, `wires.crossed` is whose wires
-  go through whose, and `inside`, how much of them is in a piece: both should be
-  empty or 0.
+  go through whose, `inside`, those that go into a piece, and `not_drawn`, those
+  that found no way: all three should be empty. They come with the picture of the
+  table, with a window or without one.
 - Only if you want one to go by a certain place: a `<site name="wire:servo/1">`
   there, and `/2`, `/3`… for more, for the wires of the part `servo`.
 - A mesh in millimetres takes `scale="0.001 0.001 0.001"`, and collides as its
@@ -306,20 +329,20 @@ In SolidCraft, give each body its colour (`appearance.assign`), and then for
 each printed body, from the same pose:
 
 ```json
-{ "command": "file.export", "params": { "path": "models/base.stl", "bodies": ["Base"], "chord": 0.05, "flat_faces": "compact", "curved_faces": "chord" } }
-{ "command": "file.export", "params": { "path": "models/base.glb", "bodies": ["Base"], "chord": 0.005, "hierarchy": false } }
+{ "command": "file.export", "params": { "path": "hardware/models/base.stl", "bodies": ["Base"], "chord": 0.05, "flat_faces": "compact", "curved_faces": "chord" } }
+{ "command": "file.export", "params": { "path": "hardware/models/base.glb", "bodies": ["Base"], "chord": 0.005, "hierarchy": false } }
 ```
 
 And for the slicer, with `"print": { "file": "print/base.3mf" }` in parts.json:
 
 ```json
-{ "command": "file.export", "params": { "path": "print/base.3mf", "bodies": ["Base"], "chord": 0.01, "flat_faces": "compact", "curved_faces": "chord" } }
+{ "command": "file.export", "params": { "path": "hardware/print/base.3mf", "bodies": ["Base"], "chord": 0.01, "flat_faces": "compact", "curved_faces": "chord" } }
 ```
 
 - Never print the physics' STL: its curves are coarse on purpose.
 - `chord` is how far, in mm, a curve may be from the real one. 0.005 looks round
   from very near, and a flat face gets no more triangles than its edges ask for:
-  the seven pieces of `examples/line-follower` are 54 000 between them.
+  the seven pieces of the example `line-follower` are 54 000 between them.
 - Export them all again whenever the design changes. A GLB that is over 1 mm from
   its STL is not drawn, and `look` says so in its `errors`.
 - From another CAD: glTF's own axes and units, y up and metres, where the STL is
@@ -337,10 +360,23 @@ It is an ESP-IDF project with kode-sdk, for the `esp32p4`, and needs ESP-IDF
    with what else it needs; [Kode's](https://docs.kode.diy/build/setup.md)
    does it with windows). It downloads over 2 GB: ask the person first.
 2. Start every new app from [kode-app-template](https://github.com/kodediy/kode-app-template),
-   cloned into `firmware/<app>/`, with the app's name in its `CMakeLists.txt`. Keep its two files,
-   `app_ao.c` and `app_main.c`, and its `appdata/`: Kode's catalog asks for them.
-3. In that folder: `. ~/.espressif/tools/activate_idf_v6.1.1.sh && idf.py build`.
-   The first time takes minutes. Then open the project again.
+   cloned into `firmware/<app>/`, with the app's name in its `CMakeLists.txt`.
+   It has two places for the code, and Kode Emu runs either:
+   - A simple app, one loop that reads and acts, goes in `main/app_main.c`:
+     delete `app_ao.c` and `app_ao.h`, and leave `SRCS "app_main.c"` in
+     `main/CMakeLists.txt`. It is what Kode's page for agents shows.
+   - One with several states, or that must answer while it waits for something,
+     goes in `main/app_ao.c`, and both files stay. The example `line-follower`
+     is made so.
+
+   Keep the rest of the template, `appdata/` too: Kode's catalog asks for it.
+   In `main/idf_component.yml`, `version: v0.1.6` or later: up to v0.1.5
+   kode-sdk's calls take a pin by its place and not by its GPIO, which is what
+   `pins.h` gives.
+3. In that folder: `. ~/.espressif/tools/activate_idf_v6.1.1.sh && idf.py build`,
+   with the version that step 1 found. The first time takes minutes. Then open
+   the project again. It is the only command to compile with: kode-emu runs what
+   it leaves in `build/`.
 
 How to write it is in <https://docs.kode.diy/agents.md>.
 
@@ -393,8 +429,10 @@ What is checked. The test ends at the first check that fails:
 | `{"expect_console": "regex", "timeout_s": 10}` | the app has said it, or does before then |
 
 - `"body"`: `x_mm`, `y_mm`, `z_mm` (its place), `moved_mm` (how far from where
-  it was as the test began), `tilt_deg` (how far it leans from how it stood)
-  and `touches` (the name of what it touches).
+  it was as the test began), `tilt_deg` (how far it leans from how it stood as
+  the test began), `design_tilt_deg` (how far it leans from how the design has
+  it: ask this of a lid that must close, since `tilt_deg` says 0 of one that
+  was already ajar) and `touches` (the name of what it touches).
 - `"servo"`: `sent_deg`, `angle_deg`, `off_deg` (between the two),
   `torque_mNm` and `overcome_ms` (how long it pulled all it could and was
   still over 5 degrees away).

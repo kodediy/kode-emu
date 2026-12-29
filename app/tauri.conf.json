@@ -20,6 +20,7 @@
       "../library/": "library/",
       "../examples/servo-arm/": "examples/servo-arm/",
       "../examples/dimmer/": "examples/dimmer/",
+      "../examples/line-follower/": "examples/line-follower/",
       "../LICENSE": "LICENSE",
       "../NOTICE.md": "NOTICE.md",
       "../target/mujoco/licenses/": "licenses/mujoco/",

@@ -83,7 +83,7 @@
 #define SLOW_MM_S      100.0f   /**< What SLOW is on the floor, from one mark to the other.    */
 #define POT_MM         43.0f    /**< How far the laser sees the pot from the second mark.      */
 #define ABOUT_MM       35.0f    /**< The pot may be this much nearer or farther.               */
-#define BLOCKED_MM     120U     /**< Nearer than this, it stops. The fork reaches 65.          */
+#define BLOCKED_MM     120U     /**< Nearer than this, it stops. The fork reaches 72.          */
 #define CLEAR_MM       140U     /**< Farther than this for CLEAR_MS, it goes on.               */
 #define CLEAR_MS       500U     /**< See CLEAR_MM.                                             */
 #define BLIND_MS       400U     /**< After a mark, no other is looked for in this long.        */

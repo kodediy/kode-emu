@@ -322,13 +322,13 @@ fn main() -> ExitCode {
             match read {
                 Some(Ok(o)) => {
                     if let Some(k) = &o.kode {
-                        k.say(&o.app);
+                        k.say(o.app.as_deref());
                         project = None;
                     }
                     for n in &o.notes {
                         eprintln!("kode-emu:   {n}");
                     }
-                    app = Some(o.app.clone());
+                    app = o.app.clone();
                     kode = Some(o);
                 }
                 Some(Err(e)) => {
@@ -374,10 +374,14 @@ fn main() -> ExitCode {
                 }
                 project = None;
             }
-            let kodeos_flash = if opened.is_some() || app.is_some() {
+            // A Kode project with no app yet is its table, and the Kode Dot at home.
+            let kodeos_flash = if opened.is_some() || app.is_some() || about.is_some() {
                 match kodeos::ensure() {
                     Ok((tag, flash)) => {
-                        eprintln!("kode-emu: the official kodeOS {tag}, the app installed into it");
+                        eprintln!(
+                            "kode-emu: the official kodeOS {tag}{}",
+                            if app.is_some() { ", the app installed into it" } else { "" }
+                        );
                         Some(flash)
                     }
                     Err(e) => {

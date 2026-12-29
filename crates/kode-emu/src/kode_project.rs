@@ -60,11 +60,6 @@ impl KodeProject {
             let parts = read(&root, PARTS)?;
             let circuit = if root.join(CIRCUIT).is_file() { read(&root, CIRCUIT)? } else { json!({}) };
             let (parts, mut notes) = format::read(parts, &circuit)?;
-            for p in parts["parts"].as_array().into_iter().flatten().filter(|_| format::is(&parts)) {
-                if let Some(file) = p["print"]["file"].as_str().filter(|f| !root.join("hardware").join(f).is_file()) {
-                    notes.push(said!("{0} is not there: {1}", p["id"].as_str().unwrap_or(""), file));
-                }
-            }
             let wired = wire(&parts, &circuit)?;
             notes.extend(wired.notes);
             Ok(KodeProject { root, j3: wired.j3, notes, pins: wired.pins, parts, circuit })
@@ -73,6 +68,20 @@ impl KodeProject {
 
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// The pieces whose file for the slicer is not made yet.
+    pub fn not_to_print(&self) -> Vec<Said> {
+        let all = self.parts["parts"].as_array().into_iter().flatten().filter(|_| format::is(&self.parts));
+        all.filter_map(|p| {
+            let file = p["print"]["file"].as_str().filter(|f| !self.root.join("hardware").join(f).is_file())?;
+            Some(said!(
+                "{0} is on the table; its file for the 3D printer is not made yet: hardware/{1}",
+                p["id"].as_str().unwrap_or(""),
+                file
+            ))
+        })
+        .collect()
     }
 
     /// Leaves each app its `pins.h`, to be compiled with.
@@ -89,8 +98,9 @@ impl KodeProject {
     }
 
     /// What was read, on the terminal, with @app the build it runs.
-    pub fn say(&self, app: &Path) {
-        eprintln!("kode-emu: the Kode project {}, with {}", name(&self.root), app.display());
+    pub fn say(&self, app: Option<&Path>) {
+        let app = app.map_or("no app yet".into(), |app| app.display().to_string());
+        eprintln!("kode-emu: the Kode project {}, with {app}", name(&self.root));
         for p in &self.j3 {
             let pins: Vec<String> =
                 p.pins.iter().map(|(n, pos)| format!("{n} on IO{}", parts::gpio(*pos).unwrap_or_default())).collect();
@@ -194,7 +204,7 @@ impl KodeProject {
             built.into_iter().max_by_key(|p| p.metadata().and_then(|m| m.modified()).ok())
         };
         let (app, bin) = apps.iter().find_map(|a| Some((a, built(a)?))).ok_or_else(|| {
-            said!("The app in firmware/{0} is not built yet, and Kode Emu does not build it: run kode build firmware/{0} in the project", name(first))
+            said!("The app in firmware/{0} is not built yet, and Kode Emu does not build it: run idf.py build in that folder and open the project again", name(first))
         })?;
         if apps.len() > 1 {
             let others: Vec<String> = apps.iter().filter(|a| *a != app).map(|a| name(a)).collect();
@@ -851,7 +861,7 @@ mod tests {
         write("firmware/arm/CMakeLists.txt", "project(arm)");
         let p = KodeProject::open(&root).unwrap().unwrap();
         assert!(p.scene().is_none());
-        assert!(p.app(&mut vec![]).unwrap_err().to_string().contains("kode build firmware/arm"));
+        assert!(p.app(&mut vec![]).unwrap_err().to_string().contains("firmware/arm is not built yet"));
         write(".kode/artifacts/firmware/arm/arm.bin", "cloud");
         assert!(p.app(&mut vec![]).unwrap().ends_with(".kode/artifacts/firmware/arm/arm.bin"));
         std::thread::sleep(std::time::Duration::from_millis(20));

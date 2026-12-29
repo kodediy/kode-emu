@@ -342,7 +342,7 @@ export class Wires {
 
   /** For whoever looks from outside: mm, the points of each that are inside something, and whose wires go through whose. */
   figures() {
-    return { ms: this.ms ?? null, not_drawn: this.notDrawn, crossed: this.crossed(), ribbons: Object.fromEntries(this.ribbons.map((r) => [r.id, r.path ? { mm: Math.round(r.long), wires: r.wires.length, inside: this.touching(r), tightest_mm: Math.round(tightest(r.path)) } : null])) };
+    return { ms: this.ms ?? null, laying: this.ms === undefined && this.ribbons.length > 0, not_drawn: this.notDrawn, crossed: this.crossed(), ribbons: Object.fromEntries(this.ribbons.map((r) => [r.id, r.path ? { mm: Math.round(r.long), wires: r.wires.length, inside: this.touching(r), tightest_mm: Math.round(tightest(r.path)) } : null])) };
   }
 }
 

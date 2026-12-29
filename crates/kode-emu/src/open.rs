@@ -47,8 +47,8 @@ impl std::fmt::Display for Said {
 #[derive(Debug)]
 pub struct Opened {
     pub kode: Option<KodeProject>,
-    /// The app, already built.
-    pub app: PathBuf,
+    /// The app, already built; None, a project whose app is not: its table is there all the same.
+    pub app: Option<PathBuf>,
     /// The name it gives itself.
     pub title: String,
     /// What a person should know of it: a part left out, one guessed.
@@ -63,7 +63,7 @@ impl Opened {
             None => json!({"title": self.title}),
         };
         about["kind"] = json!(if self.kode.is_some() { "project" } else { "app" });
-        about["path"] = json!(self.kode.as_ref().map_or(self.app.as_path(), KodeProject::root));
+        about["path"] = json!(self.kode.as_ref().map(KodeProject::root).or(self.app.as_deref()));
         about["app"] = json!(self.app);
         about["notes"] = self.notes.iter().map(Said::json).collect();
         about
@@ -72,7 +72,8 @@ impl Opened {
     /// The same, as `kode-emu run` takes it.
     pub fn args(&self) -> Vec<std::ffi::OsString> {
         let project = self.kode.as_ref().map(|k| k.root().into());
-        project.into_iter().chain(["--app".into(), self.app.clone().into()]).collect()
+        let app = self.app.iter().flat_map(|app| ["--app".into(), app.clone().into()]);
+        project.into_iter().chain(app).collect()
     }
 }
 
@@ -106,7 +107,7 @@ pub fn open(path: &Path) -> Result<Opened, Said> {
     match crate::kode_project::idf_build(&path) {
         Some(built) => app(built),
         None if path.join("CMakeLists.txt").is_file() => Err(said!(
-            "The app in {0} is not built yet, and Kode Emu does not build it: build it and open it again",
+            "The app in {0} is not built yet, and Kode Emu does not build it: run idf.py build in that folder and open it again",
             name(&path)
         )),
         None => Err(said!("{0} is not a Kode project: it has no hardware/parts.json", name(&path))),
@@ -120,7 +121,7 @@ pub fn app(app: PathBuf) -> Result<Opened, Said> {
         kode: None,
         title: image.title.clone().unwrap_or_else(|| name(&app)),
         notes: notes_of(&image, &app),
-        app,
+        app: Some(app),
     })
 }
 
@@ -132,15 +133,19 @@ pub fn project(dir: &Path, app: Option<PathBuf>) -> Result<Opened, Said> {
     notes.extend(kode.too_big());
     kode.write_pins();
     let app = match app {
-        Some(app) => app,
-        None => kode.app(&mut notes)?,
+        Some(app) => Some(app),
+        // What it is made of can be looked at before there is an app.
+        None => kode.app(&mut notes).map_err(|why| notes.push(why)).ok(),
     };
-    let image = read_app(&app)?;
-    notes.extend(notes_of(&image, &app));
-    if kode.stale(&app) {
-        notes.push(said!("{0} was compiled for other wires than the circuit has now: compile it again", name(&app)));
+    if let Some(app) = &app {
+        let image = read_app(app)?;
+        notes.extend(notes_of(&image, app));
+        if kode.stale(app) {
+            notes.push(said!("{0} was compiled for other wires than the circuit has now: compile it again", name(app)));
+        }
     }
     crate::design::refresh(kode.root(), &kode.turns(), &mut notes);
+    notes.extend(kode.not_to_print());
     if let Some(scene) = kode.scene() {
         let wired = parts::wired(&kode.j3);
         let world = kode_physics::World::open(&scene, &wired)
@@ -348,15 +353,30 @@ mod tests {
 
         write("lamp/hardware/parts.json", br#"{"title": "Lamp", "parts": []}"#);
         write("lamp/firmware/lamp/CMakeLists.txt", b"project(lamp)");
+        // Its app not compiled yet: its table, and what to do.
+        let bare = open(&root.join("lamp")).unwrap();
+        assert_eq!((&bare.app, bare.about()["app"].is_null()), (&None, true));
+        assert_eq!(bare.args(), [root.join("lamp").into_os_string()]);
+        assert!(bare.notes.iter().any(|n| n.to_string().contains("run idf.py build")), "{:?}", bare.notes);
         let built = write("lamp/.kode/artifacts/firmware/lamp/lamp.bin", &an_app("A"));
         for inside in ["lamp", "lamp/hardware", "lamp/firmware/lamp"] {
             let o = open(&root.join(inside)).unwrap();
-            assert_eq!((o.title.as_str(), &o.app), ("Lamp", &built), "{inside}");
+            assert_eq!((o.title.as_str(), o.app.as_ref()), ("Lamp", Some(&built)), "{inside}");
         }
         let another = write("lamp/other.bin", &an_app("B"));
         let o = open(&another).unwrap();
-        assert_eq!((o.title.as_str(), &o.app), ("Lamp", &another), "with its project's parts");
+        assert_eq!((o.title.as_str(), o.app.as_ref()), ("Lamp", Some(&another)), "with its project's parts");
         assert_eq!(o.about()["path"], json!(root.join("lamp")));
+
+        let shade =
+            br#"{"version": 1, "title": "Lamp", "parts": [{"id": "shade", "print": {"file": "print/shade.3mf"}}]}"#;
+        write("lamp/hardware/parts.json", shade);
+        let printed = || {
+            open(&root.join("lamp")).unwrap().notes.iter().all(|n| !n.to_string().contains("hardware/print/shade.3mf"))
+        };
+        assert!(!printed());
+        write("lamp/hardware/print/shade.3mf", b"");
+        assert!(printed());
 
         write("lamp/hardware/physics/scene.xml", b"<mujoco><oops/></mujoco>");
         assert!(open(&root.join("lamp")).unwrap_err().to_string().contains("scene.xml"));

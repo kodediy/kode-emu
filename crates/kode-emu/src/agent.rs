@@ -13,6 +13,19 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+/// Where this kode-emu is, for a terminal that does not find it by its name, and the examples that came with it.
+fn here() -> String {
+    let me = std::env::current_exe().map_or("kode-emu".into(), |p| p.display().to_string());
+    let examples = crate::files::home().join("examples");
+    let all: Vec<PathBuf> = ["servo-arm", "dimmer", "line-follower"].iter().map(|e| examples.join(e)).collect();
+    let all: Vec<String> = all
+        .iter()
+        .filter(|e| e.is_dir())
+        .filter_map(|e| Some(format!("`{}`", e.canonicalize().ok()?.display())))
+        .collect();
+    format!("\nThis one is `{me}`. Its examples: {}.\n", all.join(", "))
+}
+
 /// How to make an invention: the text, and the parts there are.
 pub fn guide() -> String {
     let mut parts = String::new();
@@ -32,6 +45,7 @@ pub fn guide() -> String {
         parts.push_str(&format!("| `{}` | {} | {} | {inputs} |\n", k.id, k.label, pins.join(", ")));
     }
     include_str!("../../../docs/MAKING.md")
+        .replace("<!-- HERE -->\n", &here())
         .replace("<!-- PARTS -->\n", &parts)
         .replace("<!-- LIBRARY -->\n", &crate::library::rows())
         .replace("<!-- DESIGNS -->\n", &crate::library::designs(&crate::files::home().join("library")))
@@ -75,6 +89,8 @@ fn ask_json(url: &str, method: &str, path: &str, body: &Value, wait: Duration) -
 const SOON: Duration = Duration::from_secs(20);
 /// The table's picture may need a browser opened first.
 const PICTURE: Duration = Duration::from_secs(90);
+/// The wires of a crowded table, on a slow computer.
+const LAID: Duration = Duration::from_secs(30);
 /// A test may last a day; its own limit ends it before.
 const TEST: Duration = Duration::from_secs(90_000);
 
@@ -92,13 +108,47 @@ fn picture(url: &str, path: &str) -> Result<Vec<u8>, String> {
     }
 }
 
+/// Whether the page of @look, its figures, has wires to lay yet: until it has
+/// loaded a table it says nothing of them.
+fn laying(look: &Value) -> bool {
+    let table = look["library"] != true && look["bodies"].as_object().is_some_and(|b| !b.is_empty());
+    table && (look["wires"].is_null() || look["wires"]["laying"] == true)
+}
+
+/// Into @said, [`how`]'s, what only a page that draws the table knows: how
+/// its wires go, and what it could not draw. Nothing, if there is no such page.
+pub fn drawn(url: &str, said: &mut Value) {
+    let Ok(look) = ask_json(url, "GET", "/api/look", &Value::Null, SOON) else { return };
+    let wires = &look["wires"];
+    if laying(&look) {
+        said["wires"] = json!("still being laid: look again in a moment");
+    } else if wires.is_object() {
+        let inside = wires["ribbons"].as_object().into_iter().flatten();
+        let inside: serde_json::Map<String, Value> = inside
+            .filter(|(_, r)| r["inside"].as_f64().is_some_and(|n| n > 0.0))
+            .map(|(id, r)| (id.clone(), r["inside"].clone()))
+            .collect();
+        said["wires"] = json!({"not_drawn": wires["not_drawn"], "crossed": wires["crossed"], "inside": inside});
+    }
+    said["errors"] = look["errors"].clone();
+}
+
 /// The Kode Dot's screen, a PNG.
 pub fn screen(url: &str) -> Result<Vec<u8>, String> {
     picture(url, "/api/screen.png")
 }
 
-/// The 3D table, a JPEG.
+/// The 3D table, a JPEG, with its wires: a page that has just opened takes some seconds to lay them.
 pub fn table(url: &str) -> Result<Vec<u8>, String> {
+    let first = picture(url, "/api/picture.jpg")?;
+    let laying = || ask_json(url, "GET", "/api/look", &Value::Null, SOON).is_ok_and(|l| self::laying(&l));
+    let until = Instant::now() + LAID;
+    if !laying() {
+        return Ok(first);
+    }
+    while Instant::now() < until && laying() {
+        std::thread::sleep(Duration::from_millis(300));
+    }
     picture(url, "/api/picture.jpg")
 }
 
@@ -339,12 +389,15 @@ fn running() -> Result<String, String> {
 
 pub fn look_command(out: Option<&Path>) -> ExitCode {
     let looked = running().and_then(|url| {
-        say(&how(&url)?);
-        let Some(dir) = out else { return Ok(()) };
-        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        for (name, bytes) in [("screen.png", screen(&url)?), ("table.jpg", table(&url)?)] {
-            std::fs::write(dir.join(name), bytes).map_err(|e| format!("{name}: {e}"))?;
+        let mut said = how(&url)?;
+        if let Some(dir) = out {
+            std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            for (name, bytes) in [("screen.png", screen(&url)?), ("table.jpg", table(&url)?)] {
+                std::fs::write(dir.join(name), bytes).map_err(|e| format!("{name}: {e}"))?;
+            }
+            drawn(&url, &mut said);
         }
+        say(&said);
         Ok(())
     });
     match looked {

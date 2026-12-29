@@ -637,6 +637,9 @@ async fn hold(clock: &(dyn Fn() -> Option<u64> + Sync), d: Duration, slack: Dura
     }
 }
 
+/// The firmware's clock going back by no more than this is no reset, ns.
+const OUT_OF_ORDER_NS: u64 = 50_000_000;
+
 /// How long the firmware's clock has run since this was made; the wall's,
 /// where there is none. The clock starts again at a chip reset (kodeOS going
 /// home reboots): what it ran is summed, step by step, a step back counting
@@ -656,8 +659,15 @@ impl Ran<'_> {
     fn so_far(&mut self) -> Duration {
         let Some(last) = self.last else { return self.since.elapsed() };
         if let Some(now) = (self.clock)() {
-            self.ran = self.ran.saturating_add(if now >= last { now - last } else { now });
-            self.last = Some(now);
+            // Two messages may come in the wrong order, a moment apart: the
+            // time stands still until the later one's. Only a reset goes back more.
+            if now >= last {
+                self.ran = self.ran.saturating_add(now - last);
+                self.last = Some(now);
+            } else if last - now > OUT_OF_ORDER_NS {
+                self.ran = self.ran.saturating_add(now);
+                self.last = Some(now);
+            }
         }
         Duration::from_nanos(self.ran)
     }
@@ -1729,6 +1739,19 @@ mod tests {
         hold(&|| Some(7), Duration::from_millis(50), Duration::from_millis(200)).await;
         let took = start.elapsed();
         assert!(took >= Duration::from_millis(250) && took < Duration::from_millis(1500), "{took:?}");
+    }
+
+    #[test]
+    fn a_clock_a_moment_back_is_no_reset() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        // Two threads of the board tell the time, one a little later.
+        let asked = AtomicU64::new(0);
+        let clock = move || Some(20_000_000_000 + 3_000 * (asked.fetch_add(1, Ordering::SeqCst) % 2));
+        let mut ran = Ran::new(&clock);
+        for _ in 0..10 {
+            ran.so_far();
+        }
+        assert_eq!(ran.so_far(), Duration::from_nanos(3_000));
     }
 
     #[tokio::test]

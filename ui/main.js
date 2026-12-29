@@ -160,8 +160,9 @@ setInterval(async () => {
     $("version").textContent = now.version = version;
     if (ms < (now.ms ?? 0)) read = [];   // it was reset
     now.ms = ms;
-    // Joined late, or in kodeOS itself: no app to wait for.
-    if (!now.putting && now.state === "running" && ms > 4000) now.ready = true;
+    // Joined late, or in kodeOS itself: no app to wait for. With one to put in,
+    // kodeOS takes 6 s of its own time to do it, and then the clock starts again.
+    if (!now.putting && now.state === "running" && ms > (now.opened?.app ? 9000 : 4000)) now.ready = true;
     read.push({ ms, at });
     if (read.length > 4) read.shift();
     now.pace = read.length > 1 ? (ms - read[0].ms) / (at - read[0].at) : null;

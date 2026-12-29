@@ -51,7 +51,7 @@ pub struct Table {
 impl Table {
     /// The scene of @xml, moved and looked at by the parts of @wired (J3's).
     /// @news takes what happens ([`World::news`]), and
-    /// @poses takes where everything is, each time it is said, and @senses
+    /// @poses takes where everything is and what has hit what, each time it is said, and @senses
     /// what the sensors see, each time that
     /// changes, and says whether it reached the Kode Dot.
     pub fn open(
@@ -130,7 +130,9 @@ impl Table {
                     let now = world.at_ns();
                     if told.is_none_or(|t| now < t || now - t >= POSES_NS) {
                         told = Some(now);
-                        poses(world.poses());
+                        let mut is = world.poses();
+                        is.extend(world.knocks());
+                        poses(is);
                     }
                 }
             })

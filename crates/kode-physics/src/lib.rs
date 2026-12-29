@@ -9,6 +9,7 @@
 
 mod fits;
 pub use fits::Sunk;
+mod knock;
 mod motor;
 mod news;
 
@@ -88,6 +89,7 @@ extern "C" {
     fn kp_most(m: *const Model, i: c_int) -> f64;
     fn kp_touches(d: *const Data) -> c_int;
     fn kp_touch(m: *const Model, d: *const Data, i: c_int, geom: *mut c_int, body: *mut c_int);
+    fn kp_knock(m: *const Model, d: *const Data, i: c_int, at: *mut f64) -> f64;
     fn kp_root(m: *const Model, i: c_int) -> c_int;
     fn kp_moves(m: *const Model, i: c_int) -> c_int;
     fn kp_apart(m: *const Model, d: *const Data, a: c_int, b: c_int, most: f64) -> f64;
@@ -271,6 +273,8 @@ pub struct World {
     step_ns: u64,
     /// What happens, for the journal.
     heed: news::Heed,
+    /// What hits what, for whoever makes it sound.
+    knocks: knock::Knocks,
 }
 
 // MuJoCo's model and data are plain memory, only ever touched through this.
@@ -313,6 +317,7 @@ impl World {
             at_ns: None,
             step_ns,
             heed: news::Heed::default(),
+            knocks: knock::Knocks::default(),
         };
         // kode-emu's part is called without dashes.
         let same = |a: &str, b: &str| a.replace('-', "_") == b.replace('-', "_");
@@ -627,6 +632,7 @@ impl World {
             self.see();
             self.at_ns = Some(self.at_ns() + self.step_ns);
             self.heed_touches();
+            self.hear_knocks();
         }
     }
 
@@ -891,7 +897,8 @@ impl World {
 
     /// Where everything is, little-endian: the emulated time in ms (f64);
     /// each body's place and turn (w first) in the world, seven f32; each
-    /// servo's angle sent, angle and torque, three f32.
+    /// servo's angle sent, angle and torque, three f32; each motor's speed
+    /// (rad/s) and current (A), two f32. After them, [`World::knocks`].
     pub fn poses(&self) -> Vec<u8> {
         let mut out = (self.at_ns() as f64 / 1e6).to_le_bytes().to_vec();
         let mut put = |v: f64| out.extend((v as f32).to_le_bytes());
@@ -904,6 +911,11 @@ impl World {
             let (mut angle, mut force) = (0.0, 0.0);
             unsafe { kp_servo(self.model, self.data, s.actuator, &mut angle, &mut force) };
             [s.pulse_ns.map_or(angle, |ns| s.angle(ns)), angle, force].into_iter().for_each(&mut put);
+        }
+        for m in &self.motors {
+            // SAFETY: a motor's actuator is one of the model's, on a hinge.
+            put(unsafe { kp_speed(self.model, self.data, m.actuator) });
+            put(m.does.amps);
         }
         out
     }

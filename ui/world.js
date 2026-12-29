@@ -4,6 +4,7 @@
 
 import * as THREE from "three";
 import { GLASS, loader } from "./dot.js";
+import { POSE, SERVO } from "./link.js";
 import { Smoke } from "./smoke.js";
 import { called } from "./words.js";
 import { RoundedBoxGeometry } from "./vendor/RoundedBoxGeometry.js";
@@ -12,8 +13,6 @@ import { creased } from "./crease.js";
 
 /** The picture is this far behind the last pose heard, so there is always a next one to go to. */
 const BEHIND_MS = 34;
-/** Bodies' poses are seven numbers; servos' states, three. */
-const POSE = 7, SERVO = 3;
 /** The trail: its marks, how long it lasts, and how thick it is where the tip goes slowly. */
 const TRAIL = { most: 2400, ms: 14000, r: 0.0009, step: 0.0007 };
 export const SERVO_OUTSIDE = /^(CASE|LABEL|OUTPUT)/;

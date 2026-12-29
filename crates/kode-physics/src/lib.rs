@@ -607,6 +607,7 @@ impl World {
             // The first time heard, a reset, or a jump: from here on.
             _ => {
                 self.at_ns = Some(ns);
+                self.heed.clock_from(ns);
                 return;
             }
         };
@@ -1142,6 +1143,18 @@ mod tests {
         assert!(touch["speed_mm_s"].as_f64().unwrap() > 10.0, "{touch}");
         assert!(is("goes").is_some() && is("table").is_some(), "{told:?}");
         assert!(far(&w).1 < 1.0, "{:?}", far(&w));
+
+        // The Kode Dot starts its app and counts from nothing again: what comes near is not missed.
+        w.grab(None);
+        assert!(w.put("post", [x, y + 0.25], None, 0.5));
+        w.run_to(10 * MS);
+        w.watch();
+        assert!(w.put("post", [x, y + 0.15], None, 0.5));
+        for ms in (10..200).step_by(5) {
+            w.run_to(ms * MS);
+            w.news();
+        }
+        assert!(far(&w).1 < least - 50.0, "{:?}", far(&w));
     }
 
     #[test]

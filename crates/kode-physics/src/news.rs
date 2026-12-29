@@ -92,6 +92,14 @@ impl Heed {
         Heed { things, near, ..Heed::default() }
     }
 
+    /// The clock says @now and not what follows the last step: the Kode Dot has
+    /// started again, or was waited for. What waits for a time is not held up.
+    pub(crate) fn clock_from(&mut self, now: u64) {
+        (self.said_ns, self.near_ns) = (None, None);
+        self.things.iter_mut().for_each(|t| t.slow = None);
+        self.touches.iter_mut().for_each(|t| (t.since, t.last) = (now, now));
+    }
+
     fn tell(&mut self, ms: u64, is: &str, mut what: Value) {
         what["is"] = json!(is);
         what["ms"] = json!(ms);

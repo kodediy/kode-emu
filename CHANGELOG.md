@@ -32,9 +32,13 @@ change how kode-emu is used, and says so here.
   and `look` says why a wire is not drawn.
 - **A test's `expect_console` only hears the Kode Dot**, not the emulator's own
   lines, and `look` calls each part by its `id`.
+- **What stands on something that turns stays where it is**, if its friction is
+  enough: it crept outwards.
 
 ### Added
 
+- **The Kode Dot, its Robotics and Maker modules and the two sensors in the
+  CAD**: an AI measures them and puts them in a design, as it does the servo.
 - **WiFi with nothing to install**: the firmware of the Kode Dot's ESP32-C5
   comes built with kode-emu (`radio/`), and no longer needs ESP-IDF. The Mac app
   has WiFi too. `--no-phone` runs without the Bluetooth phone, which needs Python.

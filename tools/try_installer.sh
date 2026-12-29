@@ -5,6 +5,7 @@
 # published.
 #     tools/try_installer.sh FOLDER
 set -euo pipefail
+trap 'echo "stopped at line $LINENO"' ERR
 cd "$(dirname "$0")/.."
 [ -n "${CI:-}" ] || { echo "only on a CI machine: it replaces the Kode Emu in /Applications" >&2; exit 2; }
 mkdir -p "$1"
@@ -66,7 +67,8 @@ hdiutil attach -quiet "$out/Kode-Emu.dmg"
 open "/Volumes/Kode Emu"; sleep 4; picture installer
 # What it asks a person, only to be seen.
 "/Volumes/Kode Emu/Kode Emu.app/Contents/MacOS/kode-emu-app" > "$out/asks.log" 2>&1 &
-sleep 5; picture asks; kill $! || true; within 20 stopped
+asks=$!
+sleep 5; picture asks; kill $asks; within 20 stopped
 "/Volumes/Kode Emu/Kode Emu.app/Contents/MacOS/kode-emu-app" --to-applications > "$out/moving.log" 2>&1 || bad "from the disk image"
 within 120 on || bad "it did not open from Applications"
 is $old || bad "another version in Applications"

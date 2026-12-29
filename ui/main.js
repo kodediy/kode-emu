@@ -89,6 +89,7 @@ const look = (what, at_once) => { $("about").classList.toggle("away", what !== "
   stage.lay(world ? b.union(world.start()) : b);
 }
 look("all", true);
+await stage.warm();
 stage.host.classList.add("laid");
 
 if (opened?.title) {

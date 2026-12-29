@@ -71,6 +71,7 @@ export class Library {
     try {
       this.pieces = await Promise.all(this.parts.map((p) => this.piece(p)));
       for (const p of this.pieces) { stage.scene.add(p.group); this.tags.append(p.tag); }
+      await stage.warm();
       say.textContent = t("The parts, as big as they are. Press one to pick it up.");
     } catch (e) { console.error(e); say.textContent = t("The parts could not be got out: {x}", e.message); }
     host.classList.add("laid");

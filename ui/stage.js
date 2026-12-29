@@ -61,9 +61,43 @@ export class Stage {
     this.renderer.setAnimationLoop(asleep ? null : (now) => {
       const from = performance.now();
       this.step(now);
-      if (!UNSEEN) this.draw();
+      if (!UNSEEN && !this.warming) this.draw();
       this.took = performance.now() - from;
     });
+  }
+
+  /** Hands all that is on it to the graphics card a little at a time, before it is seen:
+   *  drawn for the first time in one go, it holds the window for some tenths of a second. */
+  async warm() {
+    if (UNSEEN) return;
+    this.warming = true;
+    try {
+      const r = this.renderer, pictures = new Set(), shapes = new Set();
+      await r.compileAsync(this.scene, this.camera);
+      this.scene.traverse((o) => {
+        if (o.isMesh) shapes.add(o.geometry);
+        for (const m of [o.material ?? []].flat()) for (const v of Object.values(m)) if (v?.isTexture && v.image && !v.isRenderTargetTexture) pictures.add(v);
+      });
+      let from = performance.now();
+      // Not a requestAnimationFrame: a covered window has none, and would never open.
+      const breathe = async () => {
+        if (performance.now() - from < 8) return;
+        await new Promise((next) => setTimeout(next));
+        from = performance.now();
+      };
+      for (const p of pictures) { r.initTexture(p); await breathe(); }
+      // A shape goes over when it is first drawn: each is, on a single dot that nobody sees.
+      const dot = new THREE.WebGLRenderTarget(1, 1), one = new THREE.Mesh(undefined, new THREE.MeshBasicMaterial()), alone = new THREE.Scene().add(one);
+      one.frustumCulled = false;
+      for (const g of shapes) {
+        one.geometry = g;
+        r.setRenderTarget(dot);
+        r.render(alone, this.camera);
+        r.setRenderTarget(null);
+        await breathe();
+      }
+      dot.dispose(); one.material.dispose();
+    } finally { this.warming = false; }
   }
 
   /** Kode's mat under what stands on @box, of the smallest size it all fits on. */

@@ -259,7 +259,7 @@ enum Want {
 }
 
 /// What can be asked of a body, of a servo and of a motor: see [`kode_physics::World::state`].
-const OF_BODY: [&str; 6] = ["x_mm", "y_mm", "z_mm", "moved_mm", "tilt_deg", "touches"];
+const OF_BODY: [&str; 7] = ["x_mm", "y_mm", "z_mm", "moved_mm", "tilt_deg", "design_tilt_deg", "touches"];
 const OF_SERVO: [&str; 5] = ["angle_deg", "sent_deg", "off_deg", "torque_mNm", "overcome_ms"];
 const OF_MOTOR: [&str; 4] = ["rpm", "current_mA", "torque_mNm", "stalled_ms"];
 

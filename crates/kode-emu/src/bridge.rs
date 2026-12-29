@@ -247,8 +247,10 @@ pub struct Config {
     pub sdk: Option<PathBuf>,
     /// What J3 starts with (a project's bench.json).
     pub j3: Vec<crate::parts::Plugged>,
-    /// What its servos move: a MuJoCo scene, and what the project says of itself.
-    pub table: Option<(PathBuf, Value)>,
+    /// What its servos move: a MuJoCo scene.
+    pub table: Option<PathBuf>,
+    /// What was opened, as [`crate::open::Opened::about`] says it.
+    pub about: Option<Value>,
     /// A project's app: installed into the kodeOS it boots, at every boot.
     pub app: Option<PathBuf>,
 }
@@ -578,6 +580,10 @@ pub struct Bridge {
     serial: Mutex<Option<Arc<Serial>>>,
     /// What the servos move, laid with the first boot.
     table: std::sync::OnceLock<crate::table::Table>,
+    /// Something else to run instead, for whoever runs this.
+    next: tokio::sync::watch::Sender<Option<Arc<crate::open::Opened>>>,
+    /// This run's own number: a page that finds another one starts again.
+    pub run: u64,
     /// The computer at the other end of the USB cable, started with the first boot.
     usb: std::sync::OnceLock<UsbHost>,
     /// The USB host's frames, as esp-emu's transfers on the USB-C port.
@@ -646,6 +652,8 @@ impl Bridge {
             installing: Arc::new(tokio::sync::Mutex::new(())),
             serial: Mutex::new(None),
             table: std::sync::OnceLock::new(),
+            next: tokio::sync::watch::Sender::new(None),
+            run: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_micros() as u64),
             usb: std::sync::OnceLock::new(),
             usb_link: Mutex::new(crate::usblink::Link::new()),
             next_id: AtomicU64::new(1),
@@ -668,7 +676,7 @@ impl Bridge {
     /// The table laid, once: a scene that is wrong is said, and the Kode Dot
     /// runs without it.
     fn lay_table(self: &Arc<Self>) {
-        let Some((xml, _)) = self.cfg.table.as_ref().filter(|_| self.table.get().is_none()) else { return };
+        let Some(xml) = self.cfg.table.as_ref().filter(|_| self.table.get().is_none()) else { return };
         let servos: Vec<String> =
             self.cfg.j3.iter().filter(|p| crate::parts::is_servo(p)).map(|p| p.name.clone()).collect();
         let pages = Arc::downgrade(self);
@@ -682,6 +690,24 @@ impl Bridge {
             Err(e) => {
                 self.lock().wrong.push(format!("the table is empty, as its scene does not load: {e}"));
                 self.line(&format!("[kode-emu] the table: {e}"));
+            }
+        }
+    }
+
+    /// Run @what instead of this: see [`crate::run::run`].
+    pub fn open(&self, what: crate::open::Opened) {
+        self.next.send_replace(Some(Arc::new(what)));
+    }
+
+    /// What to run instead, once there is something.
+    pub async fn next(&self) -> Arc<crate::open::Opened> {
+        let mut next = self.next.subscribe();
+        loop {
+            if let Some(o) = next.borrow_and_update().clone() {
+                return o;
+            }
+            if next.changed().await.is_err() {
+                std::future::pending::<()>().await;
             }
         }
     }
@@ -1268,7 +1294,7 @@ impl Bridge {
         json!({
             "version": env!("CARGO_PKG_VERSION"),
             "dot": st.state, "app": st.app, "sim_ms": sim_ms,
-            "project": self.cfg.table.as_ref().map(|(_, about)| about["title"].clone()),
+            "project": self.cfg.about.as_ref().map(|about| about["title"].clone()),
             "parts": parts, "table": table, "wrong": wrong,
             "console": st.recent.iter().skip(tail).collect::<Vec<_>>(),
         })

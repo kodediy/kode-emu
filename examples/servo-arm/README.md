@@ -26,7 +26,9 @@ kode-emu run examples/servo-arm --no-open
 ```
 
 Then open `http://127.0.0.1:8765/ui/`. The Mac app (`tools/make_app.sh`) opens on
-this project by itself, with the app in `.kode/artifacts/` already built.
+this project by itself, with the app in `.kode/artifacts/` already built; from it,
+**Open…** or dropping it on the window opens any other project's folder, or an
+app's `.bin`.
 
 Press the Kode Dot's top button: the arm writes KODE in the air and knocks the
 tower down.

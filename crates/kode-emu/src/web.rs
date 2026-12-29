@@ -53,7 +53,8 @@ pub fn app(bridge: Arc<Bridge>) -> Router {
         .route("/api/how", get(how))
         .route("/api/screen.png", get(screen))
         .route("/api/picture.jpg", get(picture_of_table))
-        .route("/api/try", post(try_it));
+        .route("/api/try", post(try_it))
+        .route("/api/open", get(opened).post(open));
     let web = web_dir();
     if web.exists() {
         // Asked again every time: the page is read from disk on every request
@@ -195,9 +196,47 @@ async fn scene(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Respons
         return forbidden();
     }
     match bridge.table() {
-        Some(t) => Json(json!({"scene": t.scene(), "project": bridge.cfg.table.as_ref().map(|(_, about)| about)}))
-            .into_response(),
+        Some(t) => Json(json!({"scene": t.scene(), "project": bridge.cfg.about})).into_response(),
         None => refuse(StatusCode::NOT_FOUND, "nothing on this table moves"),
+    }
+}
+
+/// What is open: `kind` (a "project", an "app" by itself, or "other"), its
+/// `title` and `path`, the `app` it runs and its `notes`, each a text and what
+/// goes in its `{0}`; and `run`, this run's number.
+async fn opened(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Response {
+    if !bridge.origin_ok(origin(&headers)) {
+        return forbidden();
+    }
+    let mut said = bridge.cfg.about.clone().unwrap_or_else(|| json!({"kind": "other", "notes": []}));
+    said["name"] = said["title"].clone();
+    said["run"] = json!(bridge.run);
+    Json(said).into_response()
+}
+
+/// POST `{"path": "/whole/path"}`: that project's folder or that app's .bin
+/// instead of what runs. It is read whole before anything is stopped: 422 and
+/// why, when it cannot be opened, and nothing changes. With 200 kode-emu starts
+/// again with it, at this same address: it does not answer for some seconds,
+/// and then `GET` says another `run`.
+async fn open(State(bridge): State<Arc<Bridge>>, headers: HeaderMap, Json(asked): Json<serde_json::Value>) -> Response {
+    if !bridge.origin_ok(origin(&headers)) {
+        return forbidden();
+    }
+    let Some(path) = asked["path"].as_str().map(PathBuf::from) else {
+        return refuse(StatusCode::BAD_REQUEST, "open what?");
+    };
+    match tokio::task::spawn_blocking(move || crate::open::open(&path)).await {
+        Ok(Ok(o)) => {
+            let name = o.title.clone();
+            bridge.open(o);
+            Json(json!({"ok": true, "name": name})).into_response()
+        }
+        Ok(Err(e)) => {
+            let said = json!({"ok": false, "error": e.to_string(), "said": e.json()});
+            (StatusCode::UNPROCESSABLE_ENTITY, Json(said)).into_response()
+        }
+        Err(e) => refuse(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     }
 }
 

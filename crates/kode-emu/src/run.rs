@@ -27,8 +27,12 @@ pub struct Args {
     pub until_eof: bool,
     /// Where to keep how the 3D table goes.
     pub looks: Option<PathBuf>,
-    /// What its servos move, a MuJoCo scene, and what the project says of itself.
-    pub table: Option<(PathBuf, serde_json::Value)>,
+    /// What its servos move, a MuJoCo scene.
+    pub table: Option<PathBuf>,
+    /// What was opened, for a page.
+    pub about: Option<serde_json::Value>,
+    /// Its window is open already, from what ran before it.
+    pub window_open: bool,
     pub save_state: bool,
     /// The project it runs, its bench and the kode-sdk to build it again with.
     pub project: Option<crate::project::Project>,
@@ -143,6 +147,7 @@ pub async fn run(a: Args) -> i32 {
         sdk: a.sdk.clone(),
         j3: a.j3.clone(),
         table: a.table.clone(),
+        about: a.about.clone(),
         app: a.app.clone(),
     });
     // Not println!, which panics once the terminal's pipe is closed
@@ -163,24 +168,73 @@ pub async fn run(a: Args) -> i32 {
         tokio::spawn(keep_looks(bridge.clone(), dir));
     }
     let mut stop = stopped();
-    let mut ended = eof.clone();
-    let code = tokio::select! {
-        started = bridge.start() => match started {
+    let work = async {
+        let started = tokio::select! {
+            started = bridge.start() => started,
+            // Not on yet, so its window is not open either.
+            next = bridge.next() => return End::Next(next, a.window_open),
+        };
+        match started {
             // A project's app is installed by every boot (Bridge::boot).
-            Ok(()) => serve(&bridge, &a, &mut states, &mut stop, &mut ended).await,
+            Ok(()) => serve(&bridge, &a, &mut states).await,
             Err(e) => {
                 eprintln!("kode-emu: {e}");
-                1
+                End::Code(1)
             }
-        },
-        _ = stop.changed() => 0,
-        _ = eof.wait_for(|e| *e), if a.until_eof => 0,
+        }
     };
+    let end = tokio::select! {
+        end = work => end,
+        _ = stop.changed() => End::Code(0),
+        _ = eof.wait_for(|e| *e), if a.until_eof => End::Code(0),
+    };
+    if matches!(end, End::Next(..)) {
+        // Whoever asked for it is answered first.
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
     install::withdraw();
     server.abort();
     bridge.close().await;
     emu::stop_all().await;
-    code
+    match end {
+        End::Code(code) => code,
+        End::Next(next, window_open) => instead(&a, port, &next, window_open),
+    }
+}
+
+/// How a run ends: with an exit code, or in another one, and whether the
+/// window is open by then.
+enum End {
+    Code(i32),
+    Next(Arc<crate::open::Opened>, bool),
+}
+
+/// This same process, from the start and with @next: the page keeps its
+/// address and whoever started it keeps its pipes. Returns only if it cannot.
+fn instead(a: &Args, port: u16, next: &crate::open::Opened, window_open: bool) -> i32 {
+    use std::os::unix::process::CommandExt;
+    eprintln!("kode-emu: opening {}", next.title);
+    let me = std::env::current_exe().unwrap_or_else(|_| "kode-emu".into());
+    let mut c = std::process::Command::new(me);
+    c.arg("run").args(next.args()).args(["--port", &port.to_string()]).arg("--sd").arg(&a.sd);
+    let flags = [
+        (!a.open || window_open, "--no-open"),
+        (window_open, "--window-open"),
+        (!a.wifi, "--no-wifi"),
+        (a.restrict, "--no-internet"),
+        (!a.sd_in, "--no-sd"),
+        (a.exit_on_crash, "--exit-on-crash"),
+        (a.until_eof, "--until-eof"),
+    ];
+    c.args(flags.into_iter().filter(|(on, _)| *on).map(|(_, flag)| flag));
+    for (h, g) in &a.forwards {
+        c.args(["--forward", &format!("{h}:{g}")]);
+    }
+    if let Some(dir) = &a.looks {
+        c.arg("--looks").arg(dir);
+    }
+    eprintln!("kode-emu: could not start again: {}", c.exec());
+    1
 }
 
 /// SIGTERM, SIGHUP (a closed terminal) and SIGINT (Ctrl-C), from the
@@ -198,13 +252,7 @@ pub fn stopped() -> watch::Receiver<bool> {
     rx
 }
 
-async fn serve(
-    bridge: &Arc<Bridge>,
-    a: &Args,
-    states: &mut mpsc::UnboundedReceiver<(String, String)>,
-    stop: &mut watch::Receiver<bool>,
-    eof: &mut watch::Receiver<bool>,
-) -> i32 {
+async fn serve(bridge: &Arc<Bridge>, a: &Args, states: &mut mpsc::UnboundedReceiver<(String, String)>) -> End {
     let url = format!("http://127.0.0.1:{}/", bridge.cfg.http_port);
     let serial = bridge.serial_path().unwrap_or_default();
     eprintln!("kode-emu: the Kode Dot is at {url}  (Ctrl-C to stop)");
@@ -226,6 +274,7 @@ async fn serve(
     // The window's browser: when it goes, the window was closed, and so is
     // the simulator.
     let mut window = if a.open { crate::window::open(&url) } else { None };
+    let watched = window.is_some() || a.window_open;
 
     if !a.until_eof {
         read_terminal(bridge.clone());
@@ -237,25 +286,28 @@ async fn serve(
     let mut empty_since = None::<std::time::Instant>;
     loop {
         tokio::select! {
-            _ = stop.changed() => return 0,
-            _ = eof.wait_for(|e| *e), if a.until_eof => return 0,
-            _ = tick.tick(), if window.is_some() => {
+            next = bridge.next() => {
+                // Let go of, not dropped: that would close it.
+                std::mem::forget(window.take());
+                return End::Next(next, watched);
+            }
+            _ = tick.tick(), if watched => {
                 if bridge.page_count() > 0 || !bridge.ever_joined() {
                     empty_since = None;
                 } else if empty_since.get_or_insert_with(std::time::Instant::now).elapsed() >= WINDOW_GONE {
                     eprintln!("kode-emu: its window was closed");
-                    return 0;
+                    return End::Code(0);
                 }
             }
             _ = async { window.as_mut().unwrap().wait().await }, if window.is_some() => {
                 eprintln!("kode-emu: its window was closed");
-                return 0;
+                return End::Code(0);
             }
             Some((state, detail)) = states.recv() => {
                 if state == "crashed" {
                     eprintln!("kode-emu: the firmware crashed - {}", detail.lines().next().unwrap_or(""));
                     if a.exit_on_crash {
-                        return 2;
+                        return End::Code(2);
                     }
                 }
             }

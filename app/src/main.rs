@@ -1,23 +1,45 @@
 //! kode-emu as an app: a window, and in it the page that the kode-emu it
 //! carries serves. The emulator, the physics and the page are the same as from
-//! a terminal; this starts them, says how that goes, and stops them.
+//! a terminal; this starts them, says how that goes, and stops them. What a
+//! person picks or drops is told to the page as a path, and the page asks
+//! kode-emu for it (ui/open.js).
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::io::{BufRead, BufReader};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem, Submenu};
+use tauri::{
+    AppHandle, DragDropEvent, Manager, RunEvent, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
+};
 
 /// What kode-emu says once the Kode Dot is on, before its page's address.
 const SERVED: &str = "the Kode Dot is at ";
 /// How long it has to stop by itself.
 const STOP: Duration = Duration::from_secs(8);
 
-struct Engine(Mutex<Option<Child>>);
+/// The kode-emu that runs, and whether its page is in the window.
+#[derive(Default)]
+struct Engine {
+    child: Option<Child>,
+    served: bool,
+    /// Which one it is: what an earlier one says last is not heard.
+    turn: u32,
+}
+
+struct State {
+    engine: Mutex<Engine>,
+    /// The page that waits for it, as the window opened with it.
+    opening: tauri::Url,
+}
+
+fn engine_of(app: &AppHandle) -> std::sync::MutexGuard<'_, Engine> {
+    app.state::<State>().inner().engine.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 /// kode-emu itself: beside this program, in the app; in the checkout, its build.
 fn engine() -> PathBuf {
@@ -30,7 +52,7 @@ fn engine() -> PathBuf {
 }
 
 /// The folder with ui/, web/, parts/ and the example.
-fn home(app: &tauri::App) -> PathBuf {
+fn home(app: &AppHandle) -> PathBuf {
     app.path()
         .resource_dir()
         .ok()
@@ -46,13 +68,15 @@ fn looks() -> Option<PathBuf> {
     Some(app.with_file_name("kode-emu-looks")).filter(|d| d.is_dir())
 }
 
-fn start(app: &tauri::App) -> std::io::Result<Child> {
+/// kode-emu with @what, a project's folder or an app's .bin.
+fn spawn(app: &AppHandle, what: &Path) -> std::io::Result<Child> {
     let home = home(app);
-    // A project given on the command line, or the example it comes with.
-    let project = std::env::args_os().nth(1).map_or_else(|| home.join("examples/servo-arm"), PathBuf::from);
     let mut c = Command::new(engine());
-    c.arg("run")
-        .arg(project)
+    c.arg("run");
+    if what.is_file() {
+        c.arg("--app");
+    }
+    c.arg(what)
         // The C5's firmware is built with ESP-IDF, which whoever opens an app
         // does not have: no WiFi and no Bluetooth until it comes built.
         .args(["--port", "0", "--no-open", "--no-wifi", "--until-eof"]);
@@ -68,46 +92,139 @@ fn start(app: &tauri::App) -> std::io::Result<Child> {
         .spawn()
 }
 
-/// Call `name(text)` in the opening page.
-fn tell(w: &WebviewWindow, name: &str, text: &str) {
-    let _ = w.eval(format!("window.{name}?.({})", serde_json::json!(text)));
+/// Call `name(what)` in the page.
+fn tell(w: &WebviewWindow, name: &str, what: impl Into<serde_json::Value>) {
+    let _ = w.eval(format!("window.{name}?.({})", what.into()));
+}
+
+/// The Kode Dot with @what, instead of the one there is, from the page that waits.
+fn start(w: &WebviewWindow, what: PathBuf) {
+    let app = w.app_handle();
+    let turn = {
+        let mut e = engine_of(app);
+        e.turn += 1;
+        e.turn
+    };
+    if turn > 1 {
+        let _ = w.navigate(app.state::<State>().opening.clone());
+    }
+    let w = w.clone();
+    std::thread::spawn(move || {
+        let app = w.app_handle();
+        stop(app);
+        match spawn(app, &what) {
+            Ok(mut child) => {
+                let said = child.stderr.take();
+                {
+                    let mut e = engine_of(app);
+                    if e.turn != turn {
+                        drop(e);
+                        end(child); // something else was opened meanwhile
+                        return;
+                    }
+                    e.child = Some(child);
+                }
+                if let Some(said) = said {
+                    follow(&w, said, turn);
+                }
+            }
+            Err(e) => failed(&w, &format!("{}: {e}", engine().display())),
+        }
+    });
 }
 
 /// What kode-emu says as it starts, in the window; its page, once it is there.
-fn follow(w: WebviewWindow, said: impl std::io::Read) {
+/// It starts again by itself when something else is opened, and the page with
+/// it: only its end, while it is still the one that runs, is a failure.
+fn follow(w: &WebviewWindow, said: impl std::io::Read, turn: u32) {
     let mut last: Vec<String> = vec![];
-    let mut served = false;
     for line in BufReader::new(said).lines().map_while(Result::ok) {
         eprintln!("{line}");
-        if served {
-            continue;
-        }
-        if let Some(url) = line.split(SERVED).nth(1).and_then(|r| r.split_whitespace().next()) {
-            if let Ok(url) = format!("{url}ui/").parse() {
-                served = w.navigate(url).is_ok();
+        let served = {
+            let mut e = engine_of(w.app_handle());
+            if e.turn != turn {
                 continue;
             }
+            match line.split(SERVED).nth(1).and_then(|r| r.split_whitespace().next()) {
+                Some(url) if !e.served => {
+                    e.served = format!("{url}ui/").parse().is_ok_and(|url| w.navigate(url).is_ok());
+                    continue;
+                }
+                _ => e.served,
+            }
+        };
+        if !served {
+            tell(w, "said", line.as_str());
         }
-        tell(&w, "said", &line);
         last.push(line);
         if last.len() > 12 {
             last.remove(0);
         }
     }
-    if !served {
-        eprintln!("kode-emu: the Kode Dot is not on");
-        // Gone at once, it may be gone before the opening page is there.
-        std::thread::sleep(Duration::from_secs(1));
-        let why = last.join("\n");
-        if let Some(dir) = looks() {
-            let _ = std::fs::write(dir.join("failed.txt"), &why);
+    let was_served = {
+        let mut e = engine_of(w.app_handle());
+        if e.turn != turn {
+            return;
         }
-        tell(&w, "failed", &why);
+        std::mem::take(&mut e.served)
+    };
+    if was_served {
+        let _ = w.navigate(w.state::<State>().opening.clone());
+    }
+    failed(w, &last.join("\n"));
+}
+
+fn failed(w: &WebviewWindow, why: &str) {
+    // `kode-emu mcp`, which may have opened this window, waits for it (agent.rs).
+    eprintln!("kode-emu: the Kode Dot is not on");
+    // The opening page may not be there yet.
+    std::thread::sleep(Duration::from_secs(1));
+    if let Some(dir) = looks() {
+        let _ = std::fs::write(dir.join("failed.txt"), why);
+    }
+    tell(w, "failed", why);
+}
+
+/// Open @path. With a page there, it asks kode-emu, which reads it before it
+/// stops what runs, and says why it cannot; without one, from the start.
+fn open(w: &WebviewWindow, path: PathBuf) {
+    if engine_of(w.app_handle()).served {
+        tell(w, "openPath", path.to_string_lossy());
+    } else {
+        start(w, path);
     }
 }
 
-fn stop(app: &tauri::AppHandle) {
-    let Some(mut child) = app.state::<Engine>().0.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
+/// The Mac's own window to pick a file or a folder.
+fn pick(w: &WebviewWindow) {
+    #[cfg(target_os = "macos")]
+    {
+        let (w, app) = (w.clone(), w.app_handle().clone());
+        let _ = app.run_on_main_thread(move || {
+            let picked = rfd::AsyncFileDialog::new().add_filter("Kode", &["bin"]).set_parent(&w).pick_file_or_folder();
+            tauri::async_runtime::spawn(async move {
+                if let Some(p) = picked.await {
+                    open(&w, p.path().to_path_buf());
+                }
+            });
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    eprintln!("no window to pick from but on a Mac, for {}", w.label());
+}
+
+fn stop(app: &AppHandle) {
+    let child = {
+        let mut e = engine_of(app);
+        e.served = false;
+        e.child.take()
+    };
+    if let Some(child) = child {
+        end(child);
+    }
+}
+
+fn end(mut child: Child) {
     drop(child.stdin.take());
     let until = Instant::now() + STOP;
     while Instant::now() < until {
@@ -120,40 +237,76 @@ fn stop(app: &tauri::AppHandle) {
     unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
 }
 
+/// The usual menu, with Open… first in its File.
+fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let menu = Menu::default(app)?;
+    let open = MenuItem::with_id(app, "open", "Open…", true, Some("CmdOrCtrl+O"))?;
+    for item in menu.items()? {
+        if let MenuItemKind::Submenu(file) = item {
+            if file.text()? == "File" {
+                file.prepend(&PredefinedMenuItem::separator(app)?)?;
+                file.prepend(&open)?;
+                return Ok(menu);
+            }
+        }
+    }
+    menu.prepend(&Submenu::with_items(app, "File", true, &[&open])?)?;
+    Ok(menu)
+}
+
 fn main() {
     let app = tauri::Builder::default()
+        .menu(menu)
+        .on_menu_event(|app, e| {
+            if let (true, Some(w)) = (e.id() == "open", app.get_webview_window("table")) {
+                pick(&w);
+            }
+        })
         .setup(|app| {
+            let h = app.handle().clone();
             let w = WebviewWindowBuilder::new(app, "table", WebviewUrl::App("index.html".into()))
                 .title("Kode Emu")
                 .inner_size(1280.0, 820.0)
                 .min_inner_size(760.0, 520.0)
                 .background_color(tauri::window::Color(0xDE, 0xD7, 0xCD, 0xFF))
-                // The page takes the files dropped on it.
-                .disable_drag_drop_handler()
-                .build()?;
-            match start(app) {
-                Ok(mut child) => {
-                    let said = child.stderr.take();
-                    app.manage(Engine(Mutex::new(Some(child))));
-                    if let Some(said) = said {
-                        std::thread::spawn(move || follow(w, said));
+                // A page's button to open something: a link of its own, that goes nowhere.
+                .initialization_script("window.inApp = true;")
+                .on_navigation(move |url| {
+                    if url.scheme() != "kode-emu" {
+                        return true;
                     }
+                    if let Some(w) = h.get_webview_window("table") {
+                        pick(&w);
+                    }
+                    false
+                })
+                .build()?;
+            app.manage(State { engine: Mutex::default(), opening: w.url()? });
+            let dropped = w.clone();
+            w.on_window_event(move |e| {
+                let WindowEvent::DragDrop(e) = e else { return };
+                match e {
+                    DragDropEvent::Enter { .. } => tell(&dropped, "dropping", true),
+                    DragDropEvent::Leave => tell(&dropped, "dropping", false),
+                    DragDropEvent::Drop { paths, .. } => {
+                        tell(&dropped, "dropping", false);
+                        if let Some(p) = paths.first() {
+                            open(&dropped, p.clone());
+                        }
+                    }
+                    _ => {}
                 }
-                Err(e) => {
-                    app.manage(Engine(Mutex::new(None)));
-                    let said = format!("{}: {e}", engine().display());
-                    std::thread::spawn(move || {
-                        std::thread::sleep(Duration::from_secs(1)); // the page is there by then
-                        tell(&w, "failed", &said);
-                    });
-                }
-            }
+            });
+            // Something given on the command line, or the example it comes with.
+            let what = std::env::args_os().nth(1).map(PathBuf::from);
+            start(&w, what.unwrap_or_else(|| home(app.handle()).join("examples/servo-arm")));
             Ok(())
         })
         .build(tauri::generate_context!())
         .expect("a window");
     app.run(|app, e| {
         if let RunEvent::Exit = e {
+            engine_of(app).turn += 1; // its end is no failure
             stop(app);
         }
     });

@@ -6,7 +6,7 @@ name: app
 on:
   workflow_dispatch:
   push:
-    branches: ["claude/project-thread-modqqp"]
+    branches: ["claude/project-thread-modqqp", "claude/project-thread-0bwce9"]
 
 concurrency:
   group: app-${{ github.ref }}
@@ -54,7 +54,7 @@ jobs:
       - name: Say what it looks like
         if: always()
         run: |
-          for f in shots/*.jpg shots/*.png; do
+          for f in shots/*.jpg shots/*.png shots/open/*.jpg; do
             sips -s format jpeg -s formatOptions 50 -Z 1000 "$f" --out small.jpg >/dev/null
             echo "PICTURE $(basename "$f") $(base64 -i small.jpg)"
           done

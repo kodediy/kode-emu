@@ -1000,7 +1000,9 @@ pub struct KodeOs {
 #[derive(Default)]
 pub struct Bench {
     pub j3: Vec<crate::parts::Plugged>,
-    pub table: Option<(PathBuf, Value)>,
+    pub table: Option<PathBuf>,
+    /// What it says of itself.
+    pub about: Option<Value>,
 }
 
 /// How a review that gave no verdict ended.
@@ -1099,6 +1101,7 @@ async fn review_in(
         sdk: None,
         j3: bench.j3,
         table: bench.table,
+        about: bench.about,
         app: None,
     });
     *running.lock().unwrap() = Some(bridge.clone());
@@ -1271,7 +1274,8 @@ pub async fn try_on(bridge: &Arc<Bridge>, scenario: &Value, on: bool, out: &Path
 
 /// The official kodeOS, for who does not say which.
 fn official_kodeos() -> Result<KodeOs, ReviewError> {
-    let (_, merged_bin) = crate::kodeos::ensure().map_err(ReviewError)?;
+    let (_, merged_bin) =
+        crate::kodeos::ensure().map_err(|e| ReviewError(format!("no kodeOS to boot (--kodeos gives it one): {e}")))?;
     Ok(KodeOs { merged_bin, elf: None })
 }
 
@@ -1292,7 +1296,7 @@ fn kodeos(path: &Path) -> Result<KodeOs, ReviewError> {
 pub async fn command(app: &Path, scenario: Option<&Path>, out: &Path, kodeos_at: Option<&Path>) -> i32 {
     let verdict = async {
         let io = |p: &Path, e: std::io::Error| ReviewError(format!("{}: {e}", p.display()));
-        let scenario: Value = match scenario {
+        let mut scenario: Value = match scenario {
             Some(p) => {
                 let text = std::fs::read_to_string(p).map_err(|e| io(p, e))?;
                 serde_json::from_str(&text).map_err(|e| ReviewError(format!("{}: {e}", p.display())))?
@@ -1300,14 +1304,23 @@ pub async fn command(app: &Path, scenario: Option<&Path>, out: &Path, kodeos_at:
             None => json!({}),
         };
         let mut bench = Bench::default();
-        let image = if let Some(project) = crate::kode_project::KodeProject::open(app) {
+        let image = if crate::kode_project::KodeProject::is(app) {
             // A Kode project: its app as it was built, with its circuit and its table.
-            let k = project.map_err(ReviewError)?;
-            let bin = k.app().map_err(ReviewError)?;
-            k.say(&bin);
-            bench.table = k.scene().map(|scene| (scene, k.about()));
-            bench.j3 = k.j3;
-            std::fs::read(&bin).map_err(|e| io(&bin, e))?
+            let o = crate::open::project(app, None).map_err(|e| ReviewError(e.to_string()))?;
+            bench.about = Some(o.about());
+            // As in the app, where the C5 is off: its firmware takes an ESP-IDF to build.
+            if let Some(s) = scenario.as_object_mut() {
+                s.entry("wifi").or_insert(json!(false));
+            }
+            if let Some(k) = o.kode {
+                k.say(&o.app);
+                bench.table = k.scene();
+                bench.j3 = k.j3;
+            }
+            for n in &o.notes {
+                eprintln!("kode-emu:   {n}");
+            }
+            std::fs::read(&o.app).map_err(|e| io(&o.app, e))?
         } else if app.is_dir() {
             eprintln!("kode-emu: building {} ...", app.display());
             let fw = crate::build::build(app, None).map_err(|e| ReviewError(e.0))?;

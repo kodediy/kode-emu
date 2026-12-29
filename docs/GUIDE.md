@@ -476,6 +476,35 @@ Power works as on the board: unplug USB on the page, then `sleep`, and the
 Kode Dot switches itself off (the BQ25896's BATFET opens); the bottom button
 (its QON) or the page's button switches it on again - a cold boot.
 
+## Making something with an AI: kode-emu mcp
+
+An AI can put an invention on the table, look at it, play a test with it and
+put right what fails, with you watching each step in the window. It speaks the
+[Model Context Protocol](https://modelcontextprotocol.io) over stdio, so any
+program that takes a local MCP server will do. Give it this command, with the
+whole path of your kode-emu (in the Mac app it is
+`/Applications/Kode Emu.app/Contents/MacOS/kode-emu`):
+
+```json
+{ "mcpServers": { "kode-emu": { "command": "/path/to/kode-emu", "args": ["mcp"] } } }
+```
+
+Some programs have a command of their own for it, such as
+`claude mcp add kode-emu -- /path/to/kode-emu mcp` and
+`codex mcp add kode-emu -- /path/to/kode-emu mcp`. An AI on a web page cannot
+reach your computer this way.
+
+Its tools are `guide`, `open`, `look`, `test`, `wait` and `close`. It opens
+the project in the kode-emu you have open; with none, in the Mac app's window,
+or in one with no window. Whatever has no MCP, or a person, has the same from
+a terminal: `kode-emu guide`, `kode-emu look --out shots/` and
+`kode-emu test test.json` with the kode-emu that is running, and
+`kode-emu review` with none. [MAKING.md](MAKING.md) is the guide that it reads:
+the project's folder, the parts and the steps of a test.
+
+An AI's pictures of the table with no window need Chrome, Edge, Chromium or
+Brave.
+
 ## Reviewing apps: kode-emu review
 
 For apps.kode.diy: an app put through a scenario in a Kode Dot of its own,
@@ -484,13 +513,16 @@ app as a person would, plays the scenario and resets to check kodeOS comes
 back, as a person leaves an app.
 
 ```
-kode-emu review <app>.bin [scenario.json] --out review/ --kodeos <kodeOS>
+kode-emu review <app> [scenario.json] --out review/ [--kodeos <kodeOS>]
 ```
 
 `--kodeos` (or `$KODE_EMU_KODEOS`) is kodeOS built - a folder with
-`merged-binary.bin` and `kodeos.elf` - or a KodeOS checkout to build. The
-app is what `kode-emu build` prints (`.../out/<app>.bin`), an app from the
-store, or its project. The scenario, every key
+`merged-binary.bin` and `kodeos.elf` - or a KodeOS checkout to build; without
+it, the official one is used, and a crash is told without its lines of code.
+The app is what `kode-emu build` prints (`.../out/<app>.bin`), an app from the
+store, or its project. With a Kode project's folder it is the app already
+built in it, with what the project wires to J3 and what its servos move, and
+no WiFi unless the scenario says `"wifi": true`. The scenario, every key
 optional:
 
 ```json
@@ -508,6 +540,9 @@ optional:
 }
 ```
 
+Those are not all the steps: things can be moved by hand, and results
+expected of the parts and of the 3D table. [MAKING.md](MAKING.md) has them all.
+
 Buttons are `top`, `bottom`, `left`, `right`, `up`, `down` (the pad); taps
 are on the 410×502 screen. Out come `verdict.json` - `ok`, and each check
 with its detail: `kodeos_boots`, `installs`, `app_starts`, each
@@ -522,8 +557,8 @@ signal, with no verdict.
 
 Every time is a number from 0 to 86400 seconds (a day); `hold_ms` is from 0
 to 60000. A screenshot's name is a plain file name (up to 100 characters,
-no `/`, `\` or `..`): it becomes `<name>.png` in the out folder. Button holds
-and taps are timed on the firmware's clock - the emulated time the chips
+no `/`, `\` or `..`): it becomes `<name>.png` in the out folder. Button holds,
+taps, waits and what is expected are timed on the firmware's clock - the emulated time the chips
 hear from esp-emu - so a slow Mac does not make them shorter for the app.
 
 `forbid` and `expect_console` patterns are searched for in each console

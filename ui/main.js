@@ -8,6 +8,7 @@ import { Dot } from "./dot.js";
 import { Hands } from "./hands.js";
 import { Link } from "./link.js";
 import { el } from "./make.js";
+import { Opener } from "./open.js";
 import { Sound } from "./sound.js";
 import { Stage } from "./stage.js";
 import { num, t } from "./words.js";
@@ -18,11 +19,24 @@ const $ = (id) => document.getElementById(id);
 /** J3's positions, as kode-sdk's GPIOs. */
 const J3 = [8, 9, 10, 11, 12, 13, 14, 21, 19, 20, 17, 18, 15, 16];
 /** What there is to know of the Kode Dot now, for whoever draws it. */
-const now = { battery: { percent: 80, usb: true }, sd: true, j3: [], gpio: (pos) => `GPIO${J3[pos - 1]}`, state: "off", ready: false };
+const now = { battery: { percent: 80, usb: true }, sd: true, j3: [], gpio: (pos) => `GPIO${J3[pos - 1]}`, state: "off", ready: false,
+  // What J3's parts show, what they were set to, what each draws, and what a person can do to each kind.
+  parts: {}, set: {}, screens: {}, kinds: new Map() };
 
 const link = new Link(new URL("../ws", location.href).href.replace(/^http/, "ws"));
 link.on("battery", (b) => { now.battery = b; });
 link.on("sd", (s) => { now.sd = !!s; });
+link.on("part_state", (s) => Object.assign(now.parts, s));
+link.on("j3_catalogue", (c) => { now.kinds = new Map(c.kinds.map((k) => [k.id, k])); });
+// An SSD1306's picture: a bit a pixel, rows top to bottom, the first on the left the highest.
+link.on("part_render", ({ name, hex }) => {
+  const g = (now.screens[name] ??= el("canvas.oled", { width: 128, height: 64 })).getContext("2d"), im = g.createImageData(128, 64);
+  for (let i = 0; i < 128 * 64; i++) {
+    const lit = (parseInt(hex.substr((i >> 3) * 2, 2), 16) >> (7 - (i & 7))) & 1;
+    im.data.set(lit ? [120, 200, 255, 255] : [0, 0, 0, 255], i * 4);
+  }
+  g.putImageData(im, 0, 0);
+});
 const wired = new Promise((done) => link.on("j3", (list) => { now.j3 = list; done(); }));
 
 const stage = new Stage($("table"));
@@ -33,7 +47,8 @@ const sound = new Sound(link);
 // All that listens is made first, and then the line is opened: the screen, the
 // console so far and what is plugged in come at once, as the page joins.
 
-const about = await fetch("../api/scene").then((r) => (r.ok ? r.json() : null)).catch(() => null);
+const [about, opened] = await Promise.all([fetch("../api/scene").then((r) => (r.ok ? r.json() : null)).catch(() => null), Opener.opened()]);
+now.opened = opened;
 const world = about && new World(stage, about);
 const [x, y] = about?.scene.dot ?? [0, 0];
 const dot = new Dot(stage, link, x * 1000, -y * 1000);
@@ -41,6 +56,7 @@ if (world) link.on("poses", (p) => world.hear(p));
 const advanced = new Advanced(stage, link, world, now);
 new Tries(link);
 listen();
+Opener.follow(link, now);
 link.connect();
 await wired;
 await Promise.all([dot.load(now.j3.length > 0), world?.load()]);
@@ -63,10 +79,11 @@ const look = (what, at_once) => { $("about").classList.toggle("away", what !== "
 look("all", true);
 stage.host.classList.add("laid");
 
-if (about?.project) {
+if (opened?.title) {
   $("about").hidden = false;
-  $("about").querySelector("h1").textContent = about.project.title ?? "";
-  $("about").querySelector("p").textContent = about.project.summary ?? "";
+  $("about").classList.toggle("over", !world);   // closer, the mat is under it
+  $("about").querySelector("h1").textContent = opened.title;
+  $("about").querySelector("p").textContent = opened.summary ?? "";
 }
 
 // ---- What is over it ----
@@ -80,6 +97,8 @@ const ICON = {
   scene: '<path d="M4 21h8M8 21v-5M8 16l4-8 6 3"/><circle cx="8" cy="16" r="1.6"/><circle cx="12" cy="8" r="1.6"/><path d="M18 9v4"/>',
   back: '<path d="M4 5v5h5"/><path d="M4.6 10A8 8 0 1 1 4 13.5"/>',
   sound: '<path d="M4 9.5v5h3.5L12 19V5L7.5 9.5z"/><path d="M16 9a4.5 4.5 0 0 1 0 6M18.7 6.5a8 8 0 0 1 0 11"/>',
+  open: '<path d="M3 18V6.5A1.5 1.5 0 0 1 4.5 5h4l2 2.5h7A1.5 1.5 0 0 1 19 9v1.5"/><path d="M3 18.5 5.6 11h15.9L19 18.5z"/>',
+  parts: '<path d="M8 3v5M16 3v5M5.5 8h13v3.5a6.5 6.5 0 0 1-13 0zM12 18v3.5"/>',
   advanced: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
 };
 const button = (icon, name, act, kind = "") => {
@@ -92,11 +111,15 @@ const speaker = button("sound", t("Sound"), () => { sound.on = !sound.on; speake
 const more = button("advanced", t("Advanced"), () => advanced.show(advanced.box.hidden), ".quiet");
 advanced.onshow = (on) => { more.setAttribute("aria-pressed", String(on)); document.body.classList.toggle("wide", on); };
 $("dock").append(...[
+  button("open", t("Open…"), () => opener.pick(), ".quiet"),
+  el("hr"),
   button("all", t("Everything"), () => look("all"), ".view"),
   button("dot", t("Kode Dot"), () => look("dot"), ".view"),
   world && button("scene", t("Scene"), () => look("scene"), ".view"),
+  // With no scene to touch, what is plugged in is reached here.
+  !world && now.j3.length > 0 && button("parts", t("Parts"), () => cards.open("maker"), ".view"),
   el("hr"),
-  world && button("back", t("Start again"), () => { world.clearTrail(); link.ask({ power: "again" }); }),
+  button("back", t("Start again"), () => { world?.clearTrail(); link.ask({ power: "again" }); }),
   speaker, more].filter(Boolean));
 
 // ---- How it goes ----
@@ -109,7 +132,8 @@ function status(text, act) {
 }
 const turnOn = () => el("button", { onclick: () => link.ask({ power: "on" }) }, t("Turn on"));
 function show() {
-  if (now.state === "lost") status(t("Lost the emulator; looking for it…"));
+  if (now.opening) status(t("Opening {x}…", now.opening));
+  else if (now.state === "lost") status(t("Lost the emulator; looking for it…"));
   else if (now.state === "crashed") status(t("The app crashed"), turnOn());
   else if (now.state === "off" && now.known) status(t("The Kode Dot is off"), turnOn());
   else if (!now.ready) status(t(now.putting ? "Putting the app in…" : "Turning the Kode Dot on…"));
@@ -146,16 +170,15 @@ setInterval(async () => {
 }, 2000);
 show();
 
-// An app dropped on the table goes into the Kode Dot.
-addEventListener("dragover", (e) => e.preventDefault());
-addEventListener("drop", async (e) => {
-  e.preventDefault();
-  const file = e.dataTransfer.files[0];
-  if (!file) return;
+/** An app's .bin into the Kode Dot that is on; why not, if it does not go in. */
+async function put(file) {
   now.ready = false; now.putting = true; show();
   const r = await fetch("../api/install", { method: "POST", body: file, headers: { "Content-Type": "application/octet-stream" } });
-  if (!r.ok) { now.ready = true; now.putting = false; advanced.waiting.push(`!E ${file.name}: ${(await r.json()).error}`); advanced.show(true); show(); }
-});
+  if (r.ok) return null;
+  now.ready = true; now.putting = false; show();
+  return (await r.json()).error;
+}
+const opener = new Opener(now, show, put);
 
 new Look(link, stage, world, now, () => $("status").hidden ? "" : $("status").textContent);
 

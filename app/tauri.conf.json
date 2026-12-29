@@ -18,6 +18,7 @@
       "../web/": "web/",
       "../parts/": "parts/",
       "../examples/servo-arm/": "examples/servo-arm/",
+      "../examples/dimmer/": "examples/dimmer/",
       "../LICENSE": "LICENSE",
       "../NOTICE.md": "NOTICE.md",
       "../target/mujoco/licenses/": "licenses/mujoco/"

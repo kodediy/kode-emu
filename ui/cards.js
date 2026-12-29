@@ -96,11 +96,45 @@ export class Cards {
   }
 
   ofMaker() {
-    const rows = this.now.j3.flatMap((p) => Object.entries(p.pins).map(([, pos]) => {
-      const name = this.world?.project?.parts.find((q) => q.j3 === p.name)?.id ?? p.name;
-      return el("div.row", {}, el("span", {}, name), el("span.num", {}, this.now.gpio(pos)));
-    }));
+    const live = [];
+    const rows = this.now.j3.flatMap((p) => {
+      const name = this.now.opened?.parts?.find((q) => q.j3 === p.name)?.id ?? p.name;
+      const [shows, ...controls] = this.ofPart(p, live);
+      return [el("div.row.part", {}, el("span", {}, name), shows, el("span.num", {}, Object.values(p.pins).map(this.now.gpio).join(" "))), ...controls];
+    });
+    if (live.length) this.live = () => live.forEach((f) => f());
     return [rows.length ? t("Its sockets, wired to:") : null, ...rows];
+  }
+
+  /** What a part on J3 shows, and what a person does to it; @live, called at every picture. */
+  ofPart(p, live) {
+    const { link, now } = this, ask = (input) => link.ask({ part: { name: p.name, input } });
+    const shows = el("span.shows"), out = [shows], state = () => now.parts[p.name] ?? {};
+    if (p.kind === "led") {
+      const lamp = el("i.lamp"), at = el("span.num");
+      shows.append(lamp, at);
+      live.push(() => { const b = Number(state().brightness ?? 0); lamp.style.setProperty("--on", b); at.textContent = `${num(b * 100)} %`; });
+    } else if (state().angle !== undefined || p.kind === "sg90") {
+      live.push(() => { const a = state().angle; shows.textContent = a === undefined ? "" : `${num(Number(a))}°`; });
+    }
+    for (const c of now.kinds.get(p.kind)?.controls ?? []) {
+      if (c.hold) {
+        const b = el("button.soft.wide", {}, t(c.hold));
+        let since = 0;
+        b.onpointerdown = (e) => { b.setPointerCapture(e.pointerId); since = performance.now(); b.classList.add("held"); ask(c.down); };
+        // As long as a finger is, at least: the app looks at it now and then.
+        b.onpointerup = b.onpointercancel = () => { if (!since) return; setTimeout(() => ask(c.up), Math.max(0, 200 - (performance.now() - since))); since = 0; b.classList.remove("held"); };
+        out.push(b);
+      } else if (c.tap) out.push(el("button.soft.wide", { onclick: () => ask(c.input) }, t(c.tap)));
+      else if (c.set) {
+        const is = `${p.name}.${c.set}`;
+        out.push(slider(t(c.label), c.min, c.max, Number(state()[c.set] ?? now.set[is] ?? c.start), (v) => num(v), (v) => { now.set[is] = v; ask(`set:${c.set}=${v}`); }));
+      } else if (c.screen) {
+        const screen = now.screens[p.name] ??= el("canvas.oled", { width: 128, height: 64 });
+        out.push(screen);
+      }
+    }
+    return out;
   }
 
   ofServo(p) {

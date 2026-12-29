@@ -129,23 +129,6 @@ const STARTS: Duration = Duration::from_secs(600);
 /// What the app says when the kode-emu it carries has ended (app/src/main.rs).
 const NOT_ON: &str = "the Kode Dot is not on";
 
-/// What can be told to be wrong with @path before anything starts.
-fn check(path: &Path) -> Result<(), String> {
-    if path.is_file() {
-        let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        return crate::review::check_image(&bytes).map_err(|e| format!("{}: {e}", path.display()));
-    }
-    let project = crate::kode_project::KodeProject::open(path)
-        .ok_or_else(|| format!("{} has no hardware/parts.json: it is not a project's folder", path.display()))??;
-    let app = project.app()?;
-    let bytes = std::fs::read(&app).map_err(|e| format!("{}: {e}", app.display()))?;
-    crate::review::check_image(&bytes).map_err(|e| format!("{}: {e}", app.display()))?;
-    match project.scene() {
-        Some(scene) => kode_physics::World::open(&scene, &[]).map(|_| ()),
-        None => Ok(()),
-    }
-}
-
 /// The app that carries this kode-emu, in a Mac's bundle.
 fn window_app() -> Option<PathBuf> {
     let app = std::env::current_exe().ok()?.canonicalize().ok()?.with_file_name("kode-emu-app");
@@ -174,10 +157,11 @@ impl Desk {
     /// Dot is on, or it cannot be; the app may still be starting.
     pub fn open(&mut self, path: &Path, window: bool) -> Result<Value, String> {
         let path = path.canonicalize().map_err(|e| format!("{}: {e}", path.display()))?;
-        check(&path)?;
+        // What can be told to be wrong with it, before anything starts.
+        crate::open::open(&path).map_err(|e| e.to_string())?;
         if let Some(url) = self.url() {
-            if ask_json(&url, "GET", "/api/open", &Value::Null, SOON).is_ok() {
-                return self.open_there(&url, &path);
+            if let Ok(open) = ask_json(&url, "GET", "/api/open", &Value::Null, SOON) {
+                return self.open_there(&url, &path, &open["run"]);
             }
         }
         self.close();
@@ -188,15 +172,16 @@ impl Desk {
     }
 
     /// Into the one at @url: it checks it, and starts again with it.
-    fn open_there(&mut self, url: &str, path: &Path) -> Result<Value, String> {
+    fn open_there(&mut self, url: &str, path: &Path, before: &Value) -> Result<Value, String> {
         ask_json(url, "POST", "/api/open", &json!({ "path": path }), PICTURE)?;
         let until = Instant::now() + STARTS;
-        // It is the same one for a moment yet, and then nobody for some more.
+        // It is the same run for a moment yet, and then nobody for some more.
         while Instant::now() < until {
-            std::thread::sleep(Duration::from_millis(500));
+            std::thread::sleep(Duration::from_millis(200));
             let Ok(open) = ask_json(url, "GET", "/api/open", &Value::Null, SOON) else { continue };
-            if open["path"].as_str().is_some_and(|p| Path::new(p) == path) && how(url).is_ok() {
-                return Ok(json!({"url": url, "notes": open["notes"]}));
+            if open["run"] != *before {
+                let notes: Vec<String> = open["notes"].as_array().into_iter().flatten().map(plain).collect();
+                return Ok(json!({"url": url, "notes": notes}));
             }
         }
         Err("kode-emu did not come back with the project".into())
@@ -296,6 +281,14 @@ impl Drop for Desk {
     fn drop(&mut self) {
         self.close();
     }
+}
+
+/// A note of /api/open, its `{0}` filled in.
+fn plain(note: &Value) -> String {
+    let with = note["with"].as_array().into_iter().flatten().enumerate();
+    with.fold(note["text"].as_str().unwrap_or("").to_string(), |said, (n, w)| {
+        said.replace(&format!("{{{n}}}"), w.as_str().unwrap_or(""))
+    })
 }
 
 /// What it says on stderr, kept: its address, what it noted of the project

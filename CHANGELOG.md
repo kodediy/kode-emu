@@ -20,10 +20,19 @@ change how kode-emu is used, and says so here.
   same page with nothing behind it, on esp-emu's WebAssembly build, with the
   C5 (Wi-Fi, the infrared) beside it. `web-tab/assemble.sh` lays it out as
   static files.
+- **An AI makes something and checks that it works** (`kode-emu mcp`): any
+  program that speaks the Model Context Protocol opens a project, looks at the
+  3D table and plays a test on it, step by step in the window. `kode-emu
+  guide`, `look` and `test` do the same from a terminal.
+- **Tests of what moves**: a scenario's steps move things by hand and expect
+  where a thing ends up, what a servo does and how hard it works.
+  `kode-emu review` takes a Kode project's folder, and needs no `--kodeos`.
 - **docs/ARCHITECTURE.md**: how the pieces fit, on your computer and in a tab.
 
 ### Changed
 
+- **A scenario's `wait` and `timeout_s` are the Kode Dot's time**, not the
+  computer's: the same test gives the same on a slow one.
 - **A page over plain http from another machine says it has no sound**
   instead of failing on every key press: a browser gives it no worklets.
 

@@ -68,7 +68,7 @@ if (rides) (dot.seat = (group) => world.place(rides, group))(dot.group);
 // With no pose heard yet, the bodies are where the scene starts: the first pose comes with the clock.
 if (world) {
   stage.scene.updateMatrixWorld(true);
-  world.wires = new Wires(world, dot, (lines) => opener.notice(t("There is something to know about the wires"), lines.map(([text, x]) => said({ text, with: [x] })), t("Got it")));
+  world.wires = new Wires(world, dot, (lines) => opener.notice(t("There is something to know about the wires"), lines.map(([text, ...x]) => said({ text, with: x })), t("Got it")));
   stage.moving.push(() => world.wires.follow());
 }
 

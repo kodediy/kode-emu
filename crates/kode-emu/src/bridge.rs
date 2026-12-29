@@ -1517,9 +1517,15 @@ impl Bridge {
     /// what it shows, the table ([`kode_physics::World::state`]), what is
     /// wrong, and the end of the console.
     pub async fn how(&self) -> Value {
-        let table = match self.table() {
+        let mut table = match self.table() {
             Some(t) => t.state(false).await,
             None => Value::Null,
+        };
+        // A part by its id, as the project has it: J3 knows tt-motor as tt_motor.
+        let written = |name: &str| {
+            let parts = self.cfg.about.as_ref().and_then(|about| about["parts"].as_array());
+            let ids = parts.into_iter().flatten().filter_map(|p| p["id"].as_str());
+            ids.into_iter().find(|id| id.replace('-', "_") == name).unwrap_or(name).to_string()
         };
         let sim_ms = self.sim_time_ns().unwrap_or(0) / 1_000_000;
         let st = self.lock();
@@ -1563,9 +1569,20 @@ impl Bridge {
                     .iter()
                     .map(|(n, pos)| (n.clone(), json!(format!("IO{}", crate::parts::gpio(*pos).unwrap_or_default()))))
                     .collect();
-                (p.name.clone(), json!({"is": p.kind.id, "pins": pins, "shows": st.part_state.get(&p.name)}))
+                let mut shows = st.part_state.get(&p.name).map(|s| json!(s));
+                // The driver's own guess at its motors, which knows no load: the table has them turn.
+                let turn = table["motors"].as_object().is_some_and(|m| !m.is_empty());
+                if let Some(s) = shows.as_mut().and_then(Value::as_object_mut).filter(|_| turn) {
+                    s.retain(|k, _| !k.ends_with("_rpm"));
+                }
+                (written(&p.name), json!({"is": p.kind.id, "pins": pins, "shows": shows}))
             })
             .collect();
+        for of in ["servos", "motors"] {
+            if let Some(all) = table[of].as_object_mut() {
+                *all = std::mem::take(all).into_iter().map(|(name, v)| (written(&name), v)).collect();
+            }
+        }
         let tail = st.recent.len().saturating_sub(30);
         json!({
             "version": env!("CARGO_PKG_VERSION"),

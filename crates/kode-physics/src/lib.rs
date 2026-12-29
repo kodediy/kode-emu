@@ -1059,6 +1059,30 @@ mod tests {
     }
 
     #[test]
+    fn the_line_follower_s_line_has_no_steps() {
+        let w = follower();
+        let scene = w.scene();
+        let tape: Vec<([f64; 2], [f64; 2])> = scene["geoms"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|g| g["size"][1] == 0.0075 && g["group"] == 1)
+            .map(|g| {
+                let n = |k: &str, i: usize| g[k][i].as_f64().unwrap();
+                let turn = 2.0 * n("quat", 3).atan2(n("quat", 0));
+                let half = n("size", 0) - 0.0008;
+                let end = |s: f64| [n("pos", 0) + s * half * turn.cos(), n("pos", 1) + s * half * turn.sin()];
+                (end(-1.0), end(1.0))
+            })
+            .collect();
+        assert!(tape.len() > 100, "{}", tape.len());
+        for (a, b) in tape.iter().zip(tape.iter().cycle().skip(1)) {
+            let gap = (a.1[0] - b.0[0]).hypot(a.1[1] - b.0[1]);
+            assert!(gap < 1e-4, "{gap} m from {:?} to {:?}", a.1, b.0);
+        }
+    }
+
+    #[test]
     fn a_hand_carries_a_robot_without_tipping_it() {
         let mut w = follower();
         let robot = body(&w, "robot");

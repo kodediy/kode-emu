@@ -5,7 +5,7 @@
 use std::path::Path;
 use std::sync::mpsc::{channel, Sender};
 
-use kode_physics::{Grab, World};
+use kode_physics::{Grab, Senses, Wired, World};
 use serde_json::{json, Value};
 
 /// How often a page is told where things are, in emulated time: a little
@@ -18,6 +18,14 @@ enum Said {
         at_ns: u64,
         high_ns: u64,
     },
+    /// A motor's input: its GPIO, and how much of each period it is high.
+    Input {
+        pin: u8,
+        at_ns: Option<u64>,
+        high: f64,
+        period_ns: u64,
+    },
+    Power(bool),
     Clock(u64),
     Grab(Option<Grab>),
     Reset,
@@ -33,10 +41,17 @@ pub struct Table {
 }
 
 impl Table {
-    /// The scene of @xml, its servos called as @servos (J3's parts). @poses
-    /// takes where everything is, each time it is said.
-    pub fn open(xml: &Path, servos: &[String], poses: impl Fn(Vec<u8>) + Send + 'static) -> Result<Table, String> {
-        let mut world = World::open(xml, servos)?;
+    /// The scene of @xml, moved and looked at by the parts of @wired (J3's).
+    /// @poses takes where everything is, each time it is said, and @senses
+    /// what the sensors see, each time that
+    /// changes, and says whether it reached the Kode Dot.
+    pub fn open(
+        xml: &Path,
+        wired: &Wired,
+        poses: impl Fn(Vec<u8>) + Send + 'static,
+        senses: impl Fn(&Senses) -> bool + Send + 'static,
+    ) -> Result<Table, String> {
+        let mut world = World::open(xml, wired)?;
         let scene = world.scene();
         let meshes = (0..).map_while(|i| world.mesh(i)).collect();
         let undriven = world.undriven();
@@ -45,10 +60,19 @@ impl Table {
             .name("table".into())
             .spawn(move || {
                 let mut told = None::<u64>;
+                let mut felt = None::<Senses>;
                 while let Ok(m) = rx.recv() {
                     match m {
                         Said::Pulse { part, at_ns, high_ns } => {
                             world.pulse(&part, at_ns, high_ns);
+                            continue;
+                        }
+                        Said::Input { pin, at_ns, high, period_ns } => {
+                            world.input(pin, at_ns, high, period_ns);
+                            continue;
+                        }
+                        Said::Power(on) => {
+                            world.power(on);
                             continue;
                         }
                         Said::Grab(g) => {
@@ -62,11 +86,21 @@ impl Table {
                             let _ = to.send(world.state());
                             continue;
                         }
-                        Said::Clock(ns) => world.run_to(ns),
+                        Said::Clock(ns) => {
+                            if ns < world.at_ns() {
+                                felt = None; // another boot
+                            }
+                            world.run_to(ns);
+                        }
                         Said::Reset => {
                             world.restart();
                             told = None;
+                            felt = None;
                         }
+                    }
+                    let feels = world.senses();
+                    if felt.as_ref() != Some(&feels) {
+                        felt = senses(&feels).then_some(feels);
                     }
                     let now = world.at_ns();
                     if told.is_none_or(|t| now < t || now - t >= POSES_NS) {
@@ -119,6 +153,17 @@ impl Table {
         let _ = self.tx.send(Said::Pulse { part: part.into(), at_ns, high_ns });
     }
 
+    /// GPIO @pin, one that a motor hears, is high @high of each @period_ns
+    /// from the emulated time @at_ns on; None, from where the table is.
+    pub fn input(&self, pin: u8, at_ns: Option<u64>, high: f64, period_ns: u64) {
+        let _ = self.tx.send(Said::Input { pin, at_ns, high, period_ns });
+    }
+
+    /// Whether J3 has its 5 V.
+    pub fn power(&self, on: bool) {
+        let _ = self.tx.send(Said::Power(on));
+    }
+
     pub fn clock(&self, ns: u64) {
         let _ = self.tx.send(Said::Clock(ns));
     }
@@ -151,9 +196,14 @@ mod tests {
     fn it_says_where_things_are_as_the_emulated_time_goes_on() {
         let xml = crate::files::home().join("examples/servo-arm/hardware/physics/scene.xml");
         let (tx, rx) = channel();
-        let t = Table::open(&xml, &["shoulder".into(), "elbow".into()], move |p| {
-            let _ = tx.send(f64::from_le_bytes(p[..8].try_into().unwrap()));
-        })
+        let t = Table::open(
+            &xml,
+            &Wired { servos: vec!["shoulder".into(), "elbow".into()], ..Wired::default() },
+            move |p| {
+                let _ = tx.send(f64::from_le_bytes(p[..8].try_into().unwrap()));
+            },
+            |_| true,
+        )
         .unwrap();
         t.pulse("shoulder", 0, 1_500_000);
         for ms in (0..=60).step_by(5) {

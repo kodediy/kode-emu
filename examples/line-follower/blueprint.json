@@ -1,0 +1,1 @@
+{ "blueprint": 1, "name": "line-follower", "description": "A robot that follows a line and carries a pot from one mark to the next.", "networks": [] }

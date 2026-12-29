@@ -1,9 +1,15 @@
-//! What a Kode Dot's servos move: a MuJoCo scene, stepped on the emulated
-//! clock. No threads and no sockets here: kode-emu carries it.
+//! What a Kode Dot's servos and motors move, and what its sensors see of it: a
+//! MuJoCo scene, stepped on the emulated clock. No threads and no sockets
+//! here: kode-emu carries it.
 //!
-//! The scene is MuJoCo's own format, and the one thing asked of it is that an
-//! actuator is called as the servo that drives it. Its unit is the metre and
-//! its Z goes up; what looks at it turns that into its own.
+//! The scene is MuJoCo's own format, and what is asked of it is that an
+//! actuator is called as the part that drives it, and that a sensor's eye is a
+//! site called as it, `line:OUT1`, looking along its own z. Its unit is the
+//! metre and its Z goes up; what looks at it turns that into its own.
+
+mod motor;
+
+use std::collections::BTreeMap;
 
 use std::ffi::{c_char, c_int, CStr, CString};
 use std::path::Path;
@@ -51,7 +57,9 @@ extern "C" {
     fn kp_timestep(m: *const Model) -> f64;
     fn kp_body(m: *const Model, i: c_int, parent: *mut c_int, mass: *mut f64, loose: *mut c_int);
     fn kp_geom(m: *const Model, i: c_int, g: *mut Geom);
-    fn kp_site(m: *const Model, i: c_int, body: *mut c_int, pos: *mut f64);
+    fn kp_site(m: *const Model, i: c_int, body: *mut c_int, pos: *mut f64, quat: *mut f64);
+    fn kp_speed(m: *const Model, d: *const Data, i: c_int) -> f64;
+    fn kp_look(m: *const Model, d: *const Data, site: c_int, way: *const f64, light: *mut f64, facing: *mut f64) -> f64;
     #[allow(clippy::too_many_arguments)]
     fn kp_mesh(
         m: *const Model,
@@ -104,6 +112,85 @@ struct Servo {
     seen: Seen,
 }
 
+/// The parts of the project that move the scene or look at it, as they are wired.
+#[derive(Clone, Debug, Default)]
+pub struct Wired {
+    pub servos: Vec<String>,
+    pub motors: Vec<OnBridge>,
+    pub eyes: Vec<Eye>,
+    /// The distance sensors.
+    pub rangers: Vec<String>,
+}
+
+/// A DC motor on a channel of the Robotics module's bridge, by the GPIOs of
+/// the channel's two inputs and of the bridge's nSLEEP.
+#[derive(Clone, Debug)]
+pub struct OnBridge {
+    pub part: String,
+    pub inputs: [u8; 2],
+    pub awake: u8,
+}
+
+/// One eye of a line sensor: its part, its pin, and the GPIO that reads it.
+#[derive(Clone, Debug)]
+pub struct Eye {
+    pub part: String,
+    pub pin: String,
+    pub gpio: u8,
+}
+
+/// What the sensors give now.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Senses {
+    /// Each eye's GPIO and its voltage, in mV.
+    pub eyes: Vec<(u8, u32)>,
+    /// What each distance sensor is from what it looks at, in mm; None, nothing in reach.
+    pub ranges: Vec<Option<u16>>,
+}
+
+#[derive(Debug)]
+struct Motor {
+    on: OnBridge,
+    actuator: c_int,
+    moves: c_int,
+    does: motor::Does,
+    /// Since [`World::watch`]: its hardest current, its fastest, and how long it
+    /// pushed all it could and stood nearly still.
+    most_amps: f64,
+    fastest: f64,
+    stalled_ns: u64,
+}
+
+/// What everything takes from J3's 5 V, in amperes, since [`World::watch`].
+#[derive(Clone, Copy, Debug, Default)]
+struct Taken {
+    now: f64,
+    most: f64,
+    /// Ampere-nanoseconds, over these nanoseconds.
+    all: f64,
+    over: u64,
+    /// How long it was over [`BUDGET_A`].
+    too_much_ns: u64,
+}
+
+/// What Kode says J3's 5 V give.
+const BUDGET_A: f64 = 1.0;
+/// A micro servo's current, estimated: its electronics, turning, and at its
+/// full torque (an SG90's, held still).
+const SERVO_A: (f64, f64, f64) = (0.010, 0.10, 0.65);
+/// A line sensor's eye over black, and how much of it white takes away, up to
+/// this far from it; further, it fades.
+const EYE_MV: f64 = 3300.0;
+const EYE_WHITE: f64 = 0.93;
+const EYE_NEAR: f64 = 0.006;
+/// The spot an eye looks at, as a slope off its axis.
+const EYE_SPOT: f64 = 0.35;
+/// A distance sensor's half cone (13.5 degrees), and its reach in metres.
+const RANGE_CONE: f64 = 0.24;
+const RANGE_FAR: f64 = 1.3;
+/// The least light back that it sees: a white wall across all of it at its reach.
+const RANGE_LEAST: f64 = 0.5 / (RANGE_FAR * RANGE_FAR);
+
 /// What a servo has done since [`World::watch`]: the angles it was sent to and
 /// was at (radians), its hardest pull, and how long it pulled all it could and
 /// was still away from where it was sent.
@@ -151,7 +238,17 @@ pub struct World {
     model: *mut Model,
     data: *mut Data,
     servos: Vec<Servo>,
-    dot: [f64; 2],
+    motors: Vec<Motor>,
+    eyes: Vec<(Eye, c_int)>,
+    rangers: Vec<(String, c_int)>,
+    blind: Vec<String>,
+    /// What each GPIO a motor hears is at.
+    inputs: BTreeMap<u8, motor::Input>,
+    /// Are there 5 V on J3?
+    power: bool,
+    taken: Taken,
+    /// Where the Kode Dot lies; None, the scene carries it itself.
+    dot: Option<[f64; 2]>,
     grab: Option<Grab>,
     /// Each body's place and turn when [`World::watch`] was last asked.
     from: Vec<([f64; 3], [f64; 4])>,
@@ -166,9 +263,9 @@ pub struct World {
 unsafe impl Send for World {}
 
 impl World {
-    /// The scene of @xml, moved by the servos called @parts: those with an
-    /// actuator of their name.
-    pub fn open(xml: &Path, parts: &[String]) -> Result<World, String> {
+    /// The scene of @xml, moved by the parts of @wired: those with an actuator,
+    /// or with sites, of their name.
+    pub fn open(xml: &Path, wired: &Wired) -> Result<World, String> {
         let path = CString::new(xml.to_string_lossy().as_bytes()).map_err(|e| e.to_string())?;
         let (mut err, mut dot) = ([0 as c_char; 1000], [0.0; 2]);
         // SAFETY: a NUL-terminated path, and a buffer of the length said.
@@ -183,15 +280,45 @@ impl World {
             return Err("MuJoCo has no memory for the scene".into());
         }
         let step_ns = ((unsafe { kp_timestep(model) } * 1e9).round() as u64).max(1);
-        let mut w =
-            World { model, data, servos: vec![], dot, grab: None, from: vec![], starts: vec![], at_ns: None, step_ns };
+        let mut w = World {
+            model,
+            data,
+            servos: vec![],
+            motors: vec![],
+            eyes: vec![],
+            rangers: vec![],
+            blind: vec![],
+            inputs: BTreeMap::new(),
+            power: true,
+            taken: Taken::default(),
+            dot: dot[0].is_finite().then_some(dot),
+            grab: None,
+            from: vec![],
+            starts: vec![],
+            at_ns: None,
+            step_ns,
+        };
+        // kode-emu's part is called without dashes.
+        let same = |a: &str, b: &str| a.replace('-', "_") == b.replace('-', "_");
         for i in 0..w.count(ACTUATOR) {
             let Some(name) = w.name(ACTUATOR, i) else { continue };
-            // kode-emu's part is called without dashes.
-            let Some(part) = parts.iter().find(|p| p.replace('-', "_") == name.replace('-', "_")) else { continue };
             let (mut moves, mut range) = (0, [0.0; 2]);
             // SAFETY: an actuator of this model, and room for what it writes.
-            if unsafe { kp_hinge(model, i, &mut moves, range.as_mut_ptr()) } != 0 {
+            if unsafe { kp_hinge(model, i, &mut moves, range.as_mut_ptr()) } == 0 {
+                continue;
+            }
+            if let Some(on) = wired.motors.iter().find(|m| same(&m.part, &name)) {
+                w.motors.push(Motor {
+                    on: on.clone(),
+                    actuator: i,
+                    moves,
+                    does: motor::Does::default(),
+                    most_amps: 0.0,
+                    fastest: 0.0,
+                    stalled_ns: 0,
+                });
+            }
+            if let Some(part) = wired.servos.iter().find(|p| same(p, &name)) {
                 w.servos.push(Servo {
                     part: part.clone(),
                     actuator: i,
@@ -203,6 +330,19 @@ impl World {
                 });
             }
         }
+        for i in 0..w.count(SITE) {
+            let Some(name) = w.name(SITE, i) else { continue };
+            if let Some(p) = wired.rangers.iter().find(|p| same(p, &name)) {
+                w.rangers.push((p.clone(), i));
+            }
+            let eye = wired.eyes.iter().find(|e| name.split_once(':').is_some_and(|(p, n)| same(p, &e.part) && n == e.pin));
+            w.eyes.extend(eye.map(|e| (e.clone(), i)));
+        }
+        let seen = |e: &Eye| w.eyes.iter().any(|(s, _)| s.gpio == e.gpio);
+        let mut blind: Vec<String> = wired.eyes.iter().filter(|e| !seen(e)).map(|e| e.part.clone()).collect();
+        blind.extend(wired.rangers.iter().filter(|r| !w.rangers.iter().any(|(s, _)| s == *r)).cloned());
+        blind.dedup();
+        w.blind = blind;
         unsafe { mj_forward(w.model, w.data) };
         w.watch();
         w.starts = w.from.clone();
@@ -248,9 +388,9 @@ impl World {
             .collect();
         let sites: Vec<Value> = (0..self.count(SITE))
             .map(|i| {
-                let (mut body, mut pos) = (0, [0.0; 3]);
-                unsafe { kp_site(self.model, i, &mut body, pos.as_mut_ptr()) };
-                json!({"name": self.name(SITE, i), "body": body, "pos": pos})
+                let (mut body, mut pos, mut quat) = (0, [0.0; 3], [0.0; 4]);
+                unsafe { kp_site(self.model, i, &mut body, pos.as_mut_ptr(), quat.as_mut_ptr()) };
+                json!({"name": self.name(SITE, i), "body": body, "pos": pos, "quat": quat})
             })
             .collect();
         let meshes: Vec<Value> = (0..self.count(MESH))
@@ -264,7 +404,11 @@ impl World {
             .iter()
             .map(|s| json!({"part": s.part, "moves": s.moves, "range": [s.range.0, s.range.1]}))
             .collect();
-        json!({"bodies": bodies, "geoms": geoms, "sites": sites, "meshes": meshes, "servos": servos, "dot": self.dot})
+        let motors: Vec<Value> = self.motors.iter().map(|m| json!({"part": m.on.part, "moves": m.moves})).collect();
+        json!({
+            "bodies": bodies, "geoms": geoms, "sites": sites, "meshes": meshes,
+            "servos": servos, "motors": motors, "dot": self.dot,
+        })
     }
 
     fn raw_mesh(&self, i: c_int) -> RawMesh<'_> {
@@ -332,6 +476,94 @@ impl World {
         }
     }
 
+    /// GPIO @pin is high @high of the time from the emulated time @at_ns on
+    /// (None, from now), in periods of @period_ns; 0, it is still.
+    pub fn input(&mut self, pin: u8, at_ns: Option<u64>, high: f64, period_ns: u64) {
+        if let Some(ns) = at_ns {
+            self.run_to(ns);
+        }
+        self.inputs.insert(pin, motor::Input { high, period_ns });
+    }
+
+    /// Whether J3 has its 5 V: without them no motor nor servo pushes.
+    pub fn power(&mut self, on: bool) {
+        self.power = on;
+    }
+
+    /// What the sensors see now.
+    pub fn senses(&self) -> Senses {
+        let eyes = self.eyes.iter().map(|(e, site)| (e.gpio, self.eye(*site))).collect();
+        Senses { eyes, ranges: self.rangers.iter().map(|(_, site)| self.range(*site)).collect() }
+    }
+
+    /// From @site, off its axis by @x and @y: how far what is there is, how
+    /// light it is, and how squarely it is seen.
+    fn look(&self, site: c_int, x: f64, y: f64) -> Option<(f64, f64, f64)> {
+        let (mut light, mut facing) = (0.0, 0.0);
+        // SAFETY: a site of this model, three numbers, and room for one of each.
+        let far = unsafe { kp_look(self.model, self.data, site, [x, y, 1.0].as_ptr(), &mut light, &mut facing) };
+        (far >= 0.0).then_some((far, light, facing))
+    }
+
+    /// A reflectance eye: black under it, or nothing, is a high voltage.
+    fn eye(&self, site: c_int) -> u32 {
+        let spot = [-1.0, -0.5, 0.0, 0.5, 1.0].map(|k| k * EYE_SPOT);
+        let (mut back, mut n) = (0.0, 0.0);
+        for (x, y) in spot.iter().flat_map(|x| spot.map(|y| (*x, y))).filter(|(x, y)| x.hypot(*y) <= EYE_SPOT) {
+            n += 1.0;
+            if let Some((far, light, _)) = self.look(site, x, y) {
+                back += light * (EYE_NEAR / far.max(EYE_NEAR)).powi(2);
+            }
+        }
+        (EYE_MV * (1.0 - EYE_WHITE * back / n)).round() as u32
+    }
+
+    /// A time of flight sensor: what sends most light back, of all in its cone.
+    fn range(&self, site: c_int) -> Option<u16> {
+        let ring = |r: f64, n: usize| {
+            (0..n).map(move |i| {
+                let a = std::f64::consts::TAU * i as f64 / n as f64;
+                (r * a.cos(), r * a.sin())
+            })
+        };
+        let rays = ring(0.0, 1).chain(ring(RANGE_CONE * 0.35, 6)).chain(ring(RANGE_CONE * 0.7, 10)).chain(ring(RANGE_CONE, 14));
+        let hits: Vec<(f64, f64)> = rays
+            .filter_map(|(x, y)| self.look(site, x, y))
+            .map(|(far, light, facing)| (far, light * facing / far.max(0.01).powi(2)))
+            .collect();
+        // All at about one distance add up: 1.5 cm to each side of it.
+        let near = |at: f64| hits.iter().filter(move |(far, _)| (far - at).abs() < 0.015);
+        let light = |at: f64| near(at).map(|(_, l)| l).sum::<f64>();
+        let best = hits.iter().map(|(far, _)| *far).max_by(|a, b| light(*a).total_cmp(&light(*b)))?;
+        let all = light(best);
+        let far = near(best).map(|(far, l)| far * l).sum::<f64>() / all;
+        (all >= RANGE_LEAST && far <= RANGE_FAR).then(|| (far * 1000.0).round() as u16)
+    }
+
+    /// Each motor's push for the next step, and each servo's.
+    fn push(&mut self) {
+        for m in &mut self.motors {
+            let input = |g: u8| self.inputs.get(&g).copied().unwrap_or_default();
+            // SAFETY: a motor's actuator is one of the model's, on a hinge.
+            let speed = unsafe { kp_speed(self.model, self.data, m.actuator) };
+            m.does = if self.power && input(m.on.awake).high > 0.5 {
+                motor::drive(input(m.on.inputs[0]), input(m.on.inputs[1]), speed)
+            } else {
+                motor::Does::default()
+            };
+            unsafe { kp_ctrl(self.data, m.actuator, m.does.torque()) };
+        }
+        for s in &self.servos {
+            let Some(ns) = s.pulse_ns else { continue };
+            let (mut to, mut force) = (s.angle(ns), 0.0);
+            if !self.power {
+                // Limp: it wants to be where it is.
+                unsafe { kp_servo(self.model, self.data, s.actuator, &mut to, &mut force) };
+            }
+            unsafe { kp_ctrl(self.data, s.actuator, to) };
+        }
+    }
+
     /// On to the emulated time @ns, and no further: how fast the computer
     /// emulates does not change what happens.
     pub fn run_to(&mut self, ns: u64) {
@@ -345,6 +577,7 @@ impl World {
         };
         let steps = ns.saturating_sub(at) / self.step_ns;
         for _ in 0..steps {
+            self.push();
             // SAFETY: the grab's body was checked as it was taken.
             unsafe {
                 if let Some(g) = &self.grab {
@@ -393,6 +626,7 @@ impl World {
     /// servo has been sent anywhere yet.
     pub fn restart(&mut self) {
         self.servos.iter_mut().for_each(|s| s.pulse_ns = None);
+        self.inputs.clear();
         self.reset();
     }
 
@@ -404,10 +638,25 @@ impl World {
     /// What [`World::state`] says has happened, is counted from now on.
     pub fn watch(&mut self) {
         self.servos.iter_mut().for_each(|s| s.seen = Seen::default());
+        for m in &mut self.motors {
+            (m.most_amps, m.fastest, m.stalled_ns) = (0.0, 0.0, 0);
+        }
+        self.taken = Taken { now: self.taken.now, ..Taken::default() };
         self.from = (0..self.count(BODY)).map(|i| self.pose(i)).collect();
     }
 
     fn see(&mut self) {
+        let mut taken = 0.0;
+        for m in &mut self.motors {
+            // SAFETY: a motor's actuator is one of the model's, on a hinge.
+            let speed = unsafe { kp_speed(self.model, self.data, m.actuator) };
+            m.most_amps = m.most_amps.max(m.does.amps.abs());
+            m.fastest = m.fastest.max(speed.abs());
+            if m.does.amps.abs() >= 0.98 * motor::LIMIT_A && speed.abs() < 0.5 {
+                m.stalled_ns += self.step_ns;
+            }
+            taken += m.does.supply;
+        }
         for s in &mut self.servos {
             let Some(ns) = s.pulse_ns else { continue };
             let (mut angle, mut force) = (0.0, 0.0);
@@ -416,11 +665,22 @@ impl World {
             let sent = s.angle(ns);
             wider(&mut s.seen.sent, sent);
             wider(&mut s.seen.angle, angle);
+            if self.power {
+                let turning = (unsafe { kp_speed(self.model, self.data, s.actuator) }.abs() / 2.0).min(1.0);
+                let hard = if s.most > 0.0 { (force.abs() / s.most).min(1.0) } else { 0.0 };
+                taken += SERVO_A.0 + SERVO_A.1 * turning + SERVO_A.2 * hard;
+            }
             s.seen.torque = s.seen.torque.max(force.abs());
             if s.most > 0.0 && force.abs() >= 0.98 * s.most && (sent - angle).abs() > AWAY {
                 s.seen.overcome_ns += self.step_ns;
             }
         }
+        let t = &mut self.taken;
+        t.now = taken;
+        t.most = t.most.max(taken);
+        t.all += taken * self.step_ns as f64;
+        t.over += self.step_ns;
+        t.too_much_ns += if taken > BUDGET_A { self.step_ns } else { 0 };
     }
 
     fn pose(&self, i: c_int) -> ([f64; 3], [f64; 4]) {
@@ -442,6 +702,8 @@ impl World {
     /// far it leans from how it stood), and what it `touches` (the bodies, and
     /// the shapes fixed to the table by their names). A servo: where it was
     /// `sent_deg`, its `angle_deg`, its torque, and each of them over all this time.
+    /// A motor: its `rpm`, its coil's current and its torque. What both take
+    /// from J3's 5 V, estimated; a line sensor's eyes, and a distance sensor's mm.
     pub fn state(&self) -> Value {
         let mut touches: Vec<Vec<String>> = vec![vec![]; self.count(BODY) as usize];
         for i in 0..unsafe { kp_touches(self.data) } {
@@ -492,13 +754,59 @@ impl World {
                 }),
             );
         }
-        json!({"at_ms": self.at_ns() / 1_000_000, "bodies": bodies, "servos": servos})
+        let mut motors = serde_json::Map::new();
+        let rpm = |v: f64| round(v * 60.0 / std::f64::consts::TAU);
+        for m in &self.motors {
+            // SAFETY: a motor's actuator is one of the model's, on a hinge.
+            let speed = unsafe { kp_speed(self.model, self.data, m.actuator) };
+            motors.insert(
+                m.on.part.clone(),
+                json!({
+                    "rpm": rpm(speed), "current_mA": round(m.does.amps * 1000.0),
+                    "torque_mNm": round(m.does.torque() * 1000.0),
+                    "so_far": {
+                        "rpm": rpm(m.fastest), "current_mA": round(m.most_amps * 1000.0),
+                        "stalled_ms": m.stalled_ns / 1_000_000,
+                    },
+                }),
+            );
+        }
+        let mut out = json!({"at_ms": self.at_ns() / 1_000_000, "bodies": bodies, "servos": servos});
+        if !self.motors.is_empty() {
+            let t = &self.taken;
+            let average = if t.over > 0 { t.all / t.over as f64 } else { 0.0 };
+            out["motors"] = json!(motors);
+            out["five_volts"] = json!({
+                "on": self.power, "now_mA": round(t.now * 1000.0), "budget_mA": BUDGET_A * 1000.0,
+                "so_far": {
+                    "most_mA": round(t.most * 1000.0), "average_mA": round(average * 1000.0),
+                    "over_budget_ms": t.too_much_ns / 1_000_000,
+                },
+            });
+        }
+        let mut sensors = serde_json::Map::new();
+        for (e, site) in &self.eyes {
+            sensors.entry(e.part.clone()).or_insert_with(|| json!({}))[&e.pin] = json!(self.eye(*site));
+        }
+        for (part, site) in &self.rangers {
+            sensors.insert(part.clone(), json!({"mm": self.range(*site)}));
+        }
+        if !sensors.is_empty() {
+            out["sensors"] = json!(sensors);
+        }
+        out
+    }
+
+    /// The sensors, by their part's name, with no site to look from.
+    pub fn blind(&self) -> Vec<String> {
+        self.blind.clone()
     }
 
     /// The names of the actuators that no part drives: what they turn stays still.
     pub fn undriven(&self) -> Vec<String> {
         // Two on one joint (a CAD's motor and the servo that replaces it) are one.
-        let driven: Vec<c_int> = self.servos.iter().map(|s| s.moves).collect();
+        let driven: Vec<c_int> =
+            self.servos.iter().map(|s| s.moves).chain(self.motors.iter().map(|m| m.moves)).collect();
         (0..self.count(ACTUATOR))
             .filter(|i| {
                 let (mut moves, mut range) = (0, [0.0; 2]);
@@ -582,7 +890,7 @@ mod tests {
 
     fn arm() -> World {
         let xml = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/servo-arm/hardware/physics/scene.xml");
-        World::open(&xml, &["shoulder".into(), "elbow".into()]).unwrap()
+        World::open(&xml, &Wired { servos: vec!["shoulder".into(), "elbow".into()], ..Wired::default() }).unwrap()
     }
 
     fn body(w: &World, name: &str) -> usize {
@@ -706,7 +1014,7 @@ mod tests {
 
     #[test]
     fn a_scene_that_is_wrong_says_so() {
-        let e = World::open(Path::new("/no/such/scene.xml"), &[]).err().unwrap();
+        let e = World::open(Path::new("/no/such/scene.xml"), &Wired::default()).err().unwrap();
         assert!(e.contains("/no/such/scene.xml"), "{e}");
     }
 

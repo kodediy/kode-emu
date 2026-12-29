@@ -1,0 +1,15 @@
+## kode-sdk and the Robotics SDK, each at one release: what is under them
+## arrives at the same one without being named.
+dependencies:
+  kodediy/kode:
+    git: https://github.com/kodediy/kode-sdk.git
+    path: components/kode
+    version: v0.1.6
+  kodediy/kode_screen:
+    git: https://github.com/kodediy/kode-sdk.git
+    path: components/kode_screen
+    version: v0.1.6
+  kodediy/robotics:
+    git: https://github.com/kodediy/kode-robotics-sdk.git
+    path: components/robotics
+    version: v0.1.1

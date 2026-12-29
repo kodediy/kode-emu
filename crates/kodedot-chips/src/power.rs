@@ -44,7 +44,7 @@ impl Default for Bq25896 {
 
 impl Bq25896 {
     /// Does it make 5 V from the cell, for J3? With USB in, the board holds its OTG pin low.
-    fn boosts(&self, ctx: &Ctx) -> bool {
+    pub fn boosts(&self, ctx: &Ctx) -> bool {
         self.reg[0x03] & 0x20 != 0 && !ctx.battery.usb
     }
 

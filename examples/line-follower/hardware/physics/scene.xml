@@ -1,0 +1,24 @@
+<!-- The robot (robot.xml) on its track (track.xml), with a pot to pick up.
+     An actuator is the part of ../parts.json with its name: a servo's is a position, a motor's a torque that kode-emu works out. -->
+<mujoco model="scene">
+  <include file="robot.xml"/>
+  <include file="track.xml"/>
+  <option timestep="0.0005" integrator="implicitfast" cone="elliptic"/>
+  <worldbody>
+    <geom name="table" type="plane" size="2 2 .01" rgba=".93 .93 .91 1"/>
+    <light directional="true" pos="-0.25 -0.45 0.6" dir="0.4 0.7 -1"/>
+    <!-- On the line, its lugs over the notches when the robot stops at the mark. -->
+    <body name="pot" pos="-0.056 0.130 0">
+      <freejoint/>
+      <geom name="pot" type="box" pos="0 0 .0125" size=".015 .015 .0125" mass=".020" rgba="1 .77 .30 1"/>
+      <geom name="rim" type="box" pos="0 0 .0275" size=".0165 .0165 .0025" mass=".004" rgba="1 .77 .30 1"/>
+      <geom name="lugs" type="cylinder" pos="0 0 .024" size=".0025 .030" quat="1 1 0 0" mass=".002" friction=".3 .005 .0001" rgba="1 .77 .30 1"/>
+      <geom name="cactus" type="ellipsoid" pos="0 0 .040" size=".011 .011 .015" mass=".009" rgba=".30 .62 .32 1"/>
+    </body>
+  </worldbody>
+  <actuator>
+    <motor name="left" joint="LeftWheel"/>
+    <motor name="right" joint="RightWheel"/>
+    <position name="lift" joint="Lift" kp="1.2" ctrlrange="0 1.5708" forcerange="-0.1765 0.1765"/>
+  </actuator>
+</mujoco>

@@ -190,6 +190,8 @@ pub struct Launch {
     pub board: Option<PathBuf>,
     /// The GPIOs kode-emu reads for its own parts on J3 (a LED's).
     pub outputs: Vec<u8>,
+    /// What kode-emu's own sensors put on J3.
+    pub sensed: crate::parts::Sensed,
 }
 
 /// What the page changes on the board itself, for its chips.
@@ -408,8 +410,8 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
     let sink: chips::Sink = Box::new(move |o| {
         let _ = ev_tx.send(o);
     });
-    let outputs = cfg.outputs.clone();
-    let attach = tokio::task::spawn_blocking(move || chips::Chips::attach(&cosim, sink, &outputs));
+    let (outputs, sensed) = (cfg.outputs.clone(), cfg.sensed.clone());
+    let attach = tokio::task::spawn_blocking(move || chips::Chips::attach(&cosim, sink, &outputs, &sensed));
     let attached = match tokio::time::timeout(CHIPS_WAIT, attach).await {
         Ok(Ok(Ok(c))) => c,
         Ok(Ok(Err(_))) if exit_rx.borrow().is_some() => {
@@ -602,6 +604,11 @@ fn chips_failed(why: &str) -> String {
 }
 
 impl Emu {
+    /// The board beside it, once it is attached.
+    pub fn board(&self) -> Option<&chips::Handle> {
+        self.clock.get()
+    }
+
     /// A change to the board's own inputs, for its chips.
     pub fn input(&self, i: Input) {
         if let Some(tx) = &*self.inputs.lock().unwrap_or_else(PoisonError::into_inner) {

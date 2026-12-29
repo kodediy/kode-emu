@@ -229,6 +229,7 @@ pub struct Expect {
 enum Thing {
     Body,
     Servo,
+    Motor,
     Part,
 }
 
@@ -240,23 +241,25 @@ enum Want {
     Is(String),
 }
 
-/// What can be asked of a body and of a servo: see [`kode_physics::World::state`].
+/// What can be asked of a body, of a servo and of a motor: see [`kode_physics::World::state`].
 const OF_BODY: [&str; 6] = ["x_mm", "y_mm", "z_mm", "moved_mm", "tilt_deg", "touches"];
 const OF_SERVO: [&str; 5] = ["angle_deg", "sent_deg", "off_deg", "torque_mNm", "overcome_ms"];
+const OF_MOTOR: [&str; 4] = ["rpm", "current_mA", "torque_mNm", "stalled_ms"];
 
 impl Expect {
     fn read(v: &Value) -> Result<Expect, String> {
         let o = v.as_object().ok_or("\"expect\" is an object")?;
-        let things = [("body", Thing::Body), ("servo", Thing::Servo), ("part", Thing::Part)];
+        let things = [("body", Thing::Body), ("servo", Thing::Servo), ("motor", Thing::Motor), ("part", Thing::Part)];
         let named: Vec<_> = things.iter().filter_map(|(k, t)| Some((*k, *t, o.get(*k)?.as_str()?))).collect();
         let [(key, kind, name)] = named[..] else {
-            return Err("\"expect\" names one \"body\", \"servo\" or \"part\"".into());
+            return Err("\"expect\" names one \"body\", \"servo\", \"motor\" or \"part\"".into());
         };
         let mut wants = vec![];
         for (k, v) in o.iter().filter(|(k, _)| *k != key) {
             let known: &[&str] = match kind {
                 Thing::Body => &OF_BODY,
                 Thing::Servo => &OF_SERVO,
+                Thing::Motor => &OF_MOTOR,
                 Thing::Part => &[],
             };
             if !known.is_empty() && !known.contains(&k.as_str()) {
@@ -291,6 +294,7 @@ impl Expect {
         let (all, what) = match self.kind {
             Thing::Body => (&how["table"]["bodies"], "body of the table"),
             Thing::Servo => (&how["table"]["servos"], "servo of the table"),
+            Thing::Motor => (&how["table"]["motors"], "motor of the table"),
             Thing::Part => (&how["parts"], "part on J3"),
         };
         all.get(&self.name).cloned().ok_or_else(|| {
@@ -314,7 +318,7 @@ impl Expect {
                     _ => Value::Null,
                 },
                 (Thing::Servo, "torque_mNm") => json!(it[k].as_f64().map(f64::abs)),
-                (Thing::Servo, "overcome_ms") => it["so_far"][k].clone(),
+                (Thing::Servo, "overcome_ms") | (Thing::Motor, "stalled_ms") => it["so_far"][k].clone(),
                 (Thing::Part, _) => it["shows"][k].clone(),
                 _ => it[k].clone(),
             };
@@ -1092,6 +1096,7 @@ async fn review_in(
             sd: None,
             board: None,
             outputs: vec![],
+            sensed: Default::default(),
             wifi: s.wifi,
         },
         http_port: page.as_ref().and_then(|l| l.local_addr().ok()).map_or(0, |a| a.port()),

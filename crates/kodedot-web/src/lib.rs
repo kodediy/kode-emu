@@ -174,6 +174,7 @@ impl State {
                     self.usb_do(todo);
                 }
                 Out::Pin { pin, level } => self.pin(pin, Some(level), None),
+                Out::FiveVolts(_) => {}
                 Out::Pwm { pin, period_ns, high_ns, .. } => self.pin(pin, None, Some((period_ns, high_ns))),
                 _ => {}
             }

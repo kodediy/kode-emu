@@ -10,5 +10,6 @@ pub mod page;
 pub mod panel;
 pub mod proto;
 pub mod rfid;
+pub mod tof;
 
 pub use dot::{Dot, Out};

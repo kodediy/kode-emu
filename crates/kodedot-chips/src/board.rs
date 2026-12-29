@@ -133,6 +133,11 @@ impl Board {
         self.ctx.battery = Battery { percent: percent.min(100), usb };
     }
 
+    /// Whether J3 has its 5 V: from the USB cable, or raised from the cell.
+    pub fn five_volts(&self) -> bool {
+        self.ctx.battery.usb || self.bq25896.boosts(&self.ctx)
+    }
+
     /// What the motion sensors measure, as the page sets it.
     pub fn set_motion(&mut self, motion: Motion) {
         self.ctx.motion = motion;

@@ -321,7 +321,8 @@ struct Output {
 }
 
 impl Output {
-    /// How bright a LED on it is, 0 to 1: the PWM's duty, else its level.
+    /// How much of the time it is high, 0 to 1 (how bright a LED on it is):
+    /// the PWM's duty, else its level.
     fn brightness(&self) -> f64 {
         let (period, high) = self.pwm;
         if period > 0 {
@@ -359,7 +360,7 @@ impl State {
         let leds: Vec<String> = self
             .j3
             .iter()
-            .filter(|p| p.kind.module.is_none() && p.pins.values().any(|pos| crate::parts::gpio(*pos) == Some(pin)))
+            .filter(|p| p.kind.id == "led" && p.pins.values().any(|pos| crate::parts::gpio(*pos) == Some(pin)))
             .map(|p| p.name.clone())
             .collect();
         for name in leds {
@@ -681,20 +682,38 @@ impl Bridge {
     /// runs without it.
     fn lay_table(self: &Arc<Self>) {
         let Some(xml) = self.cfg.table.as_ref().filter(|_| self.table.get().is_none()) else { return };
-        let servos: Vec<String> =
-            self.cfg.j3.iter().filter(|p| crate::parts::is_servo(p)).map(|p| p.name.clone()).collect();
+        let wired = crate::parts::wired(&self.cfg.j3);
         let pages = Arc::downgrade(self);
         let said = move |poses: Vec<u8>| {
             if let Some(me) = pages.upgrade() {
                 me.lock().broadcast(Msg::Bin(proto::encode(proto::POSES, &poses).into()));
             }
         };
-        match crate::table::Table::open(xml, &servos, said) {
+        let feels = Arc::downgrade(self);
+        let senses = move |s: &kode_physics::Senses| {
+            let clock = feels.upgrade().and_then(|me| me.lock().running_emu().and_then(|e| e.board().cloned()));
+            clock.is_some_and(|c| c.set_senses(s).is_ok())
+        };
+        match crate::table::Table::open(xml, &wired, said, senses) {
             Ok(t) => drop(self.table.set(t)),
             Err(e) => {
                 self.lock().wrong.push(format!("the table is empty, as its scene does not load: {e}"));
                 self.line(&format!("[kode-emu] the table: {e}"));
             }
+        }
+    }
+
+    /// Pin @pin changed, at the emulated time @at_ns if it is known: the
+    /// motors on the table that hear it.
+    fn motor_input(&self, pin: u8, at_ns: Option<u64>) {
+        let Some(t) = self.table() else { return };
+        let (hears, out) = {
+            let st = self.lock();
+            let hears = crate::parts::wired(&st.j3).motors.iter().any(|m| m.awake == pin || m.inputs.contains(&pin));
+            (hears, st.outputs.get(&pin).copied().unwrap_or_default())
+        };
+        if hears {
+            t.input(pin, at_ns, out.brightness(), out.pwm.0);
         }
     }
 
@@ -769,6 +788,7 @@ impl Bridge {
         // J3 as it is at power-on; later, set_j3 plugs parts in and out.
         let j3 = self.lock().j3.clone();
         launch.outputs = crate::parts::heard(&j3);
+        launch.sensed = crate::parts::sensed(&j3);
         {
             // A new boot: nothing drives the LEDs' pins yet.
             let mut st = self.lock();
@@ -1094,6 +1114,7 @@ impl Bridge {
                     }
                     Out::Pin { pin, level } => {
                         me.lock().output_heard(pin, Some(level), None);
+                        me.motor_input(pin, None);
                         continue;
                     }
                     Out::Pwm { pin, at_ns, period_ns, high_ns } => {
@@ -1102,6 +1123,14 @@ impl Bridge {
                         if let Some(t) = me.table() {
                             let high_ns = if period_ns == 0 { 0 } else { high_ns };
                             st.servos_on(pin).for_each(|p| t.pulse(&p.name, at_ns, high_ns));
+                        }
+                        drop(st);
+                        me.motor_input(pin, Some(at_ns));
+                        continue;
+                    }
+                    Out::FiveVolts(on) => {
+                        if let Some(t) = me.table() {
+                            t.power(on);
                         }
                         continue;
                     }

@@ -183,8 +183,13 @@ fn power(pin: &str) -> bool {
     )
 }
 
-/// The J3 pin a board prints as @pin: IO12 on the Kode Dot, GPIO12 on the Maker.
+/// The J3 pin a board prints as @pin: IO12 on the Kode Dot, GPIO12 on the
+/// Maker; and for each output of the Robotics' bridge, the input that rules it.
 fn header(pin: &str) -> Option<u8> {
+    const BRIDGE: [(&str, u8); 4] = [("AOUT1", 20), ("AOUT2", 21), ("BOUT1", 13), ("BOUT2", 14)];
+    if let Some((_, g)) = BRIDGE.iter().find(|(n, _)| *n == pin) {
+        return Some(*g);
+    }
     let g = pin.strip_prefix("GPIO").or_else(|| pin.strip_prefix("IO"))?.parse().ok()?;
     parts::J3.contains(&g).then_some(g)
 }
@@ -217,7 +222,9 @@ fn kind_of(part: &Value) -> Result<Option<(&'static Kind, bool)>, Said> {
     let name: String = part["name"].as_str().unwrap_or("").chars().filter(char::is_ascii_alphanumeric).collect();
     let name = name.to_ascii_lowercase();
     // With whether it is only the nearest that kode-emu has.
-    const NAMES: [(&str, &str, bool); 11] = [
+    const NAMES: [(&str, &str, bool); 13] = [
+        ("ttmotor", "tt_motor", false),
+        ("vl53l1", "vl53l1x", false),
         ("sg90", "sg90", false),
         ("mg90", "sg90", true),
         ("microservo", "sg90", true),
@@ -267,8 +274,9 @@ fn wire(parts_json: &Value, circuit: &Value) -> Result<(Vec<Plugged>, Vec<Said>)
         }
     };
     let maker = |id: &str| is(id, "kode:maker", "maker");
-    // The boards with J3 on them: one header, whichever of the two is wired.
-    let board = |id: &str| is(id, "kode:dot", "kode dot") || maker(id);
+    let robotics = |id: &str| is(id, "kode:robotics", "robotics");
+    // The boards with J3 on them: one header, whichever of them is wired.
+    let board = |id: &str| is(id, "kode:dot", "kode dot") || maker(id) || robotics(id);
     let holes = |id: &str| maker(id) || is(id, "kode:breadboard-", "breadboard");
     // A resistor, not a potentiometer someone calls passive.
     let passive = |id: &str| by_id[id]["kind"] == "passive" && matches!(kind_of(by_id[id]), Ok(None));
@@ -316,6 +324,13 @@ fn wire(parts_json: &Value, circuit: &Value) -> Result<(Vec<Plugged>, Vec<Said>)
         parts::J3.into_iter().find(|g| nets.root(&format!("J3.{g}")) == net)
     };
     let (mut asked, mut notes) = (vec![], vec![]);
+    // The Robotics plugs in whole, the way that keeps its analog pins.
+    if let Some(id) = by_id.keys().find(|id| robotics(id)) {
+        asked.push(json!({"name": on_j3(id), "kind": "robotics", "pins": {
+            "SCL": "IO8", "SDA": "IO9", "SERVO": "IO11", "NFAULT": "IO12", "BIN1": "IO13", "BIN2": "IO14",
+            "AIN2": "IO21", "NSLEEP": "IO19", "AIN1": "IO20",
+        }}));
+    }
     // What each pin of the header has: the part, its pin and what kind of line it is.
     let mut taken: BTreeMap<String, (String, &str, parts::Wire)> = BTreeMap::new();
     for (id, pins) in &used {
@@ -388,6 +403,25 @@ mod tests {
         json!([{"id": "dot", "name": "Kode Dot", "kind": "board"},
                {"id": "maker", "name": "Maker", "kind": "module", "model": "kode:maker"},
                {"id": "r", "name": "330", "kind": "passive"}, part])
+    }
+
+    #[test]
+    fn a_robot_s_motors_and_sensors_go_through_the_robotics() {
+        let parts = json!([
+            {"id": "dot", "name": "Kode Dot"}, {"id": "robotics", "name": "Robotics module", "model": "kode:robotics"},
+            {"id": "left", "name": "TT motor", "kind": "actuator"},
+            {"id": "lift", "name": "Kode micro servo", "emulate": "sg90"},
+            {"id": "line", "name": "Line sensor", "emulate": "line_sensor"},
+            {"id": "laser", "name": "VL53L1X"}]);
+        let wires = [("left.1", "robotics.AOUT1"), ("left.2", "robotics.AOUT2"), ("lift.SIG", "robotics.GPIO11"),
+            ("line.OUT1", "robotics.GPIO16"), ("line.OUT2", "robotics.GPIO17"), ("line.OUT3", "robotics.GPIO18"),
+            ("laser.SCL", "robotics.GPIO8"), ("laser.SDA", "robotics.GPIO9")];
+        let (j3, notes) = wired(parts, &wires).unwrap();
+        assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(j3.len(), 5);
+        let w = parts::wired(&j3);
+        assert_eq!((w.motors[0].part.as_str(), w.motors[0].inputs, w.motors[0].awake), ("left", [20, 21], 19));
+        assert_eq!((w.eyes.len(), w.rangers.len(), w.servos.len()), (3, 1, 1));
     }
 
     #[test]

@@ -138,6 +138,7 @@ pub async fn run(a: Args) -> i32 {
             sd: None,
             board: None,
             outputs: vec![],
+            sensed: Default::default(),
             wifi: a.wifi,
         },
         http_port: port,

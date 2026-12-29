@@ -4,6 +4,7 @@
  * release: here the headers of the release it links say where things are.
  */
 #include <mujoco/mujoco.h>
+#include <math.h>
 #include <string.h>
 
 /* How far the scene reaches to its right as it starts, planes apart. */
@@ -36,13 +37,16 @@ static int put_box(mjSpec* s, const char* name, double x, double y, double z, do
 /*
  * The scene, with the Kode Dot and its Maker module on the table to the right
  * of it, for things to bump into. `at` is where the middle of the Dot's screen
- * is, on the table. Their sizes are their models' (web/models), in metres.
+ * is, on the table; not a number when the scene says it itself, with a site
+ * called kode:dot on what carries it. Their sizes are their models' (web/models), in metres.
  */
 mjModel* kp_load(const char* path, double at[2], char* err, int err_len) {
   mjSpec* s = mj_parseXML(path, NULL, err, err_len);
   if (!s) return NULL;
   mjModel* m = mj_compile(s, NULL);
-  if (m) {
+  if (m && mj_name2id(m, mjOBJ_SITE, "kode:dot") >= 0) {
+    at[0] = at[1] = NAN;
+  } else if (m) {
     at[0] = reaches(m) + 0.065, at[1] = -0.02;
     mj_deleteModel(m);
     m = NULL;
@@ -102,7 +106,8 @@ void kp_geom(const mjModel* m, int i, kp_geom_t* g) {
   memcpy(g->rgba, mat >= 0 ? m->mat_rgba + 4 * mat : m->geom_rgba + 4 * i, sizeof g->rgba);
 }
 
-void kp_site(const mjModel* m, int i, int* body, double pos[3]) {
+void kp_site(const mjModel* m, int i, int* body, double pos[3], double quat[4]) {
+  mju_copy(quat, m->site_quat + 4 * i, 4);
   *body = m->site_bodyid[i];
   mju_copy(pos, m->site_pos + 3 * i, 3);
 }
@@ -140,6 +145,31 @@ void kp_place(const mjModel* m, mjData* d, int i, double v) { d->qpos[m->jnt_qpo
 void kp_servo(const mjModel* m, const mjData* d, int i, double* angle, double* force) {
   *angle = d->qpos[m->jnt_qposadr[m->actuator_trnid[2 * i]]];
   *force = d->actuator_force[i];
+}
+
+/* How fast the hinge of actuator i turns. */
+double kp_speed(const mjModel* m, const mjData* d, int i) { return d->qvel[m->jnt_dofadr[m->actuator_trnid[2 * i]]]; }
+
+static double linear(double v) { return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4); }
+
+/*
+ * What is seen from a site along `way`, in the site's own frame: how far it is
+ * (-1, nothing), how light its colour is, from 0 to 1, and the cosine it is
+ * seen at. Neither what carries the site nor what only the physics has
+ * (groups 3 and up) is seen.
+ */
+double kp_look(const mjModel* m, const mjData* d, int site, const double way[3], double* light, double* facing) {
+  static const mjtByte groups[mjNGROUP] = {1, 1, 1, 0, 0, 0};
+  mjtNum dir[3], normal[3];
+  int geom = -1;
+  mju_mulMatVec3(dir, d->site_xmat + 9 * site, way);
+  mju_normalize3(dir);
+  double far = mj_ray(m, d, d->site_xpos + 3 * site, dir, groups, 1, m->site_bodyid[site], &geom, normal);
+  if (geom < 0) return -1;
+  const float* c = m->geom_matid[geom] >= 0 ? m->mat_rgba + 4 * m->geom_matid[geom] : m->geom_rgba + 4 * geom;
+  *light = 0.2126 * linear(c[0]) + 0.7152 * linear(c[1]) + 0.0722 * linear(c[2]);
+  *facing = mju_abs(mju_dot3(dir, normal));
+  return far;
 }
 
 void kp_pose(const mjData* d, int body, double pos[3], double quat[4]) {

@@ -200,6 +200,28 @@ pub const KINDS: &[Kind] = &[
         ],
         controls: &[],
     },
+    // What goes on the Robotics and the physics works out: kode-emu's own.
+    Kind {
+        id: "tt_motor",
+        module: None,
+        label: "TT motor on the Robotics",
+        pins: &[("1", Digital), ("2", Digital)],
+        controls: &[],
+    },
+    Kind {
+        id: "line_sensor",
+        module: None,
+        label: "Line sensor, three analog eyes",
+        pins: &[("OUT1", Analog), ("OUT2", Analog), ("OUT3", Analog)],
+        controls: &[],
+    },
+    Kind {
+        id: "vl53l1x",
+        module: None,
+        label: "VL53L1X laser distance sensor (I2C)",
+        pins: &[("SCL", I2c), ("SDA", I2c)],
+        controls: &[],
+    },
 ];
 
 /// Every kind.
@@ -287,7 +309,7 @@ fn position(v: &Value) -> Option<u8> {
 pub fn outputs(parts: &[Plugged]) -> Vec<u8> {
     parts
         .iter()
-        .filter(|p| p.kind.module.is_none())
+        .filter(|p| p.kind.id == "led")
         .flat_map(|p| p.pins.values().filter_map(|pos| gpio(*pos)))
         .collect()
 }
@@ -297,10 +319,71 @@ pub fn is_servo(p: &Plugged) -> bool {
     p.kind.id == "sg90"
 }
 
-/// Every GPIO kode-emu listens to: [`outputs`], and the servos' signals.
+/// Every GPIO kode-emu listens to: [`outputs`], the servos' signals and what
+/// drives the motors' bridge.
 pub fn heard(parts: &[Plugged]) -> Vec<u8> {
     let servos = parts.iter().filter(|p| is_servo(p)).flat_map(|p| p.pins.values().filter_map(|pos| gpio(*pos)));
-    outputs(parts).into_iter().chain(servos).collect()
+    let motors = wired(parts).motors.into_iter().flat_map(|m| [m.inputs[0], m.inputs[1], m.awake]);
+    let mut all: Vec<u8> = outputs(parts).into_iter().chain(servos).collect();
+    for g in motors {
+        if !all.contains(&g) {
+            all.push(g);
+        }
+    }
+    all
+}
+
+/// What kode-emu's own sensors put on J3.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Sensed {
+    /// The GPIOs they give a voltage on.
+    pub analog: Vec<u8>,
+    /// The SCL and SDA of the distance sensor.
+    pub ranger: Option<(u8, u8)>,
+}
+
+pub fn sensed(parts: &[Plugged]) -> Sensed {
+    let on = |p: &Plugged, pin: &str| p.pins.get(pin).and_then(|pos| gpio(*pos));
+    Sensed {
+        analog: wired(parts).eyes.iter().map(|e| e.gpio).collect(),
+        ranger: parts.iter().find(|p| p.kind.id == "vl53l1x").and_then(|p| Some((on(p, "SCL")?, on(p, "SDA")?))),
+    }
+}
+
+/// The parts that move the scene or look at it, for the physics. A motor needs
+/// the Robotics whose bridge it is on.
+pub fn wired(parts: &[Plugged]) -> kode_physics::Wired {
+    let on = |p: &Plugged, pin: &str| p.pins.get(pin).and_then(|pos| gpio(*pos));
+    let awake = parts.iter().find(|p| p.kind.id == "robotics").and_then(|p| on(p, "NSLEEP"));
+    let mut w = kode_physics::Wired::default();
+    for p in parts {
+        match p.kind.id {
+            "sg90" => w.servos.push(p.name.clone()),
+            "vl53l1x" => w.rangers.push(p.name.clone()),
+            "line_sensor" => w.eyes.extend(p.pins.iter().filter_map(|(pin, pos)| {
+                Some(kode_physics::Eye { part: p.name.clone(), pin: pin.clone(), gpio: gpio(*pos)? })
+            })),
+            "tt_motor" => {
+                if let (Some(a), Some(b), Some(awake)) = (on(p, "1"), on(p, "2"), awake) {
+                    w.motors.push(kode_physics::OnBridge { part: p.name.clone(), inputs: [a, b], awake });
+                }
+            }
+            _ => {}
+        }
+    }
+    w
+}
+
+/// Whether @rider, a part's kind, plugs into the Robotics' connector that its
+/// line @line comes out of: they are on the same position, one through the other.
+fn on_robotics(rider: &str, line: &str) -> bool {
+    match line {
+        "SERVO" => rider == "sg90",
+        "AIN1" | "AIN2" | "BIN1" | "BIN2" => rider == "tt_motor",
+        // Its I2C port takes any part that talks I2C.
+        "SCL" | "SDA" => kind(rider).is_some_and(|k| k.pins.iter().any(|(n, w)| *w == I2c && *n == line)),
+        _ => false,
+    }
 }
 
 /// What a page asks to plug in, checked as J3 takes it: a known kind, every
@@ -332,7 +415,13 @@ pub fn plan(asked: &Value) -> Result<Vec<Plugged>, String> {
             if let Some((other, other_wire, other_pin)) = taken.get(&pos) {
                 // Two I2C parts on one bus: the same line on the same position.
                 let shared = *wire == I2c && *other_wire == I2c && *other_pin == *pin;
-                if !shared {
+                let through = |a: &str, line: &str, rider: &str| a == "robotics" && on_robotics(rider, line);
+                let kind_of = |n: &str| out.iter().find(|o| o.name == n).map_or("", |o| o.kind.id);
+                if through(id, pin, kind_of(other)) {
+                    pins.insert((*pin).to_string(), pos);
+                    continue; // the part keeps the position: another one cannot take it
+                }
+                if !shared && !through(kind_of(other), other_pin, id) {
                     return Err(format!("J3: EXP{pos} has {other}'s {other_pin} already"));
                 }
             }
@@ -439,7 +528,7 @@ pub fn write_board(parts: &[Plugged]) -> Result<PathBuf, String> {
 /// parts changed, or a module's path has a space, which the command cannot
 /// carry.
 pub fn hotplug(old: &[Plugged], new: &[Plugged], kit: &Path) -> Option<Vec<String>> {
-    if heard(old) != heard(new) {
+    if heard(old) != heard(new) || sensed(old) != sensed(new) {
         return None;
     }
     let same = |a: &Plugged, b: &Plugged| a.name == b.name && a.kind.id == b.kind.id && a.pins == b.pins;
@@ -489,6 +578,34 @@ mod tests {
         .unwrap();
         assert_eq!(heard(&two), [12, 13]);
         assert!(outputs(&two).is_empty(), "a servo is the kit's, not one kode-emu draws");
+    }
+
+    #[test]
+    fn a_robot_s_parts_plug_into_the_robotics() {
+        let robotics = json!({"name": "robotics", "kind": "robotics", "pins": {
+            "SCL": "IO8", "SDA": "IO9", "SERVO": "IO11", "NFAULT": "IO12", "BIN1": "IO13", "BIN2": "IO14",
+            "AIN2": "IO21", "NSLEEP": "IO19", "AIN1": "IO20"}});
+        let left = json!({"name": "left", "kind": "tt_motor", "pins": {"1": "IO20", "2": "IO21"}});
+        let lift = json!({"name": "lift", "kind": "sg90", "pins": {"SIG": "IO11"}});
+        let laser = json!({"name": "laser", "kind": "vl53l1x", "pins": {"SCL": "IO8", "SDA": "IO9"}});
+        let line = json!({"name": "line", "kind": "line_sensor", "pins": {"OUT1": "IO16", "OUT2": "IO17", "OUT3": "IO18"}});
+        // Whichever is said first.
+        for list in [json!([robotics, left, lift, laser, line]), json!([line, laser, lift, left, robotics])] {
+            let j3 = plan(&list).unwrap();
+            let mut h = heard(&j3);
+            h.sort_unstable();
+            assert_eq!(h, [11, 19, 20, 21]);
+            assert_eq!(sensed(&j3).ranger, Some((8, 9)));
+            assert_eq!(sensed(&j3).analog, [16, 17, 18]);
+            assert_eq!(wired(&j3).motors[0].inputs, [20, 21]);
+            assert_eq!(board_json(&j3)["parts"].as_object().unwrap().len(), 2, "the bridge and the servo are modules");
+        }
+        let other = json!({"name": "other", "kind": "sg90", "pins": {"SIG": "IO11"}});
+        for list in [json!([robotics, lift, other]), json!([lift, robotics, other])] {
+            assert!(plan(&list).unwrap_err().contains("already"), "one servo on its connector");
+        }
+        let button = json!({"name": "b", "kind": "pushbutton", "pins": {"A": "IO20"}});
+        assert!(plan(&json!([robotics, button])).is_err());
     }
 
     #[test]

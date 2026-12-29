@@ -136,16 +136,21 @@ pub fn project(dir: &Path, app: Option<PathBuf>) -> Result<Opened, Said> {
     let image = read_app(&app)?;
     notes.extend(notes_of(&image, &app));
     if let Some(scene) = kode.scene() {
-        let servos: Vec<String> = kode.j3.iter().filter(|p| parts::is_servo(p)).map(|p| p.name.clone()).collect();
-        let world = kode_physics::World::open(&scene, &servos)
+        let wired = parts::wired(&kode.j3);
+        let world = kode_physics::World::open(&scene, &wired)
             .map_err(|e| said!("How it moves cannot be read (hardware/physics/scene.xml): {0}", e))?;
         let scene = world.scene();
-        let moved = |s: &String| scene["servos"].as_array().is_some_and(|a| a.iter().any(|v| v["part"] == s.as_str()));
-        for s in servos.iter().filter(|s| !moved(s)) {
+        let moved = |s: &str| {
+            ["servos", "motors"].iter().any(|k| scene[k].as_array().is_some_and(|a| a.iter().any(|v| v["part"] == s)))
+        };
+        for s in wired.servos.iter().chain(wired.motors.iter().map(|m| &m.part)).filter(|s| !moved(s)) {
             notes.push(said!(
                 "{0} moves nothing: hardware/physics/scene.xml has no motor called like it",
                 kode.id_of(s)
             ));
+        }
+        for s in world.blind() {
+            notes.push(said!("{0} sees nothing: hardware/physics/scene.xml has no site called like it", kode.id_of(&s)));
         }
     }
     let title = kode.title();

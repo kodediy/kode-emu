@@ -18,6 +18,7 @@ use crate::audio::Codec;
 use crate::nfc::{self, St25r3916, Tag};
 use crate::panel::{Panel, Shown};
 use crate::rfid::{self, Rfid};
+use crate::tof::{self, Vl53l1x};
 
 /// The board's I2C pads (kbsp_pins.h).
 pub const SDA: u8 = 4;
@@ -52,6 +53,8 @@ pub enum Out {
     Pin { pin: u8, level: bool },
     /// …or the PWM on it; a period of 0, none.
     Pwm { pin: u8, at_ns: u64, period_ns: u64, high_ns: u64 },
+    /// J3 has its 5 V, or no longer has them.
+    FiveVolts(bool),
 }
 
 pub struct Dot {
@@ -67,6 +70,11 @@ pub struct Dot {
     nfc_irq: bool,
     /// The pins the caller's own parts read, as a mask.
     outs: u64,
+    /// The pins the caller's own sensors put a voltage on ([`Dot::plug`]).
+    analog: Vec<u8>,
+    /// The distance sensor on J3, by its SCL and SDA.
+    tof: Option<((u8, u8), Vl53l1x)>,
+    five_volts: bool,
     sends: Vec<Vec<u8>>,
     seen: Vec<Out>,
 }
@@ -85,8 +93,30 @@ impl Dot {
             nfc: St25r3916::default(),
             nfc_irq: false,
             outs: outputs.iter().fold(0, |m, p| m | (1u64 << p)),
+            analog: vec![],
+            tof: None,
+            five_volts: true,
             sends: vec![],
             seen: vec![],
+        }
+    }
+
+    /// The caller's own sensors on J3, before it registers: the pins that get
+    /// a voltage ([`Dot::set_analog`]), and a distance sensor's SCL and SDA.
+    pub fn plug(&mut self, analog: &[u8], ranger: Option<(u8, u8)>) {
+        self.analog = analog.to_vec();
+        self.tof = ranger.map(|on| (on, Vl53l1x::default()));
+    }
+
+    /// What a sensor of [`Dot::plug`] gives, in mV.
+    pub fn set_analog(&mut self, pin: u8, mv: u32) {
+        self.sends.push(cosim::analog_drive(self.now_ns, pin, mv));
+    }
+
+    /// What the distance sensor has in front, in mm.
+    pub fn set_range(&mut self, mm: Option<u16>) {
+        if let Some((_, t)) = &mut self.tof {
+            t.sees = mm;
         }
     }
 
@@ -105,6 +135,8 @@ impl Dot {
         // Its demodulated envelope, what a card in the field makes of it.
         claims.push(Claim::Analog { pin: rfid::PIN_ENVELOPE });
         claims.extend(self.board.addrs().into_iter().map(|addr| Claim::I2c { addr, scl: SCL, sda: SDA }));
+        claims.extend(self.analog.iter().map(|pin| Claim::Analog { pin: *pin }));
+        claims.extend(self.tof.iter().map(|((scl, sda), _)| Claim::I2c { addr: tof::ADDR, scl: *scl, sda: *sda }));
         claims.push(Claim::I2s { dout: Some(PIN_I2S_DOUT), din: Some(PIN_I2S_DIN) });
         claims.push(Claim::Dsi { vc: 0 });
         // The computer on the Kode Dot's USB-C port: the P4's full-speed
@@ -120,6 +152,7 @@ impl Dot {
         self.sends.push(register(name, &claims));
         self.sends.push(gpio_drive(0, PIN_NFC_IRQ, false));
         self.sends.push(gpio_drive(0, PIN_BUTTON_TOP, true));
+        self.seen.push(Out::FiveVolts(self.five_volts));
         self.flush();
     }
 
@@ -149,6 +182,10 @@ impl Dot {
                 e => self.seen.push(Out::Chip(e)),
             }
         }
+        if self.board.five_volts() != self.five_volts {
+            self.five_volts = !self.five_volts;
+            self.seen.push(Out::FiveVolts(self.five_volts));
+        }
     }
 
     /// One message from the emulator.
@@ -157,6 +194,10 @@ impl Dot {
         self.now_ns = now;
         self.board.set_now_us(now / 1000);
         match m.payload {
+            Payload::I2c(t) if t.addr == tof::ADDR && self.tof.is_some() => {
+                let read = self.tof.as_mut().map(|(_, s)| s.i2c(now, &t.write, t.read_len, t.continues));
+                self.sends.push(i2c_reply(t.id, read.as_deref()));
+            }
             Payload::I2c(t) => {
                 let answer = self.board.i2c(t.addr, &t.write, t.read_len, t.continues);
                 self.sends.push(i2c_reply(t.id, answer.as_deref()));

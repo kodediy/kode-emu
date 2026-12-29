@@ -1,0 +1,20 @@
+{
+  "connections": [
+    {"from": "left.1", "to": "robotics.AOUT1", "function": "motor"},
+    {"from": "left.2", "to": "robotics.AOUT2", "function": "motor"},
+    {"from": "right.1", "to": "robotics.BOUT1", "function": "motor"},
+    {"from": "right.2", "to": "robotics.BOUT2", "function": "motor"},
+    {"from": "lift.SIG", "to": "robotics.GPIO11", "function": "pwm"},
+    {"from": "lift.5V", "to": "robotics.5V", "function": "power"},
+    {"from": "lift.GND", "to": "robotics.GND", "function": "ground"},
+    {"from": "line.OUT1", "to": "robotics.GPIO16", "function": "analog"},
+    {"from": "line.OUT2", "to": "robotics.GPIO17", "function": "analog"},
+    {"from": "line.OUT3", "to": "robotics.GPIO18", "function": "analog"},
+    {"from": "line.VCC", "to": "robotics.3V3", "function": "power"},
+    {"from": "line.GND", "to": "robotics.GND", "function": "ground"},
+    {"from": "distance.SCL", "to": "robotics.GPIO8", "function": "i2c"},
+    {"from": "distance.SDA", "to": "robotics.GPIO9", "function": "i2c"},
+    {"from": "distance.VCC", "to": "robotics.3V3", "function": "power"},
+    {"from": "distance.GND", "to": "robotics.GND", "function": "ground"}
+  ]
+}

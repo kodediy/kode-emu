@@ -1,0 +1,79 @@
+<!-- Made by make.py from ../design/line-follower.sc: change those, not this. Metres, kg, rad.
+     Weights: SolidCraft's volumes; the Kode Dot (85 g), the Robotics (20 g) and the motors (30.6 g) are estimates or data sheets.
+     The gearbox is a yellow TT motor's, 1:48: what turns inside it as the wheel feels it (armature) and its rubbing (frictionloss), estimated. -->
+<mujoco model="line follower">
+  <compiler meshdir="../models" angle="radian" autolimits="true"/>
+  <default>
+    <default class="drawn"><geom type="mesh" contype="0" conaffinity="0" group="0"/></default>
+    <default class="touch"><geom group="3" rgba="1 .2 .5 .4"/></default>
+    <default class="gearbox"><joint armature="1.7e-4" frictionloss=".0094" damping="1e-5"/></default>
+  </default>
+  <asset>
+    <mesh name="chassis" file="chassis.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="cradle" file="cradle.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="arm-left" file="arm-left.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="arm-right" file="arm-right.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="fork" file="fork.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="line-sensor" file="line-sensor.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="distance-sensor" file="distance-sensor.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="tineL0" vertex="0.109 0.02 -0.0464  0.109 0.025 -0.0464  0.1357 0.02 -0.0464  0.1357 0.025 -0.0464  0.1357 0.02 -0.0402  0.1357 0.025 -0.0402  0.1341 0.02 -0.0384  0.1341 0.025 -0.0384  0.1341 0.02 -0.0327029  0.1341 0.025 -0.0327029  0.109 0.02 -0.0284  0.109 0.025 -0.0284"/>
+    <mesh name="tineL1" vertex="0.1341 0.02 -0.0464  0.1341 0.025 -0.0464  0.1399 0.02 -0.0464  0.1399 0.025 -0.0464  0.1399 0.02 -0.0402  0.1399 0.025 -0.0402  0.1341 0.02 -0.0402  0.1341 0.025 -0.0402"/>
+    <mesh name="tineL2" vertex="0.1383 0.02 -0.0464  0.1383 0.025 -0.0464  0.149 0.02 -0.0464  0.149 0.025 -0.0464  0.155 0.02 -0.0434  0.155 0.025 -0.0434  0.155 0.02 -0.0414  0.155 0.025 -0.0414  0.144 0.02 -0.0344  0.144 0.025 -0.0344  0.1399 0.02 -0.0336971  0.1399 0.025 -0.0336971  0.1399 0.02 -0.0384  0.1399 0.025 -0.0384  0.1383 0.02 -0.0402  0.1383 0.025 -0.0402"/>
+    <mesh name="tineR0" vertex="0.109 -0.02 -0.0464  0.109 -0.025 -0.0464  0.1357 -0.02 -0.0464  0.1357 -0.025 -0.0464  0.1357 -0.02 -0.0402  0.1357 -0.025 -0.0402  0.1341 -0.02 -0.0384  0.1341 -0.025 -0.0384  0.1341 -0.02 -0.0327029  0.1341 -0.025 -0.0327029  0.109 -0.02 -0.0284  0.109 -0.025 -0.0284"/>
+    <mesh name="tineR1" vertex="0.1341 -0.02 -0.0464  0.1341 -0.025 -0.0464  0.1399 -0.02 -0.0464  0.1399 -0.025 -0.0464  0.1399 -0.02 -0.0402  0.1399 -0.025 -0.0402  0.1341 -0.02 -0.0402  0.1341 -0.025 -0.0402"/>
+    <mesh name="tineR2" vertex="0.1383 -0.02 -0.0464  0.1383 -0.025 -0.0464  0.149 -0.02 -0.0464  0.149 -0.025 -0.0464  0.155 -0.02 -0.0434  0.155 -0.025 -0.0434  0.155 -0.02 -0.0414  0.155 -0.025 -0.0414  0.144 -0.02 -0.0344  0.144 -0.025 -0.0344  0.1399 -0.02 -0.0336971  0.1399 -0.025 -0.0336971  0.1399 -0.02 -0.0384  0.1399 -0.025 -0.0384  0.1383 -0.02 -0.0402  0.1383 -0.025 -0.0402"/>
+  </asset>
+  <worldbody>
+    <body name="robot" pos="-0.13 -0.13 0">
+      <freejoint/>
+      <inertial pos="0.0474136 0.000533621 0.0443013" mass="0.307899" fullinertia="0.000228696 0.000541187 0.000523131 4.80351e-06 6.42794e-05 -1.65924e-06"/>
+      <geom class="drawn" mesh="chassis" pos="0 0 0" rgba=".15 .157 .169 1"/>
+      <geom class="drawn" mesh="cradle" pos="0 0 0" rgba=".15 .157 .169 1"/>
+      <geom class="drawn" mesh="line-sensor" pos="0 0 0" rgba=".10 .12 .13 1"/>
+      <geom class="drawn" mesh="distance-sensor" pos="0 0 0" rgba=".10 .12 .13 1"/>
+      <geom name="nose" class="touch" type="box" pos="0.0905 0 0.0195" size="0.0275 0.0297 0.0105"/>
+      <geom name="pods" class="touch" type="box" pos="0.022 0 0.034" size="0.041 0.0335 0.0136"/>
+      <geom name="roof" class="touch" type="box" pos="0.007 0 0.0553" size="0.026 0.0297 0.0077"/>
+      <geom name="dot" class="touch" type="box" pos="0.0664925 0 0.0570636" xyaxes="0 1 0 -0.866025 0 0.5" size="0.0233 0.03852 0.00975"/>
+      <geom name="robotics" class="touch" type="box" pos="0.0133975 0 0.0876603" xyaxes="0 1 0 -0.866025 0 0.5" size="0.0235 0.0226 0.006"/>
+      <geom name="foot" class="touch" type="sphere" pos="0.1115 0 0.005" size=".005" priority="1" friction=".2 .005 .0001"/>
+      <!-- Kode's own models: a page draws them here. -->
+      <site name="kode:dot" pos="0.0616853 0 0.0710973" xyaxes="0 1 0 -0.866025 0 0.5"/>
+      <site name="kode:robotics" pos="0.0118796 0 0.0851533" xyaxes="0 1 0 -0.866025 0 0.5"/>
+      <site name="kode:dc-motor/left" pos="0 0.03 0.03446" xyaxes="0 0 -1 -1 0 0"/>
+      <site name="kode:dc-motor/right" pos="0 -0.03 0.03446" xyaxes="0 0 1 -1 0 0"/>
+      <site name="kode:servo/lift" pos="0.024 0.0009 0.0544" xyaxes="0 0 -1 -1 0 0"/>
+      <!-- The line sensor's eyes: each looks along its own z. -->
+      <site name="line:OUT1" pos="0.088 0.008 0.005" quat="0 1 0 0" size="0.0012"/>
+      <site name="line:OUT2" pos="0.088 0 0.005" quat="0 1 0 0" size="0.0012"/>
+      <site name="line:OUT3" pos="0.088 -0.008 0.005" quat="0 1 0 0" size="0.0012"/>
+      <site name="distance" pos="0.117016 0 0.016" quat="0.75471 0 0.656059 0" size="0.0012"/>
+      <body name="left wheel" pos="0 0.0482 0.03446">
+        <inertial pos="-2.05611e-14 0.000627097 -3.76303e-13" mass="0.0230002" fullinertia="9.27911e-06 1.55964e-05 9.27961e-06 -3.92414e-19 -6.211e-18 -1.45181e-17"/>
+        <joint name="LeftWheel" class="gearbox" axis="0 1 0"/>
+        <geom name="left tyre" class="touch" type="cylinder" size="0.03446 0.0124" quat="1 1 0 0" friction="0.9 .005 .0001"/>
+        <site name="kode:tt-wheel/left" pos="0 0.0125 0" xyaxes="0 0 -1 -1 0 0"/>
+      </body>
+      <body name="right wheel" pos="0 -0.0482 0.03446">
+        <inertial pos="-2.05611e-14 -0.000627097 3.76317e-13" mass="0.0230002" fullinertia="9.27911e-06 1.55964e-05 9.27961e-06 3.92414e-19 6.211e-18 -1.45181e-17"/>
+        <joint name="RightWheel" class="gearbox" axis="0 1 0"/>
+        <geom name="right tyre" class="touch" type="cylinder" size="0.03446 0.0124" quat="1 1 0 0" friction="0.9 .005 .0001"/>
+        <site name="kode:tt-wheel/right" pos="0 -0.0125 0" xyaxes="0 0 1 -1 0 0"/>
+      </body>
+      <body name="lift" pos="0.024 0 0.0544">
+        <inertial pos="0.0875625 0.000208809 -0.0246098" mass="0.0277897" fullinertia="2.98241e-05 5.2279e-05 6.50855e-05 5.08102e-07 1.73986e-05 -1.42804e-07"/>
+        <joint name="Lift" axis="0 -1 0" range="0 .6109" damping=".01686" armature="5e-5"/>
+        <geom class="drawn" mesh="arm-left" pos="-0.024 0 -0.0544" rgba=".15 .157 .169 1"/>
+        <geom class="drawn" mesh="arm-right" pos="-0.024 0 -0.0544" rgba=".15 .157 .169 1"/>
+        <geom class="drawn" mesh="fork" pos="-0.024 0 -0.0544" rgba=".12 .62 .86 1"/>
+        <geom name="fork" class="touch" type="box" pos="0.108 0 -0.0444" size="0.002 0.0339 0.003"/>
+        <geom class="touch" type="mesh" mesh="tineL0"/>
+        <geom class="touch" type="mesh" mesh="tineL1"/>
+        <geom class="touch" type="mesh" mesh="tineL2"/>
+        <geom class="touch" type="mesh" mesh="tineR0"/>
+        <geom class="touch" type="mesh" mesh="tineR1"/>
+        <geom class="touch" type="mesh" mesh="tineR2"/>
+      </body>
+    </body>
+  </worldbody>
+</mujoco>

@@ -58,6 +58,7 @@ const ES = {
   "{0} is not a Kode project: it has no hardware/parts.json": "{0} no es un proyecto de Kode: no tiene hardware/parts.json",
   "How it moves cannot be read (hardware/physics/scene.xml): {0}": "No se entiende cómo se mueve (hardware/physics/scene.xml): {0}",
   "{0} moves nothing: hardware/physics/scene.xml has no motor called like it": "{0} no mueve nada: en hardware/physics/scene.xml no hay ningún motor que se llame así",
+  "{0} sees nothing: hardware/physics/scene.xml has no site called like it": "{0} no ve nada: en hardware/physics/scene.xml no hay ningún site que se llame así",
   "{0} does not say it is a Kode Dot app: if its screen stays black, it was made for another board": "{0} no dice que sea una app del Kode Dot: si la pantalla se queda en negro, es que está hecha para otra placa",
   "{0} cannot be read: {1}": "{0} no se puede leer: {1}",
   "{0} is empty": "{0} está vacío",

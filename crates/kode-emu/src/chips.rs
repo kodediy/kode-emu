@@ -14,6 +14,7 @@ use kodedot_board::Dot;
 use kodedot_chips::{Battery, Event, Motion};
 
 use crate::nfc;
+use crate::parts::Sensed;
 
 use crate::panel::Shown;
 
@@ -41,6 +42,8 @@ pub enum Out {
     /// …or the PWM on it; a period of 0, none.
     /// `at_ns` is the emulated time it changed at.
     Pwm { pin: u8, at_ns: u64, period_ns: u64, high_ns: u64 },
+    /// J3 has its 5 V, or no longer has them.
+    FiveVolts(bool),
     /// The emulated time went on to this many ns, said every [`CLOCK_NS`]
     /// after everything that happened before it: what a physics engine
     /// outside may run up to.
@@ -58,6 +61,7 @@ impl From<kodedot_board::Out> for Out {
             B::Reset => Out::Reset,
             B::Usb(p) => Out::Usb(p),
             B::Pin { pin, level } => Out::Pin { pin, level },
+            B::FiveVolts(on) => Out::FiveVolts(on),
             B::Pwm { pin, at_ns, period_ns, high_ns } => Out::Pwm { pin, at_ns, period_ns, high_ns },
         }
     }
@@ -117,9 +121,10 @@ impl Chips {
     /// esp-emu does not wait for its devices: whoever attaches them resets
     /// the chip once this returns, so the firmware finds them from its
     /// first instruction.
-    pub fn attach(cosim: &str, sink: Sink, outputs: &[u8]) -> io::Result<Chips> {
+    pub fn attach(cosim: &str, sink: Sink, outputs: &[u8], sensed: &Sensed) -> io::Result<Chips> {
         let mut client = Client::connect(cosim, Duration::from_secs(10))?;
         let mut dot = Dot::new(outputs);
+        dot.plug(&sensed.analog, sensed.ranger);
         dot.start("kodedot");
         // The registration, then the pins at rest, as a board's own come up.
         for msg in dot.take_sends() {
@@ -199,6 +204,14 @@ impl Handle {
         self.shared.with(|d| d.set_battery(battery.percent, battery.usb))
     }
 
+    /// What kode-emu's own sensors on J3 see now.
+    pub fn set_senses(&self, s: &kode_physics::Senses) -> io::Result<()> {
+        self.shared.with(|d| {
+            s.eyes.iter().for_each(|(pin, mv)| d.set_analog(*pin, *mv));
+            d.set_range(s.ranges.first().copied().flatten());
+        })
+    }
+
     /// An NFC tag held to the antenna, or taken away.
     pub fn set_nfc_tag(&self, tag: Option<nfc::Tag>) {
         self.shared.dot().set_nfc_tag(tag);
@@ -263,7 +276,7 @@ mod tests {
             let mut sent = [0u8; 4096];
             while matches!(std::io::Read::read(&mut s, &mut sent), Ok(n) if n > 0) {}
         });
-        let chips = Chips::attach(&addr, Box::new(|_| {}), &[]).unwrap();
+        let chips = Chips::attach(&addr, Box::new(|_| {}), &[], &Sensed::default()).unwrap();
         let clock = chips.board();
         assert_eq!(clock.now_ns(), 0);
         chips.run().unwrap();

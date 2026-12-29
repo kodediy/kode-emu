@@ -31,7 +31,7 @@ export class Opener {
       else if (file) this.file(file);
     });
     // Only what changes what the person sees; the rest is in the log.
-    const plain = [...new Set((now.opened?.notes ?? []).filter((n) => n.plainly).map((n) => said({ text: n.plainly, with: n.with })))];
+    const plain = [...new Set((now.opened?.notes ?? []).map((n) => said({ text: n.plainly, with: n.with })))];
     if (plain.length) this.notice(t("It is open, and there is something to know"), plain, t("Got it"));
   }
 

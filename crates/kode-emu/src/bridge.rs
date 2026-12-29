@@ -621,7 +621,7 @@ impl Bridge {
         let project = cfg.about.as_ref().map(|about| json!([about["title"], about["path"]]));
         cfg.journal.put(json!({"is": "begins", "ms": 0, "version": env!("CARGO_PKG_VERSION"), "project": project}));
         // What is not said in the window is here, and an AI is told it.
-        for note in cfg.about.iter().flat_map(|a| a["notes"].as_array()).flatten() {
+        for note in cfg.about.iter().flat_map(|a| ["notes", "details"].map(|k| a[k].as_array())).flatten().flatten() {
             cfg.journal.put(json!({"is": "note", "ms": 0, "text": crate::agent::plain(note)}));
         }
         let firmware = Mutex::new((cfg.launch.firmware.clone(), cfg.launch.elf.clone()));

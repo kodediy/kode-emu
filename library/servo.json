@@ -43,7 +43,7 @@
   },
   "shapes": [
     {"type": "box", "pos": [0, 0.0054, 0.0114], "size": [0.0061, 0.0114, 0.0114]},
-    {"type": "box", "pos": [0, 0.0054, 0.01725], "size": [0.0061, 0.01625, 0.00125]}
+    {"type": "box", "pos": [0, 0.0054, 0.01845], "size": [0.0061, 0.01625, 0.00125]}
   ],
   "note": {
     "en": "At 4.8 V. It turns 60 degrees in 0.1 s with nothing on it. It takes 4.8 to 6 V.",

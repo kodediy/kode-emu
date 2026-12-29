@@ -190,14 +190,16 @@ What kode-emu goes by is names:
 
   | name | where, and which way |
   |---|---|
-  | `kode:servo/ID` | the middle of its bottom, z along the shaft, the cable towards -y. Case 12.2 by 22.8 (y from -6 to 16.8), ears to 32.5 at z 16 to 18.5, the horn's face at z = 31.7 |
+  | `kode:servo/ID` | the middle of its bottom, z along the shaft, the cable towards -y. Case 12.2 by 22.8 (y from -6 to 16.8), ears 32.5 long at z 17.2 to 19.7, the shaft's end at z = 32.5 |
   | `kode:tt-motor/ID` | the middle of the gearbox's shaft, whose outer end is at z = 9; the can towards -y |
   | `kode:tt-wheel/ID` | the wheel's outer face, the motor towards -z; radius 34.5. On the piece that turns, which may be an empty component |
   | `kode:dot` | the middle of its screen, x to its right, y up it, z out of it. Only if it rides on what you make |
   | `kode:robotics` | the same for the Robotics module |
   | `line-sensor:OUT1`…, or a sensor's `id` | where it looks from, along z |
-- To see how something of Kode's fits, a component whose name begins with
-  `kode:` may hold a model of it: it is left out of the table and the physics. A
+- To see how something of Kode's fits, and measure against it, put it in the
+  design where its point is: `component.insert_design {"path": "kode:servo",
+  "translate": [0, 0, 31]}`, with `axis` and `angle` to turn it. Any component
+  whose name begins with `kode:` is left out of the table and the physics. A
   detailed one makes each change slower to take.
 - **A piece touches as it is**, hollows too. If a simple shape will do,
   `body.collision` gives it one, or none.

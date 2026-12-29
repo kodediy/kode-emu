@@ -113,7 +113,11 @@ export class Look {
   }
 
   /** What is drawn, on the window's background; the cards and buttons over it are not in it. Nothing, if it came out empty. */
-  picture() {
+  async picture() {
+    const { wires } = this.world ?? {};
+    // With its wires, which take a moment as it opens.
+    for (const until = performance.now() + 5000; wires?.laying && performance.now() < until;) await new Promise((r) => setTimeout(r, 50));
+    wires?.rest();
     const from = this.stage.renderer.domElement, to = document.createElement("canvas");
     this.stage.drawNow();   // in this same turn: the browser drops a picture once shown; and before its size, which may be of another table
     const k = Math.min(1, 1600 / from.width);

@@ -34,6 +34,7 @@ pub fn guide() -> String {
     include_str!("../../../docs/MAKING.md")
         .replace("<!-- PARTS -->\n", &parts)
         .replace("<!-- LIBRARY -->\n", &crate::library::rows())
+        .replace("<!-- DESIGNS -->\n", &crate::library::designs(&crate::files::home().join("library")))
 }
 
 // ---- talking to it -------------------------------------------------------------

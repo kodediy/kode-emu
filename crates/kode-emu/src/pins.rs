@@ -18,6 +18,21 @@ pub struct Reached {
     pub gpios: Vec<(&'static str, u8)>,
 }
 
+/// What the Robotics' library calls the place on its connectors of @gpio.
+fn place(gpio: u8) -> Option<&'static str> {
+    Some(match gpio {
+        8 => "I2C_SCL",
+        9 => "I2C_SDA",
+        10 => "J403_2",
+        11 => "SERVO",
+        15 => "J404_2",
+        16 => "J404_3",
+        17 => "J404_4",
+        18 => "J404_5",
+        _ => return None,
+    })
+}
+
 /// The file for @parts, through a Robotics module or not.
 pub fn header(all: &[Reached], robotics: bool) -> String {
     let mut lines = vec![];
@@ -36,16 +51,27 @@ pub fn header(all: &[Reached], robotics: bool) -> String {
             continue;
         }
         for (pin, gpio) in &p.gpios {
-            let one = p.kind.pins.len() == 1;
-            lines.push((if one { format!("{id}_PIN") } else { format!("{id}_{pin}") }, gpio.to_string()));
+            let id = if p.kind.pins.len() == 1 { id.clone() } else { format!("{id}_{pin}") };
+            // The module goes in either way round, and its library knows which.
+            let place = place(*gpio).filter(|_| robotics);
+            lines.push(match place {
+                Some(place) => (format!("{id}_POSITION"), format!("ROBOTICS_BSP_POSITION_{place}")),
+                None if p.kind.pins.len() == 1 => (format!("{id}_PIN"), gpio.to_string()),
+                None => (id, gpio.to_string()),
+            });
         }
     }
     let wide = lines.iter().map(|(name, _)| name.len()).max().unwrap_or(0);
     let defines: String = lines.iter().map(|(name, to)| format!("#define {name:wide$}  {to}\n")).collect();
     // FNV-1a: only to tell two circuits apart.
     let sum = defines.bytes().fold(0x811c_9dc5_u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193));
+    let how = if defines.contains("_POSITION") {
+        "/* Of each _POSITION, robotics_header_position() gives the pin: the module goes in either way round. */\n"
+    } else {
+        ""
+    };
     format!(
-        "{FIRST}\n#pragma once\n\n{defines}\n\
+        "{FIRST}\n#pragma once\n\n{how}{defines}\n\
          /* It stays in the compiled app: by it Kode Emu knows which wires it was made for. */\n\
          __attribute__((used, retain)) static const char kode_pins[] = \"{MARK}{sum:08x}\";\n"
     )
@@ -99,11 +125,11 @@ mod tests {
         ];
         let h = header(&all, true);
         for line in [
-            "#define TT_MOTOR_LEFT     ROBOTICS_MOTOR_A",
-            "#define TT_MOTOR_RIGHT    ROBOTICS_MOTOR_B",
-            "#define SERVO             ROBOTICS_SERVO_1",
-            "#define LINE_SENSOR_OUT3  18",
-            "#define LED_2_PIN         15",
+            "#define TT_MOTOR_LEFT              ROBOTICS_MOTOR_A",
+            "#define TT_MOTOR_RIGHT             ROBOTICS_MOTOR_B",
+            "#define SERVO                      ROBOTICS_SERVO_1",
+            "#define LINE_SENSOR_OUT3_POSITION  ROBOTICS_BSP_POSITION_J404_5",
+            "#define LED_2_POSITION             ROBOTICS_BSP_POSITION_J404_2",
         ] {
             assert!(h.contains(line), "{line}\n{h}");
         }

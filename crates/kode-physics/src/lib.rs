@@ -956,7 +956,8 @@ mod tests {
 
     fn arm() -> World {
         let xml = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/servo-arm/hardware/physics/scene.xml");
-        World::open(&xml, &Wired { servos: vec!["servo-shoulder".into(), "servo-elbow".into()], ..Wired::default() }).unwrap()
+        World::open(&xml, &Wired { servos: vec!["servo-shoulder".into(), "servo-elbow".into()], ..Wired::default() })
+            .unwrap()
     }
 
     fn follower() -> World {

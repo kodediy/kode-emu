@@ -17,6 +17,7 @@
       "../ui/": "ui/",
       "../web/": "web/",
       "../parts/": "parts/",
+      "../library/": "library/",
       "../examples/servo-arm/": "examples/servo-arm/",
       "../examples/dimmer/": "examples/dimmer/",
       "../LICENSE": "LICENSE",

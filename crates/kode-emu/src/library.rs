@@ -179,6 +179,13 @@ pub fn rows() -> String {
     all().iter().map(row).collect()
 }
 
+/// Where the design of each part that has one is, to be measured.
+pub fn designs(folder: &Path) -> String {
+    let files = all().iter().map(|p| (p.name(), folder.join(format!("{}.sc", p.short))));
+    let there = files.filter(|(_, f)| f.is_file());
+    there.map(|(name, f)| format!("- `{name}` is drawn in `{}`.\n", f.display())).collect()
+}
+
 /// An option's value as a person reads it: red, 330.
 pub fn value(v: &Value) -> String {
     v.as_str().map_or_else(|| v.to_string(), str::to_string)
@@ -193,7 +200,9 @@ mod tests {
         let folder = crate::files::home().join("library");
         let mut there: Vec<String> = std::fs::read_dir(folder)
             .unwrap()
-            .map(|f| f.unwrap().path().file_stem().unwrap().to_string_lossy().into_owned())
+            .map(|f| f.unwrap().path())
+            .filter(|f| f.extension().is_some_and(|x| x == "json"))
+            .map(|f| f.file_stem().unwrap().to_string_lossy().into_owned())
             .collect();
         there.sort();
         let mut known: Vec<&str> = all().iter().map(|p| p.short).collect();

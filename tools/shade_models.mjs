@@ -83,8 +83,10 @@ for (const name of names.length ? names : ALL) {
       for (const [a, b, c] of seeds) sum += (cast(x, y, z, a * s.x + b * t.x + c * n.x, a * s.y + b * t.y + c * n.y, a * s.z + b * t.z + c * n.z) / REACH) ** 0.5;
       return sum / RAYS;
     };
-    // Each vertex takes what the triangles around it see from their middles, by their size: a flat face has
-    // its vertices at its edges alone, and one down in a corner would darken it all.
+    // Each vertex takes what the triangles around it see from inside them, by their size: a flat face has
+    // its vertices at its edges alone, and one down in a corner would darken it all. What something lies
+    // on, as a label, is seen by nobody, and says nothing of the face around it.
+    const FROM = [[1, 1, 1], [4, 1, 1], [1, 4, 1], [1, 1, 4]], COVERED = 4e-4, at0 = new Vector3();
     const out = [], P = [0, 1, 2].map(() => new Vector3()), N = [0, 1, 2].map(() => new Vector3()), side = new Vector3();
     for (const o of meshes) {
       const p = o.geometry.attributes.position, normal = o.geometry.attributes.normal, ix = o.geometry.index;
@@ -92,10 +94,16 @@ for (const name of names.length ? names : ALL) {
       for (let i = 0; i < (ix ?? p).count; i += 3) {
         const at = [0, 1, 2].map((k) => (ix ? ix.getX(i + k) : i + k));
         at.forEach((a, k) => { P[k].fromBufferAttribute(p, a).applyMatrix4(o.matrixWorld); N[k].fromBufferAttribute(normal, a).transformDirection(o.matrixWorld); });
-        v.copy(P[0]).add(P[1]).add(P[2]).divideScalar(3);
         n.copy(N[0]).add(N[1]).add(N[2]).normalize();
-        const area = side.subVectors(P[1], P[0]).cross(P[2].sub(P[0])).length() + 1e-15, sees = open(v, n);
-        for (const a of at) { sum[a] += sees * area; size[a] += area; }
+        const area = side.subVectors(P[1], P[0]).cross(at0.subVectors(P[2], P[0])).length() + 1e-15;
+        let sees = 0, seen = 0;
+        for (const [a, b, c] of area < 1e-8 ? FROM.slice(0, 1) : FROM) {
+          v.set(0, 0, 0).addScaledVector(P[0], a).addScaledVector(P[1], b).addScaledVector(P[2], c).divideScalar(a + b + c);
+          if (cast(v.x + n.x * 1e-6, v.y + n.y * 1e-6, v.z + n.z * 1e-6, n.x + 1e-9, n.y + 1e-9, n.z + 1e-9) < COVERED) continue;
+          sees += open(v, n); seen++;
+        }
+        if (!seen) continue;
+        for (const a of at) { sum[a] += sees * area; size[a] += area * seen; }
       }
       for (let i = 0; i < p.count; i++) out.push(Math.round(255 * (size[i] ? sum[i] / size[i] : 1)));
     }

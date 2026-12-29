@@ -4,6 +4,8 @@
 
 import * as THREE from "three";
 
+/** A mat shines little: the room's light on it would wash its blue out. */
+const DULL = { roughness: 0.9, specularIntensity: 0.25 };
 export const THICK = 2;
 /** The sizes cutting mats are sold in, in mm: each paper's, and a border. */
 export const SIZES = [
@@ -24,7 +26,7 @@ export function mat({ name, w, d }, anisotropy) {
   // A little under the lines drawn on it: seen from far, in a triangle this big, closer ones are lost.
   const under = 0.4;
   const slab = new THREE.Mesh(new THREE.ExtrudeGeometry(s, { depth: THICK - under, bevelEnabled: false, curveSegments: 16 }),
-    new THREE.MeshStandardMaterial({ color: "#028AC2", roughness: 0.85 }));
+    new THREE.MeshPhysicalMaterial({ color: "#028AC2", ...DULL }));
   slab.rotation.x = Math.PI / 2;
   slab.position.set(-w / 2, -under, -d / 2);
   slab.receiveShadow = slab.castShadow = true;
@@ -57,7 +59,7 @@ export function mat({ name, w, d }, anisotropy) {
   const logo = new Image();
   logo.src = "../brand/logos/kode-light-grey.svg";
   Promise.all([logo.decode(), document.fonts.load('700 48px "DM Sans"'), document.fonts.load("700 48px Outfit")]).then(() => draw(logo), () => {});
-  const face = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshStandardMaterial({ map, transparent: true, roughness: 0.85, depthWrite: false }));
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshPhysicalMaterial({ map, transparent: true, depthWrite: false, ...DULL }));
   face.rotation.x = -Math.PI / 2;
   face.position.y = 0.03;
   face.receiveShadow = true;

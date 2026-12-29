@@ -6,6 +6,15 @@ change how kode-emu is used, and says so here.
 
 ## [Unreleased]
 
+### Changed
+
+- **The parts look as in Kode's pictures.** The table has the same light as
+  them, clear glass only shines, and holes and what is between pins are dark.
+- **The microSD card and what `--save-state` keeps are no longer in the
+  caches**, which the system may empty: on a Mac they are in
+  `~/Library/Application Support/Kode Emu`, and moved there the first time. The
+  C5's console is with the logs.
+
 ### Added
 
 - **The 3D bench, the Code tab and the Apps tab.** The window shows the Kode

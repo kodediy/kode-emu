@@ -29,13 +29,14 @@ async function shades(model, file) {
 /** @m, with the room's light taken from it by its vertices' shade. */
 function shaded(m) {
   m.onBeforeCompile = (s) => {
-    s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nattribute float shade; varying float vShade;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvShade = shade;");
-    s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\nvarying float vShade;")
+    s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nattribute float shade; centroid varying float vShade;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvShade = shade;");
+    s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\ncentroid varying float vShade;")
       .replace("#include <aomap_fragment>", `{
 	// Down a hole of something white there is light yet, that its walls hand on (Jimenez et al., 2016).
 	vec3 c = diffuseColor.rgb;
-	reflectedLight.indirectDiffuse *= max( vec3( vShade ), ( ( vShade * ( 2.0404 * c - 0.3324 ) - 4.7951 * c + 0.6417 ) * vShade + 2.7552 * c + 0.6903 ) * vShade );
-	reflectedLight.indirectSpecular *= vShade;
+	float sees = clamp( vShade, 0.0, 1.0 );   // past a thin triangle's edge it is anything
+	reflectedLight.indirectDiffuse *= max( vec3( sees ), ( ( sees * ( 2.0404 * c - 0.3324 ) - 4.7951 * c + 0.6417 ) * sees + 2.7552 * c + 0.6903 ) * sees );
+	reflectedLight.indirectSpecular *= sees;
 }`);
   };
   m.customProgramCacheKey = () => "shade";

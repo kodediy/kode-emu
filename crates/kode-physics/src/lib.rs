@@ -1218,6 +1218,28 @@ mod tests {
     }
 
     #[test]
+    fn a_distance_sensor_s_cone_takes_the_table_in_unless_it_looks_up() {
+        // As docs/MAKING.md tells it.
+        let sees = |up: f64| {
+            let (c, s) = (up.to_radians().cos(), up.to_radians().sin());
+            // Its z, where it looks, along x and @up degrees over it.
+            let xml = format!(
+                r#"<mujoco><worldbody><geom type="plane" size="2 2 .1" rgba=".8 .8 .8 1"/>
+                <body name="stand" pos="0 0 .022"><geom type="sphere" size=".001" pos="0 0 .2" mass=".1"/>
+                <site name="eye" xyaxes="0 1 0 {} 0 {c}"/></body></worldbody></mujoco>"#,
+                -s
+            );
+            let file = std::env::temp_dir().join(format!("kode-physics-cone-{}-{up}.xml", std::process::id()));
+            std::fs::write(&file, xml).unwrap();
+            let w = World::open(&file, &Wired { rangers: vec!["eye".into()], ..Wired::default() });
+            let _ = std::fs::remove_file(&file);
+            w.unwrap().senses().ranges[0]
+        };
+        assert!(sees(0.0).is_some_and(|mm| (85..115).contains(&mm)), "level: {:?}", sees(0.0));
+        assert_eq!((sees(15.0), sees(20.0)), (None, None));
+    }
+
+    #[test]
     fn a_scene_that_is_wrong_says_so() {
         let e = World::open(Path::new("/no/such/scene.xml"), &Wired::default()).err().unwrap();
         assert!(e.contains("/no/such/scene.xml"), "{e}");

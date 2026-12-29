@@ -115,10 +115,10 @@ export class Look {
   /** What is drawn, on the window's background; the cards and buttons over it are not in it. Nothing, if it came out empty. */
   picture() {
     const from = this.stage.renderer.domElement, to = document.createElement("canvas");
+    this.stage.drawNow();   // in this same turn: the browser drops a picture once shown; and before its size, which may be of another table
     const k = Math.min(1, 1600 / from.width);
     to.width = from.width * k; to.height = from.height * k;
     const g = to.getContext("2d");
-    this.stage.drawNow();   // in this same turn: the browser drops a picture once shown
     g.drawImage(from, 0, 0, to.width, to.height);
     const dots = g.getImageData(0, 0, to.width, to.height).data;
     let there = false;

@@ -112,6 +112,12 @@ export class Grid {
     return best;
   }
 
+  /** Is any of the cells between @i and the one @x, @y and @z cells on from it, across, solid? */
+  pinched(i, x, y, z) {
+    const { d } = this;
+    return !((!x || d[i + x]) && (!y || d[i + y]) && (!z || d[i + z]) && (!x || !y || d[i + x + y]) && (!x || !z || d[i + x + z]) && (!y || !z || d[i + y + z]));
+  }
+
   /** The cheapest way over free cells from cell @from to cell @to; @more is what each cell costs besides. */
   way(from, to, more) {
     const { d, cell, n: [a, b, c] } = this, N = d.length, WANT = 7;
@@ -149,6 +155,8 @@ export class Grid {
         if (X < 0 || Y < 0 || Z < 0 || X >= a || Y >= b || Z >= c) continue;
         const j = i + by[q], far = d[j];
         if (far === 0 || done[j]) continue;
+        // Nor between two solid cells that touch by an edge or a corner: a sloping wall is made of those.
+        if (long[q] > 1 && far < 2 * cell && this.pinched(i, sx[q], a * sy[q], a * b * sz[q])) continue;
         // Tight places only when there is no other way.
         const g = cost[i] + long[q] * (1 + more[j] + (far <= cell * 1.01 ? 25 : far < WANT ? 1.5 * (WANT - far) / WANT : 0));
         if (g < cost[j]) { cost[j] = g; came[j] = i; push(g + Math.hypot(X - tx, Y - ty, Z - tz), j); }

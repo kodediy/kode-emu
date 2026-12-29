@@ -65,7 +65,7 @@ Opener.follow(link, now);
 link.connect();
 await wired;
 const rides = world?.site("dot");   // on what the scene moves, not on the table
-await Promise.all([dot.load(world?.site("robotics") ? "robotics" : now.j3.length > 0 && "maker"), world?.load()]);
+await Promise.all([dot.load(world?.site("robotics") || now.opened?.parts?.some((p) => p.model === "kode:robotics") ? "robotics" : now.j3.length > 0 && "maker"), world?.load()]);
 if (rides) (dot.seat = (group) => world.place(rides, group))(dot.group);
 // With no pose heard yet, the bodies are where the scene starts: the first pose comes with the clock.
 if (world) {

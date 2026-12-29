@@ -1375,8 +1375,20 @@ impl Bridge {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = tokio::sync::oneshot::channel();
         self.looks.lock().unwrap_or_else(PoisonError::into_inner).insert(id, tx);
-        self.lock().broadcast_json(json!({"look": {"id": id, "picture": picture}}));
-        let said = tokio::time::timeout(Duration::from_secs(10), rx).await;
+        // Asked again and again: a page that is still loading does not hear it, and answers as soon as it can.
+        let ask = async {
+            loop {
+                self.lock().broadcast_json(json!({"look": {"id": id, "picture": picture}}));
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
+        };
+        let said = tokio::time::timeout(Duration::from_secs(10), async {
+            tokio::select! {
+                said = rx => said,
+                () = ask => unreachable!("it asks for ever"),
+            }
+        })
+        .await;
         self.looks.lock().unwrap_or_else(PoisonError::into_inner).remove(&id);
         said.ok()?.ok()
     }

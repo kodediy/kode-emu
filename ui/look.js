@@ -15,7 +15,7 @@ console.error = (...a) => { note(a.join(" ")); said.apply(console, a); };
 export class Look {
   /** @status gives what the page tells the person, if anything. */
   constructor(link, stage, world, now, status) {
-    Object.assign(this, { stage, world, now, status, at: [] });
+    Object.assign(this, { stage, world, now, status, at: [], answered: new Set() });
     const canvas = stage.renderer.domElement;
     canvas.addEventListener("webglcontextlost", () => note("the graphics were lost"));
     stage.moving.push(() => {
@@ -24,6 +24,8 @@ export class Look {
       while (at - this.at[0] > OVER_MS) this.at.shift();
     });
     link.on("look", async ({ id, picture }) => {
+      if (this.answered.has(id)) return;   // asked again meanwhile
+      this.answered.add(id);
       const body = picture ? await this.picture() : JSON.stringify(this.figures());
       await fetch(`../api/look/${id}`, { method: "POST", body });
     });

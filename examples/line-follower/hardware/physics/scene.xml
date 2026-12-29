@@ -7,13 +7,23 @@
   <worldbody>
     <geom name="table" type="plane" size="2 2 .01" rgba=".93 .93 .91 1"/>
     <light directional="true" pos="-0.25 -0.45 0.6" dir="0.4 0.7 -1"/>
-    <!-- On the line, its lugs over the notches when the robot stops at the mark. -->
-    <body name="pot" pos="-0.060 0.190 0">
+    <!-- On the line, its lugs over the notches when the robot stops at the second mark. -->
+    <body name="pot" pos="-0.100 0.190 0">
       <freejoint/>
       <geom name="pot" type="box" pos="0 0 .0125" size=".015 .015 .0125" mass=".020" rgba="1 .77 .30 1"/>
       <geom name="rim" type="box" pos="0 0 .0275" size=".0165 .0165 .0025" mass=".004" rgba="1 .77 .30 1"/>
       <geom name="lugs" type="cylinder" pos="0 0 .024" size=".0025 .030" quat="1 1 0 0" mass=".002" friction=".3 .005 .0001" rgba="1 .77 .30 1"/>
       <geom name="cactus" type="ellipsoid" pos="0 0 .040" size=".011 .011 .015" mass=".009" rgba=".30 .62 .32 1"/>
+    </body>
+    <!-- To put in the robot's way, and take out of it: round, so that the laser sees it as well from any side. -->
+    <body name="post" pos="0 0 0">
+      <freejoint/>
+      <geom name="base" type="cylinder" pos="0 0 .003" size=".035 .003" mass=".040" rgba=".15 .157 .169 1"/>
+      <geom name="red1" type="cylinder" pos="0 0 .0135" size=".030 .0075" mass=".010" rgba=".90 .22 .16 1"/>
+      <geom name="white1" type="cylinder" pos="0 0 .0285" size=".030 .0075" mass=".010" rgba=".96 .95 .92 1"/>
+      <geom name="red2" type="cylinder" pos="0 0 .0435" size=".030 .0075" mass=".010" rgba=".90 .22 .16 1"/>
+      <geom name="white2" type="cylinder" pos="0 0 .0585" size=".030 .0075" mass=".010" rgba=".96 .95 .92 1"/>
+      <geom name="top" type="ellipsoid" pos="0 0 .066" size=".030 .030 .014" mass=".008" rgba=".90 .22 .16 1"/>
     </body>
   </worldbody>
   <actuator>

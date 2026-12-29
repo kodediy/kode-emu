@@ -3,9 +3,15 @@
  * @file line_follower_main.c
  * @brief A robot that follows a line and carries a pot from one mark to the next.
  *
- * The top button sets it going, and stops it. At a mark across the line it
- * lifts the pot, if the laser saw one in front; at the next it leaves it
- * there, backs away and waits for the button. Anything in its way stops it.
+ * The top button sets it going, and stops it. A stop is two marks across the
+ * line: the first says that the second is near. At a stop it lifts the pot, if
+ * there is one; at the next it leaves it there, backs away and waits for the
+ * button. Anything in its way makes it stand still until it is gone.
+ *
+ * The laser only says how far the nearest thing is, so the place tells the pot
+ * from an obstacle: from the first mark on, the pot can only be where the
+ * second one puts it. Whatever is nearer than that is in the way, and so is
+ * anything at all where there is no stop.
  *
  * Wires, on the Robotics module: the left motor on MOTOR A and the right one
  * on MOTOR B, so that a positive power goes forward; the lift's servo on J402;
@@ -47,15 +53,23 @@
 #define FORK_DOWN      45U     /**< The servo's angles.                                        */
 #define FORK_UP        80U
 #define FORK_SPEED     40U     /**< Degrees a second.                                          */
-#define POT_NEAR_MM    130U    /**< The laser sees it: slow down.                              */
 #define PUSH_MS        100U    /**< From the mark until the pot is right in the fork.          */
 #define AWAY_MS        900U    /**< Backwards, out of the pot it left.                         */
-#define BLOCKED_MM     90U     /**< Carrying, something this near stops it.                    */
+
+/* ---- The stops, and what is in the way ---- */
+#define STOP_MM        110.0f  /**< From a stop's first mark to the second.                    */
+#define SLOW_MM_S      100.0f  /**< What SLOW is on the floor, from one mark to the other.     */
+#define POT_MM         43.0f   /**< How far the laser sees the pot from the second mark.       */
+#define ABOUT_MM       35.0f   /**< The pot may be this much nearer or farther.                */
+#define BLOCKED_MM     120U    /**< Nearer than this, it stops. The fork reaches 65.           */
+#define CLEAR_MM       140U    /**< Farther than this for CLEAR_MS, it goes on.                */
+#define CLEAR_MS       500U
+#define BLIND_MS       400U    /**< After a mark, no other is looked for in this long.         */
 
 KODE_APP_MANIFEST("Line follower", "example");
 
 /** Why driving ended. */
-typedef enum { MARK, BUTTON, NO_LINE, NO_MODULE } end_t;
+typedef enum { STOP, BUTTON, NO_LINE, NO_MODULE } end_t;
 
 static uint8_t s_eye[3];                 /**< The eyes' pins, left to right.                   */
 static float s_white[3] = { 1200.0f, 1200.0f, 1200.0f }; /**< Each eye's least and most, mV.   */
@@ -63,6 +77,8 @@ static float s_black[3] = { 2000.0f, 2000.0f, 2000.0f };
 static bool s_mark;                      /**< Both outer eyes see black.                       */
 static float s_off;                      /**< Where the line is, mm to the left.               */
 static bool s_laser;
+static bool s_near;                      /**< Between a stop's two marks...                    */
+static float s_gone;                     /**< ...and how far from the first, mm.               */
 static kode_widget_t s_say;
 
 static void say(const char *text)
@@ -117,15 +133,15 @@ static void rest(uint32_t ms)
 }
 
 /**
- * @brief Along the line until a mark, after @p blind ms without looking for one.
- * @param pot Set when the mark was reached with something right in front; NULL when carrying.
+ * @brief Along the line until a stop, standing still while something is in the way.
+ * @param pot Set when there is a pot at the stop; NULL when carrying it.
  */
-static end_t follow(uint32_t blind, bool *pot)
+static end_t follow(bool *pot)
 {
     TickType_t wake = xTaskGetTickCount();
-    uint32_t gone = 0U, lost = 0U;
+    uint32_t blind = BLIND_MS, lost = 0U, clear = 0U;
     float before = 0.0f;
-    bool near = false, waiting = false;
+    bool waiting = false;
 
     for ( ;; )
     {
@@ -140,19 +156,31 @@ static end_t follow(uint32_t blind, bool *pot)
         lost = look() ? 0U : lost + TICK_MS;
         if ( lost > LOST_MS )
         {
+            s_near = false;
             return NO_LINE;
         }
         uint16_t mm = distance_mm();
-        near = near || ((pot != NULL) && (mm < POT_NEAR_MM));
-        if ( s_mark && (gone >= blind) )
+        if ( s_mark && (blind == 0U) )
         {
-            if ( pot != NULL )
+            if ( s_near )
             {
-                *pot = near;
+                s_near = false;
+                if ( pot != NULL )
+                {
+                    *pot = (float)mm < POT_MM + ABOUT_MM;
+                }
+                return STOP;
             }
-            return MARK;
+            s_near = true;
+            s_gone = 0.0f;
+            blind = BLIND_MS;
         }
-        bool blocked = (pot == NULL) && (mm < BLOCKED_MM);
+        /* The second mark never came: somebody moved the robot. The next stop is farther than this. */
+        s_near = s_near && (s_gone < 4.0f * STOP_MM);
+
+        bool its_pot = (pot != NULL) && s_near && ((float)mm > POT_MM + STOP_MM - s_gone - ABOUT_MM);
+        clear = (mm < CLEAR_MM) && !its_pot ? 0U : clear + TICK_MS;
+        bool blocked = waiting ? (clear < CLEAR_MS) : ((mm < BLOCKED_MM) && !its_pot);
         if ( blocked != waiting )
         {
             waiting = blocked;
@@ -167,12 +195,14 @@ static end_t follow(uint32_t blind, bool *pot)
         {
             /* Over a mark the line is on both sides: straight on. */
             float off = s_mark ? 0.0f : s_off;
-            float speed = near ? SLOW : CRUISE;
+            /* With the pot up, SLOW hardly gets it out of a bend. */
+            float speed = (s_near && (pot != NULL)) ? SLOW : CRUISE;
             float turn = (STEER * off + STEER_RATE * (off - before) * 1000.0f / (float)TICK_MS) * speed / CRUISE;
             before = off;
             /* The inner wheel stands still at most: the other way, the SDK would brake it first. */
             drive(fmaxf(0.0f, speed - turn), fmaxf(0.0f, speed + turn));
-            gone += TICK_MS;
+            blind -= (blind < TICK_MS) ? blind : TICK_MS;
+            s_gone += SLOW_MM_S * (float)TICK_MS / 1000.0f;
         }
         vTaskDelayUntil(&wake, pdMS_TO_TICKS(TICK_MS));
     }
@@ -190,25 +220,20 @@ static void fork_to(uint8_t deg)
     rest(250U);
 }
 
-/** @brief One errand: the pot at the first mark that has one, left at the next. */
+/** @brief One errand: the pot at the first stop that has one, left at the next. */
 static end_t carry(void)
 {
-    uint32_t blind = 0U;
+    bool pot = false;
+    end_t end;
 
     say("Looking for the pot");
-    for ( ;; )
+    while ( !pot )
     {
-        bool pot = false;
-        end_t end = follow(blind, &pot);
-        if ( end != MARK )
+        end = follow(&pot);
+        if ( end != STOP )
         {
             return end;
         }
-        if ( pot )
-        {
-            break;
-        }
-        blind = 500U;
     }
     drive(SLOW, SLOW);
     rest(PUSH_MS);
@@ -217,8 +242,8 @@ static end_t carry(void)
     say("Up it goes");
     fork_to(FORK_UP);
     say("Carrying it");
-    end_t end = follow(700U, NULL);
-    if ( end != MARK )
+    end = follow(NULL);
+    if ( end != STOP )
     {
         return end;
     }
@@ -228,7 +253,10 @@ static end_t carry(void)
     fork_to(FORK_DOWN);
     drive(-SLOW, -SLOW);
     rest(AWAY_MS);
-    return MARK;
+    /* It is between the two marks again, the pot in front of it. */
+    s_near = true;
+    s_gone = STOP_MM - SLOW_MM_S * (float)AWAY_MS / 1000.0f;
+    return STOP;
 }
 
 void app_main(void)
@@ -260,7 +288,7 @@ void app_main(void)
         {
             end_t end = carry();
             stand();
-            say((end == MARK) ? "Done. Top button: again"
+            say((end == STOP) ? "Done. Top button: again"
                 : (end == BUTTON) ? "Stopped. Top button: go on"
                 : (end == NO_LINE) ? "Where is the line?" : "The Robotics module is gone");
         }

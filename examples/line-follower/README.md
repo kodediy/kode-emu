@@ -2,7 +2,12 @@
 
 Two TT motors, a servo, three eyes that look at the floor and a small laser, all
 on a Robotics module and fed by the Kode Dot alone. It follows the line, lifts
-the pot it finds at a mark and leaves it at the next one. Press the top button.
+the pot it finds at a stop and leaves it at the next one. Press the top button.
+
+A stop is two marks across the line, 110 mm apart. Put the red and white post in
+the robot's way: it stops about 100 mm from it, and half a second after the post
+is gone it goes on. What it sees where the pot should be is the pot; anything
+else, anywhere else, is in the way.
 
 ```text
 hardware/parts.json, circuit.json   what it is made of, and its wires
@@ -14,6 +19,14 @@ firmware/line_follower/             the app: kode-sdk and kode-robotics-sdk
 
 The design comes first: change `design/`, run `physics/make.py`, and the weights,
 the joints, the pieces and the sensors' places follow.
+
+## What it does not see
+
+The laser looks straight ahead, 13.5 degrees to each side. In the two half turns
+the line leaves its view sooner than the robot can stop, so it bumps into a post
+put there. On the straights, on the bump and as a half turn begins it sees it.
+Nothing lower than about 3 cm is seen either. A sensor with a wider view, such as
+ST's VL53L7CX (60 degrees across), could see round the bends; not tried.
 
 ## What is not measured
 

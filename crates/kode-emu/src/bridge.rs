@@ -254,6 +254,8 @@ pub struct Config {
     pub about: Option<Value>,
     /// A project's app: installed into the kodeOS it boots, at every boot.
     pub app: Option<PathBuf>,
+    /// What happens, kept: [`crate::journal`].
+    pub journal: Arc<crate::journal::Journal>,
 }
 
 /// How [`State::wrong`] says that the app is not in.
@@ -601,6 +603,10 @@ pub struct Bridge {
     /// What has crossed UART1 from the firmware, before the decoder: the
     /// simulator's bottleneck (api/stats).
 
+    /// The buttons that are down, and whether a finger is, as the journal last said.
+    pressed: std::sync::atomic::AtomicU8,
+    finger: AtomicBool,
+
     /// Each console line, for the terminal.
     on_line: Mutex<Option<OnLine>>,
     /// Each change of state, with its detail.
@@ -610,6 +616,8 @@ pub struct Bridge {
 impl Bridge {
     pub fn new(cfg: Config) -> Arc<Bridge> {
         let sd_in = cfg.sd_in && cfg.sd.is_some();
+        let project = cfg.about.as_ref().map(|about| json!([about["title"], about["path"]]));
+        cfg.journal.put(json!({"is": "begins", "ms": 0, "version": env!("CARGO_PKG_VERSION"), "project": project}));
         let firmware = Mutex::new((cfg.launch.firmware.clone(), cfg.launch.elf.clone()));
         let j3 = cfg.j3.clone();
         let app = Mutex::new(cfg.app.clone());
@@ -664,9 +672,18 @@ impl Bridge {
             next_id: AtomicU64::new(1),
             picturing: Arc::new(AtomicBool::new(false)),
             joined: AtomicU64::new(0),
+            pressed: Default::default(),
+            finger: Default::default(),
             on_line: Mutex::new(None),
             on_state: Mutex::new(None),
         })
+    }
+
+    /// @what, that `is` something, happens now: for the journal.
+    pub fn note(&self, is: &str, mut what: Value) {
+        what["is"] = json!(is);
+        what["ms"] = json!(self.sim_time_ns().unwrap_or(0) / 1_000_000);
+        self.cfg.journal.put(what);
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
@@ -694,7 +711,8 @@ impl Bridge {
             let clock = feels.upgrade().and_then(|me| me.lock().running_emu().and_then(|e| e.board().cloned()));
             clock.is_some_and(|c| c.set_senses(s).is_ok())
         };
-        match crate::table::Table::open(xml, &wired, said, senses) {
+        let journal = self.cfg.journal.clone();
+        match crate::table::Table::open(xml, &wired, said, senses, move |what| journal.put(what)) {
             Ok(t) => drop(self.table.set(t)),
             Err(e) => {
                 self.lock().wrong.push(format!("the table is empty, as its scene does not load: {e}"));
@@ -1234,6 +1252,7 @@ impl Bridge {
             }
             st.broadcast_json(json!({"console": line}));
         }
+        self.note("console", json!({"text": line}));
         if let Some(f) = &*self.on_line.lock().unwrap_or_else(PoisonError::into_inner) {
             f(line);
         }
@@ -1255,6 +1274,7 @@ impl Bridge {
             st.detail = detail.into();
             st.broadcast_json(json!({"state": state, "detail": detail}));
         }
+        self.note("state", json!({"state": state, "detail": detail.lines().next()}));
         if let Some(tx) = &*self.on_state.lock().unwrap_or_else(PoisonError::into_inner) {
             let _ = tx.send((state.into(), detail.into()));
         }
@@ -1350,8 +1370,18 @@ impl Bridge {
             }
             return;
         }
-        if let Some(Input::Buttons(m)) = input {
-            self.watch_reset_combo(m);
+        match input {
+            Some(Input::Buttons(m)) => {
+                self.watch_reset_combo(m);
+                if self.pressed.swap(m, Ordering::SeqCst) != m {
+                    self.note("buttons", json!({"down": crate::review::button_names(m)}));
+                }
+            }
+            // Not each place of a finger that slides: where it goes down, and up.
+            Some(Input::Touch { pressed, x, y }) if self.finger.swap(pressed, Ordering::SeqCst) != pressed => {
+                self.note("finger", json!({"down": pressed, "x": x, "y": y}));
+            }
+            _ => {}
         }
         let emu = self.lock().emu.clone();
         if let (Some(emu), Some(i)) = (emu, input) {
@@ -1932,6 +1962,7 @@ impl Bridge {
             return Err("not an interaction".into());
         }
         let emu = self.lock().running_emu().cloned().ok_or("the Kode Dot is off")?;
+        self.note("part", json!({"part": name, "input": input}));
         emu.control(&format!("part {name} input {input}"), PART_WAIT).await.map(|_| ()).map_err(|e| e.to_string())
     }
 
@@ -1981,6 +2012,9 @@ impl Bridge {
         if let Some(p) = j.get("part") {
             let s = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or("").to_string();
             self.part_input(&s("name"), &s("input")).await;
+        }
+        if let Some(said) = j.get("log") {
+            self.cfg.journal.page_says(said.clone(), self.sim_time_ns().unwrap_or(0) / 1_000_000);
         }
         if let (Some(t), Some(asked)) = (self.table(), j.get("table")) {
             t.asked(asked);

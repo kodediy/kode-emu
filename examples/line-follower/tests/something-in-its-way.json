@@ -1,0 +1,15 @@
+{ "settle_s": 1, "timeout_s": 600, "steps": [
+  { "put": "post", "to_mm": [185, -189], "say": "The post stands on the line, past the bump" },
+  { "button": "top", "say": "Press the top button" },
+  { "expect_console": "Something is in the way", "timeout_s": 6, "say": "It sees the post and stops" },
+  { "wait": 1 },
+  { "expect": { "body": "robot", "moved_mm": { "above": 50, "below": 250 } }, "for_s": 2, "say": "It waits" },
+  { "expect": { "between": ["robot", "post"], "closest_mm": { "above": 15 } }, "timeout_s": 0, "say": "It did not touch it" },
+  { "picture": "it-waits" },
+  { "put": "post", "to_mm": [0, 0], "say": "The post goes away" },
+  { "expect_console": "Carrying it", "timeout_s": 25, "say": "It goes on, and picks up the pot" },
+  { "put": "post", "to_mm": [-225, 189], "say": "The post again, on the straight" },
+  { "wait": 4 },
+  { "expect": { "between": ["robot", "post"], "closest_mm": { "above": 15 } }, "timeout_s": 0, "say": "It did not touch it, the pot in front" },
+  { "put": "post", "to_mm": [0, 0], "say": "The post goes away" },
+  { "expect_console": "Here it stays", "timeout_s": 25, "say": "The pot gets to the other stop" } ] }

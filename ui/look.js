@@ -4,6 +4,10 @@
 
 /** Pictures are counted over this long. */
 const OVER_MS = 5000;
+/** A picture this late is seen: the journal says so. */
+const LATE_MS = 50;
+/** Not a page that a person looks at: it draws when it is asked. */
+const UNSEEN = new URLSearchParams(location.search).has("unseen");
 
 const errors = [];
 const note = (what) => { if (errors.length < 50) errors.push(String(what).slice(0, 500)); };
@@ -22,13 +26,39 @@ export class Look {
       const at = performance.now();
       this.at.push(at);
       while (at - this.at[0] > OVER_MS) this.at.shift();
+      // Hidden, it only draws when it is asked: what goes by between is nobody's wait.
+      if (!UNSEEN && !document.hidden) this.keep(link, at);
     });
+    const seen = () => {
+      this.second = null;
+      if (!UNSEEN) link.ask({ log: { is: "hidden", hidden: document.hidden } });
+    };
+    document.addEventListener("visibilitychange", seen);
+    // It may open hidden, and then nothing changes to say so.
+    if (document.hidden) { if (link.ws?.readyState === WebSocket.OPEN) seen(); else link.addEventListener("state", seen, { once: true }); }
     link.on("look", async ({ id, picture }) => {
       if (this.answered.has(id)) return;   // asked again meanwhile
       this.answered.add(id);
       const body = picture ? await this.picture() : JSON.stringify(this.figures());
       await fetch(`../api/look/${id}`, { method: "POST", body });
     });
+  }
+
+  /** For kode-emu's journal: each second's pictures, and at once the ones that came late.
+   *  `ours_ms` is what the page itself took to draw: the rest was waited for. */
+  keep(link, at) {
+    const s = this.second ??= { from: at, last: at, n: 0, worst: 0, ours: 0, errors: errors.length };
+    const gap = at - s.last, ours = this.stage.took;
+    if (gap > LATE_MS) link.ask({ log: { is: "slow", for_ms: Math.round(gap), ours_ms: Math.round(ours) } });
+    if (errors.length > s.errors) link.ask({ log: { is: "page_error", text: errors.at(-1) } });
+    s.last = at;
+    s.n++;
+    s.worst = Math.max(s.worst, gap);
+    s.ours = Math.max(s.ours, ours);
+    s.errors = errors.length;
+    if (at - s.from < 1000) return;
+    link.ask({ log: { is: "pictures", per_second: Math.round(1000 * (s.n - 1) / (at - s.from)), worst_ms: Math.round(s.worst), ours_ms: Math.round(s.ours * 10) / 10 } });
+    this.second = { from: at, last: at, n: 1, worst: 0, ours: 0, errors: errors.length };
   }
 
   figures() {
@@ -41,6 +71,8 @@ export class Look {
       version: now.version, ready: now.ready, state: now.state, status: this.status(), errors,
       // Hidden, a window draws nothing, and its pictures say nothing.
       hidden: document.hidden,
+      // What a picture costs is known all the same: under 16 ms, there is time for 60 a second.
+      draw_ms: document.hidden ? this.cost() : null,
       pictures: gaps.length ? { per_second: of(1000 * gaps.length / (at.at(-1) - at[0])), usual_ms: of(gaps[gaps.length >> 1]), slow_ms: of(gaps[Math.floor(gaps.length * 0.99)]), worst_ms: of(gaps.at(-1)) } : null,
       pace: now.pace ?? null, sim_ms: now.ms ?? null,
       size: [c.width, c.height], graphics: gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER),
@@ -49,6 +81,18 @@ export class Look {
       // Metres, z up, as in the project's scene.
       bodies: Object.fromEntries((world?.bodies ?? []).map((b) => [b.name, b.position.toArray().map(of)])),
     };
+  }
+
+  /** How long a picture takes, in ms, to its last dot: the usual one of some. */
+  cost() {
+    const gl = this.stage.renderer.getContext(), dot = new Uint8Array(4);
+    const took = Array.from({ length: 15 }, () => {
+      const t = performance.now();
+      this.stage.draw();
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, dot);
+      return performance.now() - t;
+    }).sort((a, b) => a - b);
+    return +took[7].toFixed(1);
   }
 
   /** What is drawn, on the window's background; the cards and buttons over it are not in it. Nothing, if it came out empty. */

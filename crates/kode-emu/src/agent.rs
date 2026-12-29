@@ -353,6 +353,49 @@ pub fn look_command(out: Option<&Path>) -> ExitCode {
     }
 }
 
+/// What has happened: [`crate::journal`], of the one at @url.
+pub fn log(url: &str, w: &crate::journal::Wanted) -> Result<Value, String> {
+    let mut path = format!("/api/log?is={}", w.is.join(","));
+    for (k, v) in [("since", w.since), ("last", w.last.map(|n| n as u64))] {
+        path.push_str(&v.map_or(String::new(), |v| format!("&{k}={v}")));
+    }
+    ask_json(url, "GET", &path, &Value::Null, SOON)
+}
+
+/// Its events, a line each; with @follow, until it is stopped or kode-emu goes.
+pub fn log_command(mut w: crate::journal::Wanted, follow: bool) -> ExitCode {
+    let mut out = std::io::stdout().lock();
+    let mut first = true;
+    loop {
+        let said = match running() {
+            Ok(url) => log(&url, &w),
+            Err(_) if first && !follow => crate::journal::read_newest(&w),
+            Err(e) => Err(e),
+        };
+        let said = match said {
+            Ok(said) => said,
+            Err(e) => {
+                eprintln!("kode-emu: {e}");
+                return ExitCode::FAILURE;
+            }
+        };
+        if let Some(file) = said["file"].as_str() {
+            eprintln!("kode-emu: none is running; this is the last one's, {file}");
+        }
+        for e in said["events"].as_array().into_iter().flatten() {
+            // Whoever read it has gone (`| head`).
+            if writeln!(out, "{e}").and_then(|()| out.flush()).is_err() {
+                return ExitCode::SUCCESS;
+            }
+        }
+        if !follow {
+            return ExitCode::SUCCESS;
+        }
+        (w.since, w.last, first) = (said["last"].as_u64(), Some(usize::MAX), false);
+        std::thread::sleep(Duration::from_millis(300));
+    }
+}
+
 pub fn test_command(file: &Path, on: bool) -> ExitCode {
     let verdict = running().and_then(|url| {
         let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;

@@ -38,6 +38,7 @@ pub fn app(bridge: Arc<Bridge>) -> Router {
     let mut r = Router::new()
         .route("/ws", get(ws))
         .route("/api/stats", get(stats))
+        .route("/api/log", get(log))
         .route("/api/look", get(look))
         .route("/api/look.jpg", get(look_picture))
         .route("/api/look/{id}", post(looked))
@@ -165,6 +166,20 @@ async fn stats(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Respons
 /// screen: pictures a second, errors, where each thing is.
 async fn look(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Response {
     looks(&bridge, &headers, false, "application/json").await
+}
+
+/// What has happened: [`crate::journal`]. `?since=N`, `&is=touch,stops`, `&last=N`.
+async fn log(State(bridge): State<Arc<Bridge>>, headers: HeaderMap, Query(q): Query<FileAt>) -> Response {
+    if !bridge.origin_ok(origin(&headers)) {
+        return forbidden();
+    }
+    let is = q.get("is").map_or("", String::as_str).split(',').filter(|s| !s.is_empty()).map(str::to_string);
+    let wanted = crate::journal::Wanted {
+        since: q.get("since").and_then(|n| n.parse().ok()),
+        is: is.collect(),
+        last: q.get("last").and_then(|n| n.parse().ok()),
+    };
+    Json(bridge.cfg.journal.read(&wanted)).into_response()
 }
 
 /// What it draws, now.

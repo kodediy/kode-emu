@@ -86,6 +86,16 @@ struct Test {
     forbid: Option<Vec<String>>,
 }
 
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+struct Log {
+    /// Only what came after the event with this number: the `last` of the answer before, to read on from there.
+    since: Option<u64>,
+    /// Only these kinds, such as ["touch", "closest", "stops"]. Without it, everything but the figures; "table" is where all is, ten times a second, "pictures" how smoothly the window draws, and "all" everything.
+    is: Option<Vec<String>>,
+    /// The last so many (default 200).
+    last: Option<usize>,
+}
+
 #[tool_router]
 impl Server {
     #[tool(
@@ -191,6 +201,28 @@ impl Server {
             Ok(Done { said, pictures })
         })
         .await
+    }
+
+    #[tool(
+        description = "Read what has happened, in order and with its time: what touched what and how fast, what started and stopped moving or tipped over, how near two things came, what a hand or a button did, what the console said, and the pictures that came late. Use it while a test goes on, after one, or to see what the person did. It also keeps the last run when nothing is running.",
+        annotations(title = "Read the log", read_only_hint = true)
+    )]
+    async fn log(&self, Parameters(l): Parameters<Log>) -> CallToolResult {
+        let desk = self.desk.clone();
+        let wanted = crate::journal::Wanted { since: l.since, is: l.is.unwrap_or_default(), last: l.last };
+        let read = tokio::task::spawn_blocking(move || {
+            // The desk may be held by a project that is being opened: the log is read all the same.
+            let url = desk.try_lock().ok().and_then(|mut d| d.url());
+            match url.or_else(|| crate::install::running(None).map(|n| n.url)) {
+                Some(url) => agent::log(&url, &wanted),
+                None => crate::journal::read_newest(&wanted),
+            }
+        })
+        .await;
+        match read.unwrap_or_else(|e| Err(e.to_string())) {
+            Ok(said) => CallToolResult::success(vec![ContentBlock::text(said.to_string())]),
+            Err(e) => wrong(&e),
+        }
     }
 
     #[tool(

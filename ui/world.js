@@ -55,6 +55,34 @@ function creased(indexed, angle) {
   return g;
 }
 
+/** Is @o under @top? */
+const under = (o, top) => { for (; o; o = o.parent) if (o === top) return true; return false; };
+
+/** What is inside something gets little of the room's light: three.js would have it shine as if it lay on the table. */
+function dim(model, room, cases = []) {
+  const done = new Map();
+  const dimmed = (from) => {
+    if (!done.has(from)) {
+      // clone() leaves these two behind, and the smoked case is made of them.
+      // The room is given to each: of the scene's own, three.js does not heed how much.
+      const { onBeforeCompile, customProgramCacheKey } = from;
+      done.set(from, Object.assign(from.clone(), { envMap: room, envMapIntensity: 0.14, onBeforeCompile, customProgramCacheKey }));
+    }
+    return done.get(from);
+  };
+  model.traverse((o) => { if (o.isMesh) o.material = dimmed(o.material); });
+  for (const c of cases) Object.assign(c, { clear: dimmed(c.clear), plain: dimmed(c.plain) });
+}
+
+/** A small milky part, as a motor's clamp, see-through in the simple way: light
+ *  bent through it would have the whole table drawn a second time. */
+function drawnOnce(model) {
+  model.traverse((o) => {
+    if (!(o.isMesh && o.material.transmission > 0)) return;
+    o.material = Object.assign(o.material.clone(), { transmission: 0, transparent: true, opacity: 0.75 });
+  });
+}
+
 /**
  * The GLB beside the file of @mesh (y up, metres), as one shape in the frame
  * MuJoCo keeps that mesh in, and its materials. Null when it is not where
@@ -90,6 +118,7 @@ async function look(i, mesh, shape) {
 export class World {
   constructor(stage, { scene, project }) {
     this.about = scene;
+    this.stage = stage;
     this.smoke = new Smoke(stage);
     this.project = project;
     this.group = new THREE.Group();
@@ -134,6 +163,15 @@ export class World {
     if (tip) this.trail(tip);
     this.bodies.forEach((o, i) => { const { pos, quat: q } = this.about.bodies[i].starts; o.position.set(...pos); o.quaternion.copy(quat(q)); });
     this.group.updateMatrixWorld(true);
+    for (const s of this.seats) if (this.closedIn(s)) dim(s.model, this.stage.scene.environment, this.smoke.models.find((m) => m.model === s.model)?.cases);
+  }
+
+  /** Is the model of seat @s inside something printed? Most ways out of its middle meet a wall. */
+  closedIn({ model, body }) {
+    const walls = [...this.pieces.values()].flatMap((p) => p.meshes).filter((o) => o.visible && !under(o, model) && under(o, this.bodies[body]));
+    const from = new THREE.Box3().setFromObject(model).getCenter(new THREE.Vector3()), ray = new THREE.Raycaster();
+    const ways = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+    return ways.filter((w) => { ray.set(from, new THREE.Vector3(...w)); return ray.intersectObjects(walls, false).length; }).length >= 4;
   }
 
   /** The part of parts.json a mesh is printed or drawn from. */
@@ -226,6 +264,7 @@ export class World {
         piece.meshes.push(o);
       });
       if (file === MODELS.servo) this.smoke.add(m);
+      else drawnOnce(m);
     }));
   }
 

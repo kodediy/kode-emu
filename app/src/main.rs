@@ -22,11 +22,11 @@ const SERVED: &str = "the Kode Dot is at ";
 /// How long it has to stop by itself.
 const STOP: Duration = Duration::from_secs(8);
 
-/// The kode-emu that runs, and whether its page is in the window.
+/// The kode-emu that runs, and its page, once it is in the window.
 #[derive(Default)]
 struct Engine {
     child: Option<Child>,
-    served: bool,
+    served: Option<tauri::Url>,
     /// Which one it is: what an earlier one says last is not heard.
     turn: u32,
 }
@@ -91,6 +91,7 @@ fn start(w: &WebviewWindow, what: PathBuf) {
     let turn = {
         let mut e = engine_of(app);
         e.turn += 1;
+        e.served = None;
         e.turn
     };
     if turn > 1 {
@@ -134,11 +135,11 @@ fn follow(w: &WebviewWindow, said: impl std::io::Read, turn: u32) {
                 continue;
             }
             match line.split(SERVED).nth(1).and_then(|r| r.split_whitespace().next()) {
-                Some(url) if !e.served => {
-                    e.served = format!("{url}ui/").parse().is_ok_and(|url| w.navigate(url).is_ok());
+                Some(url) if e.served.is_none() => {
+                    e.served = format!("{url}ui/").parse().ok().filter(|url: &tauri::Url| w.navigate(url.clone()).is_ok());
                     continue;
                 }
-                _ => e.served,
+                _ => e.served.is_some(),
             }
         };
         if !served {
@@ -156,7 +157,7 @@ fn follow(w: &WebviewWindow, said: impl std::io::Read, turn: u32) {
         }
         std::mem::take(&mut e.served)
     };
-    if was_served {
+    if was_served.is_some() {
         let _ = w.navigate(w.state::<State>().opening.clone());
     }
     failed(w, &last.join("\n"));
@@ -178,7 +179,7 @@ fn failed(w: &WebviewWindow, why: &str) {
 /// Open @path. With a page there, it asks kode-emu, which reads it before it
 /// stops what runs, and says why it cannot; without one, from the start.
 fn open(w: &WebviewWindow, path: PathBuf) {
-    if engine_of(w.app_handle()).served {
+    if engine_of(w.app_handle()).served.is_some() {
         tell(w, "openPath", path.to_string_lossy());
     } else {
         start(w, path);
@@ -206,7 +207,7 @@ fn pick(w: &WebviewWindow) {
 fn stop(app: &AppHandle) {
     let child = {
         let mut e = engine_of(app);
-        e.served = false;
+        e.served = None;
         e.child.take()
     };
     if let Some(child) = child {
@@ -244,6 +245,13 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     Ok(menu)
 }
 
+/// Whether the window may go to @url. With the table there, nowhere else: a
+/// "back" from the keyboard or the mouse went to the page that waits, which
+/// then waited for ever.
+fn may_go(served: Option<&tauri::Url>, url: &tauri::Url) -> bool {
+    served.is_none_or(|table| table.origin() == url.origin())
+}
+
 fn main() {
     let app = tauri::Builder::default()
         .menu(menu)
@@ -263,7 +271,9 @@ fn main() {
                 .initialization_script("window.inApp = true;")
                 .on_navigation(move |url| {
                     if url.scheme() != "kode-emu" {
-                        return true;
+                        // The window asks once before there is a state.
+                        let served = h.try_state::<State>().and_then(|_| engine_of(&h).served.clone());
+                        return may_go(served.as_ref(), url);
                     }
                     if let Some(w) = h.get_webview_window("table") {
                         pick(&w);
@@ -300,4 +310,20 @@ fn main() {
             stop(app);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::may_go;
+
+    #[test]
+    fn back_does_not_leave_the_table() {
+        let url = |s: &str| s.parse::<tauri::Url>().unwrap();
+        let table = url("http://127.0.0.1:5000/ui/");
+        assert!(may_go(Some(&table), &table));
+        assert!(!may_go(Some(&table), &url("tauri://localhost/index.html")));
+        assert!(!may_go(Some(&table), &url("http://127.0.0.1:4000/ui/")), "the table of one that has gone");
+        assert!(may_go(None, &url("tauri://localhost/index.html")));
+        assert!(may_go(None, &table));
+    }
 }

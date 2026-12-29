@@ -14,6 +14,8 @@ change how kode-emu is used, and says so here.
   caches**, which the system may empty: on a Mac they are in
   `~/Library/Application Support/Kode Emu`, and moved there the first time. The
   C5's console is with the logs.
+- **"Back" does not leave the table** in the Mac app: it went to the page that
+  waits for the Kode Dot, and stayed there.
 
 ### Added
 

@@ -1427,6 +1427,11 @@ impl Bridge {
         }
     }
 
+    /// The pages go to the library, or back to the table.
+    pub fn show(&self, library: bool) {
+        self.lock().broadcast_json(json!({"show": {"library": library}}));
+    }
+
     /// How the 3D table is, out of the page that draws it: its own figures as
     /// JSON, or a @picture of what it draws. The first page to answer; None,
     /// none did.
@@ -1518,8 +1523,8 @@ impl Bridge {
             for p in st.j3.iter().filter(|p| !t.drawn(&p.name)) {
                 let model = if crate::parts::is_servo(p) { "servo" } else { "tt-motor" };
                 wrong.push(format!(
-                    "{} is not drawn as it is: put a <site name=\"kode:{model}/{0}\"> on the body that carries it, where its shaft is",
-                    p.name
+                    "{0} is not drawn as it is: put a <site name=\"kode:{model}/{0}\"> on the body that carries it, where its shaft is",
+                    p.name.replace('_', "-")
                 ));
             }
             for a in t.undriven() {

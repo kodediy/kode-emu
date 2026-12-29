@@ -25,10 +25,8 @@
  *         lowering    still, while it goes down
  *         leaving     backwards, out of the pot
  *
- * Wires, on the Robotics module: the left motor on MOTOR A and the right one
- * on MOTOR B, so that a positive power goes forward; the lift's servo on J402;
- * the line sensor's OUT1 (left), OUT2 and OUT3 on GPIO16, 17 and 18; the
- * VL53L1X on SDA and SCL.
+ * The wires are in hardware/circuit.json, and Kode Emu writes pins.h from it.
+ * Each motor is wired so that a positive power goes forward.
  *
  * The 5 V are the battery's, 1 A at most for all: the motors never change
  * speed at once (RAMP_MS), and they stand still while the servo moves.
@@ -43,6 +41,7 @@
 
 #include "distance.h"
 #include "line.h"
+#include "pins.h"
 #include "screen.h"
 
 #define TAG "app.ao"   /**< This file's log tag. */
@@ -227,15 +226,15 @@ static void say(AppAo * const me, char const *text)
  */
 static void drive(float left, float right)
 {
-    (void)robotics_sys_motor_drive(ROBOTICS_MOTOR_A, (int8_t)lroundf(fmaxf(-FULL, fminf(FULL, left))));
-    (void)robotics_sys_motor_drive(ROBOTICS_MOTOR_B, (int8_t)lroundf(fmaxf(-FULL, fminf(FULL, right))));
+    (void)robotics_sys_motor_drive(TT_MOTOR_LEFT, (int8_t)lroundf(fmaxf(-FULL, fminf(FULL, left))));
+    (void)robotics_sys_motor_drive(TT_MOTOR_RIGHT, (int8_t)lroundf(fmaxf(-FULL, fminf(FULL, right))));
 }
 
 /** @brief Stop both motors, braked. */
 static void stand(void)
 {
-    (void)robotics_sys_motor_brake(ROBOTICS_MOTOR_A);
-    (void)robotics_sys_motor_brake(ROBOTICS_MOTOR_B);
+    (void)robotics_sys_motor_brake(TT_MOTOR_LEFT);
+    (void)robotics_sys_motor_brake(TT_MOTOR_RIGHT);
 }
 
 /**
@@ -254,7 +253,7 @@ static bool fork_step(AppAo * const me, uint8_t deg, char const *text)
     if ( FORK_STILL == me->fork )
     {
         say(me, text);
-        (void)robotics_sys_servo_angle(ROBOTICS_SERVO_1, deg);
+        (void)robotics_sys_servo_angle(SERVO, deg);
         me->fork = FORK_MOVING;
     }
     else if ( FORK_MOVING == me->fork )
@@ -564,8 +563,8 @@ static QState AppAo_setup(AppAo * const me, QEvt const * const e)
         case Q_ENTRY_SIG:
         {
             (void)robotics_sys_motor_set_ramp(RAMP_MS);
-            (void)robotics_sys_servo_set_speed(ROBOTICS_SERVO_1, FORK_SPEED);
-            line_begin();
+            (void)robotics_sys_servo_set_speed(SERVO, FORK_SPEED);
+            line_begin(LINE_SENSOR_OUT1_POSITION, LINE_SENSOR_OUT2_POSITION, LINE_SENSOR_OUT3_POSITION);
             me->near = false;
             me->carrying = false;
             if ( KODE_OK != kode_worker_submit(&me->worker, &laser_start, NULL, (enum_t)APP_LASER_UP_SIG, &me->laser_seq) )
@@ -583,7 +582,7 @@ static QState AppAo_setup(AppAo * const me, QEvt const * const e)
             /* An answer to an older job is of a module that left. */
             if ( me->laser_seq == done->seq )
             {
-                (void)robotics_sys_servo_angle(ROBOTICS_SERVO_1, FORK_DOWN);
+                (void)robotics_sys_servo_angle(SERVO, FORK_DOWN);
                 if ( KODE_OK == done->status )
                 {
                     say(me, "Press the top button");

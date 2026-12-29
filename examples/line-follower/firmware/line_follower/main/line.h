@@ -7,6 +7,7 @@
 #define LINE_H_
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -25,8 +26,11 @@ typedef struct {
 
 /**
  * @brief Find the eyes' pins, which depend on how the module sits. Call it with the module there.
+ * @param left   The left eye's place on the module's header, a ROBOTICS_BSP_POSITION_*.
+ * @param middle The middle one's.
+ * @param right  The right one's.
  */
-void line_begin(void);
+void line_begin(uint8_t left, uint8_t middle, uint8_t right);
 
 /**
  * @brief Look down. Returns at once. Each eye learns its own white and black as it goes.

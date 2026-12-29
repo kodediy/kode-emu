@@ -176,6 +176,7 @@ async fn looks(bridge: &Arc<Bridge>, headers: &HeaderMap, picture: bool, kind: &
         return forbidden();
     }
     match bridge.look(picture).await {
+        Some(said) if said.is_empty() => refuse(StatusCode::SERVICE_UNAVAILABLE, "the table was drawn empty"),
         Some(said) => ([(axum::http::header::CONTENT_TYPE, kind)], said).into_response(),
         None => refuse(StatusCode::GATEWAY_TIMEOUT, "no page with the 3D table answered: is /ui/ open?"),
     }

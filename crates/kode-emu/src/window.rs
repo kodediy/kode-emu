@@ -107,6 +107,9 @@ fn unseen_args(url: &str, profile: &Path) -> Vec<String> {
         format!("--user-data-dir={}", profile.display()),
         "--no-first-run".into(),
         "--mute-audio".into(),
+        // A Mac may take a window that nobody sees for a covered one, and stop it.
+        "--disable-backgrounding-occluded-windows".into(),
+        "--disable-renderer-backgrounding".into(),
         "--window-size=1280,820".into(),
         // With no graphics card, WebGL is worked out by the processor.
         "--enable-unsafe-swiftshader".into(),

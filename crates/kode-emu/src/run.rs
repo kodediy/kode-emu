@@ -358,7 +358,7 @@ async fn keep_looks(bridge: Arc<Bridge>, dir: PathBuf) {
         let line = said.as_deref().unwrap_or(br#"{"no_answer":true}"#);
         let _ = kept.write_all(line).and_then(|()| kept.write_all(b"\n"));
         if said.is_some() && pictured.is_none_or(|p| p.elapsed().as_secs() >= 60) {
-            if let Some(picture) = bridge.look(true).await {
+            if let Some(picture) = bridge.look(true).await.filter(|p| !p.is_empty()) {
                 pictured = Some(std::time::Instant::now());
                 let _ = std::fs::write(dir.join("look.jpg"), picture);
             }

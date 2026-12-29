@@ -20,6 +20,20 @@ function above(a, hz) {
   for (const v of a) { low += (v - low) * k; up += (v - low) ** 2; all += v * v; }
   return up / all;
 }
+/** How much @a's loudness comes and goes 20 to 150 times a second, against how loud it is. */
+function pulses(a) {
+  const few = [];
+  let now = 0;
+  a.forEach((v, i) => { now += (Math.abs(v) - now) * (1 - Math.exp(-2 * Math.PI * 400 / RATE)); if (i % 32 === 0) few.push(now); });
+  const mean = few.reduce((x, y) => x + y) / few.length;
+  let sum = 0;
+  for (let hz = 20; hz <= 150; hz += 5) {
+    let c = 0, s = 0;
+    few.forEach((v, i) => { const w = (v - mean) * (1 - Math.cos(2 * Math.PI * i / few.length)), x = 2 * Math.PI * hz * i * 32 / RATE; c += w * Math.cos(x); s += w * Math.sin(x); });
+    sum += (c * c + s * s) / few.length ** 2;
+  }
+  return Math.sqrt(sum) / mean;
+}
 const motor = (speed, more) => ({ motors: [{ id: "m", kind: "motor", speed, load: 0.3, ...here, ...more }] });
 const knock = (more) => ({ knocks: [{ wait: 0, speed: 0.6, kg: 0.01, mat: false, ...here, ...more }] });
 
@@ -33,6 +47,14 @@ test("a motor is louder and higher the faster it turns, and stops with nothing m
   assert.ok(loud(fast) > 1.5 * loud(slow));
   assert.ok(above(fast, 1000) > above(slow, 1000));
   assert.ok(loud(heard(motor(18), 1).L.slice(-RATE * 0.2)) < 1e-4);
+});
+
+test("two motors do not growl like an engine, which is pulses some 20 to 150 times a second", () => {
+  for (const kind of ["motor", "servo"]) for (const speed of [2, 4, 7.5, 10]) {
+    // As a robot's two wheels turn: nearly alike.
+    const { L } = heard({ motors: [1, 1.03].map((by, i) => ({ id: i, kind, speed: speed * by, load: 0.3, ...here })) }, 0.24);
+    assert.ok(pulses(L.slice(RATE * 0.04)) < 0.12, `${kind} at ${speed}`);
+  }
 });
 
 test("harder is louder and brighter, and bigger is lower", () => {

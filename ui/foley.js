@@ -32,63 +32,81 @@ class Band {
 const sides = (pan, gain) => { const a = (Math.max(-1, Math.min(1, pan)) + 1) * Math.PI / 4; return [Math.cos(a) * gain * Math.SQRT2, Math.sin(a) * gain * Math.SQRT2]; };
 
 /**
- * How each kind of motor sounds: `turns`, of the little motor inside for each
- * of its shaft; `wheels`, how many times a turn of it each pair of gears
- * meets, and how loud; `hiss`, their rubbing; `box`, what the case rings at.
+ * How each kind of motor sounds: `note`, in Hz, is what it sings at `full`
+ * speed (rad/s of its shaft), where a small gearbox does, as its teeth meet;
+ * `hiss`, its brushes and what rubs, at `air` Hz; `box`, what its case rings
+ * at, broadly, so that no note sticks out; `round`, how much louder and softer
+ * it goes as a wheel a little off its middle turns, which gives it a rhythm.
+ *
+ * It is made to be liked more than measured. What an ear takes for a petrol
+ * engine is a row of pulses some 20 to 150 times a second, so there is nothing
+ * so low, and its note goes down less than its speed.
  */
 const MOTORS = {
-  // A yellow TT motor, 1:48: a brushed motor in a loose plastic gearbox.
-  motor: { full: 21, turns: 48, wheels: [[1, 0.5], [3.02, 0.3], [8, 0.42], [2.18, 0.35]], hiss: 0.55, rattle: 2.18, box: [[620, 2.2, 1], [1550, 3, 0.7], [3300, 2, 0.35]], loud: 0.5 },
-  // A micro servo: smaller, faster and tighter, so higher.
-  servo: { full: 10, turns: 260, wheels: [[1, 0.45], [2, 0.3], [6.01, 0.4], [9.97, 0.16]], hiss: 0.4, rattle: 1, box: [[950, 2, 0.8], [2300, 3, 1], [5200, 2.5, 0.4]], loud: 0.42 },
+  // A yellow TT motor: a brushed motor in a loose plastic gearbox.
+  motor: { full: 21, note: 860, hiss: 1.3, air: 2600, box: [[520, 0.7, 1], [1150, 0.9, 0.75], [2300, 0.8, 0.3]], round: 0.16, loud: 0.17 },
+  // A micro servo: smaller and tighter, so higher and cleaner.
+  servo: { full: 10, note: 1250, hiss: 0.9, air: 3400, box: [[760, 0.8, 0.9], [1500, 0.9, 0.8], [3000, 0.9, 0.25]], round: 0.08, loud: 0.14 },
 };
+/** Where its note starts from, of the one at full speed, and how it rises from there. */
+const FROM = 0.38;
+const rises = (much) => FROM + (1 - FROM) * Math.pow(much, 0.8);
+/** The harmonics of its note, and how loud: few, as plastic is soft. */
+const HARMONICS = [[1, 1], [2, 0.26], [3, 0.1]];
+/** Two of them at once are a chord, however alike they turn: in unison they would beat, and growl. */
+const CHORD = [1, 1.5, 1.25, 1.75];
+/** What changes slowly is worked out once in so many samples. */
+const EVERY = 32;
+const SINE = Float32Array.from({ length: 2049 }, (_, i) => Math.sin(TAU * i / 2048));
+const sine = (p) => { const x = (p % 1) * 2048, i = x | 0; return SINE[i] + (SINE[i + 1] - SINE[i]) * (x - i); };
 
 class Motor {
-  constructor(rate, kind, seed) {
-    Object.assign(this, { rate, kind: MOTORS[kind], noise: noise(seed * 7919 + 17), speed: 0, load: 0, to: { speed: 0, load: 0, pan: 0, gain: 1 } });
-    // No two motors are the same: together they beat a little.
-    this.tune = 1 + 0.035 * this.noise();
-    this.at = this.kind.wheels.map(() => Math.abs(this.noise()));
-    this.turned = 0;
-    this.wander = 0;
-    this.box = this.kind.box.map(([hz, q, g]) => [new Band(rate, hz * (1 + 0.04 * this.noise()), q), g]);
-    this.hiss = new Band(rate, kind === "servo" ? 4200 : 2400, 0.8);
-    this.l = this.r = 0;
+  constructor(rate, kind, nth) {
+    Object.assign(this, { rate, kind: MOTORS[kind], noise: noise(nth * 7919 + 17), speed: 0, load: 0, level: 0, to: { speed: 0, load: 0, pan: 0, gain: 1 } });
+    this.tune = CHORD[(nth - 1) % CHORD.length];
+    // The higher of the two, softer.
+    this.soft = Math.pow(this.tune, -0.8);
+    this.at = this.shaft = this.wheel = 0;
+    this.wander = this.l = this.r = 0;
+    this.box = this.kind.box.map(([hz, q, g]) => [new Band(rate, hz, q), g]);
+    this.hiss = new Band(rate, this.kind.air, 0.6);
   }
 
   add(L, R) {
-    const { full, turns, wheels, hiss, rattle, loud } = this.kind, { to, rate } = this;
-    if (to.speed < 0.02 && this.speed < 0.02) { this.speed = 0; return; }
-    // It has a weight: it does not change speed at once.
-    const k = 1 - Math.exp(-1 / (0.018 * rate)), [l, r] = sides(to.pan, to.gain);
-    for (let i = 0; i < L.length; i++) {
+    const { full, note, hiss, round, loud } = this.kind, { to, rate, box } = this;
+    if (to.speed < 0.02 && this.level < 1e-5) { this.speed = this.level = this.l = this.r = 0; return; }
+    const over = (s) => 1 - Math.exp(-EVERY / (s * rate)), k = over(0.03), [l, r] = sides(to.pan, to.gain);
+    // It comes in quickly and goes out softly, and its note goes down with it.
+    const want = Math.pow(Math.min(1.2, to.speed / full), 0.85) * Math.min(1, to.speed / full * 12), fade = over(want > this.level ? 0.02 : 0.06);
+    for (let from = 0; from < L.length; from += EVERY) {
       this.speed += (to.speed - this.speed) * k;
+      this.level += (want - this.level) * fade;
       this.load += (to.load - this.load) * k;
-      this.l += (l - this.l) * k; this.r += (r - this.r) * k;
-      this.wander += (this.noise() - this.wander) * 0.0006;
-      const much = Math.min(1.3, this.speed / full), hz = this.speed / TAU * turns * this.tune * (1 + this.wander * 0.5), step = hz / rate;
-      let s = 0;
-      for (let w = 0; w < wheels.length; w++) {
-        const by = step * wheels[w][0], p = this.at[w] = (this.at[w] + by) % 1;
-        // A tooth meets the next sharply and leaves it slowly; past what can be heard it is not there.
-        if (by < 0.25) s += (p < 0.12 ? p / 0.06 - 1 : 1 - (p - 0.12) / 0.44) * wheels[w][1];
+      this.wander += (this.noise() - this.wander) * 0.004;   // its speed is never quite the same
+      this.shaft = (this.shaft + this.speed / TAU * EVERY / rate) % 1;
+      this.wheel = (this.wheel + this.speed / TAU * 2.6 * EVERY / rate) % 1;
+      const much = Math.min(1.2, this.speed / full), goes = 0.6 * sine(this.shaft) + 0.4 * sine(this.wheel);
+      const step = note * this.tune * rises(much) * (1 + 0.004 * goes + 0.12 * this.wander) / rate;
+      const out = loud * this.soft * this.level * (1 + round * goes) * (0.85 + 0.3 * this.load), rub = hiss * (0.35 + much), bright = 0.7 + this.load;
+      const end = Math.min(EVERY, L.length - from), dl = (out * l - this.l) / end, dr = (out * r - this.r) / end;
+      for (let i = from; i < from + end; i++) {
+        this.at = (this.at + step) % 1;
+        let s = this.hiss.run(this.noise()) * rub, y = 0;
+        for (const [h, g] of HARMONICS) s += sine(this.at * h) * (h > 1 ? g * bright : g);
+        for (const [f, g] of box) y += f.run(s) * g;
+        this.l += dl; this.r += dr;
+        L[i] += y * this.l; R[i] += y * this.r;
       }
-      this.turned = (this.turned + step * rattle * 0.25) % 1;
-      s += this.hiss.run(this.noise()) * hiss * (1 + 3 * much) * (0.45 + 0.55 * Math.sin(TAU * this.turned) ** 2);
-      let out = 0.12 * s;
-      for (const [b, g] of this.box) out += b.run(s) * g;
-      // From still it starts softly; under a load it growls.
-      out *= loud * Math.pow(much, 0.75) * Math.min(1, much * 8) * (0.7 + 0.5 * this.load);
-      L[i] += out * this.l; R[i] += out * this.r;
     }
   }
 }
 
-/** What a small hard thing rings at when it is hit, by its lowest: a block of plastic or of wood; how loud, and how long. */
-const RINGS = [[1, 1, 1], [1.83, 0.7, 0.75], [2.71, 0.5, 0.55], [3.94, 0.33, 0.4], [5.32, 0.2, 0.3]];
-const CLICK = [[1, 0.8, 1], [1.62, 1, 0.8], [2.9, 0.5, 0.6]];
+/** What a small block of plastic or wood rings at when it is hit, by its lowest, and how loud. */
+const RINGS = [[1, 1], [2.27, 0.42], [3.61, 0.2], [5.18, 0.09]];
+/** How many times each of them swings before it dies: the higher, the sooner, which is what sounds as wood and not as metal. */
+const SWINGS = 11;
 
-/** A hit: each of @rings a sine that dies, set off by a push that is shorter the harder it is. */
+/** A hit: each of @rings (its pitch by @hz, how loud, how long by @long) a sine that dies, set off by a push that is shorter the harder it is. */
 class Hit {
   constructor(rate, { wait = 0, hz, rings, long, loud, push, pan = 0, gain = 1 }) {
     this.wait = Math.max(0, Math.round(wait * rate));
@@ -96,7 +114,7 @@ class Hit {
     this.i = 0;
     this.end = Math.round(rate * long * 7) + this.push;
     [this.l, this.r] = sides(pan, gain * loud);
-    this.rings = rings.filter(([f]) => hz * f < rate * 0.42).map(([f, g, t]) => {
+    this.rings = rings.filter(([f]) => hz * f < rate * 0.42).map(([f, g, t = 1 / f]) => {
       const w = TAU * hz * f / rate, d = Math.exp(-1 / (long * t * rate));
       return { a: 2 * d * Math.cos(w), b: d * d, in: g * Math.sin(w), y1: 0, y2: 0 };
     });
@@ -128,9 +146,9 @@ class Buzz {
   add(L, R) {
     if (this.left <= 0 && this.is < 1e-4) return;
     for (let i = 0; i < L.length; i++) {
-      this.is += ((this.left-- > 0 ? this.to : 0) - this.is) * 0.004;
+      this.is += ((this.left-- > 0 ? this.to : 0) - this.is) * 0.002;
       this.p = (this.p + 175 / this.rate) % 1;
-      const s = Math.sin(TAU * this.p), out = 0.16 * this.is * (s + 0.35 * s * s * s + 0.12 * Math.sin(3 * TAU * this.p));
+      const s = Math.sin(TAU * this.p), out = 0.14 * this.is * (s + 0.2 * Math.sin(2 * TAU * this.p) + 0.05 * Math.sin(3 * TAU * this.p));
       L[i] += out * this.l; R[i] += out * this.r;
     }
   }
@@ -147,14 +165,14 @@ class Room {
       const w = take(a), x = take(b), y = take(c), z = take(d), k = 0.5 * 0.72, dry = L[i], wet = R[i];
       put(a, dry + k * (w + x + y + z)); put(b, wet + k * (w - x + y - z));
       put(c, dry + k * (w + x - y - z)); put(d, wet + k * (w - x - y + z));
-      L[i] = dry + 0.16 * (w + y); R[i] = wet + 0.16 * (x + z);
+      L[i] = dry + 0.11 * (w + y); R[i] = wet + 0.11 * (x + z);
     }
   }
 }
 
 export class Foley {
   constructor(rate) {
-    Object.assign(this, { rate, motors: new Map(), hits: [], buzz: new Buzz(rate), room: new Room(rate), heard: 0, on: 1, is: 1 });
+    Object.assign(this, { rate, motors: new Map(), hits: [], buzz: new Buzz(rate), room: new Room(rate), noise: noise(4711), heard: 0, on: 1, is: 1 });
   }
 
   /** What sound.js says: `{motors, knocks, click, buzz, on}`, any of them. */
@@ -162,7 +180,7 @@ export class Foley {
     if (m.motors) {
       this.heard = 0;
       for (const { id, kind, ...to } of m.motors) {
-        if (!this.motors.has(id)) this.motors.set(id, new Motor(this.rate, kind, this.motors.size + 1));
+        if (!this.motors.has(id)) this.motors.set(id, new Motor(this.rate, kind, [...this.motors.values()].filter((o) => o.kind === MOTORS[kind]).length + 1));
         this.motors.get(id).to = to;
       }
     }
@@ -174,18 +192,21 @@ export class Foley {
 
   /** Something of @kg hit at @speed m/s, on the mat or on something as hard; @tone, its own, around 1. */
   knock({ wait, speed, kg, mat, tone = 1, pan, gain }) {
-    const hard = Math.min(1, speed / 1.2), size = Math.cbrt(Math.max(0.001, kg) / 0.01), loud = 0.5 * Math.pow(hard, 0.8) * Math.min(1.5, Math.pow(size, 0.6));
-    const push = (0.0011 - 0.0008 * Math.sqrt(hard)) * Math.min(2, Math.max(0.6, Math.sqrt(size)));
+    const hard = Math.min(1, speed / 1.2), size = Math.cbrt(Math.max(0.001, kg) / 0.01), loud = 0.62 * Math.pow(hard, 0.75) * Math.min(1.4, Math.pow(size, 0.5));
+    const push = (0.0014 - 0.0009 * Math.sqrt(hard)) * Math.min(2, Math.max(0.7, Math.sqrt(size)));
+    // Never twice the same: each hit is on another spot of it.
+    const other = (by) => 1 + by * this.noise(), rings = RINGS.map(([f, g], i) => [f, g * other(i ? 0.5 : 0.1)]);
     // The smaller, the higher; on the mat, which gives, it rings less and thuds.
-    const hz = Math.min(4200, Math.max(320, 1500 / size * tone));
-    this.hit({ wait, hz, rings: RINGS, long: (mat ? 0.011 : 0.02) * Math.min(1.8, Math.sqrt(size)), loud: loud * (mat ? 0.55 : 0.8), push: push * (mat ? 1.7 : 1), pan, gain });
-    if (mat) this.hit({ wait, hz: Math.min(260, Math.max(85, 190 / Math.sqrt(size))), rings: [[1, 1, 1], [1.7, 0.4, 0.6]], long: 0.022, loud: loud * 0.9, push: 0.003, pan, gain });
+    const hz = Math.min(2600, Math.max(260, 980 / size * tone * other(0.02))), long = SWINGS / hz * (mat ? 0.7 : 1);
+    this.hit({ wait, hz, rings, long, loud: loud * (mat ? 0.6 : 0.8), push: push * (mat ? 1.6 : 1), pan, gain });
+    if (mat) this.hit({ wait, hz: Math.min(230, Math.max(90, 170 / Math.sqrt(size))) * other(0.03), rings: [[1, 1], [1.6, 0.35]], long: 0.03, loud: loud * 0.8, push: 0.004, pan, gain });
   }
 
-  /** A button of the Kode Dot, down or up. */
+  /** A button of the Kode Dot, down or up: a small dry click over a round, low body, and the way back lighter and higher. */
   click({ down, tone = 1, pan, gain }) {
-    this.hit({ hz: (down ? 2300 : 2900) * tone, rings: CLICK, long: 0.0035, loud: down ? 0.2 : 0.11, push: 0.00016, pan, gain });
-    if (down) this.hit({ hz: 420 * tone, rings: [[1, 1, 1]], long: 0.007, loud: 0.13, push: 0.0009, pan, gain });
+    const t = tone * (1 + 0.015 * this.noise());
+    this.hit({ hz: (down ? 1500 : 2050) * t, rings: [[1, 1, 1], [2.3, 0.3, 0.6]], long: 0.0032, loud: down ? 0.2 : 0.12, push: 0.0004, pan, gain });
+    this.hit({ hz: (down ? 290 : 430) * t, rings: [[1, 1, 1], [2.1, 0.25, 0.5]], long: down ? 0.013 : 0.007, loud: down ? 0.34 : 0.13, push: 0.0014, pan, gain });
   }
 
   hit(h) {

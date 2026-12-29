@@ -73,6 +73,7 @@ export class World {
     this.servos = [];     // [sent, is, torque] of each
     this.pieces = new Map();
     this.shapes = [];
+    this.laid = [];       // what lies fixed on the table and is no piece, as a track
     this.drawn = [];      // each mesh of the project's: { mesh, from: its number, body }
     this.seats = [];      // Kode's own models, by the site they are on: { name, body, model, pins }
     this.trailOn = true;
@@ -141,7 +142,7 @@ export class World {
     const is = g.mesh === null ? () => false : this.partOf(g.mesh), parts = this.project?.parts ?? [];
     const part = servo >= 0 ? parts.find((p) => p.j3 === this.about.servos[servo].part && is(p)) : parts.find((p) => is(p) && !p.emulate);
     m.userData.piece = null;   // what is fixed to nothing is the table's: in the way of a hand, and no piece
-    if (g.body === 0 && !part) return;
+    if (g.body === 0 && !part) { this.laid.push(m); return; }
     const piece = this.piece(g.body);
     if (part) piece.part = part;
     if (part && servo >= 0) Object.assign(piece, { servo, mesh: m, from: g.mesh });
@@ -323,7 +324,7 @@ export class World {
   box(exact = false) {
     const b = new THREE.Box3();
     this.group.updateMatrixWorld(true);
-    for (const p of this.pieces.values()) for (const m of p.meshes) b.expandByObject(m, exact);
+    for (const m of [...this.laid, ...[...this.pieces.values()].flatMap((p) => p.meshes)]) b.expandByObject(m, exact);
     return b;
   }
 

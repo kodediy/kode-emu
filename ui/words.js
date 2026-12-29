@@ -47,6 +47,13 @@ const ES = {
   "{x} is designing the pieces…": "{x} está diseñando las piezas…",
   "{x} is opening a project…": "{x} está abriendo un proyecto…", "{x} is testing it…": "{x} lo está probando…", "{x} is looking at the table…": "{x} está mirando la mesa…",
 
+  "Library": "Librería", "Table": "Mesa", "The parts, as big as they are. Press one to pick it up.": "Las piezas, a su tamaño real. Toca una para cogerla.",
+  "Getting the parts out…": "Sacando las piezas…", "The parts could not be got out: {x}": "No se han podido sacar las piezas: {x}",
+  "Put it back": "Dejarla en la mesa", "So far it can only be seen: Kode Emu does not make it work in a project yet.": "Por ahora solo se puede ver: en un proyecto, Kode Emu todavía no la hace funcionar.",
+  "Size": "Tamaño", "Top strength": "Fuerza máxima", "Speed": "Velocidad", "Voltage": "Voltaje", "Current": "Corriente", "Current if it is stuck": "Corriente si se bloquea", "Current for each motor": "Corriente por motor",
+  "s for 60°": "s cada 60°", "Pins": "Conexiones", "Its name in a project": "Su nombre en un proyecto", "Move it": "Muévelo", "Make it turn": "Hazlo girar",
+  "Power": "Alimentación", "Signals": "Señales", "Sensors": "Sensores", "Cable": "Cable",
+
   // What kode-emu says of what is opened and of the AIs (open.rs, kode_project.rs, connect.rs), one a line: a test looks for each.
   "Kode Emu does not know {0}": "Kode Emu no conoce {0}",
   "Move Kode Emu to the Applications folder first, and open it from there": "Lleva antes Kode Emu a la carpeta Aplicaciones, y ábrelo desde ahí",
@@ -112,6 +119,9 @@ const ES = {
 const es = (navigator.language || "").toLowerCase().startsWith("es");
 document.documentElement.lang = es ? "es" : "en";
 
+/** What the library says in both languages, in the window's. */
+export const mine = (both) => both[es ? "es" : "en"];
+
 /** What people call a part of a project, in the window's language. */
 export const called = (p) => p?.names?.[es ? "es" : "en"] ?? p?.name;
 
@@ -120,8 +130,8 @@ export const t = (text, x) => ((es && ES[text]) || text).replace("{x}", () => x)
 /** What kode-emu says as a text and what goes in its {0}, {1}… */
 export const said = ({ text, with: what }) => t(text).replace(/\{(\d)\}/g, (_, i) => t(what[i] ?? ""));
 export const has = (text) => text in ES;   // for the tests
-/** A number as this language writes it. */
-export const num = (v, digits = 0) => v.toLocaleString(es ? "es" : "en", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+/** A number as this language writes it, with @digits after the point, or as few as @least if the rest are zeros. */
+export const num = (v, digits = 0, least = digits) => v.toLocaleString(es ? "es" : "en", { minimumFractionDigits: least, maximumFractionDigits: digits });
 
 /** @kg as a person reads it. Tenths only under 10 g: "291,9 g" is taken for hundreds of kilos. */
 export function weight(kg) {

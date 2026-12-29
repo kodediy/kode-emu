@@ -571,7 +571,7 @@ fn kodes(what: &str) -> Option<&'static str> {
 @<geom type="box" pos="0 .0054 .01725" size=".0061 .01625 .00125" mass="0" group="3"/>"#
         }
         // Inside what holds it: it weighs, and touches nothing.
-        "kode:dc-motor" => {
+        "kode:tt-motor" | "kode:dc-motor" => {
             r#"<geom type="box" pos="0 -.0237 -.0094" size=".01125 .035 .0094" mass=".0306" group="3" contype="0" conaffinity="0"/>"#
         }
         // Half as wide as it is: MuJoCo rests a cylinder on its two ends, and it would not turn on the spot.

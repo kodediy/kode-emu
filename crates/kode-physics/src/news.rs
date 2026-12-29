@@ -51,8 +51,9 @@ struct Near {
     now: f64,
     /// Since [`World::watch`], and when.
     least: (f64, u64),
-    /// Since they last went away from each other.
-    this_time: (f64, u64),
+    /// While they come near, the least; as they go away, the most; and when.
+    turned: (f64, u64),
+    leaving: bool,
 }
 
 #[derive(Default)]
@@ -83,7 +84,8 @@ impl Heed {
                     b: b.root,
                     now: FAR,
                     least: (FAR, 0),
-                    this_time: (FAR, 0),
+                    turned: (FAR, 0),
+                    leaving: false,
                 }));
             }
         }
@@ -136,7 +138,7 @@ impl World {
         self.heed.tell(ms, "put", json!({"body": name, "at_mm": at.map(|v| round(v * 1000.0))}));
         // How near it came to things before, on another way, is over.
         for n in &mut self.heed.near {
-            n.this_time = (FAR, 0);
+            (n.turned, n.leaving) = ((FAR, 0), false);
         }
     }
 
@@ -240,15 +242,18 @@ impl World {
                 if n.now < n.least.0 {
                     n.least = (n.now, now);
                 }
-                if n.now < n.this_time.0 {
-                    n.this_time = (n.now, now);
-                } else if n.this_time.0 < CAME && n.now > n.this_time.0.max(0.0) + LEAVES {
-                    let (least, at) = n.this_time;
-                    let two = self.two(n);
-                    told.push(("closest", json!({"between": two, "mm": round(least * 1000.0), "at_ms": at / 1_000_000})));
-                    n.this_time = (n.now, now);
-                } else if n.now > n.this_time.0 && n.this_time.0 >= CAME {
-                    n.this_time = (n.now, now);
+                let (turned, at) = n.turned;
+                let on = if n.leaving { n.now >= turned } else { n.now <= turned };
+                if on {
+                    n.turned = (n.now, now);
+                } else if (n.now - turned.max(0.0)).abs() > LEAVES {
+                    if !n.leaving && turned < CAME {
+                        let two = self.two(n);
+                        let what = json!({"between": two, "mm": round(turned * 1000.0), "at_ms": at / 1_000_000});
+                        told.push(("closest", what));
+                    }
+                    n.leaving = !n.leaving;
+                    n.turned = (n.now, now);
                 }
             }
         }
@@ -269,7 +274,7 @@ impl World {
                 if h.said.get(&key).is_some_and(same) {
                     return;
                 }
-                let v = json!(v.into_iter().map(|v| (v * 10.0).round() / 10.0).collect::<Vec<_>>());
+                let v = json!(v.into_iter().map(|v| (v * 10.0).round() / 10.0 + 0.0).collect::<Vec<_>>());
                 h.said.insert(key, v.clone());
                 what.entry(kind).or_insert_with(|| json!({}))[name] = v;
             };

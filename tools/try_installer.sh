@@ -17,7 +17,17 @@ cache="$HOME/Library/Caches/kode-emu"
 bundle="app/target/release/bundle/macos/Kode Emu.app"
 
 ok() { echo "ok: $*"; }
-bad() { echo "BAD: $*"; tail -5 "$logs/update.txt" "$out"/*.log 2>/dev/null || true; exit 1; }
+bad() {
+  set +e
+  echo "BAD: $*"
+  picture bad
+  ls -la "$cache" "$cache/running" "$logs"
+  tail -n 5 "$cache"/running/*.json "$logs"/*.txt "$out"/*.log
+  tail -n 15 "$(ls "$logs"/*.jsonl | tail -1)" | cut -c1-300
+  ps -axo pid=,etime=,command= | grep -i 'kode\|esp-emu' | grep -v grep
+  curl -sS -m 5 "$(page)api/open" | cut -c1-300
+  exit 1
+}
 # Up to $1 seconds for the rest to be true.
 within() { local n=$1; shift; while ! "$@" 2>/dev/null; do n=$((n - 1)); [ $n -gt 0 ] || return 1; sleep 1; done; }
 version() { /usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$there/Contents/Info.plist"; }

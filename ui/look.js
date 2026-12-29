@@ -45,6 +45,7 @@ export class Look {
       pace: now.pace ?? null, sim_ms: now.ms ?? null,
       size: [c.width, c.height], graphics: gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER),
       servos: Object.fromEntries((world?.servos ?? []).map(([sent, angle, torque], i) => [world.about.servos[i].part, { sent: of(sent), angle: of(angle), torque: of(torque) }])),
+      wires: world?.wires?.figures() ?? null,
       // Metres, z up, as in the project's scene.
       bodies: Object.fromEntries((world?.bodies ?? []).map((b) => [b.name, b.position.toArray().map(of)])),
     };

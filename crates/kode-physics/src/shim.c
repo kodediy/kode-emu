@@ -87,6 +87,17 @@ void kp_body(const mjModel* m, int i, int* parent, double* mass, int* loose) {
   *loose = m->body_jntnum[i] == 1 && m->jnt_type[m->body_jntadr[i]] == mjJNT_FREE;
 }
 
+/* What body @i turns or slides on: mjtJoint of its first joint, or -1; its axis and place on the body, and its range (0 0, no limit). */
+int kp_joint(const mjModel* m, int i, double axis[3], double pos[3], double range[2]) {
+  if (m->body_jntnum[i] < 1) return -1;
+  int j = m->body_jntadr[i];
+  mju_copy3(axis, m->jnt_axis + 3 * j);
+  mju_copy3(pos, m->jnt_pos + 3 * j);
+  range[0] = m->jnt_limited[j] ? m->jnt_range[2 * j] : 0;
+  range[1] = m->jnt_limited[j] ? m->jnt_range[2 * j + 1] : 0;
+  return m->jnt_type[j];
+}
+
 typedef struct {
   int type, body, mesh, group, collides;
   double size[3], pos[3], quat[4];

@@ -32,6 +32,9 @@ change how kode-emu is used, and says so here.
 - **Tests of what moves**: a scenario's steps move things by hand and expect
   where a thing ends up, what a servo does and how hard it works.
   `kode-emu review` takes a Kode project's folder, and needs no `--kodeos`.
+- **The project's wires on the 3D table**, laid by themselves from its
+  `circuit.json`: a part's go side by side, round the pieces, and follow what
+  moves. When there is no way for them, the window says so.
 - **docs/ARCHITECTURE.md**: how the pieces fit, on your computer and in a tab.
 
 ### Changed

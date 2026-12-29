@@ -23,7 +23,6 @@ export class Dot {
     this.model.scale.setScalar(1000);
     this.group.add(this.model);
     stage.scene.add(this.group);
-    this.sockets = {};
     this.tilt = { pitch: 0, roll: 0, up: 0 };   // where it is, eased
     this.asked = { pitch: 0, roll: 0, up: 0 };
     this.held = new Set();
@@ -98,13 +97,7 @@ export class Dot {
     maker.scene.traverse((o) => { if (o.isMesh) o.castShadow = o.receiveShadow = true; o.userData.piece = "maker"; });
     this.model.add(maker.scene);
     this.maker = maker.scene;
-    this.sockets = Object.fromEntries(Object.entries(pins.pins ?? {}).map(([n, at]) => [n, at.map((p) => new THREE.Vector3(...p).add(maker.scene.position))]));
-  }
-
-  /** The mouth of socket @name on the table, its @i-th hole. */
-  socket(name, i = 0) {
-    const all = this.sockets[name];
-    return all?.length ? this.model.localToWorld(all[i % all.length].clone()) : null;
+    this.pins = pins.pins ?? {};   // where its sockets are, in its own frame
   }
 
   /** What a hit on the model is: a touch at a pixel, a button, or neither. */

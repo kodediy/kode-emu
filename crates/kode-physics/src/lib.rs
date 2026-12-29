@@ -56,6 +56,7 @@ extern "C" {
     fn kp_name(m: *const Model, what: c_int, i: c_int) -> *const c_char;
     fn kp_timestep(m: *const Model) -> f64;
     fn kp_body(m: *const Model, i: c_int, parent: *mut c_int, mass: *mut f64, loose: *mut c_int);
+    fn kp_joint(m: *const Model, i: c_int, axis: *mut f64, pos: *mut f64, range: *mut f64) -> c_int;
     fn kp_geom(m: *const Model, i: c_int, g: *mut Geom);
     fn kp_site(m: *const Model, i: c_int, body: *mut c_int, pos: *mut f64, quat: *mut f64);
     fn kp_speed(m: *const Model, d: *const Data, i: c_int) -> f64;
@@ -373,7 +374,16 @@ impl World {
                 let (mut parent, mut mass, mut loose) = (0, 0.0, 0);
                 unsafe { kp_body(self.model, i, &mut parent, &mut mass, &mut loose) };
                 let (pos, quat) = self.starts[i as usize];
-                json!({"name": self.name(BODY, i), "parent": parent, "mass": mass, "loose": loose != 0,
+                let (mut axis, mut at, mut range) = ([0.0; 3], [0.0; 3], [0.0; 2]);
+                // SAFETY: a body of this model, and room for what it writes.
+                let kind = unsafe {
+                    kp_joint(self.model, i, axis.as_mut_ptr(), at.as_mut_ptr(), range.as_mut_ptr())
+                };
+                // mjtJoint's order, after the free one, which is what "loose" says, and the ball.
+                let joint = matches!(kind, 2 | 3).then(
+                    || json!({"slides": kind == 2, "axis": axis, "pos": at, "range": (range[0] < range[1]).then_some(range)}),
+                );
+                json!({"name": self.name(BODY, i), "parent": parent, "mass": mass, "loose": loose != 0, "joint": joint,
                     "starts": {"pos": pos, "quat": quat}})
             })
             .collect();
@@ -1126,6 +1136,20 @@ mod tests {
         let q = [0.5, 0.5, 0.5, 0.5]; // x to y to z
         assert_eq!(turn(q, [1.0, 0.0, 0.0]), [0.0, 1.0, 0.0]);
         assert_eq!(turn(back(q), turn(q, [1.0, 2.0, 3.0])), [1.0, 2.0, 3.0]);
+    }
+
+    #[test]
+    fn a_scene_says_how_its_bodies_turn() {
+        let w = arm();
+        let scene = w.scene();
+        let hinges: Vec<_> = scene["bodies"].as_array().unwrap().iter().filter(|b| !b["joint"].is_null()).collect();
+        assert_eq!(hinges.len(), 2, "{hinges:?}");
+        for b in hinges {
+            let j = &b["joint"];
+            assert_eq!(j["slides"], false);
+            assert_eq!(j["axis"].as_array().unwrap().len(), 3);
+            assert!(j["range"][0].as_f64().unwrap() < j["range"][1].as_f64().unwrap(), "{j}");
+        }
     }
 
     #[test]

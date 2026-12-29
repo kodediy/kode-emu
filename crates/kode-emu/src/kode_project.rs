@@ -33,6 +33,7 @@ pub struct KodeProject {
     root: PathBuf,
     pub j3: Vec<Plugged>,
     parts: Value,
+    circuit: Value,
     /// What a person should know of the reading: a part left out, one guessed.
     pub notes: Vec<Said>,
 }
@@ -50,7 +51,7 @@ impl KodeProject {
             let parts = read(&root, PARTS)?;
             let circuit = if root.join(CIRCUIT).is_file() { read(&root, CIRCUIT)? } else { json!({}) };
             let (j3, notes) = wire(&parts, &circuit)?;
-            Ok(KodeProject { root, j3, notes, parts })
+            Ok(KodeProject { root, j3, notes, parts, circuit })
         })
     }
 
@@ -78,8 +79,8 @@ impl KodeProject {
         ids.into_iter().find(|id| on_j3(id) == plugged).unwrap_or(plugged).to_string()
     }
 
-    /// What a page says of it: its title, its summary, and its parts, each
-    /// with the name J3 has it by.
+    /// What a page says of it: its title, its summary, its parts, each
+    /// with the name J3 has it by, and its wires.
     pub fn about(&self) -> Value {
         let parts: Vec<Value> = self.parts["parts"]
             .as_array()
@@ -95,6 +96,7 @@ impl KodeProject {
             "title": self.title(),
             "summary": self.parts["summary"],
             "parts": parts,
+            "connections": self.circuit["connections"],
         })
     }
 

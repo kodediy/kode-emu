@@ -106,8 +106,20 @@ SolidCraft exports it.
   body says where: the middle of its screen, x to its right, y up it, z out of
   it. `kode:robotics` puts the Robotics module on it. `kode:dc-motor/left`,
   `kode:tt-wheel/left` and `kode:servo/lift` draw Kode's own motor, wheel and
-  servo (what follows the `/` is yours). They are only drawn: give the body their
-  weight and a simple shape to touch with.
+  servo (what follows the `/` is the part's `id`, and its wires come out of it).
+  They are only drawn: give the body their weight and a simple shape to touch
+  with.
+- **The wires lay themselves.** Each connection of `circuit.json` between a
+  part and the module is drawn, those of a part side by side, round whatever is
+  in the way, moving pieces too, and loose enough for them to move. Do not draw
+  them. All they need is where they leave the part: Kode's own servo and motor
+  know it, and any other part says it with its `"model"`, the file its mesh is
+  drawn from, and `"pins"`, where each is in that file, as the servo's above.
+  A wire between two parts is not drawn yet.
+- A print that closes a part in needs an opening for its wires. With none,
+  kode-emu says so and draws no wire, rather than one through the wall.
+- Only if you want one to go by a certain place: a `<site name="wire:lift/1">`
+  there, and `/2`, `/3`… for more, for the wires of the part `lift`.
 - A mesh in millimetres takes `scale="0.001 0.001 0.001"`, and collides as its
   convex hull: a fork or a box that must hold something needs simple shapes in
   its place (`group="3"`, which is not drawn, with `contype="0"

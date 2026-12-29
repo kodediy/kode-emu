@@ -71,8 +71,9 @@ def robot(work: Path, p: dict) -> str:
     mujoco.mj_forward(m, d)
     name = lambda b: mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_BODY, b)
     ids = {name(b): b for b in range(m.nbody)}
-    moving = {"Wheel_L", "Wheel_R", "Arm"}
-    fixed = [b for b in range(1, m.nbody) if name(b) not in moving]
+    def whole(body):
+        """@body and all that is fixed to it."""
+        return [b for b in range(1, m.nbody) if m.body_weldid[b] == m.body_weldid[ids[body]]]
     mm = lambda *v: nums([x / 1000 for x in v])
 
     axle, px, pz = p["axle"], p["px"], p["pz"]
@@ -105,10 +106,10 @@ def robot(work: Path, p: dict) -> str:
     draw = lambda f, c, at="0 0 0": f'<geom class="drawn" mesh="{f}" pos="{at}" rgba="{c}"/>'
     back = mm(-px, 0, -pz)
     motor = lambda s, side: f'<site name="kode:tt-motor/tt-motor-{side}" pos="{mm(0, s * p["motor_face"], axle)}" xyaxes="0 0 {-s} -1 0 0"/>'
-    wheel = lambda s, side, joint, body: f"""
+    wheel = lambda s, side: f"""
       <body name="{side} wheel" pos="{mm(0, s * 48.2, axle)}">
-        {inertial(m, d, [ids[body]], (0, s * .0482, axle / 1000))}
-        <joint name="{joint}" class="gearbox" axis="0 1 0"/>
+        {inertial(m, d, whole(f"kode_tt_wheel_{side}"), (0, s * .0482, axle / 1000))}
+        <joint name="tt-motor-{side}" class="gearbox" axis="0 1 0"/>
         <geom name="{side} tyre" class="touch" type="cylinder" size="{mm(axle, 6.2)}" quat="1 1 0 0" friction="0.9 .005 .0001"/>
         <site name="kode:tt-wheel/tt-wheel-{side}" pos="{mm(0, s * 12.5, 0)}" xyaxes="0 0 {-s} -1 0 0"/>
       </body>"""
@@ -140,7 +141,7 @@ def robot(work: Path, p: dict) -> str:
   <worldbody>
     <body name="robot" pos="ROBOT_AT">
       <freejoint/>
-      {inertial(m, d, fixed)}
+      {inertial(m, d, whole("robot"))}
       {draw("chassis", DARK)}
       {draw("cradle", DARK)}
       {draw("pivot", DARK)}
@@ -159,10 +160,10 @@ def robot(work: Path, p: dict) -> str:
       <site name="kode:servo/servo" pos="{mm(px, 4, pz)}" xyaxes="0 0 -1 -1 0 0"/>
       <!-- The line sensor's eyes: each looks along its own z. -->
       {eyes}
-      <site name="distance-sensor" pos="{mm(nose, 0, p["tof"])}" quat="{look}" size="0.0012"/>{wheel(1, "left", "LeftWheel", "Wheel_L")}{wheel(-1, "right", "RightWheel", "Wheel_R")}
+      <site name="distance-sensor" pos="{mm(nose, 0, p["tof"])}" quat="{look}" size="0.0012"/>{wheel(1, "left")}{wheel(-1, "right")}
       <body name="lift" pos="{mm(px, 0, pz)}">
-        {inertial(m, d, [ids["Arm"]], (px / 1000, 0, pz / 1000))}
-        <joint name="Lift" axis="0 -1 0" range="0 .6109" damping=".01686" armature="5e-5"/>
+        {inertial(m, d, whole("lift"), (px / 1000, 0, pz / 1000))}
+        <joint name="servo" axis="0 -1 0" range="0 .6109" damping=".01686" armature="5e-5"/>
         {draw("lift-arm", DARK, back)}
         {draw("fork", BLUE, back)}
         <geom name="fork" class="touch" type="box" pos="{mm(fx - 2.6 - px, 0, 10 - pz)}" size="{mm(6.6, p["arm_in"] + p["arm_t"], 3)}"/>

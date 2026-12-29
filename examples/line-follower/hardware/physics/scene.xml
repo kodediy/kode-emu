@@ -27,8 +27,8 @@
     </body>
   </worldbody>
   <actuator>
-    <motor name="tt-motor-left" joint="LeftWheel"/>
-    <motor name="tt-motor-right" joint="RightWheel"/>
-    <position name="servo" joint="Lift" kp="1.2" ctrlrange="0 1.5708" forcerange="-0.1765 0.1765"/>
+    <motor name="tt-motor-left" joint="tt-motor-left"/>
+    <motor name="tt-motor-right" joint="tt-motor-right"/>
+    <position name="servo" joint="servo" kp="1.2" ctrlrange="0 1.5708" forcerange="-0.1765 0.1765"/>
   </actuator>
 </mujoco>

@@ -93,6 +93,9 @@ export class Grid {
 
   /** How far a point is from what is solid; far, outside. */
   far(x, y, z) { const i = this.id(x, y, z); return i < 0 ? 1e3 : this.d[i]; }
+  // Of a point as an array: far(...p) makes something new to go over it, and in here that is millions of times.
+  farOf(p) { return this.far(p[0], p[1], p[2]); }
+  outOf(p) { return this.out(p[0], p[1], p[2]); }
   /** The way out from what is solid at a point, 1 long; 0 0 0 where there is none. */
   out(x, y, z) {
     const e = this.cell, g = [this.far(x + e, y, z) - this.far(x - e, y, z), this.far(x, y + e, z) - this.far(x, y - e, z), this.far(x, y, z + e) - this.far(x, y, z - e)], l = len(g);
@@ -115,8 +118,8 @@ export class Grid {
     if (slate.cost.length !== N) slate = { cost: new Float32Array(N), came: new Int32Array(N), done: new Uint8Array(N) };
     const { cost, came, done } = slate;
     cost.fill(Infinity); came.fill(-1); done.fill(0);
-    const step = [];
-    for (let z = -1; z <= 1; z++) for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) if (x || y || z) step.push([x, y, z, x + a * (y + b * z), Math.hypot(x, y, z)]);
+    const sx = [], sy = [], sz = [], by = [], long = [];   // a step to each cell beside one
+    for (let z = -1; z <= 1; z++) for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) if (x || y || z) { sx.push(x); sy.push(y); sz.push(z); by.push(x + a * (y + b * z)); long.push(Math.hypot(x, y, z)); }
     const tx = to % a, ty = Math.floor(to / a) % b, tz = Math.floor(to / a / b);
     // A binary heap of cells by what they would cost.
     let keys = new Float32Array(1 << 16), vals = new Int32Array(1 << 16), size = 0;
@@ -142,12 +145,12 @@ export class Grid {
       done[i] = 1;
       const x = i % a, y = Math.floor(i / a) % b, z = Math.floor(i / a / b);
       for (let q = 0; q < 26; q++) {
-        const [ox, oy, oz, o, l] = step[q], X = x + ox, Y = y + oy, Z = z + oz;
+        const X = x + sx[q], Y = y + sy[q], Z = z + sz[q];
         if (X < 0 || Y < 0 || Z < 0 || X >= a || Y >= b || Z >= c) continue;
-        const j = i + o, far = d[j];
+        const j = i + by[q], far = d[j];
         if (far === 0 || done[j]) continue;
         // Tight places only when there is no other way.
-        const g = cost[i] + l * (1 + more[j] + (far <= cell * 1.01 ? 25 : far < WANT ? 1.5 * (WANT - far) / WANT : 0));
+        const g = cost[i] + long[q] * (1 + more[j] + (far <= cell * 1.01 ? 25 : far < WANT ? 1.5 * (WANT - far) / WANT : 0));
         if (g < cost[j]) { cost[j] = g; came[j] = i; push(g + Math.hypot(X - tx, Y - ty, Z - tz), j); }
       }
     }
@@ -173,17 +176,17 @@ export const long = (p) => p.reduce((s, q, i) => s + (i ? len(sub(q, p[i - 1])) 
 /** A stiff cable eased onto its way: smooth, @clear of what is solid in each of @grids; it starts and ends straight for @hold points; @wires, the grid of those already there and how clear of them. */
 function ease(grids, p, clear, hold, pinned, floor, wires) {
   for (let r = 0; r < 280; r++) {
-    const was = p.map((q) => [...q]);
+    const was = p.slice();   // a point that moves is a new one
     for (let i = hold[0]; i < p.length - hold[1]; i++) {
       if (pinned.has(i)) continue;
       const to = was[i].map((v, k) => v + ((was[i - 1][k] + was[i + 1][k]) / 2 - v) * 0.5);
       to[2] = Math.max(floor, to[2] - 0.02);
       // The last rounds only smooth what the pushes left.
-      if (r < 260) for (const grid of grids) { const far = grid.far(...to); if (far < clear) { const o = grid.out(...was[i]), k = Math.min(0.6, (clear - far) * 0.35); to.forEach((_, q) => { to[q] += o[q] * k; }); } }
-      if (wires && r < 260) { const far = wires[0].far(...to); if (far < wires[1]) { const o = wires[0].out(...was[i]), k = Math.min(0.6, (wires[1] - far) * 0.35); for (let q = 0; q < 3; q++) to[q] += o[q] * k; } }
+      if (r < 260) for (const grid of grids) { const far = grid.farOf(to); if (far < clear) { const o = grid.outOf(was[i]), k = Math.min(0.6, (clear - far) * 0.35); to.forEach((_, q) => { to[q] += o[q] * k; }); } }
+      if (wires && r < 260) { const far = wires[0].farOf(to); if (far < wires[1]) { const o = wires[0].outOf(was[i]), k = Math.min(0.6, (wires[1] - far) * 0.35); for (let q = 0; q < 3; q++) to[q] += o[q] * k; } }
       // Never into it, nor through it; nor through a wire.
-      if (wires && wires[0].far(...to) === 0 && wires[0].far(...was[i]) > 0) continue;
-      if (grids.every((grid) => grid.far(...to) >= Math.min(TOUCH, grid.far(...was[i])))) p[i] = to;
+      if (wires && wires[0].farOf(to) === 0 && wires[0].farOf(was[i]) > 0) continue;
+      if (grids.every((grid) => grid.farOf(to) >= Math.min(TOUCH, grid.farOf(was[i])))) p[i] = to;
     }
   }
   return p;
@@ -222,24 +225,48 @@ export function strands(p, { A, B, outA, outB, longA, longB }, each, roll) {
   return { lines, wide: W, along: T, free };
 }
 
-/** All points of @all's wires, twice as many as they have, by where they are: calls f(one, another, dx, dy, dz, apart, touch) for those of two ribbons nearer than @room more than touching. */
-function near(all, room, f) {
-  const size = 2 * PLUG_R + room, at = new Map(), key = (x, y, z) => (x + 512) * 1048576 + (y + 512) * 1024 + z + 512, dots = [];
-  all.forEach((r, a) => r.s.lines.forEach((l, j) => {
-    for (let h = 0; h < 2 * l.length - 1; h++) {
-      const i = h >> 1, q = h & 1 ? [(l[i][0] + l[i + 1][0]) / 2, (l[i][1] + l[i + 1][1]) / 2, (l[i][2] + l[i + 1][2]) / 2] : l[i];
-      dots.push({ a, j, i, q, r: h / 2 * r.each <= r.ends.longA || (l.length - 1 - h / 2) * r.each <= r.ends.longB ? PLUG_R : R });
+/** The points near() goes over: which ribbon each is of, which wire of it, its place on the way, where it is
+ *  and how thick; the one after it in its cell. Kept from one time to the next, for there are hundreds. */
+let dots = { size: 0 };
+const dotsFor = (n) => {
+  if (dots.size >= n) return dots;
+  const size = n * 2, i = () => new Int32Array(size), f = () => new Float64Array(size);
+  return (dots = { size, a: i(), j: i(), i: i(), x: f(), y: f(), z: f(), r: f(), after: i(), last: i(), cells: new Map() });
+};
+
+/** All points of @all's wires, twice as many as they have, by where they are: calls f(one, another, dx, dy, dz, apart, touch), the two as places in dots, for those of two ribbons nearer than @more more than touching. */
+function near(all, more, f) {
+  const size = 2 * PLUG_R + more, key = (x, y, z) => (x + 512) * 1048576 + (y + 512) * 1024 + z + 512;
+  let n = 0;
+  for (const r of all) for (const l of r.s.lines) n += Math.max(0, 2 * l.length - 1);
+  const { a: A, j: J, i: I, x: X, y: Y, z: Z, r: thick, after, last, cells } = dotsFor(n);
+  cells.clear();
+  n = 0;
+  for (let a = 0; a < all.length; a++) {
+    const r = all[a];
+    for (let j = 0; j < r.s.lines.length; j++) {
+      const l = r.s.lines[j];
+      for (let h = 0; h < 2 * l.length - 1; h++, n++) {
+        const i = h >> 1, p = l[i], q = l[i + 1], half = h & 1;
+        A[n] = a; J[n] = j; I[n] = i;
+        X[n] = half ? (p[0] + q[0]) / 2 : p[0]; Y[n] = half ? (p[1] + q[1]) / 2 : p[1]; Z[n] = half ? (p[2] + q[2]) / 2 : p[2];
+        thick[n] = h / 2 * r.each <= r.ends.longA || (l.length - 1 - h / 2) * r.each <= r.ends.longB ? PLUG_R : R;
+      }
     }
-  }));
-  for (const d of dots) {
-    const [x, y, z] = d.q.map((v) => Math.floor(v / size));
-    for (let X = -1; X <= 1; X++) for (let Y = -1; Y <= 1; Y++) for (let Z = -1; Z <= 1; Z++) for (const o of at.get(key(x + X, y + Y, z + Z)) ?? []) {
-      if (o.a === d.a) continue;
-      const u = d.q[0] - o.q[0], v = d.q[1] - o.q[1], w = d.q[2] - o.q[2], l = Math.hypot(u, v, w), touch = d.r + o.r;
-      if (l < touch + room) f(o, d, u, v, w, l, touch);
+  }
+  for (let d = 0; d < n; d++) {
+    const x = Math.floor(X[d] / size), y = Math.floor(Y[d] / size), z = Math.floor(Z[d] / size);
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (let k = -1; k <= 1; k++) for (let o = cells.get(key(x + i, y + j, z + k)) ?? -1; o >= 0; o = after[o]) {
+      if (A[o] === A[d]) continue;
+      const u = X[d] - X[o], v = Y[d] - Y[o], w = Z[d] - Z[o], touch = thick[d] + thick[o];
+      if (u * u + v * v + w * w > (touch + more) * (touch + more) * 1.0001) continue;
+      const l = Math.hypot(u, v, w);
+      if (l < touch + more) f(o, d, u, v, w, l, touch);
     }
-    const k = key(x, y, z), cell = at.get(k);
-    if (cell) cell.push(d); else at.set(k, [d]);
+    // After those already in its cell.
+    const at = key(x, y, z), first = cells.get(at);
+    after[d] = -1;
+    if (first === undefined) { cells.set(at, d); last[d] = d; } else { after[last[first]] = d; last[first] = d; }
   }
 }
 
@@ -250,15 +277,15 @@ function near(all, room, f) {
  */
 export function apart(all) {
   const by = all.map((r) => r.p.map(() => null));
-  const put = (d, u, v, w) => {
-    const r = all[d.a], i = d.i;
+  const put = (a, i, j, u, v, w) => {
+    const r = all[a];
     if (r.still || i < r.hold[0] || i >= r.p.length - r.hold[1]) return;
-    const m = by[d.a][i] ??= [0, 0, 0, 0, 0], off = (d.j - (r.s.lines.length - 1) / 2) * PITCH, up = cross(r.s.along[i], r.s.wide[i]);
+    const m = by[a][i] ??= [0, 0, 0, 0, 0], off = (j - (r.s.lines.length - 1) / 2) * PITCH, up = cross(r.s.along[i], r.s.wide[i]);
     m[0] += u; m[1] += v; m[2] += w; m[3] += (u * up[0] + v * up[1] + w * up[2]) * off / (off * off + 2); m[4]++;
   };
   near(all, 0.5, (o, d, u, v, w, l, touch) => {
     const k = (touch + 0.5 - l) / 2 / (l || 1);
-    put(d, u * k, v * k, w * k); put(o, -u * k, -v * k, -w * k);
+    put(dots.a[d], dots.i[d], dots.j[d], u * k, v * k, w * k); put(dots.a[o], dots.i[o], dots.j[o], -u * k, -v * k, -w * k);
   });
   // Each wire off the pieces too, not only the middle of them all.
   all.forEach((r, a) => {
@@ -266,10 +293,10 @@ export function apart(all) {
     const skip = [r.ends.longA + 5, r.ends.longB + 5].map((v) => Math.ceil(v / r.each));
     r.s.lines.forEach((l, j) => {
       for (let i = skip[0]; i < l.length - skip[1]; i++) for (const g of r.walls) {
-        const far = g.far(...l[i]);
+        const far = g.farOf(l[i]);
         if (far >= WALL) continue;
-        const o = g.out(...(far > 0 ? l[i] : r.p[i])), k = (WALL - far) * 0.5;
-        put({ a, i, j }, o[0] * k, o[1] * k, o[2] * k);
+        const o = g.outOf(far > 0 ? l[i] : r.p[i]), k = (WALL - far) * 0.5;
+        put(a, i, j, o[0] * k, o[1] * k, o[2] * k);
       }
     });
   });
@@ -293,7 +320,7 @@ export function apart(all) {
 /** Where wires go through each other: { "a b": how many times }, a and b the places in @all of the ribbons they are of. */
 export function crossings(all) {
   const met = new Map(), out = {};
-  near(all, -0.15, (o, d) => { const k = `${o.a} ${d.a} ${o.j} ${d.j}`; if (!met.has(k)) met.set(k, new Set()); met.get(k).add(o.i); });
+  near(all, -0.15, (o, d) => { const k = `${dots.a[o]} ${dots.a[d]} ${dots.j[o]} ${dots.j[d]}`; if (!met.has(k)) met.set(k, new Set()); met.get(k).add(dots.i[o]); });
   for (const [k, at] of met) {
     const pair = k.split(" ").slice(0, 2).join(" ");
     // Points one after another are one place.
@@ -338,9 +365,15 @@ export function route({ fixed, moving, ribbons, front, floor }) {
   const all = new Grid({ ...still, d: still.d.slice() }), swept = new Uint8Array(all.d.length);
   bodies.forEach((g, i) => {
     if (!g) return;
-    const solid = [];
-    for (let k = 0; k < g.d.length; k++) if (g.d[k] === 0) solid.push(g.at(k));
-    const put = (m, f) => { for (const p of solid) { const id = all.id(...mul(m, ...p)); if (id >= 0) f(id); } };
+    const solid = [];   // x, y, z of one after another
+    for (let k = 0; k < g.d.length; k++) if (g.d[k] === 0) solid.push(...g.at(k));
+    const put = (m, f) => {
+      for (let k = 0; k < solid.length; k += 3) {
+        const x = solid[k], y = solid[k + 1], z = solid[k + 2];
+        const id = all.id(m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]);
+        if (id >= 0) f(id);
+      }
+    };
     put(moving[i].start, (id) => { all.d[id] = 0; });
     for (const m of moving[i].poses) put(m, (id) => { swept[id] = 1; });
     g.close().measure();
@@ -385,7 +418,7 @@ export function route({ fixed, moving, ribbons, front, floor }) {
     ease(grids, p, 4.5 + Math.max(0, r.wires - 2) * 0.45, hold, pinned, lies, before.length ? [wires, 2 + wide * 0.5] : null);
     p = even(p, n);
     const o = { r, p, ends: r.ends, each: long(p) / (n - 1), hold, pinned, roll: new Float32Array(n), grids, walls: [all] };
-    o.may = (to, was) => to[2] >= lies && grids.every((g) => g.far(...to) >= Math.min(TOUCH, g.far(...was)));
+    o.may = (to, was) => to[2] >= lies && grids.every((g) => g.farOf(to) >= Math.min(TOUCH, g.farOf(was)));
     o.s = strands(p, o.ends, o.each, o.roll);
     return o;
   };
@@ -419,7 +452,7 @@ function settle(all, floor) {
       if (t < 150) for (let i = hold[0]; i < p.length - hold[1]; i++) {
         if (pinned.has(i)) continue;
         const [a, b, c] = [bend(i - 1), bend(i), bend(i + 1)], to = was[i].map((v, k) => v + (b[k] - (a[k] + c[k]) / 2) * 0.22 + b[k] * 0.02);
-        for (const g of grids) { const far = g.far(...to), clear = 2.5; if (far < clear) { const u = g.out(...was[i]); for (let k = 0; k < 3; k++) to[k] += u[k] * (clear - far) * 0.3; } }
+        for (const g of grids) { const far = g.farOf(to), clear = 2.5; if (far < clear) { const u = g.outOf(was[i]); for (let k = 0; k < 3; k++) to[k] += u[k] * (clear - far) * 0.3; } }
         to[2] = Math.max(floor, to[2]);
         if (o.may(to, was[i])) p[i] = to;
       }
@@ -452,12 +485,12 @@ export function hang(p, { hold, each, clear, grids, floor, rounds = 8 }) {
     }
     for (const { grid, to, from } of grids) for (let i = hold[0]; i < end; i++) {
       const q = p[i];
-      let [x, y, z] = q;
+      let x = q[0], y = q[1], z = q[2];
       if (to) { const X = x, Y = y, Z = z; x = to[0] * X + to[4] * Y + to[8] * Z + to[12]; y = to[1] * X + to[5] * Y + to[9] * Z + to[13]; z = to[2] * X + to[6] * Y + to[10] * Z + to[14]; }
       const far = grid.far(x, y, z);
       if (far >= clear) continue;
-      const [u, v, w] = grid.out(x, y, z), k = Math.min(1, (clear - far) * 0.6);
-      for (let c = 0; c < 3; c++) q[c] += k * (from ? from[c] * u + from[c + 4] * v + from[c + 8] * w : [u, v, w][c]);
+      const o = grid.out(x, y, z), k = Math.min(1, (clear - far) * 0.6);
+      for (let c = 0; c < 3; c++) q[c] += k * (from ? from[c] * o[0] + from[c + 4] * o[1] + from[c + 8] * o[2] : o[c]);
     }
   }
   return p;
@@ -466,7 +499,7 @@ export function hang(p, { hold, each, clear, grids, floor, rounds = 8 }) {
 /** What @lines, the wires as they are drawn, run into: how many of their points are inside something, between the bare ends. */
 export function inside(grids, lines, skip) {
   let hits = 0;
-  for (const l of lines) for (let i = skip[0]; i < l.length - skip[1]; i++) if (grids.some(({ grid, to }) => grid.far(...(to ? mul(to, ...l[i]) : l[i])) < Math.min(0.5, grid.cell / 2))) hits++;
+  for (const l of lines) for (let i = skip[0]; i < l.length - skip[1]; i++) if (grids.some(({ grid, to }) => grid.farOf(to ? mul(to, l[i][0], l[i][1], l[i][2]) : l[i]) < Math.min(0.5, grid.cell / 2))) hits++;
   return hits;
 }
 

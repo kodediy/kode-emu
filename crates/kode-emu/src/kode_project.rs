@@ -207,6 +207,22 @@ impl Nets {
     }
 }
 
+/// How many wires the parts list has. Nothing when it lists none, or when one
+/// line of it is a pack: "Jumper wires", 1, may be forty.
+fn jumpers<'a>(parts: impl Iterator<Item = &'a Value>) -> Option<u64> {
+    let mut n = None;
+    for p in parts.filter(|p| p["kind"] == "cable") {
+        if p["name"].as_str().unwrap_or("").to_lowercase().contains("usb") {
+            continue;
+        }
+        match p["qty"].as_u64().unwrap_or(1) {
+            0 | 1 => return None,
+            qty => n = Some(n.unwrap_or(0) + qty),
+        }
+    }
+    n
+}
+
 /// A supply's pin, on a board or on a part: no signal goes through it.
 fn power(pin: &str) -> bool {
     matches!(
@@ -423,6 +439,14 @@ fn wire(parts_json: &Value, circuit: &Value) -> Result<(Vec<Plugged>, Vec<Said>)
         }
         asked.push(json!({"name": on_j3(id), "kind": kind.id, "pins": at}));
     }
+    // A leg in the breadboard, a resistor's into an LED's, takes no wire.
+    let ends = |c: &&Value| {
+        ["from", "to"].iter().any(|e| c[*e].as_str().and_then(|s| s.split_once('.')).is_some_and(|(id, _)| board(id)))
+    };
+    let needed = circuit["connections"].as_array().map_or(0, |c| c.iter().filter(ends).count() as u64);
+    if let Some(listed) = jumpers(by_id.values().copied()).filter(|n| *n < needed) {
+        notes.push(said!("The parts list has {0} wires and the circuit needs {1}", listed, needed));
+    }
     Ok((parts::plan(&json!(asked)).map_err(|e| said!("The circuit does not fit the Kode Dot: {0}", e))?, notes))
 }
 
@@ -503,6 +527,22 @@ mod tests {
         assert_eq!(j3[0].name, "left_arm");
         assert_eq!(parts::gpio(j3[0].pins["SIG"]), Some(12));
         assert!(notes.is_empty(), "{notes:?}");
+    }
+
+    #[test]
+    fn too_few_wires_in_the_list_are_said() {
+        let with = |cable: Value| {
+            let mut parts = dot_and(json!({"id": "led", "name": "LED", "kind": "led"}));
+            parts.as_array_mut().unwrap().push(cable);
+            let wires = [("maker.GPIO12", "r.1"), ("r.2", "led.A"), ("led.K", "maker.GND"), ("led.G", "maker.GND")];
+            let notes = wired(parts, &wires).unwrap().1;
+            notes.iter().any(|n| n.to_string() == "The parts list has 2 wires and the circuit needs 3")
+        };
+        let wires = |qty: u64| json!({"id": "w", "name": "Jumper wires", "kind": "cable", "qty": qty});
+        assert!(with(wires(2)));
+        assert!(!with(wires(3)) && !with(wires(20)), "enough, or to spare");
+        assert!(!with(wires(1)), "a pack");
+        assert!(!with(json!({"id": "w", "name": "USB-C cable", "kind": "cable", "qty": 2})), "not a jumper");
     }
 
     #[test]

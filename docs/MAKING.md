@@ -32,9 +32,11 @@ kode-emu review PROJECT test.json --out result/   # the same with no window
 ```text
 hardware/parts.json          the parts
 hardware/circuit.json        the wires
+hardware/assembly.json       the steps to put it together
 hardware/design/*.sc         the design (SolidCraft): the original, the rest comes from it
 hardware/models/X.stl        each piece as the physics takes it, in millimetres
 hardware/models/X.glb        the same piece as it is seen, with its colours
+hardware/print/X.3mf         a printed piece, for the slicer (`print` in parts.json)
 hardware/physics/scene.xml   what moves, and how (only if something moves)
 firmware/<app>/              the app: an ESP-IDF project with kode-sdk
 tests/*.json                 what must happen when it works
@@ -43,6 +45,24 @@ tests/*.json                 what must happen when it works
 
 `firmware/<app>/build/`, where `idf.py build` leaves it, is looked at too; the
 newest of the two runs. `examples/servo-arm` in kode-emu is a whole one.
+
+Each thing has one original: change that, and take the rest from it again. The
+design is the `.sc`; its models, its prints and its weights are never edited.
+
+### What a part is called
+
+A part has one `id` in parts.json, and it is called that everywhere: its wires,
+its body in SolidCraft, its files (`lift-arm.stl`, `.glb`, `.3mf`), its actuator
+and its sites.
+
+- In English, lowercase, with hyphens: `lift-arm`. Kode's format takes letters,
+  digits, `-` and `_`, and no two alike.
+- It says what the part does in this project, not what it is: `lift`, not
+  `servo1`. What it is goes in `name` ("Kode micro servo") and `emulate`.
+- Two of a kind go by their place: `left` and `right`. Each part that is wired
+  has its own line in the list, never `"qty": 2`.
+- `name` is for people. For a piece you design, it is the `id` in words:
+  `lift-arm` is "Lift arm".
 
 ```json
 { "title": "Barrier", "summary": "It lifts when the button is pressed.",
@@ -61,6 +81,8 @@ newest of the two runs. `examples/servo-arm` in kode-emu is a whole one.
 
 - `emulate` says which of kode-emu's parts it is. Without it kode-emu goes by
   the part's name, and says so. A part it does not have is left out, and said.
+- List the wires as well (`"kind": "cable"`), at least one for each line of the
+  circuit that reaches a board. With fewer kode-emu says so; more is fine.
 - The Maker's header has GPIO 8 to 21. Only 15 to 20 read a voltage.
 - With a Robotics module (`"id": "robotics", "model": "kode:robotics"`) in place
   of the Maker, a motor's wires go from `left.1` and `left.2` to
@@ -148,10 +170,17 @@ each printed body, from the same pose:
 { "command": "file.export", "params": { "path": "models/base.glb", "bodies": ["Base"], "chord": 0.005, "hierarchy": false } }
 ```
 
+And for the slicer, with `"print": { "file": "print/base.3mf" }` in parts.json:
+
+```json
+{ "command": "file.export", "params": { "path": "print/base.3mf", "bodies": ["Base"], "chord": 0.01, "flat_faces": "compact", "curved_faces": "chord" } }
+```
+
+- Never print the physics' STL: its curves are coarse on purpose.
 - `chord` is how far, in mm, a curve may be from the real one. 0.005 looks round
   from very near, and a flat face gets no more triangles than its edges ask for:
   the seven pieces of `examples/line-follower` are 54 000 between them.
-- Export both again whenever the design changes. A GLB that is over 1 mm from
+- Export them all again whenever the design changes. A GLB that is over 1 mm from
   its STL is not drawn, and `look` says so in its `errors`.
 - From another CAD: glTF's own axes and units, y up and metres, where the STL is
   z up.
@@ -167,8 +196,9 @@ It is an ESP-IDF project with kode-sdk, for the `esp32p4`, and needs ESP-IDF
    ([their guide](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/get-started/macos-setup.html),
    with what else it needs; [Kode's](https://docs.kode.diy/build/setup.md)
    does it with windows). It downloads over 2 GB: ask the person first.
-2. Start from [kode-app-template](https://github.com/kodediy/kode-app-template),
-   cloned into `firmware/<app>/`, with the app's name in its `CMakeLists.txt`.
+2. Start every new app from [kode-app-template](https://github.com/kodediy/kode-app-template),
+   cloned into `firmware/<app>/`, with the app's name in its `CMakeLists.txt`. Keep its two files,
+   `app_ao.c` and `app_main.c`, and its `appdata/`: Kode's catalog asks for them.
 3. In that folder: `. ~/.espressif/tools/activate_idf_v6.1.1.sh && idf.py build`.
    The first time takes minutes. Then open the project again.
 

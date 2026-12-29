@@ -19,7 +19,9 @@ import solidcraft
 HERE = Path(__file__).resolve().parent
 DESIGN = HERE.parent / "design/line-follower.sc"
 MODELS = HERE.parent / "models"
+PRINT = HERE.parent / "print"
 PRINTED = {"Chassis": "chassis", "Cradle": "cradle", "Pivot": "pivot", "Lift arm": "lift-arm", "Fork": "fork", "Line sensor": "line-sensor", "Distance sensor": "distance-sensor"}
+BOUGHT = ("Line sensor", "Distance sensor")
 DARK, BLUE = ".15 .157 .169 1", ".12 .62 .86 1"
 
 
@@ -34,6 +36,9 @@ def export(to: Path) -> dict:
             d.call("file.export", path=str(to / f"{file}.stl"), bodies=[body], chord=0.05, flat_faces="compact", curved_faces="chord")
             # What is seen: its colours, ten times finer curves.
             d.call("file.export", path=str(to / f"{file}.glb"), bodies=[body], chord=0.005, hierarchy=False)
+            # What is printed.
+            if body not in BOUGHT:
+                d.call("file.export", path=str(to / f"{file}.3mf"), bodies=[body], chord=0.01, flat_faces="compact", curved_faces="chord")
         got = d.call("parameters.list")
     rows = got.get("parameters", got) if isinstance(got, dict) else got
     return {r["name"]: r["value"] for r in rows if isinstance(r.get("value"), (int, float))}
@@ -211,7 +216,10 @@ if __name__ == "__main__":
         work = Path(tmp)
         p = export(work)
         MODELS.mkdir(exist_ok=True)
-        for f in PRINTED.values():
+        PRINT.mkdir(exist_ok=True)
+        for body, f in PRINTED.items():
+            if body not in BOUGHT:
+                (PRINT / f"{f}.3mf").write_bytes((work / f"{f}.3mf").read_bytes())
             for kind in ("stl", "glb"):
                 (MODELS / f"{f}.{kind}").write_bytes((work / f"{f}.{kind}").read_bytes())
         # On the bump's straight, just past a stop, facing +x.

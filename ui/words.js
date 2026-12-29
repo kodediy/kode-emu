@@ -84,6 +84,7 @@ const ES = {
   "{0} is not plugged in: its {1} pin reaches no pin of the Kode Dot": "{0} se queda sin conectar: su pin {1} no llega a ningún pin del Kode Dot",
   "{0} is taken for a {1} by its name": "{0}: por su nombre, se ha tomado como {1}",
   "There are {1} of {0}, but the circuit wires one: one is plugged in": "Hay {1} de {0}, pero el circuito conecta uno: se conecta uno",
+  "The parts list has {0} wires and the circuit needs {1}": "La lista de piezas tiene {0} cables y el circuito necesita {1}",
   "{0} needs an analog pin and is on {1}. The analog ones are {2}": "{0} necesita un pin analógico y está en {1}. Los analógicos son {2}",
   "{0} and {1} are both on {2}: only one can be": "{0} y {1} están los dos en {2}: solo puede ir uno",
   "There is something to know about the wires": "Hay algo que saber de los cables",

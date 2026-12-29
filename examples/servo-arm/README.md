@@ -11,7 +11,9 @@ blueprint.json            the project's name
 hardware/parts.json       the Dot, the Maker, two servos and three printed pieces
 hardware/circuit.json     the wires: the shoulder on GPIO12, the elbow on GPIO13
 hardware/assembly.json    the steps
-hardware/models/          the pieces, in mm: what is printed, drawn and moved
+hardware/design/          the pieces' design (SolidCraft): the original
+hardware/models/          the pieces, in mm: what is drawn and moved
+hardware/print/           the pieces to print, with finer curves
 hardware/physics/         NEW: how it moves, MuJoCo's own format
 firmware/servo_arm/       the app: it works out both angles and sends the pulses
 ```

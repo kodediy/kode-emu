@@ -11,8 +11,10 @@ else, anywhere else, is in the way.
 
 ```text
 hardware/parts.json, circuit.json   what it is made of, and its wires
-hardware/design/                    the SolidCraft model, and build.py, which makes it from zero
-hardware/models/                    the printed pieces: .stl for the physics and to print, .glb to be seen
+hardware/assembly.json              how it is put together
+hardware/design/                    the SolidCraft model: the original
+hardware/models/                    the pieces: .stl for the physics, .glb to be seen
+hardware/print/                     the pieces to print, with finer curves
 hardware/physics/                   make.py turns the design into robot.xml and track.xml; scene.xml joins them
 firmware/line_follower/             the app: kode-sdk and kode-robotics-sdk
 ```

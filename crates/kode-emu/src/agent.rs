@@ -108,12 +108,19 @@ fn picture(url: &str, path: &str) -> Result<Vec<u8>, String> {
     }
 }
 
+/// Whether the page of @look, its figures, has wires to lay yet: until it has
+/// loaded a table it says nothing of them.
+fn laying(look: &Value) -> bool {
+    let table = look["library"] != true && look["bodies"].as_object().is_some_and(|b| !b.is_empty());
+    table && (look["wires"].is_null() || look["wires"]["laying"] == true)
+}
+
 /// Into @said, [`how`]'s, what only a page that draws the table knows: how
 /// its wires go, and what it could not draw. Nothing, if there is no such page.
 pub fn drawn(url: &str, said: &mut Value) {
     let Ok(look) = ask_json(url, "GET", "/api/look", &Value::Null, SOON) else { return };
     let wires = &look["wires"];
-    if wires["laying"] == true {
+    if laying(&look) {
         said["wires"] = json!("still being laid: look again in a moment");
     } else if wires.is_object() {
         let inside = wires["ribbons"].as_object().into_iter().flatten();
@@ -134,7 +141,7 @@ pub fn screen(url: &str) -> Result<Vec<u8>, String> {
 /// The 3D table, a JPEG, with its wires: a page that has just opened takes some seconds to lay them.
 pub fn table(url: &str) -> Result<Vec<u8>, String> {
     let first = picture(url, "/api/picture.jpg")?;
-    let laying = || ask_json(url, "GET", "/api/look", &Value::Null, SOON).is_ok_and(|l| l["wires"]["laying"] == true);
+    let laying = || ask_json(url, "GET", "/api/look", &Value::Null, SOON).is_ok_and(|l| self::laying(&l));
     let until = Instant::now() + LAID;
     if !laying() {
         return Ok(first);

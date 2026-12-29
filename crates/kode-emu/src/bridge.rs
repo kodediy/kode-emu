@@ -260,6 +260,8 @@ pub struct Config {
 
 /// How [`State::wrong`] says that the app is not in.
 const NOT_IN: &str = "the app did not install: ";
+/// How [`Bridge::how`] says that a project has no app to put in.
+pub const NO_APP: &str = "the app is not compiled yet";
 /// How often J3's parts are asked what they show.
 const PART_POLL: Duration = Duration::from_millis(200);
 /// How long esp-emu has to answer a `part` command.
@@ -1501,6 +1503,12 @@ impl Bridge {
         rx
     }
 
+    /// Whether it is a project whose app is not compiled yet.
+    fn no_app(&self) -> bool {
+        let project = self.cfg.about.as_ref().is_some_and(|a| a["kind"] == "project");
+        project && self.app.lock().unwrap_or_else(PoisonError::into_inner).is_none()
+    }
+
     /// How all of it is, to read: the Kode Dot and its app, what is on J3 and
     /// what it shows, the table ([`kode_physics::World::state`]), what is
     /// wrong, and the end of the console.
@@ -1512,6 +1520,9 @@ impl Bridge {
         let sim_ms = self.sim_time_ns().unwrap_or(0) / 1_000_000;
         let st = self.lock();
         let mut wrong = st.wrong.clone();
+        if self.no_app() {
+            wrong.push(format!("{NO_APP}: the Kode Dot has only its own system, and nothing drives the table"));
+        }
         if let Some(t) = self.table() {
             let has = |p: &str| table["servos"].get(p).is_some();
             for p in st.j3.iter().filter(|p| crate::parts::is_servo(p) && !has(&p.name)) {

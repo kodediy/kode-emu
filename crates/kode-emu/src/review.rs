@@ -1436,15 +1436,19 @@ async fn one(app: &Path, scenario: Option<&Path>, out: &Path, kodeos_at: Option<
             if let Some(s) = scenario.as_object_mut() {
                 s.entry("wifi").or_insert(json!(false));
             }
+            let Some(built) = o.app else {
+                let why = o.kode.and_then(|k| k.app(&mut vec![]).err());
+                return Err(ReviewError(why.map_or("it has no app".into(), |w| w.to_string())).into());
+            };
             if let Some(k) = o.kode {
-                k.say(&o.app);
+                k.say(Some(&built));
                 bench.table = k.scene();
                 bench.j3 = k.j3;
             }
             for n in &o.notes {
                 eprintln!("kode-emu:   {n}");
             }
-            std::fs::read(&o.app).map_err(|e| io(&o.app, e))?
+            std::fs::read(&built).map_err(|e| io(&built, e))?
         } else if app.is_dir() {
             eprintln!("kode-emu: building {} ...", app.display());
             let fw = crate::build::build(app, None).map_err(|e| ReviewError(e.0))?;

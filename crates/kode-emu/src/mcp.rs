@@ -130,7 +130,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Put a project on the emulator's table and turn the Kode Dot on with its compiled app. Call it again after any change to the project's files or to the app. It does not compile. If something is miswired or missing, it says what. `tests` are the files of the project's own tests: play their steps with `test` after a change.",
+        description = "Put a project on the emulator's table and turn the Kode Dot on with its compiled app. Call it again after any change to the project's files or to the app. It does not compile: with no app yet the table opens all the same, to look at. If something is miswired or missing, it says what. `tests` are the files of the project's own tests: play their steps with `test` after a change.",
         annotations(title = "Open a project", read_only_hint = false, destructive_hint = false)
     )]
     async fn open(&self, Parameters(o): Parameters<Open>) -> CallToolResult {
@@ -144,7 +144,9 @@ impl Server {
             let until = std::time::Instant::now() + Duration::from_secs(120);
             let how = loop {
                 let how = agent::how(&url)?;
-                let not = how["dot"] == "crashed" || how["wrong"].to_string().contains("did not install");
+                let wrong = how["wrong"].to_string();
+                let bare = how["dot"] == "running" && wrong.contains(crate::bridge::NO_APP);
+                let not = how["dot"] == "crashed" || wrong.contains("did not install") || bare;
                 if !how["app"].is_null() || not || std::time::Instant::now() > until {
                     break how;
                 }
@@ -186,6 +188,9 @@ impl Server {
             }
             // After them: the first picture can take a while, and all goes on meanwhile.
             let mut said = agent::how(&url)?;
+            if l.table.unwrap_or(true) {
+                agent::drawn(&url, &mut said);
+            }
             if !missing.is_empty() {
                 said["missing"] = json!(missing);
             }

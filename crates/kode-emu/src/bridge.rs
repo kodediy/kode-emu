@@ -1386,18 +1386,26 @@ impl Bridge {
     pub async fn picture_of_table(self: &Arc<Self>) -> Result<Bytes, String> {
         const NONE: &str = "no page draws the 3D table, and there is no Chrome, Edge, Chromium or Brave to open one in";
         if self.page_count() > 0 {
-            if let Some(p) = self.look(true).await {
+            // One with nothing of the table in it, as when a person looks elsewhere, is none.
+            if let Some(p) = self.look(true).await.filter(|p| !p.is_empty()) {
                 return Ok(p);
             }
         }
         self.open_eyes().await?;
         // It loads the models first: a look asked meanwhile is asked of nobody.
+        let mut why = NONE;
         for _ in 0..6 {
-            if let Some(p) = self.look(true).await {
-                return Ok(p);
+            match self.look(true).await {
+                // From the page of before, perhaps, with the browser still loading.
+                Some(p) if p.is_empty() => {
+                    why = "the table was drawn empty";
+                    tokio::time::sleep(Duration::from_secs(4)).await;
+                }
+                Some(p) => return Ok(p),
+                None => {}
             }
         }
-        Err(NONE.into())
+        Err(why.into())
     }
 
     /// The browser of [`Bridge::picture_of_table`], if it is not there yet.
@@ -1472,6 +1480,10 @@ impl Bridge {
 
     /// A page's answer to the look @id. False: nobody waits for it any more.
     pub fn looked(&self, id: u64, said: Bytes) -> bool {
+        // Nothing to see in this one: another may have more.
+        if said.is_empty() && self.page_count() > 1 {
+            return true;
+        }
         let waits = self.looks.lock().unwrap_or_else(PoisonError::into_inner).remove(&id);
         waits.is_some_and(|tx| tx.send(said).is_ok())
     }

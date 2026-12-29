@@ -48,16 +48,21 @@ export class Look {
     };
   }
 
-  /** What is drawn, on the window's background; the cards and buttons over it are not in it. */
+  /** What is drawn, on the window's background; the cards and buttons over it are not in it. Nothing, if it came out empty. */
   picture() {
     const from = this.stage.renderer.domElement, to = document.createElement("canvas");
     const k = Math.min(1, 1600 / from.width);
     to.width = from.width * k; to.height = from.height * k;
     const g = to.getContext("2d");
-    g.fillStyle = "#DED7CD";
-    g.fillRect(0, 0, to.width, to.height);
     this.stage.drawNow();   // in this same turn: the browser drops a picture once shown
     g.drawImage(from, 0, 0, to.width, to.height);
+    const dots = g.getImageData(0, 0, to.width, to.height).data;
+    let there = false;
+    for (let i = 3; i < dots.length && !there; i += 4 * 97) there = dots[i] > 200;   // the table itself is clear
+    if (!there) return "";
+    g.globalCompositeOperation = "destination-over";
+    g.fillStyle = "#DED7CD";
+    g.fillRect(0, 0, to.width, to.height);
     return new Promise((done) => to.toBlob(done, "image/jpeg", 0.85));
   }
 }

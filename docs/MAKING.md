@@ -106,8 +106,13 @@ SolidCraft exports it.
   body says where: the middle of its screen, x to its right, y up it, z out of
   it. `kode:robotics` puts the Robotics module on it. `kode:dc-motor/left`,
   `kode:tt-wheel/left` and `kode:servo/lift` draw Kode's own motor, wheel and
-  servo (what follows the `/` is yours). They are only drawn: give the body their
-  weight and a simple shape to touch with.
+  servo; after the `/` goes the part's `id`. They are only drawn: give the body
+  their weight and a simple shape to touch with.
+- A motor, a wheel or a servo of Kode's is always drawn by these, never by a mesh
+  or a shape of your own, even inside something: leave its mesh out, or in
+  `group="3"`. The site's z is the shaft. Motor: the middle of the gearbox's
+  shaft, its outer end at z = 9 mm, the can towards -y. Wheel: its outer face,
+  the motor towards -z. Servo: its bottom, the shaft towards z, the cable towards -y.
 - A mesh in millimetres takes `scale="0.001 0.001 0.001"`, and collides as its
   convex hull: a fork or a box that must hold something needs simple shapes in
   its place (`group="3"`, which is not drawn, with `contype="0"

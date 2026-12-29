@@ -31,7 +31,7 @@ export class Hands {
 
   hit(e) {
     const on = [this.dot.group, this.world?.group].filter(Boolean);
-    const hits = this.stage.ray(e).intersectObjects(on, true).filter((h) => h.object.userData.piece);
+    const hits = this.stage.ray(e).intersectObjects(on, true).filter((h) => h.object.userData.piece !== undefined);
     // The lit panel is under the cover glass: a finger through it is on it.
     const glass = hits.find((h) => h.object === this.dot.glass);
     return glass && glass.distance < hits[0].distance + 3 ? glass : hits[0];

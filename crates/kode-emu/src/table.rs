@@ -131,6 +131,20 @@ impl Table {
         &self.undriven
     }
 
+    /// Is the servo or motor @part drawn, by one of Kode's own models (a site
+    /// called kode:...) or, a servo, by a mesh of the project's?
+    pub fn drawn(&self, part: &str) -> bool {
+        let list = |k: &str| self.scene[k].as_array().map(Vec::as_slice).unwrap_or_default();
+        let site = |what: &str| {
+            list("sites").iter().filter_map(|s| s["name"].as_str()).any(|n| n == what || n == format!("{what}/{part}"))
+        };
+        if let Some(s) = list("servos").iter().find(|s| s["part"] == part) {
+            let on = &list("bodies")[s["moves"].as_u64().unwrap_or(0) as usize]["parent"];
+            return site("kode:servo") || list("geoms").iter().any(|g| &g["body"] == on && g["mesh"].is_u64());
+        }
+        list("motors").iter().all(|m| m["part"] != part) || site("kode:dc-motor")
+    }
+
     /// A hand takes the middle of the body called @name to @to, in metres.
     /// False: nothing of that name can be moved.
     pub fn take(&self, name: &str, to: [f64; 3]) -> bool {
@@ -193,6 +207,28 @@ mod tests {
     use std::time::Duration;
 
     #[test]
+    fn a_motor_with_no_model_of_kodes_is_known() {
+        let dir = std::env::temp_dir().join(format!("kode-emu-drawn-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let motor = |pin| kode_physics::OnBridge { part: format!("m{pin}"), awake: 19, inputs: [pin, pin + 1] };
+        let body =
+            |n: &str, site: &str| format!(r#"<body name="{n}"><joint name="{n}"/><geom size=".01"/></body>{site}"#);
+        std::fs::write(
+            dir.join("scene.xml"),
+            format!(
+                r#"<mujoco><worldbody>{}{}</worldbody><actuator><motor name="m1" joint="a"/><motor name="m3" joint="b"/></actuator></mujoco>"#,
+                body("a", r#"<site name="kode:dc-motor/m1"/>"#),
+                body("b", "")
+            ),
+        )
+        .unwrap();
+        let wired = Wired { motors: vec![motor(1), motor(3)], ..Wired::default() };
+        let t = Table::open(&dir.join("scene.xml"), &wired, |_| {}, |_| true).unwrap();
+        assert_eq!([t.drawn("m1"), t.drawn("m3")], [true, false]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn it_says_where_things_are_as_the_emulated_time_goes_on() {
         let xml = crate::files::home().join("examples/servo-arm/hardware/physics/scene.xml");
         let (tx, rx) = channel();
@@ -213,5 +249,6 @@ mod tests {
         assert_eq!([times(), times(), times()], [0.0, 15.0, 30.0]);
         assert!(!t.scene()["servos"].as_array().unwrap().is_empty());
         assert!(t.mesh(0).is_some());
+        assert!(t.drawn("shoulder") && t.drawn("elbow"));
     }
 }

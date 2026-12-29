@@ -20,8 +20,8 @@ console.error = (...a) => { note(a.join(" ")); said.apply(console, a); };
 
 export class Look {
   /** @status gives what the page tells the person, if anything. */
-  constructor(link, stage, world, now, status, shelf) {
-    Object.assign(this, { link, stage, world, now, status, shelf, at: [], answered: new Set() });
+  constructor(link, stage, world, now, status, shelf, code) {
+    Object.assign(this, { link, stage, world, now, status, shelf, code, at: [], answered: new Set() });
     this.watch(stage);
     stage.renderer.domElement.addEventListener("webglcontextlost", () => note("the graphics were lost"));
     shelf.onlaid = (its) => this.watch(its);
@@ -86,6 +86,8 @@ export class Look {
       hidden: document.hidden,
       // The library is over the table: the pictures counted, and their cost, are its own.
       library,
+      // The code covers it, and it is not drawn: only as it is asked.
+      code: !!this.code?.open,
       // What a picture costs is known all the same: under 16 ms, there is time for 60 a second.
       draw_ms: document.hidden ? this.cost() : null,
       pictures: gaps.length ? { per_second: of(1000 * gaps.length / (at.at(-1) - at[0])), usual_ms: of(gaps[gaps.length >> 1]), slow_ms: of(gaps[Math.floor(gaps.length * 0.99)]), worst_ms: of(gaps.at(-1)) } : null,

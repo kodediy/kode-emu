@@ -47,6 +47,8 @@ const ES = {
   "{x} is designing the pieces…": "{x} está diseñando las piezas…",
   "{x} is opening a project…": "{x} está abriendo un proyecto…", "{x} is testing it…": "{x} lo está probando…", "{x} is looking at the table…": "{x} está mirando la mesa…",
 
+  "Code": "Código", "Files": "Archivos", "This folder is empty.": "Esta carpeta está vacía.", "The files cannot be read: {x}": "No se pueden leer los archivos: {x}",
+  "It is too big to be seen here.": "Pesa demasiado para verlo aquí.", "It is not text.": "No es texto.", "It is not there any more.": "Ya no está.",
   "Library": "Librería", "Table": "Mesa", "The parts, as big as they are. Press one to pick it up.": "Las piezas, a su tamaño real. Toca una para cogerla.",
   "Getting the parts out…": "Sacando las piezas…", "The parts could not be got out: {x}": "No se han podido sacar las piezas: {x}",
   "Put it back": "Dejarla en la mesa", "So far it can only be seen: Kode Emu does not make it work in a project yet.": "Por ahora solo se puede ver: en un proyecto, Kode Emu todavía no la hace funcionar.",

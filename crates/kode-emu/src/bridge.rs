@@ -1433,9 +1433,9 @@ impl Bridge {
         }
     }
 
-    /// The pages go to the library, or back to the table.
-    pub fn show(&self, library: bool) {
-        self.lock().broadcast_json(json!({"show": {"library": library}}));
+    /// The pages go to @what is over the table, "library" or "code", or back to the table.
+    pub fn show(&self, what: &str, on: bool) {
+        self.lock().broadcast_json(json!({"show": {what: on}}));
     }
 
     /// How the 3D table is, out of the page that draws it: its own figures as

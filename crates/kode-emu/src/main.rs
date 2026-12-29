@@ -40,6 +40,7 @@ mod sdcard;
 mod serial;
 mod table;
 mod touch;
+mod tree;
 mod web;
 mod window;
 

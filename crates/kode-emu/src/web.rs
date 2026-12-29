@@ -50,6 +50,8 @@ pub fn app(bridge: Arc<Bridge>) -> Router {
         .route("/api/scene/look/{i}", get(scene_look))
         .route("/api/project", get(project))
         .route("/api/library", get(library))
+        .route("/api/files", get(files))
+        .route("/api/files/one", get(file))
         .route("/api/project/file", get(project_read).put(project_write))
         .route("/api/project/run", post(project_run))
         .route("/api/apps", get(apps))
@@ -213,16 +215,16 @@ async fn looked(
     if bridge.looked(id, said) { StatusCode::NO_CONTENT } else { StatusCode::GONE }.into_response()
 }
 
-/// POST `{"library": true}`: the window goes to the library, or back to the
-/// project's table, as if its button had been pressed.
+/// POST `{"library": true}` or `{"code": true}`: the window goes there, or back
+/// to the project's table with false, as if its button had been pressed.
 async fn show(State(bridge): State<Arc<Bridge>>, headers: HeaderMap, Json(what): Json<serde_json::Value>) -> Response {
     if !bridge.origin_ok(origin(&headers)) {
         return forbidden();
     }
-    let Some(library) = what["library"].as_bool() else {
-        return refuse(StatusCode::BAD_REQUEST, "it takes {\"library\": true} or {\"library\": false}");
+    let Some((name, on)) = ["library", "code"].iter().find_map(|n| Some((n, what[n].as_bool()?))) else {
+        return refuse(StatusCode::BAD_REQUEST, "it takes \"library\" or \"code\", true or false");
     };
-    bridge.show(library);
+    bridge.show(name, on);
     StatusCode::NO_CONTENT.into_response()
 }
 
@@ -243,6 +245,43 @@ async fn library(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Respo
         return forbidden();
     }
     Json(crate::library::catalogue(&web_dir().join("models"))).into_response()
+}
+
+/// The open project's folder: None, what is open is not one.
+fn folder(bridge: &Bridge) -> Option<PathBuf> {
+    let about = bridge.cfg.about.as_ref().filter(|a| a["kind"] == "project")?;
+    about["path"].as_str().map(PathBuf::from)
+}
+
+/// The open project's files, as they are now: [`crate::tree`].
+async fn files(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Response {
+    if !bridge.origin_ok(origin(&headers)) {
+        return forbidden();
+    }
+    let Some(root) = folder(&bridge) else { return refuse(StatusCode::NOT_FOUND, "no project is open") };
+    match tokio::task::spawn_blocking(move || crate::tree::list(&root)).await {
+        Ok(list) => Json(list).into_response(),
+        Err(e) => refuse(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    }
+}
+
+/// One of them, `?path=` as listed: 413 if it is too big to show, 415 if it is neither text nor a picture.
+async fn file(State(bridge): State<Arc<Bridge>>, headers: HeaderMap, Query(q): Query<FileAt>) -> Response {
+    use crate::tree::Not;
+    if !bridge.origin_ok(origin(&headers)) {
+        return forbidden();
+    }
+    let Some(root) = folder(&bridge) else { return refuse(StatusCode::NOT_FOUND, "no project is open") };
+    match tokio::task::spawn_blocking(move || crate::tree::read(&root, path_of(&q))).await {
+        Ok(Ok((kind, bytes))) => {
+            ([(axum::http::header::CONTENT_TYPE, kind), (axum::http::header::X_CONTENT_TYPE_OPTIONS, "nosniff")], bytes)
+                .into_response()
+        }
+        Ok(Err(Not::There)) => refuse(StatusCode::NOT_FOUND, "it is not there"),
+        Ok(Err(Not::Small)) => refuse(StatusCode::PAYLOAD_TOO_LARGE, "too big to show"),
+        Ok(Err(Not::Text)) => refuse(StatusCode::UNSUPPORTED_MEDIA_TYPE, "neither text nor a picture"),
+        Err(e) => refuse(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    }
 }
 
 /// What is open: `kind` (a "project", an "app" by itself, or "other"), its

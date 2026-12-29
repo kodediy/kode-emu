@@ -30,6 +30,7 @@ async function opens(path, title, bodies) {
   const now = await until("it starts again", async () => { const o = await json("api/open"); return o.run !== before.run && o; }, 60);
   const look = await until("the page followed, and the app is on", async () => { const l = await json("api/look"); return l.ready && Object.keys(l.bodies).length > 0 === bodies && l; }, 90);
   console.log(`${title}: ${((Date.now() - from) / 1000).toFixed(1)} s, pace ${look.pace}`);
+  now.took = (Date.now() - from) / 1000;
   if (look.errors.length) throw Error(`the page's errors:\n${look.errors.join("\n")}`);
   return now;
 }
@@ -64,7 +65,9 @@ ws.close();
 
 // An app by itself, in a folder with nothing else.
 copyFileSync(join(examples, "dimmer/.kode/artifacts/firmware/dimmer/dimmer.bin"), join(bad, "loose.bin"));
-same("an app by itself", (await opens(join(bad, "loose.bin"), "Dimmer", false)).kind, "app");
+const loose = await opens(join(bad, "loose.bin"), "Dimmer", false);
+same("an app by itself", loose.kind, "app");
+same("already installed once, it does not wait for kodeOS to copy it", loose.took < 15, true);
 await picture("2-loose");
 
 await opens(join(examples, "servo-arm"), "Servo arm", true);

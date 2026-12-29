@@ -49,6 +49,7 @@ use tokio::task::JoinHandle;
 
 use crate::emu::{self, Emu, Input, Launch};
 use crate::install::{self, InstallError};
+use crate::installed::{self, Places, Request};
 use crate::proto;
 use crate::sdcard::Card;
 use crate::serial::Serial;
@@ -758,6 +759,10 @@ impl Bridge {
         let mut launch = self.cfg.launch.clone();
         (launch.firmware, launch.elf) = self.firmware.lock().unwrap_or_else(PoisonError::into_inner).clone();
         launch.sd = self.cfg.sd.clone().filter(|_| self.lock().sd_in);
+        let kept = self.kept_install(&launch).await;
+        if let Some(kept) = &kept {
+            launch.firmware = kept.0.join("flash.bin");
+        }
         // J3 as it is at power-on; later, set_j3 plugs parts in and out.
         let j3 = self.lock().j3.clone();
         launch.outputs = crate::parts::heard(&j3);
@@ -798,27 +803,189 @@ impl Bridge {
         });
         self.set_state("running", "");
         self.lock().send_battery();
-        self.install_project_app();
+        self.install_project_app(emu, kept);
         Ok(())
     }
 
     /// A project's app into the kodeOS just booted, through its mailbox, as
     /// once it is running on the board: esp-emu starts from the factory
-    /// kodeOS, so every boot (a power-on, a J3 or card change) needs it again.
-    fn install_project_app(self: &Arc<Self>) {
+    /// kodeOS, so every boot (a power-on, a J3 or card change) needs it
+    /// again. Booted from an install that was `kept`, it is there already:
+    /// that is only made sure of.
+    fn install_project_app(self: &Arc<Self>, emu: Arc<Emu>, kept: Option<TempDir>) {
         let Some(app) = self.app.lock().unwrap_or_else(PoisonError::into_inner).clone() else { return };
         let me = self.clone();
         tokio::spawn(async move {
-            match std::fs::read(&app) {
-                Ok(image) => {
-                    if let Err(e) = me.install_image(image).await {
-                        me.lock().wrong.push(format!("{NOT_IN}{}", e.0));
-                        me.line(&format!("[kode-emu] the app did not install: {}", e.0));
-                    }
+            let one = me.installing.clone().lock_owned().await;
+            let image = match std::fs::read(&app) {
+                Ok(image) => image,
+                Err(e) => return me.line(&format!("[kode-emu] {}: {e}", app.display())),
+            };
+            if let Some(flash) = kept {
+                let on = me.app_starts(&emu, Duration::from_secs(20)).await;
+                drop(flash);
+                if on {
+                    *me.put_in.lock().unwrap_or_else(PoisonError::into_inner) = Some(image);
+                    return;
                 }
-                Err(e) => me.line(&format!("[kode-emu] {}: {e}", app.display())),
+                if emu.has_gone() {
+                    return;
+                }
+                me.line("[kode-emu] the app did not start from its last install; installing it again");
+                if let Some(file) = me.kept_file(&image).await {
+                    let _ = std::fs::remove_file(file);
+                }
+            }
+            // Listening before it goes in, so that nothing is missed.
+            let (tx, lines) = mpsc::unbounded_channel();
+            me.line_watch.lock().unwrap_or_else(PoisonError::into_inner).push(tx);
+            if let Err(e) = me.install_with(one, image.clone()).await {
+                me.lock().wrong.push(format!("{NOT_IN}{}", e.0));
+                return me.line(&format!("[kode-emu] the app did not install: {}", e.0));
+            }
+            if let Err(e) = me.keep_install(&emu, lines, &image).await {
+                eprintln!("kode-emu: this install is not kept for the next time: {e}");
             }
         });
+    }
+
+    /// Where the project's app, installed in the kodeOS it boots, is kept.
+    /// None: a flash of its own (`--save-state`) already keeps it.
+    async fn kept_file(&self, image: &[u8]) -> Option<PathBuf> {
+        if self.cfg.launch.save_state {
+            return None;
+        }
+        let kodeos = self.firmware.lock().unwrap_or_else(PoisonError::into_inner).0.clone();
+        let image = image.to_vec();
+        let file = tokio::task::spawn_blocking(move || {
+            Some(installed::kept_at(&emu::cache_dir().join("installed"), &std::fs::read(kodeos).ok()?, &image))
+        });
+        file.await.ok()?
+    }
+
+    /// The flash with the project's app already in, if that install was kept:
+    /// flash.bin, in a folder for this boot alone.
+    async fn kept_install(&self, launch: &Launch) -> Option<TempDir> {
+        let app = self.app.lock().unwrap_or_else(PoisonError::into_inner).clone()?;
+        let image = std::fs::read(app).ok()?;
+        let file = self.kept_file(&image).await.filter(|f| f.exists())?;
+        let kodeos = launch.firmware.clone();
+        let dir = self.temp_dir("installed").ok()?;
+        let laid = tokio::task::spawn_blocking(move || {
+            let laid = installed::lay(&file, &std::fs::read(kodeos).ok()?, &image, &dir.0.join("flash.bin"));
+            laid.is_ok_and(|yes| yes).then_some(dir)
+        });
+        laid.await.ok()?
+    }
+
+    /// Part of the flash esp-emu runs.
+    async fn flash(&self, emu: &Emu, dir: &TempDir, (at, len): (u32, u32)) -> Result<Vec<u8>, String> {
+        let out = dir.0.join("region.bin");
+        let cmd = format!("read-region 0x{at:x} 0x{len:x} {}", out.display());
+        emu.control(&cmd, Duration::from_secs(30)).await.map_err(|e| format!("esp-emu's control port: {e}"))?;
+        std::fs::read(&out).map_err(|e| format!("the flash esp-emu read out: {e}"))
+    }
+
+    async fn places(&self, emu: &Emu, dir: &TempDir) -> Result<Places, String> {
+        let table = self.flash(emu, dir, (0x8000, 0xc00)).await?;
+        Places::of(&table).ok_or_else(|| "its flash has no apps partition".into())
+    }
+
+    /// Does the bootloader go into the app within `wait`?
+    async fn app_starts(&self, emu: &Emu, wait: Duration) -> bool {
+        let waited = async {
+            let dir = self.temp_dir("starts")?;
+            let places = self.places(emu, &dir).await?;
+            while !emu.has_gone() {
+                let r = self.flash(emu, &dir, (places.request(), installed::REQUEST_LEN)).await?;
+                if Request::read(&r, places.apps).is_some_and(|r| r.booted()) {
+                    return Ok(true);
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            Ok::<_, String>(false)
+        };
+        tokio::time::timeout(wait, waited).await.is_ok_and(|on| on.unwrap_or(false))
+    }
+
+    /// The install kodeOS is making of `image`, kept as it ends: what is
+    /// around the app as it was just before the app began, then the app.
+    async fn keep_install(
+        &self,
+        emu: &Emu,
+        mut lines: mpsc::UnboundedReceiver<String>,
+        image: &[u8],
+    ) -> Result<(), String> {
+        let adopted = async { while lines.recv().await.is_some_and(|l| !l.contains("adopted from the mailbox")) {} };
+        tokio::select! {
+            r = tokio::time::timeout(Duration::from_secs(300), adopted) => r.map_err(|_| "kodeOS did not say it took the app")?,
+            _ = emu.wait() => return Ok(()),
+        }
+        let dir = self.temp_dir("keep")?;
+        let places = self.places(emu, &dir).await?;
+        let mut kept = None;
+        let until = tokio::time::Instant::now() + Duration::from_secs(60);
+        let size = loop {
+            if emu.has_gone() {
+                return Ok(());
+            }
+            let r = self.flash(emu, &dir, (places.request(), installed::REQUEST_LEN)).await?;
+            match Request::read(&r, places.apps) {
+                Some(r) if r.booted() => break r.offset + r.size,
+                _ if tokio::time::Instant::now() > until => return Err("the app did not start".into()),
+                _ => {}
+            }
+            let mut around = vec![];
+            for at in &places.around {
+                around.push((at.0, self.flash(emu, &dir, *at).await?));
+            }
+            // Asked for while it was still kodeOS's, or it is not the last.
+            let r = self.flash(emu, &dir, (places.request(), installed::REQUEST_LEN)).await?;
+            if !Request::read(&r, places.apps).is_some_and(|r| r.booted()) {
+                kept = Some(around);
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        };
+        let Some(file) = self.kept_file(image).await else { return Ok(()) };
+        let mut pieces = kept.ok_or("the app started before it could be copied")?;
+        let apps = self.flash(emu, &dir, (places.apps.0, size)).await?;
+        pieces
+            .push(installed::apps_piece(&places, apps, image).ok_or("what kodeOS installed is not the app as built")?);
+        let done = tokio::task::spawn_blocking(move || installed::keep(&file, &pieces)).await;
+        done.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
+    }
+
+    /// The app `image`, already in the flash, started from the beginning:
+    /// kodeOS's request to boot it given back, and a reset. False: it is not
+    /// there as it was.
+    async fn app_again(&self, image: &[u8]) -> Result<bool, String> {
+        let _one = self.installing.clone().lock_owned().await;
+        let emu = self.lock().running_emu().cloned().ok_or("the Kode Dot is off")?;
+        let dir = self.temp_dir("again")?;
+        let places = self.places(&emu, &dir).await?;
+        let mut request = self.flash(&emu, &dir, (places.request(), installed::REQUEST_LEN)).await?;
+        let Some(r) = Request::read(&request, places.apps) else { return Ok(false) };
+        if self.flash(&emu, &dir, (places.apps.0 + r.offset, r.size)).await? != image {
+            return Ok(false);
+        }
+        installed::to_boot(&mut request);
+        let file = dir.0.join("request.bin");
+        std::fs::write(&file, request).map_err(|e| e.to_string())?;
+        let said = |e: std::io::Error| format!("esp-emu's control port: {e}");
+        let write = format!("write-region 0x{:x} {}", places.request(), file.display());
+        emu.control(&write, Duration::from_secs(10)).await.map_err(said)?;
+        emu.reset().await.map_err(said)?;
+        Ok(self.app_starts(&emu, Duration::from_secs(20)).await)
+    }
+
+    /// Whether an app is what runs, and not kodeOS.
+    pub fn app_on(&self) -> bool {
+        self.lock().app.is_some()
+    }
+
+    fn temp_dir(&self, what: &str) -> Result<TempDir, String> {
+        let n = self.next_id.fetch_add(1, Ordering::SeqCst);
+        TempDir::new(&format!("kode-emu-{what}-{}-{n}", std::process::id()))
     }
 
     /// The computer on the USB cable: once, for as long as the bridge lives.
@@ -1311,6 +1478,7 @@ impl Bridge {
     pub async fn again(self: &Arc<Self>) {
         let image = self.put_in.lock().unwrap_or_else(PoisonError::into_inner).clone();
         match image {
+            Some(image) if self.app_again(&image).await.unwrap_or(false) => {}
             Some(image) => {
                 if let Err(e) = self.install_image(image).await {
                     return self.line(&format!("[kode-emu] it did not start again: {}", e.0));
@@ -1964,11 +2132,7 @@ impl Bridge {
     /// first: a mailbox written and never reset into is no use.
     pub async fn mailbox(self: &Arc<Self>, one: Installing, image: Vec<u8>) -> Result<u32, String> {
         let emu = self.lock().running_emu().cloned().ok_or("the Kode Dot is off")?;
-        let dir = TempDir::new(&format!(
-            "kode-emu-mailbox-{}-{}",
-            std::process::id(),
-            self.next_id.fetch_add(1, Ordering::SeqCst)
-        ))?;
+        let dir = self.temp_dir("mailbox")?;
         let me = self.clone();
         let work = tokio::spawn(async move {
             let _one = one;

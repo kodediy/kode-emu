@@ -691,7 +691,7 @@ impl Emu {
         rc.unwrap_or(-1)
     }
 
-    fn has_gone(&self) -> bool {
+    pub fn has_gone(&self) -> bool {
         self.gone.borrow().is_some()
     }
 

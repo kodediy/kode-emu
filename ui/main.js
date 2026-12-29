@@ -156,13 +156,13 @@ function listen() {
 let read = [];
 setInterval(async () => {
   try {
-    const at = performance.now(), { sim_ms: ms, version } = await (await fetch("../api/stats")).json();
+    const at = performance.now(), { sim_ms: ms, version, app_on } = await (await fetch("../api/stats")).json();
     $("version").textContent = now.version = version;
     if (ms < (now.ms ?? 0)) read = [];   // it was reset
     now.ms = ms;
     // Joined late, or in kodeOS itself: no app to wait for. With one to put in,
-    // kodeOS takes 6 s of its own time to do it, and then the clock starts again.
-    if (!now.putting && now.state === "running" && ms > (now.opened?.app ? 9000 : 4000)) now.ready = true;
+    // the engine says when it is on; or kodeOS takes 6 s of its own time to do it.
+    if (!now.putting && now.state === "running" && (app_on || ms > (now.opened?.app ? 9000 : 4000))) now.ready = true;
     read.push({ ms, at });
     if (read.length > 4) read.shift();
     now.pace = read.length > 1 ? (ms - read[0].ms) / (at - read[0].at) : null;

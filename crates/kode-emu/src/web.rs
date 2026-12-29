@@ -150,6 +150,7 @@ async fn stats(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Respons
     Json(json!({
         "version": env!("CARGO_PKG_VERSION"),
         "serial_dropped": bridge.serial_dropped(),
+        "app_on": bridge.app_on(),
         "sim_ms": bridge.sim_time_ns().unwrap_or(0) / 1_000_000,
     }))
     .into_response()

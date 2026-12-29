@@ -300,8 +300,11 @@ kept in kode-emu's tools folder (`kodeos/<tag>/flash.bin`). Offline, or
 while a new release's pack cannot be fetched yet, the newest one kept boots.
 A reset goes back to kodeOS, its launcher with the app in it. Every start of
 the emulator (a power-on, a part plugged into J3, the card) is from that
-factory kodeOS, and the app is installed into it again; with `--save-state`
-the project has a kodeOS of its own instead, `kodeos-flash.bin` beside the
+factory kodeOS with the app installed in it. kodeOS installs it the first
+time (some seconds of its own), and what it leaves is kept in kode-emu's
+cache (`installed/`, the last eight), so the same app on the same kodeOS is
+there at once the next time; delete the folder to have it all done again.
+With `--save-state` the project has a kodeOS of its own instead, `kodeos-flash.bin` beside the
 app's build, which keeps what was done on it until kodeOS's release changes.
 
 `bench.json` is one list. Each part names its kind and the J3 position of

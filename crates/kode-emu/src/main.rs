@@ -17,6 +17,7 @@ mod emu;
 mod files;
 mod github;
 mod install;
+mod installed;
 mod ir;
 mod kode_project;
 mod kodeos;

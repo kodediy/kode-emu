@@ -415,7 +415,12 @@ pub fn refresh(root: &Path, turns: &Turns, notes: &mut Vec<Said>) {
     let file = match original(root) {
         Ok(Some(f)) => f,
         Ok(None) => return,
-        Err(e) => return notes.push(said!("The pieces were not taken from their design: {0}", e)),
+        Err(e) => {
+            return notes.push(
+                said!("The pieces were not taken from their design: {0}", e)
+                    .plainly("The pieces may not be those of the last design"),
+            )
+        }
     };
     let elsewhere = by_hand.as_deref().map(actuated).unwrap_or_default();
     let print = hex(format!(
@@ -447,11 +452,17 @@ pub fn refresh(root: &Path, turns: &Turns, notes: &mut Vec<Said>) {
             notes.extend(more.into_iter().map(|w| said!("In the design: {0}", w)));
             if by_hand.is_none() {
                 if let Err(e) = std::fs::write(&scene, SCENE) {
-                    notes.push(said!("The pieces were not taken from their design: {0}", e));
+                    notes.push(
+                        said!("The pieces were not taken from their design: {0}", e)
+                            .plainly("The pieces may not be those of the last design"),
+                    );
                 }
             }
         }
-        Err(e) => notes.push(said!("The pieces were not taken from their design: {0}", e)),
+        Err(e) => notes.push(
+            said!("The pieces were not taken from their design: {0}", e)
+                .plainly("The pieces may not be those of the last design"),
+        ),
     }
 }
 

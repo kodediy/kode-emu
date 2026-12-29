@@ -15,19 +15,27 @@ use crate::parts;
 pub struct Said {
     pub text: &'static str,
     pub with: Vec<String>,
+    /// Said to the person too, in the window, and how: only what changes or
+    /// stops what they are about to see. The rest is for the log and for an AI.
+    pub plainly: Option<&'static str>,
 }
 
 /// `said!("no {0} in {1}", a, b)`: ui/words.js has each of them in Spanish.
 macro_rules! said {
     ($text:literal $(, $with:expr)* $(,)?) => {
-        $crate::open::Said { text: $text, with: vec![$(($with).to_string()),*] }
+        $crate::open::Said { text: $text, with: vec![$(($with).to_string()),*], plainly: None }
     };
 }
 pub(crate) use said;
 
 impl Said {
     pub fn json(&self) -> Value {
-        json!({"text": self.text, "with": self.with})
+        json!({"text": self.text, "with": self.with, "plainly": self.plainly})
+    }
+
+    /// The window says it as well, with @words: `{0}` in them is the same.
+    pub fn plainly(self, words: &'static str) -> Said {
+        Said { plainly: Some(words), ..self }
     }
 }
 
@@ -135,13 +143,22 @@ pub fn project(dir: &Path, app: Option<PathBuf>) -> Result<Opened, Said> {
     let app = match app {
         Some(app) => Some(app),
         // What it is made of can be looked at before there is an app.
-        None => kode.app(&mut notes).map_err(|why| notes.push(why)).ok(),
+        None => {
+            let app = kode.app(&mut notes);
+            app.map_err(|why| {
+                notes.push(why.plainly("Its app is not compiled yet: the pieces are here, but nothing moves"))
+            })
+            .ok()
+        }
     };
     if let Some(app) = &app {
         let image = read_app(app)?;
         notes.extend(notes_of(&image, app));
         if kode.stale(app) {
-            notes.push(said!("{0} was compiled for other wires than the circuit has now: compile it again", name(app)));
+            notes.push(
+                said!("{0} was compiled for other wires than the circuit has now: compile it again", name(app))
+                    .plainly("The wires have changed since the app was compiled: something may not work"),
+            );
         }
     }
     crate::design::refresh(kode.root(), &kode.turns(), &mut notes);
@@ -155,14 +172,16 @@ pub fn project(dir: &Path, app: Option<PathBuf>) -> Result<Opened, Said> {
             ["servos", "motors"].iter().any(|k| scene[k].as_array().is_some_and(|a| a.iter().any(|v| v["part"] == s)))
         };
         for s in wired.servos.iter().chain(wired.motors.iter().map(|m| &m.part)).filter(|s| !moved(s)) {
-            notes.push(said!(
-                "{0} moves nothing: hardware/physics/scene.xml has no motor called like it",
-                kode.id_of(s)
-            ));
+            notes.push(
+                said!("{0} moves nothing: hardware/physics/scene.xml has no motor called like it", kode.id_of(s))
+                    .plainly("{0} turns, but it moves no piece"),
+            );
         }
         for s in world.blind() {
-            notes
-                .push(said!("{0} sees nothing: hardware/physics/scene.xml has no site called like it", kode.id_of(&s)));
+            notes.push(
+                said!("{0} sees nothing: hardware/physics/scene.xml has no site called like it", kode.id_of(&s))
+                    .plainly("{0} does not know where it is, so it sees nothing"),
+            );
         }
         for s in world.sunk() {
             let mm = |v: f64| format!("{:.1}", v * 1000.0);
@@ -185,7 +204,8 @@ fn notes_of(image: &Image, app: &Path) -> Vec<Said> {
     vec![said!(
         "{0} does not say it is a Kode Dot app: if its screen stays black, it was made for another board",
         name(app)
-    )]
+    )
+    .plainly("This app may be for another board: if the screen stays black, it is that")]
 }
 
 // ---- an app's .bin ----
@@ -404,7 +424,8 @@ mod tests {
             include_str!("format.rs"),
         ] {
             let source = source.split("#[cfg(test)]").next().unwrap();
-            for text in source.split("said!(").skip(1).filter_map(|s| s.trim_start().strip_prefix('"')) {
+            let all = source.split("said!(").skip(1).chain(source.split("plainly(").skip(1));
+            for text in all.filter_map(|s| s.trim_start().strip_prefix('"')) {
                 let text = text.split('"').next().unwrap();
                 if text.starts_with("no {0} in") {
                     continue; // the example above

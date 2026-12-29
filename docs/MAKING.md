@@ -312,7 +312,7 @@ MuJoCo's own format, in metres, kilograms and radians, z up.
 - A print that closes a part in needs an opening for its wires. With none,
   kode-emu says so and draws no wire, rather than one through the wall.
   Wires that share an opening go beside or over each other: when they do not
-  all fit, that is said too. In what `look` gives, `wires.crossed` is whose wires
+  all fit, only `look` says it. In what it gives, `wires.crossed` is whose wires
   go through whose, `inside`, those that go into a piece, and `not_drawn`, those
   that found no way: all three should be empty. They come with the picture of the
   table, with a window or without one.
@@ -516,6 +516,7 @@ the computer's clock.
 | `console` | a line that it said |
 | `state` | the Kode Dot runs, is off, or crashed |
 | `step` | a test's step began or ended |
+| `note` | what was seen to be wrong, missing or odd as the project opened. The window says only what changes what the person sees |
 | `slow` | a picture of the window came late: after `for_ms`, of which its own work was `ours_ms` |
 | `page_error`, `hidden` | something failed in the window; it was covered (it draws nothing then), or seen again |
 

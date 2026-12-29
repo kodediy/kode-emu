@@ -620,6 +620,10 @@ impl Bridge {
         let sd_in = cfg.sd_in && cfg.sd.is_some();
         let project = cfg.about.as_ref().map(|about| json!([about["title"], about["path"]]));
         cfg.journal.put(json!({"is": "begins", "ms": 0, "version": env!("CARGO_PKG_VERSION"), "project": project}));
+        // What is not said in the window is here, and an AI is told it.
+        for note in cfg.about.iter().flat_map(|a| a["notes"].as_array()).flatten() {
+            cfg.journal.put(json!({"is": "note", "ms": 0, "text": crate::agent::plain(note)}));
+        }
         let firmware = Mutex::new((cfg.launch.firmware.clone(), cfg.launch.elf.clone()));
         let j3 = cfg.j3.clone();
         let app = Mutex::new(cfg.app.clone());

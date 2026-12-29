@@ -349,7 +349,7 @@ impl Drop for Desk {
 }
 
 /// A note of /api/open, its `{0}` filled in.
-fn plain(note: &Value) -> String {
+pub fn plain(note: &Value) -> String {
     let with = note["with"].as_array().into_iter().flatten().enumerate();
     with.fold(note["text"].as_str().unwrap_or("").to_string(), |said, (n, w)| {
         said.replace(&format!("{{{n}}}"), w.as_str().unwrap_or(""))

@@ -180,9 +180,11 @@ void kp_pose(const mjData* d, int body, double pos[3], double quat[4]) {
 /*
  * A hand on a point of a body, pulling it towards `to` as a spring with a
  * damper, both in keeping with what it pulls, so a cube comes along and an arm
- * gives as far as its servos let it.
+ * gives as far as its servos let it. What is loose is held, not hung by that
+ * point: it stays as it stood when taken (`as`), and is strong enough a hand
+ * for whatever it weighs.
  */
-void kp_pull(const mjModel* m, mjData* d, int body, const double at[3], const double to[3], double most) {
+void kp_pull(const mjModel* m, mjData* d, int body, const double at[3], const double to[3], const double as[4], double most) {
   mjtNum p[3], v[6], f[3], none[3] = {0, 0, 0}, arm[3], spin[3];
   mju_mulMatVec3(p, d->xmat + 9 * body, at);
   mju_addTo3(p, d->xpos + 3 * body);
@@ -192,12 +194,24 @@ void kp_pull(const mjModel* m, mjData* d, int body, const double at[3], const do
   mju_cross(spin, v, arm);
   double mass = m->body_subtreemass[body], k = 900 * mass;
   /* What hangs from a joint is held by its servo: enough of a pull to beat it. */
-  if (m->body_dofnum[body] != 6 && k < 80) k = 80;
+  int loose = m->body_dofnum[body] == 6;
+  if (!loose && k < 80) k = 80;
+  if (loose) most = mju_max(most, 3 * mass * mju_norm3(m->opt.gravity));
   double c = 2 * mju_sqrt(k * mass);
   for (int a = 0; a < 3; a++) f[a] = k * (to[a] - p[a]) - c * (v[3 + a] + spin[a]);
   mjtNum n = mju_norm3(f);
   if (n > most) mju_scl3(f, f, most / n);
-  mj_applyFT(m, d, f, none, p, body, d->qfrc_applied);
+  if (!loose) {
+    mj_applyFT(m, d, f, none, p, body, d->qfrc_applied);
+    return;
+  }
+  /* The turn back to how it stood, as fast as the pull: no other turn is asked of its middle. */
+  mjtNum back[4], q[4], turn[3], torque[3], inertia = 1 / mju_max(mjMINVAL, m->body_invweight0[2 * body + 1]);
+  mju_negQuat(back, d->xquat + 4 * body);
+  mju_mulQuat(q, as, back);
+  mju_quat2Vel(turn, q, 1);
+  for (int a = 0; a < 3; a++) torque[a] = inertia * (900 * turn[a] - 60 * v[a]);
+  mj_applyFT(m, d, f, torque, d->subtree_com + 3 * body, body, d->qfrc_applied);
 }
 
 void kp_let_go(const mjModel* m, mjData* d) { mju_zero(d->qfrc_applied, (int)m->nv); }

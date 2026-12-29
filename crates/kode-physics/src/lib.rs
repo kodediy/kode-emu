@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 
 /// A servo's pulse: from one end of its actuator's range to the other.
 const PULSE_NS: (f64, f64) = (1_000_000.0, 2_000_000.0);
-/// The most a hand pulls with, in newtons: enough to stall a micro servo,
+/// The most a hand pulls with, in newtons, unless what is loose weighs more: enough to stall a micro servo,
 /// far from what would throw the scene.
 const HAND_N: f64 = 4.0;
 /// An emulated clock this far back is a Kode Dot that was reset.
@@ -79,7 +79,7 @@ extern "C" {
     fn kp_place(m: *const Model, d: *mut Data, i: c_int, v: f64);
     fn kp_servo(m: *const Model, d: *const Data, i: c_int, angle: *mut f64, force: *mut f64);
     fn kp_pose(d: *const Data, body: c_int, pos: *mut f64, quat: *mut f64);
-    fn kp_pull(m: *const Model, d: *mut Data, body: c_int, at: *const f64, to: *const f64, most: f64);
+    fn kp_pull(m: *const Model, d: *mut Data, body: c_int, at: *const f64, to: *const f64, held: *const f64, most: f64);
     fn kp_let_go(m: *const Model, d: *mut Data);
     fn kp_most(m: *const Model, i: c_int) -> f64;
     fn kp_touches(d: *const Data) -> c_int;
@@ -251,6 +251,8 @@ pub struct World {
     /// Where the Kode Dot lies; None, the scene carries it itself.
     dot: Option<[f64; 2]>,
     grab: Option<Grab>,
+    /// How what is held stood when it was taken.
+    held: [f64; 4],
     /// Each body's place and turn when [`World::watch`] was last asked.
     from: Vec<([f64; 3], [f64; 4])>,
     /// The same as the scene starts.
@@ -294,6 +296,7 @@ impl World {
             taken: Taken::default(),
             dot: dot[0].is_finite().then_some(dot),
             grab: None,
+            held: [1.0, 0.0, 0.0, 0.0],
             from: vec![],
             starts: vec![],
             at_ns: None,
@@ -587,7 +590,15 @@ impl World {
             unsafe {
                 if let Some(g) = &self.grab {
                     kp_let_go(self.model, self.data);
-                    kp_pull(self.model, self.data, g.body as c_int, g.at.as_ptr(), g.to.as_ptr(), HAND_N);
+                    kp_pull(
+                        self.model,
+                        self.data,
+                        g.body as c_int,
+                        g.at.as_ptr(),
+                        g.to.as_ptr(),
+                        self.held.as_ptr(),
+                        HAND_N,
+                    );
                 }
                 mj_step(self.model, self.data);
             }
@@ -604,6 +615,9 @@ impl World {
             if g.body == 0 || g.body >= self.count(BODY) as usize || !real {
                 return false;
             }
+        }
+        if let Some(g) = g.filter(|g| self.grab.is_none_or(|was| was.body != g.body)) {
+            self.held = self.pose(g.body as c_int).1;
         }
         self.grab = g;
         unsafe { kp_let_go(self.model, self.data) };
@@ -898,6 +912,15 @@ mod tests {
         World::open(&xml, &Wired { servos: vec!["shoulder".into(), "elbow".into()], ..Wired::default() }).unwrap()
     }
 
+    fn follower() -> World {
+        let xml = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/line-follower/hardware/physics/scene.xml");
+        World::open(&xml, &Wired { servos: vec!["lift".into()], ..Wired::default() }).unwrap()
+    }
+
+    fn tilt(w: &World, name: &str) -> f64 {
+        w.state()["bodies"][name]["tilt_deg"].as_f64().unwrap()
+    }
+
     fn body(w: &World, name: &str) -> usize {
         w.scene()["bodies"].as_array().unwrap().iter().position(|b| b["name"] == name).unwrap()
     }
@@ -967,6 +990,27 @@ mod tests {
         w.reset();
         let back = at(&w, cube);
         assert!((back[2] - 0.0375).abs() < 1e-3, "{back:?}");
+    }
+
+    #[test]
+    fn a_hand_carries_a_robot_without_tipping_it() {
+        let mut w = follower();
+        let robot = body(&w, "robot");
+        run(&mut w, 0, 300);
+        let [x, y, _] = at(&w, robot).map(f64::from);
+        // By a corner of the top, dragged sideways and up a little.
+        let mut lean = 0.0f64;
+        for (i, z) in [0.10, 0.13, 0.16, 0.16, 0.16].into_iter().enumerate() {
+            let to = [x + 0.04 * i as f64, y + 0.03 * i as f64, z];
+            assert!(w.grab(Some(Grab { body: robot, at: [-0.04, 0.02, 0.09], to })));
+            run(&mut w, 300 + 200 * i as u64, 200);
+            lean = lean.max(tilt(&w, "robot"));
+        }
+        assert!(at(&w, robot)[2] > 0.05, "it is lifted: {:?}", at(&w, robot));
+        assert!(lean < 15.0, "it leaned {lean} degrees in the hand");
+        w.grab(None);
+        run(&mut w, 1300, 1000);
+        assert!(tilt(&w, "robot") < 2.0, "it stands on its wheels: {}", tilt(&w, "robot"));
     }
 
     #[test]

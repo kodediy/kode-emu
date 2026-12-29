@@ -21,10 +21,12 @@ export function mat({ name, w, d }, anisotropy) {
   const s = new THREE.Shape();
   s.moveTo(r, 0).lineTo(w - r, 0).quadraticCurveTo(w, 0, w, r).lineTo(w, d - r).quadraticCurveTo(w, d, w - r, d)
     .lineTo(r, d).quadraticCurveTo(0, d, 0, d - r).lineTo(0, r).quadraticCurveTo(0, 0, r, 0);
-  const slab = new THREE.Mesh(new THREE.ExtrudeGeometry(s, { depth: THICK, bevelEnabled: false, curveSegments: 16 }),
+  // A little under the lines drawn on it: seen from far, in a triangle this big, closer ones are lost.
+  const under = 0.4;
+  const slab = new THREE.Mesh(new THREE.ExtrudeGeometry(s, { depth: THICK - under, bevelEnabled: false, curveSegments: 16 }),
     new THREE.MeshStandardMaterial({ color: "#028AC2", roughness: 0.85 }));
   slab.rotation.x = Math.PI / 2;
-  slab.position.set(-w / 2, 0, -d / 2);
+  slab.position.set(-w / 2, -under, -d / 2);
   slab.receiveShadow = slab.castShadow = true;
 
   // 8 pixels a millimetre, as far as a graphics card takes it; 1 cm of margin.

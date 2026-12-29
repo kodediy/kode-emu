@@ -56,7 +56,7 @@ const dot = new Dot(stage, link, x * 1000, -y * 1000);
 if (world) link.on("poses", (p) => world.hear(p));
 const advanced = new Advanced(stage, link, world, now);
 new Tries(link);
-const connect = new Connect(link, now, () => show(), (name) => ai(name));
+const connect = new Connect(link, now, () => show());
 listen();
 Opener.follow(link, now);
 link.connect();
@@ -118,8 +118,9 @@ const speaker = button("sound", t("Sound"), () => { sound.on = !sound.on; speake
 const more = button("advanced", t("Advanced"), () => advanced.show(advanced.box.hidden), ".quiet");
 advanced.onshow = (on) => { more.setAttribute("aria-pressed", String(on)); document.body.classList.toggle("wide", on); };
 const brain = button("ai", t("Connect an AI"), () => connect.open(), ".ai");
-/** Who is here now, on its button. */
-function ai(name) { brain.querySelector("span").textContent = name ?? t("Connect an AI"); brain.classList.toggle("here", !!name); }
+/** Who is here now, on its button; perhaps since before there was one. */
+connect.onhere = (name) => { brain.querySelector("span").textContent = name ?? t("Connect an AI"); brain.classList.toggle("here", !!name); };
+connect.onhere(connect.who());
 $("dock").append(...[
   button("open", t("Open…"), () => opener.pick(), ".quiet"),
   brain,

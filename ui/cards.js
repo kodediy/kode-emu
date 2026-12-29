@@ -166,7 +166,7 @@ export class Cards {
   ofBody(p) {
     const w = this.world, holdsTip = w.marks?.body === p.body;
     return [p.loose ? t("Loose: drag it wherever you like.") : p.movable ? t("Drag it: it gives as far as its servos let it.") : t("Fixed to the table."),
-      el("div.row", {}, el("span", {}, t("Weight")), el("span.num", {}, `${num(p.mass * 1000, 1)} g`)),
+      el("div.row", {}, el("span", {}, t("Weight")), el("span.num", {}, `${num(p.mass * 1000, p.mass < 0.01 ? 1 : 0)} g`)),
       holdsTip ? toggle(t("Light trail"), w.trailOn, (on) => { w.trailOn = on; w.clearTrail(); }) : null].filter(Boolean);
   }
 }

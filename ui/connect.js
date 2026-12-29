@@ -9,9 +9,9 @@ import { said, t } from "./words.js";
 const DOES = { open: "{x} is opening a project…", test: "{x} is testing it…", look: "{x} is looking at the table…" };
 
 export class Connect {
-  /** @show says how it goes; @changed hears who is here, as a name or null. */
-  constructor(link, now, show, changed) {
-    Object.assign(this, { now, show, changed, box: document.getElementById("ais"), told: {} });
+  /** @show says how it goes. */
+  constructor(link, now, show) {
+    Object.assign(this, { now, show, box: document.getElementById("ais"), told: {} });
     now.ais = [];
     link.on("ais", (ais) => this.here(ais));
     addEventListener("keydown", (e) => { if (e.key === "Escape") this.close(); });
@@ -21,10 +21,13 @@ export class Connect {
   here(ais) {
     if (JSON.stringify(ais) === JSON.stringify(this.now.ais)) return;
     this.now.ais = ais;
-    this.changed([...new Set(ais.map((a) => a.name || t("An AI")))].join(", ") || null);
+    this.onhere?.(this.who());
     this.show();
     if (!this.box.hidden && this.list) this.draw();
   }
+
+  /** Who is here, by name; null, nobody. */
+  who() { return [...new Set(this.now.ais.map((a) => a.name || t("An AI")))].join(", ") || null; }
 
   /** What an AI is doing, in words, if any does anything. */
   doing() {

@@ -10,13 +10,16 @@ extern "C" {
     fn kp_try(m: *const Model, d: *mut Data, j: c_int, k: c_int, n: c_int, at: *mut f64) -> c_int;
     fn kp_joints(m: *const Model) -> c_int;
     fn kp_joint_name(m: *const Model, j: c_int) -> *const c_char;
-    fn kp_deep(d: *const Data, i: c_int, at: *mut f64) -> f64;
+    fn kp_slides(m: *const Model, j: c_int) -> c_int;
+    fn kp_deep(d: *const Data, i: c_int, at: *mut f64, along: *mut f64) -> f64;
     fn kp_now(d: *const Data, i: c_int, pos: *mut f64, mat: *mut f64);
 }
 
 /// Deeper than this is said: m. Less is lost in how round a hole of flat sides is.
 const DEEP: f64 = 0.00015;
 const BESIDE: f64 = 0.00005;
+/// How far apart to look for the pieces along what is in each other: less than any wall is thick.
+const STEP: f64 = 0.0002;
 /// How many places each joint is tried at.
 const PLACES: c_int = 24;
 
@@ -27,8 +30,16 @@ pub struct Sunk {
     /// How deep, and where on the table: m.
     pub deep: f64,
     pub at: [f64; 3],
-    /// The joint that takes them there and how far it is then, rad or m; none, it is so from the start.
-    pub joint: Option<(String, f64)>,
+    /// The joint that takes them there; none, they are so from the start.
+    pub joint: Option<Turned>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Turned {
+    pub joint: String,
+    pub slides: bool,
+    /// How far it is then: rad, or m if it slides.
+    pub at: f64,
 }
 
 impl World {
@@ -54,20 +65,27 @@ impl World {
                     break;
                 }
                 for c in 0..unsafe { kp_touches(self.data) } {
-                    let (mut at, mut geoms, mut bodies) = ([0.0; 3], [0; 2], [0; 2]);
+                    let (mut at, mut along, mut geoms, mut bodies) = ([0.0; 3], [0.0; 3], [0; 2], [0; 2]);
                     // SAFETY: a contact of now, and room for what they write.
                     let deep = unsafe {
                         kp_touch(self.model, self.data, c, geoms.as_mut_ptr(), bodies.as_mut_ptr());
-                        kp_deep(self.data, c, at.as_mut_ptr())
+                        kp_deep(self.data, c, at.as_mut_ptr(), along.as_mut_ptr())
                     };
                     bodies.sort_unstable();
                     if deep < DEEP || found.get(&bodies).is_some_and(|f| f.joint.is_none() || f.deep >= deep) {
                         continue;
                     }
                     let [Some(a), Some(b)] = bodies.map(|b| solid.get(&b)) else { continue };
-                    // There, or beside it: where two faces are level, there is on both.
-                    let mut near = (0..8).map(|k| -> [f64; 3] {
-                        std::array::from_fn(|i| at[i] + if k >> i & 1 == 1 { BESIDE } else { -BESIDE })
+                    // All the way that one is in the other, as two thin walls that went past each other
+                    // are not in its middle; and beside it: where two faces are level, there is on both.
+                    let steps = (deep / STEP).ceil();
+                    let mut near = (0..=steps as i32).flat_map(|n| {
+                        let far = (f64::from(n) / steps - 0.5) * deep;
+                        (0..8).map(move |k| -> [f64; 3] {
+                            std::array::from_fn(|i| {
+                                at[i] + along[i] * far + if k >> i & 1 == 1 { BESIDE } else { -BESIDE }
+                            })
+                        })
                     });
                     if near.any(|p| self.has(a, p) && self.has(b, p)) {
                         continue;
@@ -75,7 +93,7 @@ impl World {
                     let joint = (j >= 0).then(|| {
                         let n = unsafe { kp_joint_name(self.model, j) };
                         let n = if n.is_null() { "".into() } else { unsafe { CStr::from_ptr(n) }.to_string_lossy() };
-                        (n.into_owned(), angle)
+                        Turned { joint: n.into_owned(), slides: unsafe { kp_slides(self.model, j) } != 0, at: angle }
                     });
                     let names = bodies.map(|b| self.name(BODY, b).unwrap_or_default());
                     found.insert(bodies, Sunk { bodies: names, deep, at, joint });

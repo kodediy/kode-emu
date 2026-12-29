@@ -619,7 +619,13 @@ impl Bridge {
     pub fn new(cfg: Config) -> Arc<Bridge> {
         let sd_in = cfg.sd_in && cfg.sd.is_some();
         let project = cfg.about.as_ref().map(|about| json!([about["title"], about["path"]]));
-        cfg.journal.put(json!({"is": "begins", "ms": 0, "version": env!("CARGO_PKG_VERSION"), "project": project}));
+        let mut begins = json!({"is": "begins", "ms": 0, "version": env!("CARGO_PKG_VERSION"), "project": project});
+        let said = cfg.about.iter().flat_map(|about| [&about["notes"], &about["details"]]);
+        let said: Vec<String> = said.filter_map(Value::as_array).flatten().map(crate::agent::plain).collect();
+        if !said.is_empty() {
+            begins["notes"] = json!(said);
+        }
+        cfg.journal.put(begins);
         let firmware = Mutex::new((cfg.launch.firmware.clone(), cfg.launch.elf.clone()));
         let j3 = cfg.j3.clone();
         let app = Mutex::new(cfg.app.clone());

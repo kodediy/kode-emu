@@ -1356,6 +1356,17 @@ mod tests {
         // It touches with nothing; and a post that is in the frame's bar in truth is not the shapes' doing.
         assert_eq!(sunk(r#"contype="0" conaffinity="0""#, 0.), vec![]);
         assert_eq!(sunk("", 0.0035), vec![]);
+        // Nor are two thin walls gone well past each other, as a lid that is turned into its box: in the
+        // middle of what they share there is neither.
+        std::fs::write(dir.join("post.stl"), boxes(&[([-20., -1.], [20., 1.])], 1.)).unwrap();
+        std::fs::write(dir.join("frame.stl"), boxes(&[([-1., -20.], [1., 20.])], 9.)).unwrap();
+        assert_eq!(sunk("", 0.), vec![]);
+        // What a joint takes into a hollow that is filled is said with where the joint is.
+        std::fs::write(dir.join("frame.stl"), boxes(&bars, 3.)).unwrap();
+        std::fs::write(dir.join("post.stl"), boxes(&[([-1., -1.], [1., 1.])], 3.)).unwrap();
+        let [s] = &sunk(r#"pos="0 0 .01""#, 0.)[..] else { panic!() };
+        let j = s.joint.as_ref().unwrap();
+        assert!(j.joint == "lift" && j.slides && (j.at - 0.01).abs() < 0.002, "{s:?}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

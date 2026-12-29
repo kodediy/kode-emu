@@ -53,6 +53,8 @@ pub struct Opened {
     pub title: String,
     /// What a person should know of it: a part left out, one guessed.
     pub notes: Vec<Said>,
+    /// More of it, with its figures, for the log and for an AI: no window says it.
+    pub details: Vec<String>,
 }
 
 impl Opened {
@@ -66,6 +68,7 @@ impl Opened {
         about["path"] = json!(self.kode.as_ref().map(KodeProject::root).or(self.app.as_deref()));
         about["app"] = json!(self.app);
         about["notes"] = self.notes.iter().map(Said::json).collect();
+        about["details"] = json!(self.details);
         about
     }
 
@@ -121,6 +124,7 @@ pub fn app(app: PathBuf) -> Result<Opened, Said> {
         kode: None,
         title: image.title.clone().unwrap_or_else(|| name(&app)),
         notes: notes_of(&image, &app),
+        details: vec![],
         app: Some(app),
     })
 }
@@ -129,7 +133,7 @@ pub fn app(app: PathBuf) -> Result<Opened, Said> {
 pub fn project(dir: &Path, app: Option<PathBuf>) -> Result<Opened, Said> {
     let kode = KodeProject::open(dir)
         .unwrap_or_else(|| Err(said!("{0} is not a Kode project: it has no hardware/parts.json", name(dir))))?;
-    let mut notes = kode.notes.clone();
+    let (mut notes, mut details) = (kode.notes.clone(), vec![]);
     notes.extend(kode.too_big());
     kode.write_pins();
     let app = match app {
@@ -168,14 +172,22 @@ pub fn project(dir: &Path, app: Option<PathBuf>) -> Result<Opened, Said> {
             let mm = |v: f64| format!("{:.1}", v * 1000.0);
             let at = s.at.map(mm).join(", ");
             let [a, b] = s.bodies;
-            notes.push(match s.joint {
-                None => said!("What {0} and {1} touch with are {2} mm into each other at {3} mm, and the pieces are not: the physics fills a hollow there", a, b, mm(s.deep), at),
-                Some((j, far)) => said!("What {0} and {1} touch with go {2} mm into each other at {3} mm with {4} at {5}, and the pieces do not: the physics fills a hollow there", a, b, mm(s.deep), at, j, format!("{far:.2}")),
+            // Along a joint, it may be where it never goes.
+            if s.joint.is_none() {
+                notes.push(said!("{0} and {1} may rub or get stuck here, though your design leaves room between them. Your AI has the details, and can look into it", &a, &b));
+            }
+            let deep = mm(s.deep);
+            details.push(match s.joint {
+                None => format!("What {a} and {b} touch with are {deep} mm into each other at {at} mm, and the pieces are not: the physics fills a hollow there"),
+                Some(j) => {
+                    let far = if j.slides { format!("{} mm", mm(j.at)) } else { format!("{:.0} degrees", j.at.to_degrees()) };
+                    format!("What {a} and {b} touch with go {deep} mm into each other at {at} mm with {} at {far}, and the pieces do not: the physics fills a hollow there", j.joint)
+                }
             });
         }
     }
     let title = kode.title();
-    Ok(Opened { kode: Some(kode), app, title, notes })
+    Ok(Opened { kode: Some(kode), app, title, notes, details })
 }
 
 fn notes_of(image: &Image, app: &Path) -> Vec<Said> {

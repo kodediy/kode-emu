@@ -245,7 +245,8 @@ impl Desk {
             std::thread::sleep(Duration::from_millis(200));
             let Ok(open) = ask_json(url, "GET", "/api/open", &Value::Null, SOON) else { continue };
             if open["run"] != *before {
-                let notes: Vec<String> = open["notes"].as_array().into_iter().flatten().map(plain).collect();
+                let all = ["notes", "details"].iter().filter_map(|k| open[k].as_array()).flatten();
+                let notes: Vec<String> = all.map(plain).collect();
                 return Ok(json!({"url": url, "notes": notes}));
             }
         }
@@ -349,7 +350,10 @@ impl Drop for Desk {
 }
 
 /// A note of /api/open, its `{0}` filled in.
-fn plain(note: &Value) -> String {
+pub(crate) fn plain(note: &Value) -> String {
+    if let Some(s) = note.as_str() {
+        return s.into();
+    }
     let with = note["with"].as_array().into_iter().flatten().enumerate();
     with.fold(note["text"].as_str().unwrap_or("").to_string(), |said, (n, w)| {
         said.replace(&format!("{{{n}}}"), w.as_str().unwrap_or(""))

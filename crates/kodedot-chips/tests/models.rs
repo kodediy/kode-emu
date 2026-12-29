@@ -184,6 +184,22 @@ fn bq_status_follows_usb() {
 }
 
 #[test]
+fn bq_makes_5v_from_the_cell_when_asked_and_not_with_usb_in() {
+    let (mut c, mut ctx) = fresh::<Bq25896>();
+    for usb in [false, true] {
+        ctx.battery = Battery { percent: 80, usb };
+        let v = r1(&mut c, &mut ctx, 0x03);
+        w1(&mut c, &mut ctx, 0x03, v & !0x20);
+        assert_ne!(r1(&mut c, &mut ctx, 0x0B) >> 5, 7);
+        w1(&mut c, &mut ctx, 0x03, v | 0x20);
+        let st = r1(&mut c, &mut ctx, 0x0B);
+        assert_eq!((st >> 5 == 7, st & 0x04 != 0), (!usb, usb)); // VBUS_STAT's OTG, or a good input
+        let mv = 2600 + 100 * u32::from(r1(&mut c, &mut ctx, 0x11) & 0x7F);
+        assert!((4900..5300).contains(&mv), "{mv}");
+    }
+}
+
+#[test]
 fn bq_batfet_off_on_battery_powers_off() {
     let (mut c, mut ctx) = fresh::<Bq25896>();
     ctx.battery = Battery { percent: 50, usb: false };

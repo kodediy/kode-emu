@@ -31,6 +31,7 @@ export class Look {
 
   figures() {
     const { now, world, stage, at } = this;
+    if (performance.now() - stage.last > 200) stage.step(performance.now());
     const gaps = at.slice(1).map((t, i) => t - at[i]).sort((a, b) => a - b);
     const gl = stage.renderer.getContext(), info = gl.getExtension("WEBGL_debug_renderer_info");
     const of = (n) => +n.toFixed(4), c = stage.renderer.domElement;
@@ -55,7 +56,7 @@ export class Look {
     const g = to.getContext("2d");
     g.fillStyle = "#DED7CD";
     g.fillRect(0, 0, to.width, to.height);
-    this.stage.draw();   // in this same turn: the browser drops a picture once shown
+    this.stage.drawNow();   // in this same turn: the browser drops a picture once shown
     g.drawImage(from, 0, 0, to.width, to.height);
     return new Promise((done) => to.toBlob(done, "image/jpeg", 0.85));
   }

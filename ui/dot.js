@@ -67,7 +67,7 @@ export class Dot {
     paint("DISPLAY_COVER_GLASS_2", new THREE.MeshPhysicalMaterial({ color: "#000", transparent: true, opacity: 0.16, roughness: 0.05, clearcoat: 1, clearcoatRoughness: 0.03, depthWrite: false, side: THREE.DoubleSide }));
     for (const n of ["DISPLAY_PANEL", "DISPLAY_OCA"]) paint(n, new THREE.MeshBasicMaterial({ color: "#000", side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 }));
     this.model.add(dot.scene);
-    this.model.updateMatrixWorld(true);
+    this.group.updateMatrixWorld(true);   // nothing is drawn yet, nor will be in a covered window
     const active = part("DISPLAY_ACTIVE_AREA");
     const lit = new THREE.Box3().setFromObject(active), size = lit.getSize(new THREE.Vector3());
     active.visible = false;

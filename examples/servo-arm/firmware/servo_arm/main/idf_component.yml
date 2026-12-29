@@ -5,9 +5,9 @@ dependencies:
   kodediy/kode:
     git: https://github.com/kodediy/kode-sdk.git
     path: components/kode
-    version: v0.1.5
+    version: v0.1.6
   # It draws: the screen calls of kode.h, with the screen kit and LVGL.
   kodediy/kode_screen:
     git: https://github.com/kodediy/kode-sdk.git
     path: components/kode_screen
-    version: v0.1.5
+    version: v0.1.6

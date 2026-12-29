@@ -51,13 +51,9 @@ export class Stage {
 
     new ResizeObserver(() => this.fit()).observe(host);
     this.fit();
-    let last = 0;
+    this.last = 0;
     r.setAnimationLoop((now) => {
-      const dt = Math.min(0.1, (now - last) / 1000);
-      last = now;
-      this.fly(dt);
-      c.update();
-      for (const f of this.moving) f(dt);
+      this.step(now);
       if (!UNSEEN) this.draw();
     });
   }
@@ -76,6 +72,26 @@ export class Stage {
     this.sun.target.updateMatrixWorld();
     Object.assign(cam, { left: -far, right: far, top: far, bottom: -far, far: far * 3.4 });
     cam.updateProjectionMatrix();
+  }
+
+  /** All that moves, brought to @now. */
+  step(now) {
+    const dt = Math.min(0.1, Math.max(0, now - this.last) / 1000);
+    this.last = now;
+    this.fly(dt);
+    this.controls.update();
+    for (const f of this.moving) f(dt);
+  }
+
+  /** The table as it is now, even in a window that the system does not draw, as a covered one is not. */
+  drawNow() {
+    const now = performance.now();
+    if (now - this.last > 200) {
+      if (this.flight) { this.camera.position.copy(this.flight.at); this.controls.target.copy(this.flight.to); this.flight = null; }
+      this.fit();
+      this.step(now);
+    }
+    this.draw();
   }
 
   draw() {

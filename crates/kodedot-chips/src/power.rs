@@ -43,6 +43,11 @@ impl Default for Bq25896 {
 }
 
 impl Bq25896 {
+    /// Does it make 5 V from the cell, for J3? With USB in, the board holds its OTG pin low.
+    fn boosts(&self, ctx: &Ctx) -> bool {
+        self.reg[0x03] & 0x20 != 0 && !ctx.battery.usb
+    }
+
     fn live(&self, ctx: &Ctx, reg: usize) -> u8 {
         let b = ctx.battery;
         let vb = b.mv();
@@ -50,7 +55,7 @@ impl Bq25896 {
             0x0B => {
                 // VBUS, CHRG, PG
                 if !b.usb {
-                    return 0x00;
+                    return if self.boosts(ctx) { 0xE0 } else { 0x00 }; // OTG: no input is good
                 }
                 0x20 | if b.percent < 100 { 0x10 } else { 0x18 } | 0x04
             }
@@ -61,6 +66,9 @@ impl Bq25896 {
             0x11 => {
                 if b.usb {
                     0x80 | ((5000 - 2600) / 100) as u8
+                } else if self.boosts(ctx) {
+                    // What REG0A asks for: 4550 mV and 64 more a step.
+                    ((4550 + 64 * u32::from(self.reg[0x0A] >> 4) - 2600) / 100) as u8
                 } else {
                     0x00
                 }

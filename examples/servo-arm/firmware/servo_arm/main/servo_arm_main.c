@@ -227,6 +227,9 @@ void app_main(void)
     s_canvas = kode_screen_add_canvas(CANVAS_W, CANVAS_H);
     kode_widget_t say = kode_screen_add_text("Press the top button");
 
+    /* The servos' 5 V: on the battery, J3 has none until it is asked for. With
+     * USB in it is refused, and the cable feeds them. */
+    (void)kode_pin_power_5v(true);
     servos_start();
     arm_write(s_x, s_z);
     kode_print("arm ready");

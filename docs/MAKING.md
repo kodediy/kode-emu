@@ -4,7 +4,7 @@ For whoever makes something with a Kode Dot, a person or an AI: how to put it
 on kode-emu's table, run it and check it, before buying or building anything.
 kode-emu runs the real app in an emulated Kode Dot, and what its servos move
 follows real physics (MuJoCo). It does not compile and it has no CAD: the app
-comes compiled and the pieces come designed.
+comes compiled ([how](#compiling-the-app)) and the pieces come designed.
 
 ## The loop
 
@@ -94,8 +94,32 @@ SolidCraft exports it.
   its place (`group="3"`, which is not drawn, with `contype="0"
   conaffinity="0"` on the mesh).
 
+## Compiling the app
+
+It is an ESP-IDF project with kode-sdk, for the `esp32p4`, and needs ESP-IDF
+6.1 or a later 6.1.x. No Kode Dot, account or key is needed.
+
+1. See if it is there: `ls ~/.espressif/tools/activate_idf_v6.1*.sh`. If it is
+   not, Espressif's installer puts it: on a Mac with Homebrew,
+   `brew tap espressif/eim && brew install eim && eim install -i v6.1.1`
+   ([their guide](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/get-started/macos-setup.html),
+   with what else it needs; [Kode's](https://docs.kode.diy/build/setup.md)
+   does it with windows). It downloads over 2 GB: ask the person first.
+2. Start from [kode-app-template](https://github.com/kodediy/kode-app-template),
+   cloned into `firmware/<app>/`, with the app's name in its `CMakeLists.txt`.
+3. In that folder: `. ~/.espressif/tools/activate_idf_v6.1.1.sh && idf.py build`.
+   The first time takes minutes. Then open the project again.
+
+How to write it is in <https://docs.kode.diy/agents.md>.
+
 In the app, a servo wants a pulse every 20 ms from ESP-IDF's MCPWM. kode-sdk's
 `kode_pin_write_pwm()` goes in whole percents: 18 degrees or more a step.
+
+J3's 5 V, which feed the servos, come from the USB cable. On the battery there
+are none until the app calls `kode_pin_power_5v(true)`: call it before moving
+anything, and go on if it says false. With the cable in it always does, as on
+a real one, and as it starts it takes a second and a half. The emulated Kode
+Dot has the cable in, until the person takes it out on its card.
 
 ## A test
 
@@ -171,5 +195,7 @@ When it fails:
 
 The strength and speed of the servos come from a data sheet. Friction, the
 play of a printed joint, a battery that sags and the wires' pull are not in it.
+A servo moves here even when the app has not asked for the 5 V it needs on the
+battery.
 WiFi and Bluetooth need the C5's firmware. Motors, and sensors that see the
 table, are not there yet.

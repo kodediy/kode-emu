@@ -43,6 +43,11 @@ change how kode-emu is used, and says so here.
 
 ### Fixed
 
+- **A picture of the 3D table is right with its window covered**: it came out
+  empty, as the system does not draw a covered window, and the Kode Dot's screen
+  was left out of its place in one that loaded so.
+- **`kode_pin_power_5v(true)` works on the battery**: the charger never said
+  that it was making 5 V.
 - **No WiFi for two minutes in about one boot in 200** (#47): kodeOS's own
   round of the networks it knows could start on top of kode-emu's join and
   drop it. kode-emu now joins again once that round is over.

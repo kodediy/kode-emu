@@ -74,9 +74,9 @@ const from = { dot: new THREE.Vector3(0, 1, 0.42), scene: new THREE.Vector3(-0.1
 if (!world) from.all = from.dot;
 const look = (what, at_once) => { $("about").classList.toggle("away", what !== "all"); stage.look(boxes[what](), from[what], at_once); };
 {
-  // The mat's middle under the middle of it all, along the table.
-  const c = boxes.all().getCenter(new THREE.Vector3());
-  stage.mat.position.set(c.x, 0, world ? -6 : 11);
+  // As it all starts, whenever this page came: the mat stays the same while things move.
+  const b = new THREE.Box3().setFromObject(dot.group, true);
+  stage.lay(world ? b.union(world.start()) : b);
 }
 look("all", true);
 stage.host.classList.add("laid");

@@ -270,11 +270,21 @@ export class World {
     this.drawTrail(this.at);
   }
 
-  /** All that is drawn, on the table. */
-  box() {
+  /** All that is drawn, on the table; to the last point, if @exact. */
+  box(exact = false) {
     const b = new THREE.Box3();
     this.group.updateMatrixWorld(true);
-    for (const p of this.pieces.values()) for (const m of p.meshes) b.expandByObject(m);
+    for (const p of this.pieces.values()) for (const m of p.meshes) b.expandByObject(m, exact);
+    return b;
+  }
+
+  /** The same, as the scene starts. */
+  start() {
+    const is = this.bodies.map((o) => [o.position.clone(), o.quaternion.clone()]);
+    this.bodies.forEach((o, i) => { const { pos, quat: q } = this.about.bodies[i].starts; o.position.set(...pos); o.quaternion.copy(quat(q)); });
+    const b = this.box(true);
+    this.bodies.forEach((o, i) => { o.position.copy(is[i][0]); o.quaternion.copy(is[i][1]); });
+    this.group.updateMatrixWorld(true);
     return b;
   }
 }

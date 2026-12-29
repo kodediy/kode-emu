@@ -155,6 +155,8 @@ pub struct World {
     grab: Option<Grab>,
     /// Each body's place and turn when [`World::watch`] was last asked.
     from: Vec<([f64; 3], [f64; 4])>,
+    /// The same as the scene starts.
+    starts: Vec<([f64; 3], [f64; 4])>,
     /// The emulated time it has reached; None until one is heard.
     at_ns: Option<u64>,
     step_ns: u64,
@@ -181,7 +183,8 @@ impl World {
             return Err("MuJoCo has no memory for the scene".into());
         }
         let step_ns = ((unsafe { kp_timestep(model) } * 1e9).round() as u64).max(1);
-        let mut w = World { model, data, servos: vec![], dot, grab: None, from: vec![], at_ns: None, step_ns };
+        let mut w =
+            World { model, data, servos: vec![], dot, grab: None, from: vec![], starts: vec![], at_ns: None, step_ns };
         for i in 0..w.count(ACTUATOR) {
             let Some(name) = w.name(ACTUATOR, i) else { continue };
             // kode-emu's part is called without dashes.
@@ -202,6 +205,7 @@ impl World {
         }
         unsafe { mj_forward(w.model, w.data) };
         w.watch();
+        w.starts = w.from.clone();
         Ok(w)
     }
 
@@ -214,7 +218,8 @@ impl World {
         (!p.is_null()).then(|| unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned())
     }
 
-    /// Everything a page needs to draw it: bodies, what they are made of, the
+    /// Everything a page needs to draw it: bodies, where they start and what
+    /// they are made of, the
     /// servos, the marked points, and where on the table the middle of the Kode
     /// Dot's screen is. The meshes' own points: [`World::mesh`].
     pub fn scene(&self) -> Value {
@@ -222,7 +227,9 @@ impl World {
             .map(|i| {
                 let (mut parent, mut mass, mut loose) = (0, 0.0, 0);
                 unsafe { kp_body(self.model, i, &mut parent, &mut mass, &mut loose) };
-                json!({"name": self.name(BODY, i), "parent": parent, "mass": mass, "loose": loose != 0})
+                let (pos, quat) = self.starts[i as usize];
+                json!({"name": self.name(BODY, i), "parent": parent, "mass": mass, "loose": loose != 0,
+                    "starts": {"pos": pos, "quat": quat}})
             })
             .collect();
         let geoms: Vec<Value> = (0..self.count(GEOM))

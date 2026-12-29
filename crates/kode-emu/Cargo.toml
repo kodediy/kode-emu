@@ -1,6 +1,6 @@
 [package]
 name = "kode-emu"
-version = "1.0.0-alpha.4"
+version = "1.0.0-alpha.5"
 description = "A Kode Dot on the desk: unchanged Kode Dot firmware on esp-emu, with the board's chips beside it"
 edition.workspace = true
 license.workspace = true

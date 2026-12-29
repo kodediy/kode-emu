@@ -1,6 +1,6 @@
 [package]
 name = "kodedot-web"
-version = "1.0.0-alpha.4"
+version = "1.0.0-alpha.5"
 description = "The Kode Dot's board as a co-simulation peer inside a browser tab, for esp-emu's WebAssembly build"
 edition.workspace = true
 license.workspace = true

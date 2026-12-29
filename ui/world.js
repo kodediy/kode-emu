@@ -5,6 +5,7 @@
 import * as THREE from "three";
 import { toCreasedNormals } from "three/addons/utils/BufferGeometryUtils.js";
 import { loader } from "./dot.js";
+import { Smoke } from "./smoke.js";
 import { RoundedBoxGeometry } from "./vendor/RoundedBoxGeometry.js";
 
 /** The picture is this far behind the last pose heard, so there is always a next one to go to. */
@@ -20,6 +21,7 @@ const quat = ([w, x, y, z]) => new THREE.Quaternion(x, y, z, w);
 export class World {
   constructor(stage, { scene, project }) {
     this.about = scene;
+    this.smoke = new Smoke(stage);
     this.project = project;
     this.group = new THREE.Group();
     this.group.rotation.x = -Math.PI / 2;
@@ -127,6 +129,7 @@ export class World {
         o.userData.piece = p.id;
         p.meshes.push(o);
       });
+      this.smoke.add(m);
       p.output = m.getObjectByName("OUTPUT");
       // The plain shape is what a hand takes, and is not drawn.
       p.mesh.material = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });

@@ -10,6 +10,7 @@ const MAT = { w: 300, d: 220, r: 9, thick: 2 };
 export class Stage {
   constructor(host) {
     this.host = host;
+    this.before = [];   // called right before each picture
     this.moving = [];   // called with the seconds since the last picture
     // Logarithmic depth: the glass, its print and the panel lie hundredths of a millimetre apart.
     const r = this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, logarithmicDepthBuffer: true, powerPreference: "high-performance" });
@@ -59,7 +60,10 @@ export class Stage {
     });
   }
 
-  draw() { this.renderer.render(this.scene, this.camera); }
+  draw() {
+    for (const f of this.before) f();
+    this.renderer.render(this.scene, this.camera);
+  }
 
   fit() {
     const w = this.host.clientWidth || 1, h = this.host.clientHeight || 1;

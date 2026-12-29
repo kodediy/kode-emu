@@ -88,6 +88,22 @@ async function look(i, mesh, shape) {
   return { shape: all, material: materials.length > 1 ? materials : materials[0] };
 }
 
+/** Groups 3 and up are what only the physics sees. */
+const unseen = (g) => g.group >= 3;
+
+/** What geom @g is drawn with. */
+function shapeOf(g, meshes) {
+  const [x, y, z] = g.size;
+  let shape = null;
+  if (g.kind === "mesh") shape = meshes[g.mesh];
+  else if (g.kind === "box") { const r = Math.min(x, y, z) * 0.12; shape = new RoundedBoxGeometry(2 * x, 2 * y, 2 * z, 3, r); }
+  else if (g.kind === "sphere") shape = new THREE.SphereGeometry(x, 32, 20);
+  else if (g.kind === "ellipsoid") shape = new THREE.SphereGeometry(1, 32, 20).scale(x, y, z);
+  else if (g.kind === "cylinder") shape = new THREE.CylinderGeometry(x, x, 2 * y, 40).rotateX(Math.PI / 2);
+  else if (g.kind === "capsule") shape = new THREE.CapsuleGeometry(x, 2 * y, 10, 28).rotateX(Math.PI / 2);
+  return shape;
+}
+
 export class World {
   constructor(stage, { scene, project }, library = []) {
     this.library = library;   // Kode's parts, as GET /api/library gives them
@@ -108,7 +124,7 @@ export class World {
     this.heard = [];      // the poses not drawn yet, and the one before
     this.servos = [];     // [sent, is, torque] of each
     this.pieces = new Map();
-    this.shapes = [];
+    this.shapes = null;   // what only the physics sees, once somebody asks for it
     this.laid = [];       // what lies fixed on the table and is no piece, as a track
     this.drawn = [];      // each mesh of the project's: { mesh, from: its number, body }
     this.seats = [];      // Kode's own models, by the site they are on: { name, body, model, pins }
@@ -116,28 +132,60 @@ export class World {
     stage.moving.push((dt) => this.move(dt));
   }
 
-  async load() {
-    const meshes = await Promise.all(this.about.meshes.map(async (_, i) => {
+  /** The mesh of each number in @which, by its number. */
+  async meshes(which) {
+    const all = [];
+    await Promise.all([...which].map(async (i) => {
       const b = await (await fetch(`../api/scene/mesh/${i}`)).arrayBuffer();
       const [nv, nf] = new Uint32Array(b, 0, 2), g = new THREE.BufferGeometry();
       g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(b, 8, nv * 3), 3));
       g.setIndex(new THREE.BufferAttribute(new Uint32Array(b, 8 + nv * 12, nf * 3), 1));
-      return creased(g, 0.7);
+      all[i] = creased(g, 0.7);
     }));
+    return all;
+  }
+
+  async load() {
+    // What only the physics sees may be thousands of them: see().
+    const meshes = await this.meshes(new Set(this.about.geoms.filter((g) => g.kind === "mesh" && !unseen(g)).map((g) => g.mesh)));
     // What is seen: the design's own colours and finer curves, where the project brings them.
     this.looks = await Promise.all(this.about.meshes.map(async (m, i) => {
-      if (!m.look) return null;
+      if (!m.look || !meshes[i]) return null;
       const file = m.file.split("/").pop().replace(/\.[^.]*$/, ".glb"), l = await look(i, m, meshes[i]).catch((e) => (console.error(`${file}: ${e.message ?? e}`), undefined));
       if (l === null) console.error(`${file} is not the shape of the mesh beside it, or not in its place: that mesh is drawn. Export both again from the design.`);
       return l;
     }));
-    this.about.geoms.forEach((g, i) => this.draw(g, i, meshes));
+    this.about.geoms.forEach((g, i) => unseen(g) || this.draw(g, i, meshes));
     await Promise.all([this.kodeServos(), this.kodeModels()]);
     const tip = this.about.sites.find((s) => /^tip/i.test(s.name ?? ""));
     if (tip) this.trail(tip);
     this.bodies.forEach((o, i) => { const { pos, quat: q } = this.about.bodies[i].starts; o.position.set(...pos); o.quaternion.copy(quat(q)); });
     this.group.updateMatrixWorld(true);
     for (const s of this.seats) if (this.closedIn(s)) dim(s.model, this.stage.scene.environment, this.smoke.models.find((m) => m.model === s.model)?.cases);
+  }
+
+  /** Show what the physics touches with, or hide it. */
+  async see(on) {
+    this.seen = on;
+    this.shapes ??= (async () => {
+      const all = this.about.geoms.filter(unseen), meshes = await this.meshes(new Set(all.filter((g) => g.kind === "mesh").map((g) => g.mesh)));
+      const material = new THREE.MeshBasicMaterial({ color: "#FF3D81", wireframe: true, transparent: true, opacity: 0.5 });
+      return all.flatMap((g) => {
+        const shape = shapeOf(g, meshes);
+        if (!shape) return [];
+        const m = new THREE.Mesh(shape, material);
+        m.raycast = () => {};
+        this.put(m, g);
+        return [m];
+      });
+    })();
+    (await this.shapes).forEach((m) => { m.visible = this.seen; });
+  }
+
+  put(m, g) {
+    m.position.set(...g.pos);
+    m.quaternion.copy(quat(g.quat));
+    this.bodies[g.body].add(m);
   }
 
   /** Is the model of seat @s inside something printed? Most ways out of its middle meet a wall. */
@@ -168,26 +216,13 @@ export class World {
   }
 
   draw(g, i, meshes) {
-    const [x, y, z] = g.size;
-    let shape = null;
-    if (g.kind === "mesh") shape = meshes[g.mesh];
-    else if (g.kind === "box") { const r = Math.min(x, y, z) * 0.12; shape = new RoundedBoxGeometry(2 * x, 2 * y, 2 * z, 3, r); }
-    else if (g.kind === "sphere") shape = new THREE.SphereGeometry(x, 32, 20);
-    else if (g.kind === "ellipsoid") shape = new THREE.SphereGeometry(1, 32, 20).scale(x, y, z);
-    else if (g.kind === "cylinder") shape = new THREE.CylinderGeometry(x, x, 2 * y, 40).rotateX(Math.PI / 2);
-    else if (g.kind === "capsule") shape = new THREE.CapsuleGeometry(x, 2 * y, 10, 28).rotateX(Math.PI / 2);
+    let shape = shapeOf(g, meshes);
     if (!shape) return;   // the table is the window's
-    // Groups 3 and up are what only the physics sees.
-    const unseen = g.group >= 3, seen = unseen || g.kind !== "mesh" ? null : this.looks[g.mesh];
+    const seen = g.kind !== "mesh" ? null : this.looks[g.mesh];
     if (seen) shape = seen.shape;
     const [r, gr, b, a] = g.rgba;
-    const m = new THREE.Mesh(shape, unseen
-      ? new THREE.MeshBasicMaterial({ color: "#FF3D81", wireframe: true, transparent: true, opacity: 0.5 })
-      : seen?.material ?? new THREE.MeshPhysicalMaterial({ color: new THREE.Color().setRGB(r, gr, b, THREE.SRGBColorSpace), roughness: 0.46, clearcoat: 0.25, clearcoatRoughness: 0.5, transparent: a < 1, opacity: a }));
-    m.position.set(...g.pos);
-    m.quaternion.copy(quat(g.quat));
-    this.bodies[g.body].add(m);
-    if (unseen) { m.visible = false; m.raycast = () => {}; this.shapes.push(m); return; }
+    const m = new THREE.Mesh(shape, seen?.material ?? new THREE.MeshPhysicalMaterial({ color: new THREE.Color().setRGB(r, gr, b, THREE.SRGBColorSpace), roughness: 0.46, clearcoat: 0.25, clearcoatRoughness: 0.5, transparent: a < 1, opacity: a }));
+    this.put(m, g);
     m.castShadow = m.receiveShadow = true;
     if (g.mesh !== null) this.drawn.push({ mesh: m, from: g.mesh, body: g.body });
 

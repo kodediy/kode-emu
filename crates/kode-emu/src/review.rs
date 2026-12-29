@@ -50,14 +50,23 @@ const BUTTONS: [(&str, u8); 7] = [
 ];
 const SCENARIO_KEYS: [&str; 8] = ["timeout_s", "settle_s", "network", "wifi", "sd", "home_reset", "forbid", "steps"];
 /// Each step's kind, in the order a step is recognised by, and the other
-/// keys it may have.
-const STEP_KEYS: [(&str, &[&str]); 6] = [
+/// keys it may have. Any of them may also "say" what it is for, to a person.
+const STEP_KEYS: [(&str, &[&str]); 14] = [
     ("wait", &[]),
     ("button", &["hold_ms"]),
     ("tap", &[]),
     ("console", &[]),
     ("expect_console", &["timeout_s"]),
     ("screenshot", &[]),
+    // What is around the Kode Dot: its table, J3's parts, what is held to it.
+    ("expect", &["timeout_s", "for_s"]),
+    ("picture", &[]),
+    ("part", &["input"]),
+    ("hand", &["to_mm", "for_s"]),
+    ("tilt", &[]),
+    ("nfc", &[]),
+    ("rfid", &[]),
+    ("ir", &[]),
 ];
 
 /// The screen - RGB565, little-endian, as the firmware sends it - as a PNG.
@@ -148,6 +157,7 @@ fn in_range(v: &Value, max: f64, what: &str) -> Result<f64, String> {
 /// A screenshot's name: a file in the out folder, nowhere else.
 fn shot_name(v: &Value) -> Result<String, String> {
     let name = text(v);
+    let name = [".png", ".jpg"].iter().find_map(|e| name.strip_suffix(e)).unwrap_or(&name).to_string();
     let plain = !name.is_empty()
         && name.len() <= MAX_NAME
         && !name.contains(['/', '\\', '\0'])
@@ -165,11 +175,183 @@ fn shot_name(v: &Value) -> Result<String, String> {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Step {
     Wait(f64),
-    Button { mask: u8, hold_s: f64 },
+    Button {
+        mask: u8,
+        hold_s: f64,
+    },
     Tap(u16, u16),
     Console(String),
-    ExpectConsole { pattern: String, timeout_s: f64 },
+    ExpectConsole {
+        pattern: String,
+        timeout_s: f64,
+    },
     Screenshot(String),
+    /// It is so within `timeout_s`, and stays so for `for_s`.
+    Expect {
+        what: Expect,
+        timeout_s: f64,
+        for_s: f64,
+    },
+    /// The 3D table, as it is drawn.
+    Picture(String),
+    /// A person's hand on one of J3's parts.
+    Part {
+        name: String,
+        input: String,
+    },
+    /// A hand takes a body of the table there, and lets it go after `for_s`.
+    Hand {
+        body: String,
+        to_mm: [f64; 3],
+        for_s: f64,
+    },
+    /// The Kode Dot held at this pitch and roll, in degrees.
+    Tilt(f64, f64),
+    /// What a page would send as it is: a tag, a card or a remote near it.
+    Near(Value),
+}
+
+/// Every kind of step, for the guide's test.
+#[cfg(test)]
+pub fn step_kinds() -> impl Iterator<Item = &'static str> {
+    STEP_KEYS.iter().map(|(k, _)| *k)
+}
+
+/// What must be so of a body of the table, a servo of it or a part of J3.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Expect {
+    kind: Thing,
+    name: String,
+    wants: Vec<(String, Want)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Thing {
+    Body,
+    Servo,
+    Part,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Want {
+    /// Above the first, below the second.
+    Between(f64, f64),
+    /// This very word, or this one among several.
+    Is(String),
+}
+
+/// What can be asked of a body and of a servo: see [`kode_physics::World::state`].
+const OF_BODY: [&str; 6] = ["x_mm", "y_mm", "z_mm", "moved_mm", "tilt_deg", "touches"];
+const OF_SERVO: [&str; 5] = ["angle_deg", "sent_deg", "off_deg", "torque_mNm", "overcome_ms"];
+
+impl Expect {
+    fn read(v: &Value) -> Result<Expect, String> {
+        let o = v.as_object().ok_or("\"expect\" is an object")?;
+        let things = [("body", Thing::Body), ("servo", Thing::Servo), ("part", Thing::Part)];
+        let named: Vec<_> = things.iter().filter_map(|(k, t)| Some((*k, *t, o.get(*k)?.as_str()?))).collect();
+        let [(key, kind, name)] = named[..] else {
+            return Err("\"expect\" names one \"body\", \"servo\" or \"part\"".into());
+        };
+        let mut wants = vec![];
+        for (k, v) in o.iter().filter(|(k, _)| *k != key) {
+            let known: &[&str] = match kind {
+                Thing::Body => &OF_BODY,
+                Thing::Servo => &OF_SERVO,
+                Thing::Part => &[],
+            };
+            if !known.is_empty() && !known.contains(&k.as_str()) {
+                return Err(format!("a {key} has no {k:?} ({})", known.join(", ")));
+            }
+            let want = match v {
+                Value::Object(r)
+                    if !r.is_empty()
+                        && r.iter().all(|(k, v)| matches!(k.as_str(), "above" | "below") && v.is_number()) =>
+                {
+                    let at = |k: &str, none: f64| r.get(k).and_then(Value::as_f64).unwrap_or(none);
+                    Want::Between(at("above", f64::NEG_INFINITY), at("below", f64::INFINITY))
+                }
+                Value::Object(_) | Value::Array(_) | Value::Null => {
+                    return Err(format!("{k:?} is a value, or {{\"above\": .., \"below\": ..}} with numbers ({v})"))
+                }
+                v if kind != Thing::Part && k != "touches" => {
+                    return Err(format!("{k:?} is a measure: {{\"above\": .., \"below\": ..}}, not {v}"))
+                }
+                v => Want::Is(text(v)),
+            };
+            wants.push((k.clone(), want));
+        }
+        if wants.is_empty() {
+            return Err(format!("\"expect\" says nothing of the {key} {name}"));
+        }
+        Ok(Expect { kind, name: name.into(), wants })
+    }
+
+    /// What this kind of thing is called, of all that there are in @how.
+    fn among(&self, how: &Value) -> Result<Value, String> {
+        let (all, what) = match self.kind {
+            Thing::Body => (&how["table"]["bodies"], "body of the table"),
+            Thing::Servo => (&how["table"]["servos"], "servo of the table"),
+            Thing::Part => (&how["parts"], "part on J3"),
+        };
+        all.get(&self.name).cloned().ok_or_else(|| {
+            let names: Vec<&str> = all.as_object().into_iter().flatten().map(|(k, _)| k.as_str()).collect();
+            let names = if names.is_empty() { "there is none".into() } else { names.join(", ") };
+            format!("there is no {what} called {:?} ({names})", self.name)
+        })
+    }
+
+    /// Is it so of @it? And how it is, to say.
+    fn met(&self, it: &Value) -> (bool, String) {
+        let mut said = vec![];
+        let mut ok = true;
+        for (k, want) in &self.wants {
+            let is = match (self.kind, k.as_str()) {
+                (Thing::Body, "x_mm") => it["at_mm"][0].clone(),
+                (Thing::Body, "y_mm") => it["at_mm"][1].clone(),
+                (Thing::Body, "z_mm") => it["at_mm"][2].clone(),
+                (Thing::Servo, "off_deg") => match (it["sent_deg"].as_f64(), it["angle_deg"].as_f64()) {
+                    (Some(a), Some(b)) => json!(((a - b).abs() * 100.0).round() / 100.0),
+                    _ => Value::Null,
+                },
+                (Thing::Servo, "torque_mNm") => json!(it[k].as_f64().map(f64::abs)),
+                (Thing::Servo, "overcome_ms") => it["so_far"][k].clone(),
+                (Thing::Part, _) => it["shows"][k].clone(),
+                _ => it[k].clone(),
+            };
+            let (good, wanted) = match want {
+                Want::Between(a, b) => {
+                    // A part's figures come as text.
+                    let v = is.as_f64().or_else(|| is.as_str()?.trim().parse().ok());
+                    let wanted = match (a.is_finite(), b.is_finite()) {
+                        (true, true) => format!("between {a} and {b}"),
+                        (true, false) => format!("above {a}"),
+                        _ => format!("below {b}"),
+                    };
+                    (v.is_some_and(|v| v > *a && v < *b), wanted)
+                }
+                Want::Is(w) => match &is {
+                    Value::Array(all) => (all.iter().any(|v| v == w), format!("{w} among them")),
+                    v => (!v.is_null() && text(v) == *w, w.clone()),
+                },
+            };
+            ok &= good;
+            let is = if is.is_null() { "not known".into() } else { text(&is) };
+            said.push(if good { format!("{k} is {is}") } else { format!("{k} is {is}, wanted {wanted}") });
+        }
+        (ok, format!("{}: {}", self.name, said.join("; ")))
+    }
+}
+
+/// MOTION's ten numbers for a Kode Dot held still, tilted by @pitch and @roll
+/// degrees: as ui/link.js works them out.
+fn tilted(pitch: f64, roll: f64) -> Vec<u8> {
+    let (p, r) = (pitch.to_radians(), roll.to_radians());
+    let turned = |n: f64, u: f64| {
+        let (y, z) = (p.cos() * n + p.sin() * u, -p.sin() * n + p.cos() * u);
+        [-r.sin() * z, y, r.cos() * z]
+    };
+    let all = [turned(0.0, 1000.0), [0.0; 3], turned(250.0, -380.0)];
+    all.concat().into_iter().chain([250.0]).flat_map(|v| (v.round() as i32).to_le_bytes()).collect()
 }
 
 /// A scenario with its defaults.
@@ -186,6 +368,8 @@ pub struct Scenario {
     /// Each pattern, and what it says.
     pub forbid: Vec<(String, Pattern)>,
     pub steps: Vec<Step>,
+    /// The same steps as they were written, for who watches.
+    pub written: Vec<Value>,
 }
 
 /// The scenario with its defaults, or what is wrong with it.
@@ -217,13 +401,14 @@ pub fn check_scenario(s: &Value) -> Result<Scenario, ReviewError> {
     };
     let kinds: Vec<&str> = STEP_KEYS.iter().map(|(k, _)| *k).collect();
     let mut steps = vec![];
-    for (i, step) in list("steps")?.iter().enumerate() {
+    let written = list("steps")?;
+    for (i, step) in written.iter().enumerate() {
         let n = i + 1;
         let o = step.as_object();
         let kind = STEP_KEYS.iter().find(|(k, _)| o.is_some_and(|o| o.contains_key(*k)));
-        let Some((kind, _)) =
-            kind.filter(|(k, others)| o.unwrap().keys().all(|key| key == k || others.contains(&key.as_str())))
-        else {
+        let Some((kind, _)) = kind.filter(|(k, others)| {
+            o.unwrap().keys().all(|key| key == k || key == "say" || others.contains(&key.as_str()))
+        }) else {
             return err(format!("step {n} is not one of: {} ({step})", kinds.join(", ")));
         };
         let o = o.unwrap();
@@ -262,7 +447,37 @@ pub fn check_scenario(s: &Value) -> Result<Scenario, ReviewError> {
                 };
                 Step::ExpectConsole { pattern: pattern(v)?.0, timeout_s }
             }
-            _ => Step::Screenshot(shot_name(v).map_err(|e| ReviewError(format!("step {n}: {e}")))?),
+            "screenshot" => Step::Screenshot(shot_name(v).map_err(|e| ReviewError(format!("step {n}: {e}")))?),
+            "picture" => Step::Picture(shot_name(v).map_err(|e| ReviewError(format!("step {n}: {e}")))?),
+            "expect" => Step::Expect {
+                what: Expect::read(v).map_err(|e| ReviewError(format!("step {n}: {e}")))?,
+                timeout_s: o.get("timeout_s").map_or(Ok(10.0), number)?,
+                for_s: o.get("for_s").map_or(Ok(0.0), number)?,
+            },
+            "part" => match (v.as_str(), o.get("input").and_then(Value::as_str)) {
+                (Some(name), Some(input)) => Step::Part { name: name.into(), input: input.into() },
+                _ => return err(format!("step {n}: a part's step has its name and an \"input\"")),
+            },
+            "hand" => {
+                let to: Vec<f64> =
+                    o.get("to_mm").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_f64).collect();
+                match (v.as_str(), &to[..]) {
+                    (Some(body), &[x, y, z]) => Step::Hand {
+                        body: body.into(),
+                        to_mm: [x, y, z],
+                        for_s: o.get("for_s").map_or(Ok(1.0), number)?,
+                    },
+                    _ => return err(format!("step {n}: a hand takes a body, by its name, \"to_mm\": [x, y, z]")),
+                }
+            }
+            "tilt" => {
+                let at: Vec<f64> = v.as_array().into_iter().flatten().filter_map(Value::as_f64).collect();
+                match at[..] {
+                    [pitch, roll] => Step::Tilt(pitch, roll),
+                    _ => return err(format!("step {n}: a tilt is [pitch, roll], in degrees")),
+                }
+            }
+            near => Step::Near(json!({ near: v })),
         });
     }
     let forbid = list("forbid")?.iter().map(pattern).collect::<Result<Vec<_>, _>>()?;
@@ -275,6 +490,7 @@ pub fn check_scenario(s: &Value) -> Result<Scenario, ReviewError> {
         home_reset: flag("home_reset"),
         forbid,
         steps,
+        written,
     })
 }
 
@@ -286,6 +502,12 @@ fn project_of(re: &Regex, line: &str) -> Option<String> {
     (1..c.len()).find_map(|i| c.get(i)).map(|m| m.as_str().to_string())
 }
 
+/// The program that says on @line that it starts, by its name.
+pub fn project_in(line: &str) -> Option<String> {
+    static RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    project_of(RE.get_or_init(|| Regex::new(PROJECT).unwrap()), line)
+}
+
 /// What a crash looks like on the console: a panic, a watchdog, an abort, a
 /// failed assert, QP's error handler.
 const CRASH: &str = r"task_wdt|Guru Meditation|abort\(\)|Firmware abort|assertion|Q_onError|failed assert";
@@ -295,7 +517,7 @@ const CRASH: &str = r"task_wdt|Guru Meditation|abort\(\)|Firmware abort|assertio
 /// (...), an app"), or esp-emu's loader ("App kodeos 0.1.1 from flash").
 const PROJECT: &str =
     r"Project name:\s+(\S+)|\bkode (\S+) \S+ \(.*\), (?:the OS|an app)|\bApp (\S+) \S+ from flash offset";
-const KODEOS: &str = "kodeos";
+pub const KODEOS: &str = "kodeos";
 /// kodeOS up and answering its console.
 const BOOT_S: f64 = 60.0;
 /// The app booted after its install.
@@ -334,24 +556,53 @@ const HOLD_SLACK: Duration = Duration::from_secs(30);
 
 /// `d` on the firmware's clock - `clock`, its emulated nanoseconds, which a
 /// slow Mac runs slower than the wall's - or on the wall's, without one.
-/// Never more than `slack` past `d` on the wall. The clock starts again at
-/// a chip reset (kodeOS going home reboots): what it ran is summed, step by
-/// step, a step back counting from where it went.
-async fn hold(clock: &dyn Fn() -> Option<u64>, d: Duration, slack: Duration) {
-    let wall_end = Instant::now() + d;
-    let Some(mut last) = clock() else {
+/// Never more than `slack` past `d` on the wall.
+async fn hold(clock: &(dyn Fn() -> Option<u64> + Sync), d: Duration, slack: Duration) {
+    if clock().is_none() {
         tokio::time::sleep(d).await;
         return;
-    };
-    let need = u64::try_from(d.as_nanos()).unwrap_or(u64::MAX);
-    let give_up = wall_end + slack;
-    let mut ran: u64 = 0;
-    while ran < need && Instant::now() < give_up {
-        tokio::time::sleep(Duration::from_millis(5)).await;
-        let Some(now) = clock() else { break };
-        ran = ran.saturating_add(if now >= last { now - last } else { now });
-        last = now;
     }
+    let mut ran = Ran::new(clock);
+    while !ran.past(d, slack) && clock().is_some() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+/// How long the firmware's clock has run since this was made; the wall's,
+/// where there is none. The clock starts again at a chip reset (kodeOS going
+/// home reboots): what it ran is summed, step by step, a step back counting
+/// from where it went.
+struct Ran<'a> {
+    clock: &'a (dyn Fn() -> Option<u64> + Sync),
+    last: Option<u64>,
+    ran: u64,
+    since: Instant,
+}
+
+impl Ran<'_> {
+    fn new(clock: &(dyn Fn() -> Option<u64> + Sync)) -> Ran<'_> {
+        Ran { clock, last: clock(), ran: 0, since: Instant::now() }
+    }
+
+    fn so_far(&mut self) -> Duration {
+        let Some(last) = self.last else { return self.since.elapsed() };
+        if let Some(now) = (self.clock)() {
+            self.ran = self.ran.saturating_add(if now >= last { now - last } else { now });
+            self.last = Some(now);
+        }
+        Duration::from_nanos(self.ran)
+    }
+
+    /// Has it run for `d`? Or has the wall's gone `slack` past it?
+    fn past(&mut self, d: Duration, slack: Duration) -> bool {
+        self.so_far() >= d || self.since.elapsed() >= d.saturating_add(slack)
+    }
+}
+
+/// [`HOLD_SLACK`], and more for a long wait: an emulator at a fifth of the
+/// board's pace still gets there.
+fn slack(s: f64) -> Duration {
+    HOLD_SLACK.saturating_add(duration(4.0 * s))
 }
 
 /// The Kode Dot's emulated time, in ns, for holds the firmware sees as long
@@ -418,9 +669,24 @@ struct Run {
     checks: Vec<Value>,
     shots: Vec<String>,
     project: Regex,
+    /// How many steps were played to their end.
+    played: usize,
 }
 
 impl Run {
+    fn new(bridge: Arc<Bridge>, out: &Path) -> Run {
+        Run {
+            bridge,
+            out: out.to_path_buf(),
+            lines: Arc::default(),
+            news: Arc::new(Notify::new()),
+            checks: vec![],
+            shots: vec![],
+            project: Regex::new(PROJECT).unwrap(),
+            played: 0,
+        }
+    }
+
     fn check(&mut self, name: &str, ok: bool, detail: &str) -> bool {
         self.checks.push(json!({"name": name, "ok": ok, "detail": detail}));
         ok
@@ -484,7 +750,7 @@ impl Run {
     /// Held for `s` as the firmware counts time (see [`sim_now`]).
     async fn held(&self, s: f64) {
         let b = self.bridge.clone();
-        hold(&move || sim_now(&b), duration(s), HOLD_SLACK).await;
+        hold(&move || sim_now(&b), duration(s), slack(s)).await;
     }
 
     async fn buttons(&self, mask: u8, hold_s: f64) {
@@ -503,6 +769,159 @@ impl Run {
         self.bridge.from_page(proto::TOUCH, &touch(1)).await;
         self.held(TAP_S).await;
         self.bridge.from_page(proto::TOUCH, &touch(0)).await;
+    }
+
+    /// The scenario's steps, one after another; false once one fails, or the
+    /// Kode Dot stops. Whoever has the page open sees each as it goes.
+    async fn steps(&mut self, s: &Scenario) -> bool {
+        for (i, step) in s.steps.iter().enumerate() {
+            if !self.running() {
+                return false;
+            }
+            let of = s.steps.len();
+            self.tell(json!({"step": i, "of": of, "is": s.written[i], "ok": null}));
+            let ok = self.step(step).await;
+            self.tell(json!({"step": i, "of": of, "is": s.written[i], "ok": ok}));
+            if !ok {
+                return false;
+            }
+            self.played = i + 1;
+        }
+        true
+    }
+
+    fn tell(&self, how: Value) {
+        self.bridge.broadcast(json!({"try": how}));
+    }
+
+    async fn step(&mut self, step: &Step) -> bool {
+        let b = self.bridge.clone();
+        match step {
+            Step::Wait(t) => self.held(*t).await,
+            Step::Button { mask, hold_s } => self.buttons(*mask, *hold_s).await,
+            Step::Tap(x, y) => self.tap(*x, *y).await,
+            Step::Console(line) => b.console_in(line),
+            Step::ExpectConsole { pattern, timeout_s } => {
+                let re = Pattern::new(pattern).expect("checked with the scenario");
+                // said at any time so far
+                let got = self.said_in(&re, *timeout_s).await;
+                let detail = got.clone().unwrap_or_else(|| format!("not said within {}s", secs(*timeout_s)));
+                return self.check(&format!("expect_console: {pattern}"), got.is_some(), &detail);
+            }
+            Step::Screenshot(name) => self.shoot(name),
+            Step::Expect { what, timeout_s, for_s } => {
+                let (ok, detail) = self.expected(what, *timeout_s, *for_s).await;
+                return self.check(&format!("expect: {}", what.name), ok, &detail);
+            }
+            Step::Picture(name) => {
+                let file = format!("{name}.jpg");
+                let drawn = match b.picture_of_table().await {
+                    Ok(p) => std::fs::write(self.out.join(&file), p).map_err(|e| e.to_string()),
+                    Err(e) => Err(e),
+                };
+                match drawn {
+                    Ok(()) if !self.shots.contains(&file) => self.shots.push(file),
+                    Ok(()) => {}
+                    Err(e) => return self.check(&format!("picture: {name}"), false, &e),
+                }
+            }
+            Step::Part { name, input } => {
+                if let Err(e) = b.part_do(name, input).await {
+                    let detail = format!("{e} (on J3: {})", b.part_names().join(", "));
+                    return self.check(&format!("part: {name}"), false, &detail);
+                }
+            }
+            Step::Hand { body, to_mm, for_s } => {
+                if !b.table().is_some_and(|t| t.take(body, to_mm.map(|v| v / 1000.0))) {
+                    return self.check(&format!("hand: {body}"), false, "there is no such thing on the table to take");
+                }
+                self.held(*for_s).await;
+                if let Some(t) = b.table() {
+                    t.let_go();
+                }
+            }
+            Step::Tilt(pitch, roll) => b.from_page(proto::MOTION, &tilted(*pitch, *roll)).await,
+            Step::Near(what) => b.from_page_json(what).await,
+        }
+        true
+    }
+
+    /// The first line, of all said so far and within `timeout_s` more of the
+    /// firmware's time, that the pattern finds something in.
+    async fn said_in(&self, re: &Pattern, timeout_s: f64) -> Option<String> {
+        let b = self.bridge.clone();
+        let clock = move || sim_now(&b);
+        let mut ran = Ran::new(&clock);
+        let mut seen = 0;
+        loop {
+            // Read before the lines: what is said as time runs out counts.
+            let over = !self.running() || ran.past(duration(timeout_s), slack(timeout_s));
+            {
+                let lines = self.lines.lock().unwrap();
+                if let Some((_, l)) = lines[seen..].iter().find(|(_, l)| matches(re, l)) {
+                    return Some(l.clone());
+                }
+                seen = lines.len();
+            }
+            if over {
+                return None;
+            }
+            sleep(0.01).await;
+        }
+    }
+
+    /// Is it as @what says within `timeout_s` of the firmware's time, and then
+    /// for `for_s` on end? And how it was when that was settled.
+    async fn expected(&self, what: &Expect, timeout_s: f64, for_s: f64) -> (bool, String) {
+        let b = self.bridge.clone();
+        let clock = move || sim_now(&b);
+        let mut ran = Ran::new(&clock);
+        // Since when it has been so.
+        let mut since: Option<Duration> = None;
+        loop {
+            let over = !self.running() || ran.past(duration(timeout_s), slack(timeout_s));
+            let it = match self.thing(what).await {
+                Ok(it) => it,
+                Err(e) => return (false, e),
+            };
+            let (so, how) = what.met(&it);
+            let at = ran.so_far();
+            if so {
+                let from = *since.get_or_insert(at);
+                if at.saturating_sub(from) >= duration(for_s) {
+                    return (true, how);
+                }
+                if !self.running() {
+                    return (false, format!("{how}, and the Kode Dot stopped"));
+                }
+            } else {
+                let lasted = since.take().map(|from| (at.saturating_sub(from).as_secs_f64() * 10.0).round() / 10.0);
+                if over {
+                    let kept =
+                        lasted.map_or(String::new(), |s| format!(", after {s}s as wanted out of {}s", secs(for_s)));
+                    return (false, format!("{how} (after {}s{kept})", secs(timeout_s)));
+                }
+            }
+            sleep(0.01).await;
+        }
+    }
+
+    /// The thing @what is about, as it is now.
+    async fn thing(&self, what: &Expect) -> Result<Value, String> {
+        let how = match (what.kind, self.bridge.table()) {
+            (Thing::Part, _) => {
+                let parts = self.bridge.part_names().into_iter().map(|n| {
+                    let shows = self.bridge.part_shows(&n);
+                    (n, json!({"shows": shows}))
+                });
+                json!({"parts": parts.collect::<serde_json::Map<_, _>>()})
+            }
+            (_, Some(t)) => json!({"table": t.state(false).await}),
+            (_, None) => {
+                return Err("there is nothing on the table: the project has no scene, or it does not load".into())
+            }
+        };
+        what.among(&how)
     }
 
     fn app_named(&self, line: &str) -> Option<String> {
@@ -549,29 +968,14 @@ async fn play(r: &mut Run, image: &[u8], s: &Scenario) {
     if !r.check("app_starts", name.is_some(), &detail) {
         return;
     }
-    sleep(s.settle_s).await;
+    r.held(s.settle_s).await;
     r.shoot("app");
+    if let Some(t) = b.table() {
+        t.state(true).await; // what has happened is counted from here
+    }
 
-    for step in &s.steps {
-        if !r.running() {
-            return;
-        }
-        match step {
-            Step::Wait(t) => sleep(*t).await,
-            Step::Button { mask, hold_s } => r.buttons(*mask, *hold_s).await,
-            Step::Tap(x, y) => r.tap(*x, *y).await,
-            Step::Console(line) => b.console_in(line),
-            Step::ExpectConsole { pattern, timeout_s } => {
-                let re = Pattern::new(pattern).expect("checked with the scenario");
-                // said at any time so far
-                let got = r.until(|l| matches(&re, l).then(|| l.to_string()), *timeout_s, 0).await;
-                let detail = got.clone().unwrap_or_else(|| format!("not said within {}s", secs(*timeout_s)));
-                if !r.check(&format!("expect_console: {pattern}"), got.is_some(), &detail) {
-                    return;
-                }
-            }
-            Step::Screenshot(name) => r.shoot(name),
-        }
+    if !r.steps(s).await {
+        return;
     }
 
     if s.home_reset && r.running() {
@@ -589,7 +993,16 @@ async fn play(r: &mut Run, image: &[u8], s: &Scenario) {
 /// kodeOS to review in: its image and its ELF.
 pub struct KodeOs {
     pub merged_bin: PathBuf,
-    pub elf: PathBuf,
+    pub elf: Option<PathBuf>,
+}
+
+/// What is around the Kode Dot under review: nothing, or a project's.
+#[derive(Default)]
+pub struct Bench {
+    pub j3: Vec<crate::parts::Plugged>,
+    pub table: Option<PathBuf>,
+    /// What it says of itself.
+    pub about: Option<Value>,
 }
 
 /// How a review that gave no verdict ended.
@@ -612,7 +1025,7 @@ impl From<ReviewError> for Ended {
 /// also written to `out` with the console log and the screenshots. A
 /// SIGTERM, SIGINT or SIGHUP on the way stops the emulator and takes the
 /// review's files away.
-pub async fn review(image: &[u8], kodeos: &KodeOs, scenario: &Value, out: &Path) -> Result<Value, Ended> {
+pub async fn review(image: &[u8], kodeos: &KodeOs, bench: Bench, scenario: &Value, out: &Path) -> Result<Value, Ended> {
     check_image(image)?;
     let s = check_scenario(scenario)?;
     let cannot = |e: std::io::Error| ReviewError(format!("cannot write {}: {e}", out.display()));
@@ -630,7 +1043,7 @@ pub async fn review(image: &[u8], kodeos: &KodeOs, scenario: &Value, out: &Path)
     let tmp = TempDir::new(tmp.clone()).map_err(|e| ReviewError(format!("could not make {}: {e}", tmp.display())))?;
     let running: Mutex<Option<Arc<Bridge>>> = Mutex::new(None);
     tokio::select! {
-        verdict = review_in(tmp.path(), image, kodeos, &s, out, t0, &running) => Ok(verdict?),
+        verdict = review_in(tmp.path(), image, kodeos, bench, &s, out, t0, &running) => Ok(verdict?),
         sig = stop => {
             // review_in is dropped by now: a launch under way has stopped its esp-emu.
             let bridge = running.lock().unwrap().take();
@@ -642,10 +1055,12 @@ pub async fn review(image: &[u8], kodeos: &KodeOs, scenario: &Value, out: &Path)
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn review_in(
     tmp: &Path,
     image: &[u8],
     kodeos: &KodeOs,
+    bench: Bench,
     s: &Scenario,
     out: &Path,
     t0: Instant,
@@ -661,10 +1076,16 @@ async fn review_in(
     } else {
         None
     };
+    // The 3D table is drawn by a page, and a page needs serving.
+    let drawn = s.steps.iter().any(|s| matches!(s, Step::Picture(_)));
+    let page = match drawn {
+        true => Some(tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.map_err(|e| ReviewError(e.to_string()))?),
+        false => None,
+    };
     let bridge = Bridge::new(Config {
         launch: Launch {
             firmware: flash,
-            elf: Some(kodeos.elf.clone()),
+            elf: kodeos.elf.clone(),
             forwards: vec![],
             restrict: s.network == "none",
             save_state: false,
@@ -673,19 +1094,23 @@ async fn review_in(
             outputs: vec![],
             wifi: s.wifi,
         },
-        http_port: 0,
+        http_port: page.as_ref().and_then(|l| l.local_addr().ok()).map_or(0, |a| a.port()),
         sd: card,
         sd_in: true,
         project: None,
         sdk: None,
-        j3: vec![],
-        table: None,
-        about: None,
+        j3: bench.j3,
+        table: bench.table,
+        about: bench.about,
         app: None,
     });
     *running.lock().unwrap() = Some(bridge.clone());
-    let lines: Arc<Mutex<Vec<(f64, String)>>> = Arc::default();
-    let news = Arc::new(Notify::new());
+    let _served = page.map(|l| {
+        let app = crate::web::app(bridge.clone());
+        Stop(tokio::spawn(async move { drop(axum::serve(l, app).await) }))
+    });
+    let mut r = Run::new(bridge.clone(), out);
+    let (lines, news) = (r.lines.clone(), r.news.clone());
     {
         let (lines, news) = (lines.clone(), news.clone());
         bridge.on_line(Box::new(move |l| {
@@ -703,15 +1128,10 @@ async fn review_in(
             }
         });
     }
-    let mut r = Run {
-        bridge: bridge.clone(),
-        out: out.to_path_buf(),
-        lines,
-        news,
-        checks: vec![],
-        shots: vec![],
-        project: Regex::new(PROJECT).unwrap(),
-    };
+    if drawn {
+        // It takes its time to open: not in the middle of the scenario.
+        bridge.open_eyes().await.map_err(ReviewError)?;
+    }
     if let Err(e) = bridge.start_headless().await {
         bridge.close().await;
         return Err(ReviewError(e));
@@ -726,6 +1146,10 @@ async fn review_in(
     if failed && bridge.framebuffer().iter().any(|&b| b != 0) {
         r.shoot("failed");
     }
+    let table = match bridge.table() {
+        Some(t) => t.state(false).await,
+        None => Value::Null,
+    };
     bridge.close().await;
 
     let said: Vec<(f64, String)> = r.lines.lock().unwrap().clone();
@@ -745,17 +1169,114 @@ async fn review_in(
     std::fs::write(out.join("console.log"), log)
         .map_err(|e| ReviewError(format!("cannot write {}: {e}", out.display())))?;
     let ok = r.checks.iter().all(|c| c["ok"] == true);
-    let verdict = json!({
+    let mut verdict = json!({
         "ok": ok,
         "checks": r.checks,
         "screenshots": r.shots,
         "log": "console.log",
         "duration_s": (t0.elapsed().as_secs_f64() * 10.0).round() / 10.0,
     });
+    if !table.is_null() {
+        verdict["table"] = table;
+    }
     let text = serde_json::to_string_pretty(&verdict).expect("a verdict is JSON") + "\n";
     std::fs::write(out.join("verdict.json"), text)
         .map_err(|e| ReviewError(format!("cannot write {}: {e}", out.display())))?;
     Ok(verdict)
+}
+
+/// A task that ends with this.
+struct Stop(tokio::task::JoinHandle<()>);
+
+impl Drop for Stop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// How long an app has to be running again as a try starts.
+const AGAIN_S: f64 = 90.0;
+
+/// A scenario played on the Kode Dot @bridge has running, on its table and in
+/// front of whoever has its page open: [`review`]'s steps and checks, on what
+/// is there. Unless @on, all starts again first: the app, and what is on the
+/// table. The screenshots and pictures go to @out.
+pub async fn try_on(bridge: &Arc<Bridge>, scenario: &Value, on: bool, out: &Path) -> Result<Value, ReviewError> {
+    let s = check_scenario(scenario)?;
+    std::fs::create_dir_all(out).map_err(|e| ReviewError(format!("cannot write {}: {e}", out.display())))?;
+    if !bridge.is_running() {
+        return Err(ReviewError("the Kode Dot is off".into()));
+    }
+    let t0 = Instant::now();
+    let mut r = Run::new(bridge.clone(), out);
+    let _heard = {
+        let (lines, news, mut heard) = (r.lines.clone(), r.news.clone(), bridge.hear());
+        Stop(tokio::spawn(async move {
+            while let Some(l) = heard.recv().await {
+                lines.lock().unwrap().push((t0.elapsed().as_secs_f64(), l));
+                news.notify_one();
+            }
+        }))
+    };
+    if s.steps.iter().any(|s| matches!(s, Step::Picture(_))) && bridge.page_count() == 0 {
+        bridge.open_eyes().await.map_err(ReviewError)?;
+    }
+    r.tell(json!({"of": s.steps.len(), "begins": true}));
+    let mut ready = true;
+    if !on {
+        bridge.again().await;
+        let app = r.until(|l| r.app_named(l).filter(|n| n != KODEOS), AGAIN_S, 0).await;
+        let detail = app.as_ref().map_or(format!("no app booted in {}s", secs(AGAIN_S)), |n| format!("booted {n}"));
+        ready = r.check("app_starts", app.is_some(), &detail);
+        if ready {
+            r.held(s.settle_s).await;
+        }
+    }
+    if let Some(t) = bridge.table() {
+        t.state(true).await; // what has happened is counted from here
+    }
+    let clock_at = bridge.clone();
+    let clock = move || sim_now(&clock_at);
+    let (mut ran, began) = (Ran::new(&clock), Instant::now());
+    if ready && tokio::time::timeout(duration(s.timeout_s), r.steps(&s)).await.is_err() {
+        if let Some(t) = bridge.table() {
+            t.let_go(); // a hand that was cut short
+        }
+        let _ = bridge.from_page(proto::BUTTONS, &[0]).await;
+        r.check("in_time", false, &format!("the scenario took more than {}s", secs(s.timeout_s)));
+    }
+    let (sim_s, wall_s) = (ran.so_far().as_secs_f64(), began.elapsed().as_secs_f64());
+
+    let said: Vec<String> = r.lines.lock().unwrap().iter().map(|(_, l)| l.clone()).collect();
+    let crash = Regex::new(CRASH).unwrap();
+    let mut crashes: Vec<String> = said.iter().filter(|l| crash.is_match(l)).take(10).cloned().collect();
+    let (state, detail) = bridge.state();
+    if state != "running" {
+        crashes.push(format!("the Kode Dot is {state}: {}", detail.lines().next().unwrap_or("")));
+    }
+    r.check("no_crash", crashes.is_empty(), &crashes.join("\n"));
+    for (pat, re) in &s.forbid {
+        let hits: Vec<String> = said.iter().filter(|l| matches(re, l)).take(5).cloned().collect();
+        r.check(&format!("forbid: {pat}"), hits.is_empty(), &hits.join("\n"));
+    }
+    let ok = r.checks.iter().all(|c| c["ok"] == true);
+    r.tell(json!({"of": s.steps.len(), "ends": true, "ok": ok}));
+    let mut how = bridge.how().await;
+    let skip = said.len().saturating_sub(60);
+    how["console"] = json!(said[skip..]);
+    let round = |v: f64| (v * 100.0).round() / 100.0;
+    Ok(json!({
+        "ok": ok, "checks": r.checks, "steps_played": r.played, "steps": s.steps.len(),
+        "screenshots": r.shots, "out": out, "emulated_s": round(sim_s), "pace": round(sim_s / wall_s.max(0.001)),
+        "how": how,
+    }))
+}
+
+/// The official kodeOS, for who does not say which.
+fn official_kodeos() -> Result<KodeOs, ReviewError> {
+    let (_, merged_bin) =
+        crate::kodeos::ensure().map_err(|e| ReviewError(format!("no kodeOS to boot (--kodeos gives it one): {e}")))?;
+    Ok(KodeOs { merged_bin, elf: None })
 }
 
 /// kodeOS: built files (merged-binary.bin and kodeos.elf), or a KodeOS
@@ -763,26 +1284,44 @@ async fn review_in(
 fn kodeos(path: &Path) -> Result<KodeOs, ReviewError> {
     let (merged_bin, elf) = (path.join("merged-binary.bin"), path.join("kodeos.elf"));
     if merged_bin.exists() && elf.exists() {
-        return Ok(KodeOs { merged_bin, elf });
+        return Ok(KodeOs { merged_bin, elf: Some(elf) });
     }
     eprintln!("kode-emu: building {} ...", path.display());
     let fw = crate::build::build(path, None).map_err(|e| ReviewError(e.0))?;
-    Ok(KodeOs { merged_bin: fw.merged_bin, elf: fw.elf })
+    Ok(KodeOs { merged_bin: fw.merged_bin, elf: Some(fw.elf) })
 }
 
 /// `kode-emu review`: 0 when every check passed, 1 when one failed, 2 when
 /// the review could not run.
-pub async fn command(app: &Path, scenario: Option<&Path>, out: &Path, kodeos_at: &Path) -> i32 {
+pub async fn command(app: &Path, scenario: Option<&Path>, out: &Path, kodeos_at: Option<&Path>) -> i32 {
     let verdict = async {
         let io = |p: &Path, e: std::io::Error| ReviewError(format!("{}: {e}", p.display()));
-        let scenario: Value = match scenario {
+        let mut scenario: Value = match scenario {
             Some(p) => {
                 let text = std::fs::read_to_string(p).map_err(|e| io(p, e))?;
                 serde_json::from_str(&text).map_err(|e| ReviewError(format!("{}: {e}", p.display())))?
             }
             None => json!({}),
         };
-        let image = if app.is_dir() {
+        let mut bench = Bench::default();
+        let image = if crate::kode_project::KodeProject::is(app) {
+            // A Kode project: its app as it was built, with its circuit and its table.
+            let o = crate::open::project(app, None).map_err(|e| ReviewError(e.to_string()))?;
+            bench.about = Some(o.about());
+            // As in the app, where the C5 is off: its firmware takes an ESP-IDF to build.
+            if let Some(s) = scenario.as_object_mut() {
+                s.entry("wifi").or_insert(json!(false));
+            }
+            if let Some(k) = o.kode {
+                k.say(&o.app);
+                bench.table = k.scene();
+                bench.j3 = k.j3;
+            }
+            for n in &o.notes {
+                eprintln!("kode-emu:   {n}");
+            }
+            std::fs::read(&o.app).map_err(|e| io(&o.app, e))?
+        } else if app.is_dir() {
             eprintln!("kode-emu: building {} ...", app.display());
             let fw = crate::build::build(app, None).map_err(|e| ReviewError(e.0))?;
             let bin = fw.app_bin.expect("a build leaves its app");
@@ -793,7 +1332,8 @@ pub async fn command(app: &Path, scenario: Option<&Path>, out: &Path, kodeos_at:
         // What is wrong with the app or the scenario is said before kodeOS is built.
         check_image(&image)?;
         check_scenario(&scenario)?;
-        review(&image, &kodeos(kodeos_at)?, &scenario, out).await
+        let kodeos = kodeos_at.map_or_else(official_kodeos, kodeos)?;
+        review(&image, &kodeos, bench, &scenario, out).await
     }
     .await;
     let verdict = match verdict {

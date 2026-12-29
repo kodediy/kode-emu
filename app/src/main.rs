@@ -175,6 +175,8 @@ fn follow(w: &WebviewWindow, said: impl std::io::Read, turn: u32) {
 }
 
 fn failed(w: &WebviewWindow, why: &str) {
+    // `kode-emu mcp`, which may have opened this window, waits for it (agent.rs).
+    eprintln!("kode-emu: the Kode Dot is not on");
     // The opening page may not be there yet.
     std::thread::sleep(Duration::from_secs(1));
     if let Some(dir) = looks() {

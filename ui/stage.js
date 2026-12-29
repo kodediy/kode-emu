@@ -5,6 +5,8 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 
+/** Opened by kode-emu for its pictures alone (window.rs): drawn when one is asked for, and not all the time. */
+const UNSEEN = new URLSearchParams(location.search).has("unseen");
 const MAT = { w: 300, d: 220, r: 9, thick: 2 };
 
 export class Stage {
@@ -56,7 +58,7 @@ export class Stage {
       this.fly(dt);
       c.update();
       for (const f of this.moving) f(dt);
-      this.draw();
+      if (!UNSEEN) this.draw();
     });
   }
 

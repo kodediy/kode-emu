@@ -161,10 +161,13 @@ def test_the_kodeos_folder_comes_from_the_environment(exe, setup):
                        env={**os.environ, "KODE_EMU_KODEOS": str(kodeos)},
                        capture_output=True, text=True, timeout=120)
     assert p.returncode == 0, p.stderr
-    p = subprocess.run([str(exe), "review", str(app)], env={k: v for k, v in os.environ.items()
-                                                             if k != "KODE_EMU_KODEOS"},
+    # Without one it is the official kodeOS, fetched once: here there is no network to do it.
+    env = {k: v for k, v in os.environ.items() if k != "KODE_EMU_KODEOS"}
+    p = subprocess.run([str(exe), "review", str(app), "--out", str(tmp / "out2")],
+                       env={**env, "KODE_EMU_TOOLS": str(tmp / "tools"), "https_proxy": "http://127.0.0.1:9",
+                            "HTTPS_PROXY": "http://127.0.0.1:9"},
                        capture_output=True, text=True, timeout=60)
-    assert p.returncode == 2 and "--kodeos" in p.stderr
+    assert p.returncode == 2 and "kodeOS" in p.stderr, p.stderr
 
 
 def run_in(exe, tmp, kodeos, app, scenario):

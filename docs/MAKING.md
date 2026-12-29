@@ -1,0 +1,175 @@
+# Make an invention and see that it works
+
+For whoever makes something with a Kode Dot, a person or an AI: how to put it
+on kode-emu's table, run it and check it, before buying or building anything.
+kode-emu runs the real app in an emulated Kode Dot, and what its servos move
+follows real physics (MuJoCo). It does not compile and it has no CAD: the app
+comes compiled and the pieces come designed.
+
+## The loop
+
+1. Make the project's folder (below), and compile its app outside kode-emu.
+2. Open it. What is miswired or missing is said: put it right and open it again.
+3. Look at it: a picture shows a piece that is upside down, inside another or
+   in the air better than any figure.
+4. Test it: do what a person would do to it, and check what must happen.
+5. When a check fails, look at what was measured, change the project, open it
+   again and play the same test. Do not loosen a check to make it pass.
+6. Say what was tested, what was not, and what is estimated.
+
+With the Model Context Protocol (`kode-emu mcp`) those are the tools `open`,
+`look` and `test`. From a terminal:
+
+```sh
+kode-emu run PROJECT              # or open it in the app
+kode-emu look --out shots/        # how it is, and two pictures
+kode-emu test test.json           # played in its window
+kode-emu review PROJECT test.json --out result/   # the same with no window
+```
+
+## The project's folder
+
+```text
+hardware/parts.json          the parts
+hardware/circuit.json        the wires
+hardware/models/*.stl        the pieces, in millimetres
+hardware/physics/scene.xml   what moves, and how (only if something moves)
+firmware/<app>/              the app: an ESP-IDF project with kode-sdk
+.kode/artifacts/firmware/<app>/<app>.bin   the app compiled by `kode build`
+```
+
+`firmware/<app>/build/`, where `idf.py build` leaves it, is looked at too; the
+newest of the two runs. `examples/servo-arm` in kode-emu is a whole one.
+
+```json
+{ "title": "Barrier", "summary": "It lifts when the button is pressed.",
+  "parts": [
+    { "id": "dot", "name": "Kode Dot", "kind": "board", "model": "kode:dot" },
+    { "id": "maker", "name": "Maker module", "kind": "module", "model": "kode:maker" },
+    { "id": "lift", "name": "Kode micro servo", "kind": "actuator", "emulate": "sg90" } ] }
+```
+
+```json
+{ "connections": [
+    { "from": "lift.SIG", "to": "maker.GPIO12", "function": "pwm" },
+    { "from": "lift.5V", "to": "maker.5V", "function": "power" },
+    { "from": "lift.GND", "to": "maker.GND", "function": "ground" } ] }
+```
+
+- `emulate` says which of kode-emu's parts it is. Without it kode-emu goes by
+  the part's name, and says so. A part it does not have is left out, and said.
+- The Maker's header has GPIO 8 to 21. Only 15 to 20 read a voltage.
+
+| `emulate` | what it is | its pins | what a hand can do to it |
+|---|---|---|---|
+<!-- PARTS -->
+
+## What moves
+
+`scene.xml` is MuJoCo's own format, in metres, kilograms and radians, z up.
+SolidCraft exports it.
+
+- Each servo has a `<position>` actuator **called as the part's `id`**, on a
+  hinge. Its `ctrlrange` is where the shortest pulse (1000 µs) and the longest
+  (2000 µs) take it. Its `forcerange` is its strength: without one it is
+  infinitely strong, and a test proves nothing.
+- A micro servo's figures, from an MG90S's data sheet and not measured:
+  `kp="1.2" forcerange="-0.1765 0.1765"`, and on its joint
+  `damping="0.01686" armature="5e-5"`. It weighs 13.4 g.
+- What a servo turns is a child of the servo's own body, whose mesh is the
+  file its part has as `"model"`. For a Kode micro servo that is
+  `examples/servo-arm/hardware/models/micro-servo.stl` of kode-emu: its shaft
+  is the z axis, its bottom is at 0 and its cable comes out towards -y. It is
+  drawn then as it really is, with its wires, for which the part also has
+  `"pins": { "SIG": [-2.5, -11, 4], "5V": [0, -11, 4], "GND": [2.5, -11, 4] }`.
+- Give each body its real weight: a `density` of 1240 for solid PLA, less for
+  a print with infill.
+- Name every body that a test will talk about.
+- Put a `<geom name="table" type="plane" size="6 6 .01"/>` under it all, and
+  start with `<option timestep="0.0005" integrator="implicitfast"/>`.
+- The Kode Dot and its Maker are put to the right of everything by kode-emu,
+  and things bump into them: do not draw them.
+- A mesh in millimetres takes `scale="0.001 0.001 0.001"`, and collides as its
+  convex hull: a fork or a box that must hold something needs simple shapes in
+  its place (`group="3"`, which is not drawn, with `contype="0"
+  conaffinity="0"` on the mesh).
+
+In the app, a servo wants a pulse every 20 ms from ESP-IDF's MCPWM. kode-sdk's
+`kode_pin_write_pwm()` goes in whole percents: 18 degrees or more a step.
+
+## A test
+
+A list of steps. By default all starts again before the first one, so the same
+test gives the same. Times are the Kode Dot's own: a slow computer changes
+nothing.
+
+```json test
+{ "settle_s": 2, "timeout_s": 120, "steps": [
+  { "expect": { "body": "cube3", "z_mm": { "above": 30 } }, "for_s": 1, "say": "The tower stands" },
+  { "picture": "before" },
+  { "button": "top", "say": "Press the top button" },
+  { "expect": { "body": "cube3", "z_mm": { "below": 25 } }, "timeout_s": 40, "say": "The tower comes down" },
+  { "expect": { "servo": "shoulder", "off_deg": { "below": 5 } }, "timeout_s": 3, "for_s": 1 },
+  { "picture": "after" } ] }
+```
+
+What is done to it:
+
+| step | what it does |
+|---|---|
+| `{"button": "top", "hold_ms": 150}` | a button: top, bottom, left, right, up, down |
+| `{"tap": [205, 251]}` | a finger on the 410 × 502 screen |
+| `{"tilt": [30, 0]}` | the Kode Dot held at a pitch and a roll, in degrees, as its motion sensor feels it |
+| `{"part": "knob", "input": "set:position=80"}` | a hand on a part: see the table of parts |
+| `{"hand": "cube1", "to_mm": [0, 50, 80], "for_s": 1}` | a hand takes a thing of the table there, and lets it go |
+| `{"nfc": {"uid": "04a1b2c3", "text": "hello"}}` | an NFC tag on the Kode Dot; `null` takes it away |
+| `{"rfid": {"em4100": "0123456789"}}` | a 125 kHz card on it; `null` takes it away |
+| `{"ir": {"nec": {"addr": 4, "cmd": 8}}}` | a remote control pointed at it |
+| `{"console": "text"}` | a line typed at its console |
+| `{"wait": 2}` | seconds go by |
+
+What is checked. The test ends at the first check that fails:
+
+| step | what must be so |
+|---|---|
+| `{"expect": {...}, "timeout_s": 10, "for_s": 0}` | it is so before `timeout_s`, and stays so for `for_s` on end |
+| `{"expect_console": "regex", "timeout_s": 10}` | the app has said it, or does before then |
+
+- `"body"`: `x_mm`, `y_mm`, `z_mm` (its place), `moved_mm` (how far from where
+  it was as the test began), `tilt_deg` (how far it leans from how it stood)
+  and `touches` (the name of what it touches).
+- `"servo"`: `sent_deg`, `angle_deg`, `off_deg` (between the two),
+  `torque_mNm` and `overcome_ms` (how long it pulled all it could and was
+  still over 5 degrees away).
+- `"part"`: whatever it shows, such as a LED's `"on": true` or
+  `"brightness": {"above": 0.5}`. `look` says what there is.
+
+A measure is `{"above": a, "below": b}`, either or both. Pictures:
+
+| step | what it keeps |
+|---|---|
+| `{"picture": "name"}` | the 3D table |
+| `{"screenshot": "name"}` | the Kode Dot's screen |
+
+Any step may have a `"say"`: a few words, in the person's language, that they
+read in the window while it is played. `"forbid": ["regex"]` beside `steps`
+fails the test if the console says it.
+
+A good test also tries what should not happen: the barrier stays down until
+the button is pressed (`"moved_mm": {"below": 1}, "for_s": 2`).
+
+When it fails:
+
+- *a servo has had no pulse*: the pin in the app and the one in the circuit
+  are not the same, or the app never got there. The console says how far.
+- *`overcome_ms` in the hundreds*: the servo is not strong enough, or
+  something is in its way. Less weight, a shorter lever, or move the obstacle.
+- *`angle_deg` right and the thing in the wrong place*: the scene's geometry,
+  or the turn goes the other way.
+
+## What it does not prove
+
+The strength and speed of the servos come from a data sheet. Friction, the
+play of a printed joint, a battery that sags and the wires' pull are not in it.
+WiFi and Bluetooth need the C5's firmware. Motors, and sensors that see the
+table, are not there yet.

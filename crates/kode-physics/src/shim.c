@@ -171,3 +171,18 @@ void kp_pull(const mjModel* m, mjData* d, int body, const double at[3], const do
 }
 
 void kp_let_go(const mjModel* m, mjData* d) { mju_zero(d->qfrc_applied, (int)m->nv); }
+
+/* The most torque actuator i has; 0, no limit is set. */
+double kp_most(const mjModel* m, int i) {
+  return m->actuator_forcelimited[i] ? mju_max(mju_abs(m->actuator_forcerange[2 * i]), mju_abs(m->actuator_forcerange[2 * i + 1])) : 0;
+}
+
+int kp_touches(const mjData* d) { return d->ncon; }
+
+/* The two geoms, and their bodies, of contact i. */
+void kp_touch(const mjModel* m, const mjData* d, int i, int geom[2], int body[2]) {
+  for (int k = 0; k < 2; k++) {
+    geom[k] = d->contact[i].geom[k];
+    body[k] = geom[k] >= 0 ? m->geom_bodyid[geom[k]] : 0;
+  }
+}

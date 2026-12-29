@@ -102,6 +102,8 @@ kode-emu install ~/my-app                              # build an app and instal
 kode-emu install https://github.com/kodediy/kode-app-template   # the same, cloned from GitHub
 kode-emu build ~/my-app                                # only build it
 kode-emu review my-app.bin                             # boot it headless and check it, with a verdict
+kode-emu test test.json                                # play a test in the window that is open
+kode-emu mcp                                           # for an AI: it opens, looks at and tests what you make
 ```
 
 - `kode-emu run` builds the project as for the board (your folder is never touched: it builds a copy in its cache), boots it and opens the window. Closing the window stops it.

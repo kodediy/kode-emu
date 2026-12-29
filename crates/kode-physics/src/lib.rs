@@ -72,6 +72,9 @@ extern "C" {
     fn kp_pose(d: *const Data, body: c_int, pos: *mut f64, quat: *mut f64);
     fn kp_pull(m: *const Model, d: *mut Data, body: c_int, at: *const f64, to: *const f64, most: f64);
     fn kp_let_go(m: *const Model, d: *mut Data);
+    fn kp_most(m: *const Model, i: c_int) -> f64;
+    fn kp_touches(d: *const Data) -> c_int;
+    fn kp_touch(m: *const Model, d: *const Data, i: c_int, geom: *mut c_int, body: *mut c_int);
 
     fn mj_makeData(m: *const Model) -> *mut Data;
     fn mj_deleteData(d: *mut Data);
@@ -96,7 +99,37 @@ struct Servo {
     moves: c_int,
     range: (f64, f64),
     pulse_ns: Option<u64>,
+    /// The most torque it has, in N m; 0, no limit is set.
+    most: f64,
+    seen: Seen,
 }
+
+/// What a servo has done since [`World::watch`]: the angles it was sent to and
+/// was at (radians), its hardest pull, and how long it pulled all it could and
+/// was still away from where it was sent.
+#[derive(Clone, Copy, Debug)]
+struct Seen {
+    sent: (f64, f64),
+    angle: (f64, f64),
+    torque: f64,
+    overcome_ns: u64,
+}
+
+const NOTHING: (f64, f64) = (f64::INFINITY, f64::NEG_INFINITY);
+
+impl Default for Seen {
+    fn default() -> Seen {
+        Seen { sent: NOTHING, angle: NOTHING, torque: 0.0, overcome_ns: 0 }
+    }
+}
+
+fn wider(r: &mut (f64, f64), v: f64) {
+    *r = (r.0.min(v), r.1.max(v));
+}
+
+/// Further than this from where it was sent, pulling all it can, a servo is
+/// being overcome: 5 degrees.
+const AWAY: f64 = 0.087;
 
 impl Servo {
     fn angle(&self, pulse_ns: u64) -> f64 {
@@ -120,6 +153,8 @@ pub struct World {
     servos: Vec<Servo>,
     dot: [f64; 2],
     grab: Option<Grab>,
+    /// Each body's place and turn when [`World::watch`] was last asked.
+    from: Vec<([f64; 3], [f64; 4])>,
     /// The emulated time it has reached; None until one is heard.
     at_ns: Option<u64>,
     step_ns: u64,
@@ -146,7 +181,7 @@ impl World {
             return Err("MuJoCo has no memory for the scene".into());
         }
         let step_ns = ((unsafe { kp_timestep(model) } * 1e9).round() as u64).max(1);
-        let mut w = World { model, data, servos: vec![], dot, grab: None, at_ns: None, step_ns };
+        let mut w = World { model, data, servos: vec![], dot, grab: None, from: vec![], at_ns: None, step_ns };
         for i in 0..w.count(ACTUATOR) {
             let Some(name) = w.name(ACTUATOR, i) else { continue };
             // kode-emu's part is called without dashes.
@@ -160,10 +195,13 @@ impl World {
                     moves,
                     range: (range[0], range[1]),
                     pulse_ns: None,
+                    most: unsafe { kp_most(model, i) },
+                    seen: Seen::default(),
                 });
             }
         }
         unsafe { mj_forward(w.model, w.data) };
+        w.watch();
         Ok(w)
     }
 
@@ -308,6 +346,7 @@ impl World {
                 }
                 mj_step(self.model, self.data);
             }
+            self.see();
         }
         self.at_ns = Some(at + steps * self.step_ns);
     }
@@ -340,6 +379,7 @@ impl World {
             }
         }
         unsafe { mj_forward(self.model, self.data) };
+        self.watch();
     }
 
     /// Everything as the scene starts, for a Kode Dot that starts too: no
@@ -352,6 +392,114 @@ impl World {
     /// The emulated time it has reached.
     pub fn at_ns(&self) -> u64 {
         self.at_ns.unwrap_or(0)
+    }
+
+    /// What [`World::state`] says has happened, is counted from now on.
+    pub fn watch(&mut self) {
+        self.servos.iter_mut().for_each(|s| s.seen = Seen::default());
+        self.from = (0..self.count(BODY)).map(|i| self.pose(i)).collect();
+    }
+
+    fn see(&mut self) {
+        for s in &mut self.servos {
+            let Some(ns) = s.pulse_ns else { continue };
+            let (mut angle, mut force) = (0.0, 0.0);
+            // SAFETY: a servo's actuator is one of the model's, on a hinge.
+            unsafe { kp_servo(self.model, self.data, s.actuator, &mut angle, &mut force) };
+            let sent = s.angle(ns);
+            wider(&mut s.seen.sent, sent);
+            wider(&mut s.seen.angle, angle);
+            s.seen.torque = s.seen.torque.max(force.abs());
+            if s.most > 0.0 && force.abs() >= 0.98 * s.most && (sent - angle).abs() > AWAY {
+                s.seen.overcome_ns += self.step_ns;
+            }
+        }
+    }
+
+    fn pose(&self, i: c_int) -> ([f64; 3], [f64; 4]) {
+        let (mut pos, mut quat) = ([0.0; 3], [0.0; 4]);
+        // SAFETY: @i is one of the model's bodies, and there is room for both.
+        unsafe { kp_pose(self.data, i, pos.as_mut_ptr(), quat.as_mut_ptr()) };
+        (pos, quat)
+    }
+
+    /// The names a person knows a body by: its own, or body3.
+    fn body_name(&self, i: c_int) -> String {
+        self.name(BODY, i).unwrap_or_else(|| format!("body{i}"))
+    }
+
+    /// Where everything is and what it has done since [`World::watch`], to
+    /// read and to check: millimetres (z up) and degrees.
+    ///
+    /// A body: `at_mm`, `moved_mm` (how far from where it was), `tilt_deg` (how
+    /// far it leans from how it stood), and what it `touches` (the bodies, and
+    /// the shapes fixed to the table by their names). A servo: where it was
+    /// `sent_deg`, its `angle_deg`, its torque, and each of them over all this time.
+    pub fn state(&self) -> Value {
+        let mut touches: Vec<Vec<String>> = vec![vec![]; self.count(BODY) as usize];
+        for i in 0..unsafe { kp_touches(self.data) } {
+            let (mut geom, mut body) = ([0; 2], [0; 2]);
+            // SAFETY: one of its contacts, and room for two of each.
+            unsafe { kp_touch(self.model, self.data, i, geom.as_mut_ptr(), body.as_mut_ptr()) };
+            for (me, it) in [(0, 1), (1, 0)] {
+                let what = match body[it] {
+                    0 => self.name(GEOM, geom[it]).unwrap_or_else(|| "the table".into()),
+                    b => self.body_name(b),
+                };
+                let mine = &mut touches[body[me] as usize];
+                if body[me] != 0 && !mine.contains(&what) {
+                    mine.push(what);
+                }
+            }
+        }
+        let mut bodies = serde_json::Map::new();
+        for i in 1..self.count(BODY) {
+            let ((pos, quat), (from, stood)) = (self.pose(i), self.from[i as usize]);
+            let moved = pos.iter().zip(from).map(|(a, b)| (a - b).powi(2)).sum::<f64>().sqrt();
+            // What pointed up as it stood, and how far from up it points now.
+            let up = turn(quat, turn(back(stood), [0.0, 0.0, 1.0]));
+            bodies.insert(
+                self.body_name(i),
+                json!({
+                    "at_mm": pos.map(|v| round(v * 1000.0)), "moved_mm": round(moved * 1000.0),
+                    "tilt_deg": round(up[2].clamp(-1.0, 1.0).acos().to_degrees()), "touches": touches[i as usize],
+                }),
+            );
+        }
+        let mut servos = serde_json::Map::new();
+        for s in &self.servos {
+            let (mut angle, mut force) = (0.0, 0.0);
+            // SAFETY: a servo's actuator is one of the model's, on a hinge.
+            unsafe { kp_servo(self.model, self.data, s.actuator, &mut angle, &mut force) };
+            let over = |r: (f64, f64)| (r.0 <= r.1).then(|| [r.0, r.1].map(|v| round(v.to_degrees())));
+            servos.insert(
+                s.part.clone(),
+                json!({
+                    "sent_deg": s.pulse_ns.map(|ns| round(s.angle(ns).to_degrees())),
+                    "angle_deg": round(angle.to_degrees()), "torque_mNm": round(force * 1000.0),
+                    "most_torque_mNm": (s.most > 0.0).then(|| round(s.most * 1000.0)),
+                    "so_far": {
+                        "sent_deg": over(s.seen.sent), "angle_deg": over(s.seen.angle),
+                        "torque_mNm": round(s.seen.torque * 1000.0), "overcome_ms": s.seen.overcome_ns / 1_000_000,
+                    },
+                }),
+            );
+        }
+        json!({"at_ms": self.at_ns() / 1_000_000, "bodies": bodies, "servos": servos})
+    }
+
+    /// The names of the actuators that no part drives: what they turn stays still.
+    pub fn undriven(&self) -> Vec<String> {
+        // Two on one joint (a CAD's motor and the servo that replaces it) are one.
+        let driven: Vec<c_int> = self.servos.iter().map(|s| s.moves).collect();
+        (0..self.count(ACTUATOR))
+            .filter(|i| {
+                let (mut moves, mut range) = (0, [0.0; 2]);
+                let hinge = unsafe { kp_hinge(self.model, *i, &mut moves, range.as_mut_ptr()) } != 0;
+                !(hinge && driven.contains(&moves))
+            })
+            .map(|i| self.name(ACTUATOR, i).unwrap_or_else(|| format!("actuator{i}")))
+            .collect()
     }
 
     /// Where everything is, little-endian: the emulated time in ms (f64);
@@ -372,6 +520,32 @@ impl World {
         }
         out
     }
+}
+
+/// To a hundredth: more is noise to whoever reads it.
+fn round(v: f64) -> f64 {
+    let r = (v * 100.0).round() / 100.0;
+    if r == 0.0 {
+        0.0 // and not -0
+    } else {
+        r
+    }
+}
+
+/// @v turned by the quaternion @q (w first).
+fn turn(q: [f64; 4], v: [f64; 3]) -> [f64; 3] {
+    let [w, x, y, z] = q;
+    let t = [2.0 * (y * v[2] - z * v[1]), 2.0 * (z * v[0] - x * v[2]), 2.0 * (x * v[1] - y * v[0])];
+    [
+        v[0] + w * t[0] + y * t[2] - z * t[1],
+        v[1] + w * t[1] + z * t[0] - x * t[2],
+        v[2] + w * t[2] + x * t[1] - y * t[0],
+    ]
+}
+
+/// The turn that undoes @q.
+fn back([w, x, y, z]: [f64; 4]) -> [f64; 4] {
+    [w, -x, -y, -z]
 }
 
 struct RawMesh<'a> {
@@ -543,6 +717,51 @@ mod tests {
         run(&mut w, 1500, 800);
         let z = at(&w, cube)[2];
         assert!((z - 0.029).abs() < 0.002, "{z}");
+    }
+
+    #[test]
+    fn it_says_what_has_happened_in_a_person_s_units() {
+        let mut w = arm();
+        w.pulse("shoulder", 0, 1_500_000);
+        w.pulse("elbow", 0, 1_500_000);
+        run(&mut w, 0, 200);
+        let s = w.state();
+        assert_eq!(s["servos"]["elbow"]["sent_deg"], 0.0);
+        assert!(s["bodies"]["cube1"]["moved_mm"].as_f64().unwrap() < 1.0, "it sits down: {s}");
+        let on = s["bodies"]["cube2"]["touches"].as_array().unwrap();
+        assert!(on.contains(&json!("cube1")) && on.contains(&json!("cube3")), "{s}");
+        assert_eq!(s["bodies"]["cube1"]["touches"][0], "table", "{s}");
+        // Into the tower: it leans over and comes down.
+        w.watch();
+        w.pulse("shoulder", 200 * MS, 1_970_000);
+        w.pulse("elbow", 200 * MS, 1_630_000);
+        run(&mut w, 200, 1500);
+        let s = w.state();
+        assert!(s["bodies"]["cube3"]["moved_mm"].as_f64().unwrap() > 15.0, "{s}");
+        assert_eq!(s["servos"]["shoulder"]["so_far"]["sent_deg"], json!([84.6, 84.6]), "{s}");
+        assert!(w.undriven().is_empty(), "{:?}", w.undriven());
+    }
+
+    #[test]
+    fn a_servo_held_back_is_said_to_be_overcome() {
+        let mut w = arm();
+        w.pulse("shoulder", 0, 1_500_000);
+        w.pulse("elbow", 0, 1_500_000);
+        run(&mut w, 0, 200);
+        assert_eq!(w.state()["servos"]["shoulder"]["so_far"]["overcome_ms"], 0);
+        let forearm = body(&w, "Forearm");
+        let [x, y, z] = at(&w, forearm).map(f64::from);
+        w.grab(Some(Grab { body: forearm, at: [0.0; 3], to: [x - 0.06, y, z - 0.03] }));
+        run(&mut w, 200, 600);
+        let s = w.state();
+        assert!(s["servos"]["shoulder"]["so_far"]["overcome_ms"].as_u64().unwrap() > 100, "{s}");
+    }
+
+    #[test]
+    fn a_turn_and_back_is_none() {
+        let q = [0.5, 0.5, 0.5, 0.5]; // x to y to z
+        assert_eq!(turn(q, [1.0, 0.0, 0.0]), [0.0, 1.0, 0.0]);
+        assert_eq!(turn(back(q), turn(q, [1.0, 2.0, 3.0])), [1.0, 2.0, 3.0]);
     }
 
     #[test]

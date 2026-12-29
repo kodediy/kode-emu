@@ -78,6 +78,42 @@ pub fn open(url: &str) -> Option<tokio::process::Child> {
     None
 }
 
+/// A browser with no window, drawing the page at @url for its pictures.
+/// Dropped, it is gone.
+pub fn unseen(url: &str) -> Result<tokio::process::Child, String> {
+    let b = browser().ok_or("there is no Chrome, Edge, Chromium or Brave to draw the 3D table with")?;
+    let mut c = tokio::process::Command::new(&b);
+    c.args(unseen_args(url, &unseen_profile()));
+    // Chrome's own sandbox does not start as root, as a container is.
+    if cfg!(target_os = "linux") && unsafe { libc::geteuid() } == 0 {
+        c.arg("--no-sandbox");
+    }
+    c.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|e| format!("could not start {}: {e}", b.display()))
+}
+
+/// Its profile, for this kode-emu only.
+pub fn unseen_profile() -> PathBuf {
+    std::env::temp_dir().join(format!("kode-emu-eyes-{}", std::process::id()))
+}
+
+fn unseen_args(url: &str, profile: &Path) -> Vec<String> {
+    vec![
+        "--headless=new".into(),
+        format!("--user-data-dir={}", profile.display()),
+        "--no-first-run".into(),
+        "--mute-audio".into(),
+        "--window-size=1280,820".into(),
+        // With no graphics card, WebGL is worked out by the processor.
+        "--enable-unsafe-swiftshader".into(),
+        url.into(),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

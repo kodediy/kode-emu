@@ -1,0 +1,295 @@
+//! `kode-emu mcp`: [`crate::agent`] for an AI, over the Model Context Protocol
+//! on stdin and stdout. Nothing here knows which AI it is: Claude, ChatGPT,
+//! Codex, Antigravity and any other client of the protocol start it alike.
+//!
+//! A client may give a tool as little as a minute (Codex's default), and a
+//! test may take longer: what is not over in [`PATIENCE`] goes on, and `wait`
+//! asks for it again.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use base64::Engine;
+use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
+use rmcp::{schemars, tool, tool_handler, tool_router, ServerHandler, ServiceExt};
+use serde_json::{json, Value};
+use tokio::sync::Mutex;
+use tokio::task::JoinHandle;
+
+use crate::agent::{self, Desk};
+
+/// How long a call is held for its answer.
+const PATIENCE: Duration = Duration::from_secs(40);
+
+type Work = JoinHandle<Result<Done, String>>;
+
+/// What a piece of work came to: what to say, and the pictures to show.
+struct Done {
+    said: Value,
+    pictures: Vec<PathBuf>,
+}
+
+#[derive(Clone)]
+struct Server {
+    desk: Arc<std::sync::Mutex<Desk>>,
+    /// The one thing under way, and what it is.
+    work: Arc<Mutex<Option<(&'static str, Work)>>>,
+}
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+struct Open {
+    /// Absolute path of the project's folder (the one with hardware/parts.json), or of a compiled app (.bin).
+    path: String,
+    /// Show it in the Kode Emu window, so the person can watch (default true). With false, or where there is no window, it runs unseen.
+    window: Option<bool>,
+}
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+struct Look {
+    /// Include a picture of the 3D table (default true).
+    table: Option<bool>,
+    /// Include a picture of the Kode Dot's screen (default true).
+    screen: Option<bool>,
+}
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+struct Test {
+    /// The steps, in order. Each is an object with one of the kinds the guide lists, such as {"button": "top"}, {"wait": 2}, {"expect": {"body": "cube", "z_mm": {"below": 25}}, "timeout_s": 10} or {"picture": "after"}. Any step may add "say", a short sentence in the person's language telling them what it checks.
+    steps: Vec<serde_json::Map<String, Value>>,
+    /// Go on from how things are now. By default the app and the table start again first, so that a test always gives the same.
+    go_on: Option<bool>,
+    /// Emulated seconds left to the app after it starts and before the first step (default 5).
+    settle_s: Option<f64>,
+    /// Real seconds the whole test may take (default 300).
+    timeout_s: Option<f64>,
+    /// Regular expressions that no console line may match.
+    forbid: Option<Vec<String>>,
+}
+
+#[tool_router]
+impl Server {
+    #[tool(
+        description = "How to make a working invention with a Kode Dot: the project's folder, the parts there are and how to wire them, how to describe what moves, and every kind of test step. Read it before making or changing a project.",
+        annotations(title = "Read the guide", read_only_hint = true)
+    )]
+    async fn guide(&self) -> CallToolResult {
+        CallToolResult::success(vec![ContentBlock::text(agent::guide())])
+    }
+
+    #[tool(
+        description = "Put a project on the emulator's table and turn the Kode Dot on with its compiled app. Call it again after any change to the project's files or to the app. It does not compile. If something is miswired or missing, it says what.",
+        annotations(title = "Open a project", read_only_hint = false, destructive_hint = false)
+    )]
+    async fn open(&self, Parameters(o): Parameters<Open>) -> CallToolResult {
+        let desk = self.desk.clone();
+        self.begin("open", move || {
+            let opened = lock(&desk).open(&PathBuf::from(o.path), o.window.unwrap_or(true))?;
+            let url = opened["url"].as_str().unwrap_or("").to_string();
+            // Until the app runs, or it is known that it will not.
+            let until = std::time::Instant::now() + Duration::from_secs(120);
+            let how = loop {
+                let how = agent::how(&url)?;
+                let not = how["dot"] == "crashed" || how["wrong"].to_string().contains("did not install");
+                if !how["app"].is_null() || not || std::time::Instant::now() > until {
+                    break how;
+                }
+                std::thread::sleep(Duration::from_millis(300));
+            };
+            let ok = !how["app"].is_null() && how["dot"] == "running";
+            Ok(Done { said: json!({"ok": ok, "notes": opened["notes"], "how": how}), pictures: vec![] })
+        })
+        .await
+    }
+
+    #[tool(
+        description = "See how the emulator is now: the app running, what each part shows, where each thing on the table is (millimetres, z up) and each servo's angle and effort, what is wrong, the last console lines, and pictures of the 3D table and of the Kode Dot's screen.",
+        annotations(title = "Look at the table", read_only_hint = true)
+    )]
+    async fn look(&self, Parameters(l): Parameters<Look>) -> CallToolResult {
+        let desk = self.desk.clone();
+        let looked = tokio::task::spawn_blocking(move || {
+            let url = free(&desk)?.here()?;
+            let mut missing = vec![];
+            let mut all = vec![];
+            type Take = fn(&str) -> Result<Vec<u8>, String>;
+            let wanted: [(&str, bool, Take, &str); 2] = [
+                ("table", l.table.unwrap_or(true), agent::table, "image/jpeg"),
+                ("screen", l.screen.unwrap_or(true), agent::screen, "image/png"),
+            ];
+            for (name, wanted, take, kind) in wanted {
+                if wanted {
+                    match take(&url) {
+                        Ok(b) => all.extend([ContentBlock::text(format!("Picture: the {name}")), image(&b, kind)]),
+                        Err(e) => missing.push(format!("no picture of the {name}: {e}")),
+                    }
+                }
+            }
+            // After them: the first picture can take a while, and all goes on meanwhile.
+            let mut said = agent::how(&url)?;
+            if !missing.is_empty() {
+                said["missing"] = json!(missing);
+            }
+            all.insert(0, ContentBlock::text(said.to_string()));
+            Ok::<_, String>(all)
+        })
+        .await;
+        match looked.unwrap_or_else(|e| Err(e.to_string())) {
+            Ok(all) => CallToolResult::success(all),
+            Err(e) => wrong(&e),
+        }
+    }
+
+    #[tool(
+        description = "Check that the invention does what it should: play steps (press, tap, wait, move something by hand) and expectations (where a thing must end up, what a servo or a part must do, what the console must say) on the emulator, in front of the person. Answers ok true or false, each check with what was measured, how hard each servo worked, and the pictures asked for. If it fails, find why, fix the project, open it again and repeat.",
+        annotations(title = "Test it", read_only_hint = false, destructive_hint = false)
+    )]
+    async fn test(&self, Parameters(t): Parameters<Test>) -> CallToolResult {
+        let desk = self.desk.clone();
+        self.begin("test", move || {
+            let url = lock(&desk).here()?;
+            let mut scenario = json!({"steps": t.steps, "on": t.go_on.unwrap_or(false)});
+            if let Some(s) = t.settle_s {
+                scenario["settle_s"] = json!(s);
+            }
+            if let Some(s) = t.timeout_s {
+                scenario["timeout_s"] = json!(s);
+            }
+            if let Some(f) = t.forbid {
+                scenario["forbid"] = json!(f);
+            }
+            let said = agent::test(&url, &scenario)?;
+            let out = PathBuf::from(said["out"].as_str().unwrap_or(""));
+            let shots = said["screenshots"].as_array().into_iter().flatten().filter_map(Value::as_str);
+            let pictures = shots.map(|s| out.join(s)).collect();
+            Ok(Done { said, pictures })
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Get the answer of an open or a test that said it was still going on.",
+        annotations(title = "Wait for it", read_only_hint = true)
+    )]
+    async fn wait(&self) -> CallToolResult {
+        self.patiently().await
+    }
+
+    #[tool(
+        description = "Stop the emulator that was started unseen. The person's own window stays open.",
+        annotations(title = "Stop the emulator", read_only_hint = false, destructive_hint = false)
+    )]
+    async fn close(&self) -> CallToolResult {
+        let desk = self.desk.clone();
+        let stopped = tokio::task::spawn_blocking(move || Ok(free(&desk)?.close())).await;
+        let said = match stopped.unwrap_or_else(|e| Err(e.to_string())) {
+            Ok(true) => "stopped",
+            Ok(false) => "nothing of mine was running",
+            Err(e) => return wrong(&e),
+        };
+        CallToolResult::success(vec![ContentBlock::text(said)])
+    }
+}
+
+impl Server {
+    /// @work begun, if nothing else is under way, and its answer if it is quick.
+    async fn begin(
+        &self,
+        what: &'static str,
+        work: impl FnOnce() -> Result<Done, String> + Send + 'static,
+    ) -> CallToolResult {
+        {
+            let mut now = self.work.lock().await;
+            // An answer nobody came for is of no more use.
+            if let Some((was, _)) = now.as_ref().filter(|(_, w)| !w.is_finished()) {
+                return wrong(&format!("the {was} from before is still going on: call wait for its answer first"));
+            }
+            *now = Some((what, tokio::task::spawn_blocking(work)));
+        }
+        self.patiently().await
+    }
+
+    /// The answer of what is under way, or that it goes on.
+    async fn patiently(&self) -> CallToolResult {
+        let mut now = self.work.lock().await;
+        let Some((what, work)) = now.as_mut() else { return wrong("nothing is going on") };
+        let Ok(ended) = tokio::time::timeout(PATIENCE, work).await else {
+            let said = json!({"still_going_on": what, "next": "call wait to get its answer"});
+            return CallToolResult::success(vec![ContentBlock::text(said.to_string())]);
+        };
+        *now = None;
+        match ended.unwrap_or_else(|e| Err(e.to_string())) {
+            Ok(done) => {
+                let mut all = vec![ContentBlock::text(done.said.to_string())];
+                for p in done.pictures {
+                    let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                    let kind = if name.ends_with(".png") { "image/png" } else { "image/jpeg" };
+                    if let Ok(b) = std::fs::read(&p) {
+                        all.extend([ContentBlock::text(format!("Picture: {name}")), image(&b, kind)]);
+                    }
+                }
+                CallToolResult::success(all)
+            }
+            Err(e) => wrong(&e),
+        }
+    }
+}
+
+fn lock(desk: &std::sync::Mutex<Desk>) -> std::sync::MutexGuard<'_, Desk> {
+    desk.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The desk, unless a project is being opened on it.
+fn free(desk: &std::sync::Mutex<Desk>) -> Result<std::sync::MutexGuard<'_, Desk>, String> {
+    desk.try_lock().map_err(|_| "a project is still being opened: call wait first".to_string())
+}
+
+fn image(bytes: &[u8], kind: &str) -> ContentBlock {
+    ContentBlock::image(base64::engine::general_purpose::STANDARD.encode(bytes), kind)
+}
+
+/// What went wrong, for the AI to read and put right.
+fn wrong(e: &str) -> CallToolResult {
+    CallToolResult::error(vec![ContentBlock::text(e.to_string())])
+}
+
+#[tool_handler]
+impl ServerHandler for Server {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_server_info(Implementation::new("kode-emu", env!("CARGO_PKG_VERSION")).with_title("Kode Emu"))
+            .with_instructions(
+                "An emulator of the Kode Dot, a pocket-sized ESP32-P4 device, with the parts wired to it and what they \
+                 move in real physics. Use it to make an invention and to prove that it works before anyone buys or \
+                 builds anything. Read guide first; then open the project, test it, and look at the pictures. Say that \
+                 it works only after a test has passed, and say what the test did not cover.",
+            )
+    }
+}
+
+/// Until the client goes: its exit code.
+pub async fn serve() -> i32 {
+    let desk = Arc::new(std::sync::Mutex::new(Desk::default()));
+    let server = Server { desk: desk.clone(), work: Arc::default() };
+    // A client that is quit may only send a signal: the emulator goes too.
+    let mut stop = crate::run::stopped();
+    let code = tokio::select! {
+        ended = async {
+            let running = server.serve(rmcp::transport::stdio()).await.map_err(|e| e.to_string())?;
+            running.waiting().await.map_err(|e| e.to_string())
+        } => match ended {
+            Ok(_) => 0,
+            Err(e) => {
+                eprintln!("kode-emu mcp: {e}");
+                1
+            }
+        },
+        _ = stop.changed() => 0,
+    };
+    // One that is still opening holds the desk; its end is its stdin's, closed as this process goes.
+    if let Ok(mut d) = desk.try_lock() {
+        d.close();
+    }
+    code
+}

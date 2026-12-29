@@ -24,7 +24,7 @@ DARK, BLUE = ".15 .157 .169 1", ".12 .62 .86 1"
 
 
 def export(to: Path) -> dict:
-    """SolidCraft's MJCF in @to, the pieces in models/; its parameters, mm."""
+    """SolidCraft's MJCF in @to, the pieces beside it; its parameters, mm."""
     with solidcraft.session() as d:
         d.call("doc.open", path=str(DESIGN))
         d.call("file.export_mjcf", path=str(to / "robot.xml"))
@@ -32,6 +32,8 @@ def export(to: Path) -> dict:
         d.call("file.export_urdf", path=str(to / "robot.urdf"), chord=0.05)
         for body, file in PRINTED.items():
             d.call("file.export", path=str(to / f"{file}.stl"), bodies=[body], chord=0.05, flat_faces="compact", curved_faces="chord")
+            # What is seen: its colours, ten times finer curves.
+            d.call("file.export", path=str(to / f"{file}.glb"), bodies=[body], chord=0.005, hierarchy=False)
         got = d.call("parameters.list")
     rows = got.get("parameters", got) if isinstance(got, dict) else got
     return {r["name"]: r["value"] for r in rows if isinstance(r.get("value"), (int, float))}
@@ -210,7 +212,8 @@ if __name__ == "__main__":
         p = export(work)
         MODELS.mkdir(exist_ok=True)
         for f in PRINTED.values():
-            (MODELS / f"{f}.stl").write_bytes((work / f"{f}.stl").read_bytes())
+            for kind in ("stl", "glb"):
+                (MODELS / f"{f}.{kind}").write_bytes((work / f"{f}.{kind}").read_bytes())
         # On the bump's straight, just past a stop, facing +x.
         (HERE / "robot.xml").write_text(robot(work, p).replace("ROBOT_AT", f"-0.112 {-R / 1000} 0"))
     (HERE / "track.xml").write_text(track())

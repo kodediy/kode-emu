@@ -1,0 +1,11 @@
+{ "settle_s": 3, "timeout_s": 600, "steps": [
+  { "expect_console": "Press the top button", "timeout_s": 20 },
+  { "expect": { "body": "robot", "moved_mm": { "below": 2 } }, "for_s": 1, "say": "It waits for the button" },
+  { "button": "top", "say": "Press the top button" },
+  { "expect": { "body": "robot", "moved_mm": { "above": 100 } }, "timeout_s": 10, "say": "It follows the line" },
+  { "expect_console": "Carrying it", "timeout_s": 100, "say": "It finds the pot and lifts it" },
+  { "expect": { "body": "pot", "z_mm": { "above": 40 } }, "timeout_s": 2 },
+  { "picture": "carrying" },
+  { "expect_console": "Done", "timeout_s": 90, "say": "It leaves it at the next stop" },
+  { "expect": { "body": "pot", "tilt_deg": { "below": 5 } }, "timeout_s": 3 },
+  { "picture": "done" } ] }

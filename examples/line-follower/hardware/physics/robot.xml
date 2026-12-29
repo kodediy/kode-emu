@@ -26,7 +26,7 @@
   <worldbody>
     <body name="robot" pos="-0.112 -0.19 0">
       <freejoint/>
-      <inertial pos="0.0339305 0.000576616 0.0543571" mass="0.29186" fullinertia="0.000367586 0.000456848 0.000311506 1.92981e-06 1.87717e-06 -7.08594e-07"/>
+      <inertial pos="0.0339303 0.000576614 0.0543569" mass="0.291861" fullinertia="0.000367589 0.000456852 0.000311507 1.92979e-06 1.87533e-06 -7.08626e-07"/>
       <geom class="drawn" mesh="chassis" pos="0 0 0" rgba=".15 .157 .169 1"/>
       <geom class="drawn" mesh="cradle" pos="0 0 0" rgba=".15 .157 .169 1"/>
       <geom class="drawn" mesh="pivot" pos="0 0 0" rgba=".15 .157 .169 1"/>
@@ -50,19 +50,19 @@
       <site name="distance-sensor" pos="0.08 0 0.02" quat="0.75471 0 0.656059 0" size="0.0012"/>
       <body name="left wheel" pos="0 0.0482 0.03446">
         <inertial pos="-2.05611e-14 0.000627097 -3.76303e-13" mass="0.0230002" fullinertia="9.27911e-06 1.55964e-05 9.27961e-06 -3.92414e-19 -6.211e-18 -1.45181e-17"/>
-        <joint name="LeftWheel" class="gearbox" axis="0 1 0"/>
+        <joint name="tt-motor-left" class="gearbox" axis="0 1 0"/>
         <geom name="left tyre" class="touch" type="cylinder" size="0.03446 0.0062" quat="1 1 0 0" friction="0.9 .005 .0001"/>
         <site name="kode:tt-wheel/tt-wheel-left" pos="0 0.0125 0" xyaxes="0 0 -1 -1 0 0"/>
       </body>
       <body name="right wheel" pos="0 -0.0482 0.03446">
         <inertial pos="-2.05611e-14 -0.000627097 3.76317e-13" mass="0.0230002" fullinertia="9.27911e-06 1.55964e-05 9.27961e-06 3.92414e-19 6.211e-18 -1.45181e-17"/>
-        <joint name="RightWheel" class="gearbox" axis="0 1 0"/>
+        <joint name="tt-motor-right" class="gearbox" axis="0 1 0"/>
         <geom name="right tyre" class="touch" type="cylinder" size="0.03446 0.0062" quat="1 1 0 0" friction="0.9 .005 .0001"/>
         <site name="kode:tt-wheel/tt-wheel-right" pos="0 -0.0125 0" xyaxes="0 0 1 -1 0 0"/>
       </body>
       <body name="lift" pos="0.032 0 0.06">
-        <inertial pos="0.0593008 0.000240257 -0.0388781" mass="0.0268442" fullinertia="2.627e-05 2.00333e-05 3.70787e-05 3.82461e-07 6.7071e-06 -2.50745e-07"/>
-        <joint name="Lift" axis="0 -1 0" range="0 .6109" damping=".01686" armature="5e-5"/>
+        <inertial pos="0.0592986 0.000240248 -0.0388767" mass="0.0268452" fullinertia="2.62716e-05 2.00383e-05 3.70822e-05 3.82446e-07 6.70941e-06 -2.50735e-07"/>
+        <joint name="servo" axis="0 -1 0" range="0 .6109" damping=".01686" armature="5e-5"/>
         <geom class="drawn" mesh="lift-arm" pos="-0.032 0 -0.06" rgba=".15 .157 .169 1"/>
         <geom class="drawn" mesh="fork" pos="-0.032 0 -0.06" rgba=".12 .62 .86 1"/>
         <geom name="fork" class="touch" type="box" pos="0.0616 0 -0.05" size="0.0066 0.0375 0.003"/>

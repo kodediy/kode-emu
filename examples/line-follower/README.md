@@ -15,12 +15,12 @@ hardware/assembly.json              how it is put together
 hardware/design/                    the SolidCraft model: the original
 hardware/models/                    the pieces: .stl for the physics, .glb to be seen
 hardware/print/                     the pieces to print, with finer curves
-hardware/physics/                   make.py turns the design into robot.xml and track.xml; scene.xml joins them
+hardware/physics/                   design.xml, which Kode Emu makes from the design; track.xml, from make.py; scene.xml joins them
 firmware/line_follower/             the app, made from kode-app-template: kode-sdk and kode-robotics-sdk
 ```
 
-The design comes first: change `design/`, run `physics/make.py`, and the weights,
-the joints, the pieces and the sensors' places follow.
+The design comes first: change `design/` and open the project, and the weights,
+the joints, the pieces, their files to print and the sensors' places follow.
 
 ## What it does not see
 

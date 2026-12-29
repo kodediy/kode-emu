@@ -148,7 +148,7 @@ pub fn project(dir: &Path, app: Option<PathBuf>) -> Result<Opened, Said> {
     notes.extend(kode.not_to_print());
     if let Some(scene) = kode.scene() {
         let wired = parts::wired(&kode.j3);
-        let world = kode_physics::World::open(&scene, &wired)
+        let mut world = kode_physics::World::open(&scene, &wired)
             .map_err(|e| said!("How it moves cannot be read (hardware/physics/scene.xml): {0}", e))?;
         let scene = world.scene();
         let moved = |s: &str| {
@@ -163,6 +163,15 @@ pub fn project(dir: &Path, app: Option<PathBuf>) -> Result<Opened, Said> {
         for s in world.blind() {
             notes
                 .push(said!("{0} sees nothing: hardware/physics/scene.xml has no site called like it", kode.id_of(&s)));
+        }
+        for s in world.sunk() {
+            let mm = |v: f64| format!("{:.1}", v * 1000.0);
+            let at = s.at.map(mm).join(", ");
+            let [a, b] = s.bodies;
+            notes.push(match s.joint {
+                None => said!("What {0} and {1} touch with are {2} mm into each other at {3} mm, and the pieces are not: the physics fills a hollow there", a, b, mm(s.deep), at),
+                Some((j, far)) => said!("What {0} and {1} touch with go {2} mm into each other at {3} mm with {4} at {5}, and the pieces do not: the physics fills a hollow there", a, b, mm(s.deep), at, j, format!("{far:.2}")),
+            });
         }
     }
     let title = kode.title();

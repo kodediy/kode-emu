@@ -124,6 +124,12 @@ impl KodeProject {
         crate::design::Turns {
             servos: wired.servos.iter().map(|s| self.id_of(s)).collect(),
             motors: wired.motors.iter().map(|m| self.id_of(&m.part)).collect(),
+            prints: self.parts["parts"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|p| Some((p["id"].as_str()?.into(), p["print"]["file"].as_str()?.into())))
+                .collect(),
         }
     }
 

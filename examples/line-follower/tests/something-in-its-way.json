@@ -1,4 +1,5 @@
 { "settle_s": 1, "timeout_s": 600, "steps": [
+  { "expect_console": "Press the top button", "timeout_s": 20 },
   { "put": "post", "to_mm": [185, -189], "say": "The post stands on the line, past the bump" },
   { "button": "top", "say": "Press the top button" },
   { "expect_console": "Something is in the way", "timeout_s": 6, "say": "It sees the post and stops" },

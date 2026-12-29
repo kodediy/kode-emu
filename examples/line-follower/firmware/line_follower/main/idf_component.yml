@@ -13,3 +13,7 @@ dependencies:
     git: https://github.com/kodediy/kode-robotics-sdk.git
     path: components/robotics
     version: v0.1.1
+  kodediy/robotics_sys:
+    git: https://github.com/kodediy/kode-robotics-sdk.git
+    path: components/robotics_sys
+    version: v0.1.1

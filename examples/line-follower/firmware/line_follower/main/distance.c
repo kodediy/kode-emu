@@ -33,6 +33,8 @@
 #define MODEL_ID        0xEACCU
 #define PERIOD_MS       33U
 #define STATUS_GOOD     9U
+#define ASK_MS          2U       /**< in_time() asks this often...  */
+#define ASKS_MAX        170U     /**< ...and this many times at most. */
 
 static const uint8_t s_settings[] = {
     0x00, 0x00, 0x00, 0x01, 0x02, 0x00, 0x02, 0x08, 0x00, 0x08, 0x10, 0x01, 0x01,
@@ -44,8 +46,26 @@ static const uint8_t s_settings[] = {
     0x0e, 0x00, 0x00, 0x02, 0xc7, 0xff, 0x9b, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00,
 };
 
-static i2c_master_dev_handle_t s_dev;
-static uint16_t s_mm = DISTANCE_NONE;
+static i2c_master_bus_handle_t s_bus;                 /**< The module's pair, as the app's bus.  */
+static i2c_master_dev_handle_t s_dev;                 /**< The sensor on it; NULL until started. */
+static uint16_t                s_mm = DISTANCE_NONE;  /**< The last measurement.                 */
+
+/** @brief Let the bus go, of a module that has left. */
+static void drop_bus(void)
+{
+    if ( NULL != s_dev )
+    {
+        (void)i2c_master_bus_rm_device(s_dev);
+        s_dev = NULL;
+    }
+    if ( NULL != s_bus )
+    {
+        (void)i2c_del_master_bus(s_bus);
+        s_bus = NULL;
+        (void)robotics_i2c_return();
+    }
+    s_mm = DISTANCE_NONE;
+}
 
 static bool put(uint16_t reg, const uint8_t *data, size_t n)
 {
@@ -78,13 +98,13 @@ static bool ready(void)
 /** @brief @p what, asked every 2 ms for up to a third of a second. */
 static bool in_time(bool (*what)(void))
 {
-    for ( int i = 0; i < 170; i++ )
+    for ( uint32_t i = 0U; ASKS_MAX > i; i++ )
     {
         if ( what() )
         {
             return true;
         }
-        kode_delay(2);
+        kode_delay(ASK_MS);
     }
     return false;
 }
@@ -92,15 +112,15 @@ static bool in_time(bool (*what)(void))
 static bool booted(void)
 {
     uint8_t v = 0U;
-    return get(BOOTED, &v, 1U) && (v != 0U);
+    return get(BOOTED, &v, 1U) && (0U != v);
 }
 
 bool distance_begin(void)
 {
     uint8_t scl, sda, two[2];
     robotics_status_t st;
-    i2c_master_bus_handle_t bus = NULL;
 
+    drop_bus();
     if ( !robotics_i2c_lend(&scl, &sda) || !robotics_status(&st) )
     {
         return false;
@@ -117,8 +137,8 @@ bool distance_begin(void)
         .device_address = ADDRESS,
         .scl_speed_hz = SPEED_HZ,
     };
-    if ( (i2c_new_master_bus(&bus_cfg, &bus) != ESP_OK)
-      || (i2c_master_bus_add_device(bus, &dev_cfg, &s_dev) != ESP_OK)
+    if ( (i2c_new_master_bus(&bus_cfg, &s_bus) != ESP_OK)
+      || (i2c_master_bus_add_device(s_bus, &dev_cfg, &s_dev) != ESP_OK)
       || !in_time(booted)
       || !get(MODEL, two, 2U) || ((((uint32_t)two[0] << 8) | two[1]) != MODEL_ID)
       || !put(SETTINGS, s_settings, sizeof s_settings) )
@@ -141,11 +161,15 @@ uint16_t distance_mm(void)
 {
     uint8_t v[2], status;
 
-    if ( (s_dev != NULL) && ready() )
+    if ( (NULL != s_dev) && ready() )
     {
         if ( get(RANGE_STATUS, &status, 1U) && get(RANGE_MM, v, 2U) )
         {
-            s_mm = ((status & 0x1FU) == STATUS_GOOD) ? (uint16_t)(((uint16_t)v[0] << 8) | v[1]) : DISTANCE_NONE;
+            s_mm = DISTANCE_NONE;
+            if ( STATUS_GOOD == (status & 0x1FU) )
+            {
+                s_mm = (uint16_t)(((uint16_t)v[0] << 8) | v[1]);
+            }
         }
         (void)put8(CLEAR, 1U);
     }

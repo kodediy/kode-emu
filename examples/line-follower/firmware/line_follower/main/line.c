@@ -1,12 +1,11 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /**
  * @file line.c
- * @brief The three eyes that look at the floor, on the Robotics' GPIO16, 17 and 18.
+ * @brief The three eyes that look at the floor.
  */
 #include "line.h"
 
 #include <math.h>
-#include <stdint.h>
 
 #include "robotics_sys.h"
 
@@ -24,11 +23,11 @@ static uint8_t s_pin[EYES];                                   /**< Their pins.  
 static float   s_white[EYES] = { WHITE_MV, WHITE_MV, WHITE_MV };   /**< The least each has read, mV. */
 static float   s_black[EYES] = { BLACK_MV, BLACK_MV, BLACK_MV };   /**< And the most.                */
 
-void line_begin(void)
+void line_begin(uint8_t left, uint8_t middle, uint8_t right)
 {
-    s_pin[0] = robotics_sys_header_position(ROBOTICS_BSP_POSITION_J404_3);
-    s_pin[1] = robotics_sys_header_position(ROBOTICS_BSP_POSITION_J404_4);
-    s_pin[2] = robotics_sys_header_position(ROBOTICS_BSP_POSITION_J404_5);
+    s_pin[0] = robotics_sys_header_position(left);
+    s_pin[1] = robotics_sys_header_position(middle);
+    s_pin[2] = robotics_sys_header_position(right);
 }
 
 /**

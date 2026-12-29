@@ -67,7 +67,13 @@ impl Vl53l1x {
             // Its line rests high unless bit 4 says it is high when it has something.
             GPIO_STATUS => u8::from(self.ready == (self.at(GPIO_CTRL) & 0x10 == 0)),
             // As the chip has them: 9 is a good one, 4 too little light back.
-            RANGE_STATUS => if self.got.is_some() { 9 } else { 4 },
+            RANGE_STATUS => {
+                if self.got.is_some() {
+                    9
+                } else {
+                    4
+                }
+            }
             RANGE_MM => mm[0],
             0x0097 => mm[1],
             _ => self.at(r),

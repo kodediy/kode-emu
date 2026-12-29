@@ -59,7 +59,8 @@ extern "C" {
     fn kp_geom(m: *const Model, i: c_int, g: *mut Geom);
     fn kp_site(m: *const Model, i: c_int, body: *mut c_int, pos: *mut f64, quat: *mut f64);
     fn kp_speed(m: *const Model, d: *const Data, i: c_int) -> f64;
-    fn kp_look(m: *const Model, d: *const Data, site: c_int, way: *const f64, light: *mut f64, facing: *mut f64) -> f64;
+    fn kp_look(m: *const Model, d: *const Data, site: c_int, way: *const f64, light: *mut f64, facing: *mut f64)
+        -> f64;
     #[allow(clippy::too_many_arguments)]
     fn kp_mesh(
         m: *const Model,
@@ -335,7 +336,8 @@ impl World {
             if let Some(p) = wired.rangers.iter().find(|p| same(p, &name)) {
                 w.rangers.push((p.clone(), i));
             }
-            let eye = wired.eyes.iter().find(|e| name.split_once(':').is_some_and(|(p, n)| same(p, &e.part) && n == e.pin));
+            let eye =
+                wired.eyes.iter().find(|e| name.split_once(':').is_some_and(|(p, n)| same(p, &e.part) && n == e.pin));
             w.eyes.extend(eye.map(|e| (e.clone(), i)));
         }
         let seen = |e: &Eye| w.eyes.iter().any(|(s, _)| s.gpio == e.gpio);
@@ -526,7 +528,10 @@ impl World {
                 (r * a.cos(), r * a.sin())
             })
         };
-        let rays = ring(0.0, 1).chain(ring(RANGE_CONE * 0.35, 6)).chain(ring(RANGE_CONE * 0.7, 10)).chain(ring(RANGE_CONE, 14));
+        let rays = ring(0.0, 1)
+            .chain(ring(RANGE_CONE * 0.35, 6))
+            .chain(ring(RANGE_CONE * 0.7, 10))
+            .chain(ring(RANGE_CONE, 14));
         let hits: Vec<(f64, f64)> = rays
             .filter_map(|(x, y)| self.look(site, x, y))
             .map(|(far, light, facing)| (far, light * facing / far.max(0.01).powi(2)))

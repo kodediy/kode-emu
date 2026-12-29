@@ -150,7 +150,8 @@ pub fn project(dir: &Path, app: Option<PathBuf>) -> Result<Opened, Said> {
             ));
         }
         for s in world.blind() {
-            notes.push(said!("{0} sees nothing: hardware/physics/scene.xml has no site called like it", kode.id_of(&s)));
+            notes
+                .push(said!("{0} sees nothing: hardware/physics/scene.xml has no site called like it", kode.id_of(&s)));
         }
     }
     let title = kode.title();

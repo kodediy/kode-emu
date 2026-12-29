@@ -307,11 +307,7 @@ fn position(v: &Value) -> Option<u8> {
 
 /// The GPIOs kode-emu reads for its own parts (a LED's level or PWM).
 pub fn outputs(parts: &[Plugged]) -> Vec<u8> {
-    parts
-        .iter()
-        .filter(|p| p.kind.id == "led")
-        .flat_map(|p| p.pins.values().filter_map(|pos| gpio(*pos)))
-        .collect()
+    parts.iter().filter(|p| p.kind.id == "led").flat_map(|p| p.pins.values().filter_map(|pos| gpio(*pos))).collect()
 }
 
 /// A servo: its pulses are said as they change, for a physics engine.
@@ -588,7 +584,8 @@ mod tests {
         let left = json!({"name": "left", "kind": "tt_motor", "pins": {"1": "IO20", "2": "IO21"}});
         let lift = json!({"name": "lift", "kind": "sg90", "pins": {"SIG": "IO11"}});
         let laser = json!({"name": "laser", "kind": "vl53l1x", "pins": {"SCL": "IO8", "SDA": "IO9"}});
-        let line = json!({"name": "line", "kind": "line_sensor", "pins": {"OUT1": "IO16", "OUT2": "IO17", "OUT3": "IO18"}});
+        let line =
+            json!({"name": "line", "kind": "line_sensor", "pins": {"OUT1": "IO16", "OUT2": "IO17", "OUT3": "IO18"}});
         // Whichever is said first.
         for list in [json!([robotics, left, lift, laser, line]), json!([line, laser, lift, left, robotics])] {
             let j3 = plan(&list).unwrap();

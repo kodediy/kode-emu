@@ -413,9 +413,16 @@ mod tests {
             {"id": "lift", "name": "Kode micro servo", "emulate": "sg90"},
             {"id": "line", "name": "Line sensor", "emulate": "line_sensor"},
             {"id": "laser", "name": "VL53L1X"}]);
-        let wires = [("left.1", "robotics.AOUT1"), ("left.2", "robotics.AOUT2"), ("lift.SIG", "robotics.GPIO11"),
-            ("line.OUT1", "robotics.GPIO16"), ("line.OUT2", "robotics.GPIO17"), ("line.OUT3", "robotics.GPIO18"),
-            ("laser.SCL", "robotics.GPIO8"), ("laser.SDA", "robotics.GPIO9")];
+        let wires = [
+            ("left.1", "robotics.AOUT1"),
+            ("left.2", "robotics.AOUT2"),
+            ("lift.SIG", "robotics.GPIO11"),
+            ("line.OUT1", "robotics.GPIO16"),
+            ("line.OUT2", "robotics.GPIO17"),
+            ("line.OUT3", "robotics.GPIO18"),
+            ("laser.SCL", "robotics.GPIO8"),
+            ("laser.SDA", "robotics.GPIO9"),
+        ];
         let (j3, notes) = wired(parts, &wires).unwrap();
         assert!(notes.is_empty(), "{notes:?}");
         assert_eq!(j3.len(), 5);

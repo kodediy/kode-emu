@@ -1,0 +1,17 @@
+{ "settle_s": 1, "timeout_s": 600, "steps": [
+  { "expect_console": "Press the top button", "timeout_s": 20 },
+  { "button": "top", "say": "Press the top button" },
+  { "wait": 1 },
+  { "button": "top", "say": "Press it again on the way" },
+  { "expect_console": "Stopped", "timeout_s": 1, "say": "It stops" },
+  { "wait": 0.5 },
+  { "expect": { "motor": "tt-motor-left", "rpm": { "above": -1, "below": 1 } }, "for_s": 1 },
+  { "button": "top", "say": "And goes on" },
+  { "expect_console": "Carrying it", "timeout_s": 60 },
+  { "wait": 1.5 },
+  { "button": "top", "say": "It stops with the pot up" },
+  { "wait": 0.5 },
+  { "expect": { "motor": "tt-motor-left", "rpm": { "above": -1, "below": 1 } }, "for_s": 1 },
+  { "expect": { "body": "pot", "z_mm": { "above": 40 } }, "timeout_s": 0 },
+  { "button": "top", "say": "And takes it to its place" },
+  { "expect_console": "Done", "timeout_s": 60 } ] }

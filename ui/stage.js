@@ -52,9 +52,12 @@ export class Stage {
     new ResizeObserver(() => this.fit()).observe(host);
     this.fit();
     this.last = 0;
+    this.took = 0;   // the last picture, in ms of this page's own work
     r.setAnimationLoop((now) => {
+      const from = performance.now();
       this.step(now);
       if (!UNSEEN) this.draw();
+      this.took = performance.now() - from;
     });
   }
 

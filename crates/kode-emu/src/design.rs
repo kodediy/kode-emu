@@ -590,29 +590,6 @@ fn escaped(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('"', "&quot;")
 }
 
-/// What Kode's own things weigh and touch with, in the frame of the site that
-/// says where each is (docs/MAKING.md). Weights of the Kode Dot, the Robotics
-/// and the wheel are estimates; the servo's and the motor's, a data sheet's.
-fn kodes(what: &str) -> Option<&'static str> {
-    Some(match what {
-        "kode:dot" => r#"<geom type="box" pos="0 -.01118 -.00975" size=".0233 .03852 .00975" mass=".085" group="3"/>"#,
-        "kode:robotics" => r#"<geom type="box" pos="0 0 .00293" size=".0235 .0226 .006" mass=".020" group="3"/>"#,
-        "kode:servo" => {
-            r#"<geom type="box" pos="0 .0054 .0114" size=".0061 .0114 .0114" mass=".0134" group="3"/>
-@<geom type="box" pos="0 .0054 .01725" size=".0061 .01625 .00125" mass="0" group="3"/>"#
-        }
-        // Inside what holds it: it weighs, and touches nothing.
-        "kode:tt-motor" | "kode:dc-motor" => {
-            r#"<geom type="box" pos="0 -.0237 -.0094" size=".01125 .035 .0094" mass=".0306" group="3" contype="0" conaffinity="0"/>"#
-        }
-        // Half as wide as it is: MuJoCo rests a cylinder on its two ends, and it would not turn on the spot.
-        "kode:tt-wheel" => {
-            r#"<geom type="cylinder" pos="0 0 -.0125" size=".03446 .0062" mass=".023" friction=".9 .005 .0001" group="3"/>"#
-        }
-        _ => return None,
-    })
-}
-
 struct Component {
     name: String,
     /// One of Kode's own things, there to see how the rest fits.
@@ -853,9 +830,9 @@ impl<'a> Made<'a> {
                     let called = found(written, |n| self.frames.get(n).cloned()).unwrap_or_else(|| written.into());
                     let kind = called.split('/').next().unwrap_or("");
                     let _ = writeln!(out, r#"{pad}<site name="{}" {} size=".0012"/>"#, escaped(&called), Pose::of(n));
-                    if let Some(shapes) = kodes(kind) {
+                    if let Some(shapes) = crate::library::part(kind).and_then(crate::library::Part::geoms) {
                         self.weighed.extend(at.attribute("name").map(str::to_string));
-                        let shapes = shapes.replace("\n@", &format!("\n{pad}  "));
+                        let shapes = shapes.join(&format!("\n{pad}  "));
                         let part = called.split_once('/').map_or("", |(_, id)| id);
                         let own = self.call(format!("{} {part}", kind.trim_start_matches("kode:")).trim_end());
                         let _ = writeln!(
@@ -999,7 +976,7 @@ mod tests {
         assert_eq!(text.matches(r#"mesh="leg""#).count(), 2);
         // Kode's: a point draws it and weighs it, and its joint has what turns inside.
         has(r#"<site name="kode:tt-wheel/left""#);
-        has(r#"mass=".023""#);
+        has(r#"mass="0.023""#);
         has(r#"<joint name="left" type="hinge" axis="0 1 0" armature="1.7e-4""#);
         assert!(!text.contains("<body name=\"dot\""), "{text}");
         has(r#"<motor name="left" joint="left"/>"#);

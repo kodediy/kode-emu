@@ -29,7 +29,7 @@ const say = (l) => console.log(JSON.stringify({ version: l.version, pictures: l.
 const start = await until("the app is on and the tower stands", (l) => l.ready && top(l) > 30, 90);
 await picture("1-start");
 buttons(TOP); await wait(300); buttons(0);
-await until("the arm moves", (l) => Math.abs(l.servos.shoulder.angle - start.servos.shoulder.angle) > 0.1, 30);
+await until("the arm moves", (l) => Math.abs(l.servos["servo-shoulder"].angle - start.servos["servo-shoulder"].angle) > 0.1, 30);
 await wait(5000);
 const busy = await look();
 say(busy);
@@ -38,7 +38,7 @@ await until("the tower is down", (l) => top(l) < 25, 60);
 await wait(1500);
 await picture("3-down");
 ws.send(JSON.stringify({ power: "again" }));
-const end = await until("it starts again, with the tower up", (l) => l.ready && top(l) > 30 && Math.abs(l.servos.shoulder.angle) < 0.5, 60);
+const end = await until("it starts again, with the tower up", (l) => l.ready && top(l) > 30 && Math.abs(l.servos["servo-shoulder"].angle) < 0.5, 60);
 await picture("4-again");
 say(end);
 ws.close();

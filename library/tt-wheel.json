@@ -1,0 +1,18 @@
+{
+  "part": "kode:tt-wheel",
+  "name": {"en": "TT motor wheel", "es": "Rueda del motor TT"},
+  "summary": {
+    "en": "Goes on the shaft of a TT motor. It has a tyre, 69 mm across.",
+    "es": "Va en el eje de un motor TT. Lleva neumático y mide 69 mm de diámetro."
+  },
+  "kind": "mechanical",
+  "provisional": false,
+  "model": "tt-wheel.glb",
+  "acts_as": null,
+  "pins": [],
+  "options": {},
+  "figures": {
+    "weight": {"value": 23, "unit": "g", "origin": "estimate", "source": {"en": "Not weighed yet", "es": "Sin pesar todavía"}}
+  },
+  "shapes": [{"type": "cylinder", "pos": [0, 0, -0.0125], "size": [0.03446, 0.0062], "friction": [0.9, 0.005, 0.0001]}]
+}

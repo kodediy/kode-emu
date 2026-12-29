@@ -1,0 +1,13 @@
+{
+  "part": "kode:camera",
+  "name": {"en": "Camera module", "es": "Módulo Camera"},
+  "summary": {"en": "Plugs into the Kode Dot and gives it a camera.", "es": "Se enchufa al Kode Dot y le pone una cámara."},
+  "kind": "module",
+  "provisional": false,
+  "model": "camera-module.glb",
+  "acts_as": "ov5640",
+  "pins": [],
+  "options": {},
+  "figures": {},
+  "shown_only": true
+}

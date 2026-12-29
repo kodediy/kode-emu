@@ -31,6 +31,11 @@ const IN = 2.5;
 /** How far behind the case what is inside lies, in mm: how much its finish blurs it. */
 const BEHIND = 3;
 
+/** Under this on the screen, in CSS pixels across, nobody sees through it: it
+ *  is drawn dark and plain, and the table once and not twice. A little more to
+ *  come back, so that it does not flicker between the two. */
+const SEEN = { from: 80, to: 66 };
+
 /** Light kept after each millimetre, where the model does not say. The pigment
  *  of renders-3d's translucent_black_plastic: 0.75 per mm, (0.17, 0.13, 0.09). */
 const KEPT = [0.17, 0.13, 0.09].map((c) => Math.exp(-0.75 * (1 - c)));
@@ -52,16 +57,25 @@ export class Smoke {
     const near = { value: 0 }, make = (fragmentShader, more) => new THREE.ShaderMaterial({ vertexShader, fragmentShader, uniforms: { near }, ...more });
     const solid = make(inside, { side: THREE.DoubleSide });
     const clear = make(plastic, { side: THREE.DoubleSide, forceSinglePass: true, transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor });
+    const cases = [];
     model.traverse((o) => {
       if (!o.isMesh || SMALL.test(o.name)) return;
       const smoked = o.material.transmission > 0;
-      if (smoked) o.material = this.smoked(o.material);
+      if (smoked) { const plain = this.plain(o.material); o.material = this.smoked(o.material); cases.push({ o, clear: o.material, plain }); }
       const m = new THREE.Mesh(o.geometry, smoked ? clear : solid);
       m.matrixAutoUpdate = false;
       m.matrixWorld = o.matrixWorld;   // the same one: it goes where the part goes
       this.scene.add(m);
     });
-    this.models.push({ model, near });
+    model.updateWorldMatrix(true, true);
+    const ball = new THREE.Box3().setFromObject(model).getBoundingSphere(new THREE.Sphere());
+    this.models.push({ model, near, cases, across: ball.radius * 2, clear: true });
+  }
+
+  /** As it is seen from far: dark, with a little of what is inside. */
+  plain(from) {
+    const m = from.clone();
+    return Object.assign(m, { transmission: 0, transparent: true, opacity: 0.8, color: new THREE.Color("#1a1714"), side: THREE.FrontSide });
   }
 
   smoked(from) {
@@ -101,7 +115,14 @@ float crossed( vec2 uv ) {
     scene.updateMatrixWorld();
     camera.updateMatrixWorld();
     const eye = camera.getWorldPosition(new THREE.Vector3());
-    for (const { model, near } of this.models) near.value = eye.distanceTo(new THREE.Vector3().setFromMatrixPosition(model.matrixWorld));
+    const pixels = r.domElement.clientHeight * camera.projectionMatrix.elements[5] / 2;
+    for (const m of this.models) {
+      m.near.value = eye.distanceTo(new THREE.Vector3().setFromMatrixPosition(m.model.matrixWorld));
+      const clear = m.across / m.near.value * pixels > (m.clear ? SEEN.to : SEEN.from);
+      if (clear !== m.clear) for (const c of m.cases) c.o.material = clear ? c.clear : c.plain;
+      m.clear = clear;
+    }
+    if (!this.models.some((m) => m.clear)) return;
     r.getDrawingBufferSize(this.size.value);
     this.target.setSize(this.size.value.x, this.size.value.y);
     const alpha = r.getClearAlpha();

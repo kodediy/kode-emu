@@ -3,7 +3,7 @@
  * @file servo_arm_main.c
  * @brief An arm of two micro servos: the top button makes it write KODE in the air and knock a tower down.
  *
- * The shoulder's servo is on IO12 and the elbow's on IO13. The app only knows
+ * Where each servo is wired is in hardware/circuit.json, and in pins.h from it. The app only knows
  * the arm's lengths: it works out both angles and sends the pulses.
  *
  * The pulses come from the MCPWM and not from kode_pin_write_pwm(), whose duty
@@ -19,10 +19,9 @@
 #include "freertos/task.h"
 
 #include "kode.h"
+#include "pins.h"
 
 /* ---- The servos ---- */
-#define SHOULDER_PIN   12        /**< The shoulder's signal.                       */
-#define ELBOW_PIN      13        /**< The elbow's signal.                          */
 #define FRAME_MS       20U       /**< A hobby servo's frame: 50 Hz.                */
 #define TICK_HZ        1000000U  /**< The MCPWM counts microseconds.               */
 #define PULSE_MID_US   1500.0f   /**< The pulse at 0 degrees, the arm straight up. */
@@ -86,8 +85,8 @@ static void servos_start(void)
     ESP_ERROR_CHECK(mcpwm_new_timer(&timer_cfg, &timer));
     ESP_ERROR_CHECK(mcpwm_new_operator(&oper_cfg, &oper));
     ESP_ERROR_CHECK(mcpwm_operator_connect_timer(oper, timer));
-    s_shoulder = servo_new(oper, SHOULDER_PIN);
-    s_elbow = servo_new(oper, ELBOW_PIN);
+    s_shoulder = servo_new(oper, SERVO_SHOULDER_PIN);
+    s_elbow = servo_new(oper, SERVO_ELBOW_PIN);
     ESP_ERROR_CHECK(mcpwm_timer_enable(timer));
     ESP_ERROR_CHECK(mcpwm_timer_start_stop(timer, MCPWM_TIMER_START_NO_STOP));
 }

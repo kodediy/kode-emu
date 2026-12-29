@@ -6,8 +6,7 @@ set -eu
 app=$1
 out=$2
 mkdir -p "$out"
-looks=$(dirname "$app")/kode-emu-looks
-mkdir -p "$looks"
+logs=$HOME/Library/Logs/Kode\ Emu
 "$app/Contents/MacOS/kode-emu-app" > "$out/said.log" 2>&1 &
 pid=$!
 # A picture, but not at any price: the Mac may ask first who may take one.
@@ -33,9 +32,9 @@ tried=0
 node "$(dirname "$0")/try_table.mjs" "$url" "$out" || tried=1
 node "$(dirname "$0")/try_open.mjs" "$url" "$out/open" || tried=1
 shot "$out/window.png" || true
-echo "kept beside the app: $(ls "$looks" | tr '\n' ' ')"
-tail -1 "$looks/looks.jsonl"
-[ -s "$looks/look.jpg" ] || { echo "no picture kept"; tried=1; }
+kept=$(ls "$logs"/*.jsonl | tail -1)
+echo "its journal: $kept, $(wc -l < "$kept") events"
+grep '"is":"pictures"' "$kept" | tail -1 || { echo "the page kept no figures"; tried=1; }
 # Quit as Cmd-Q does. A Mac that asks first who may do so is not waited for.
 osascript -e 'with timeout of 10 seconds' -e 'tell application "Kode Emu" to quit' -e 'end timeout' &
 sleep 12

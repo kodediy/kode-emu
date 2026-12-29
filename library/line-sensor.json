@@ -1,0 +1,23 @@
+{
+  "part": "kode:line-sensor",
+  "name": {"en": "Line sensor", "es": "Sensor de línea"},
+  "summary": {
+    "en": "Three eyes 8 mm apart that look down and tell black from white. A stand-in until the real one is chosen.",
+    "es": "Tres ojos a 8 mm que miran al suelo y distinguen el negro del blanco. Provisional hasta elegir el de verdad."
+  },
+  "kind": "sensor",
+  "provisional": true,
+  "model": null,
+  "acts_as": "line_sensor",
+  "pins": [
+    {"name": "VCC", "type": "supply", "at": [[0.00665, 0.00508, 0.0042]]},
+    {"name": "OUT1", "type": "analog", "at": [[0.00665, 0.00254, 0.0042]]},
+    {"name": "OUT2", "type": "analog", "at": [[0.00665, 0.0, 0.0042]]},
+    {"name": "OUT3", "type": "analog", "at": [[0.00665, -0.00254, 0.0042]]},
+    {"name": "GND", "type": "ground", "at": [[0.00665, -0.00508, 0.0042]]}
+  ],
+  "options": {},
+  "figures": {
+    "voltage": {"value": 3.3, "unit": "V", "origin": "estimate", "source": {"en": "Not chosen yet", "es": "Sin elegir todavía"}}
+  }
+}

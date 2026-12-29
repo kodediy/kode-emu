@@ -9,6 +9,7 @@
 //! <out>/verdict.json   {"ok", "checks": [{"name", "ok", "detail"}],
 //!                       "screenshots": [...], "log": "console.log", "duration_s"}
 //! <out>/console.log    everything the Kode Dot said
+//! <out>/journal.jsonl  what happened (crate::journal)
 //! <out>/*.png          the screen, 410x502
 //! ```
 //!
@@ -48,10 +49,15 @@ const BUTTONS: [(&str, u8); 7] = [
     ("up", kodedot_chips::BTN_UP),
     ("down", kodedot_chips::BTN_DOWN),
 ];
+/// The names of the buttons of @mask.
+pub fn button_names(mask: u8) -> Vec<&'static str> {
+    BUTTONS.iter().filter(|(name, bit)| mask & bit != 0 && *name != "bot").map(|(name, _)| *name).collect()
+}
+
 const SCENARIO_KEYS: [&str; 8] = ["timeout_s", "settle_s", "network", "wifi", "sd", "home_reset", "forbid", "steps"];
 /// Each step's kind, in the order a step is recognised by, and the other
 /// keys it may have. Any of them may also "say" what it is for, to a person.
-const STEP_KEYS: [(&str, &[&str]); 14] = [
+const STEP_KEYS: [(&str, &[&str]); 15] = [
     ("wait", &[]),
     ("button", &["hold_ms"]),
     ("tap", &[]),
@@ -63,6 +69,7 @@ const STEP_KEYS: [(&str, &[&str]); 14] = [
     ("picture", &[]),
     ("part", &["input"]),
     ("hand", &["to_mm", "for_s"]),
+    ("put", &["to_mm", "turn_deg"]),
     ("tilt", &[]),
     ("nfc", &[]),
     ("rfid", &[]),
@@ -205,6 +212,14 @@ pub enum Step {
         to_mm: [f64; 3],
         for_s: f64,
     },
+    /// A loose thing of the table there at once, still and as it stood at the
+    /// start, turned so much; without a height, the one it started at.
+    Put {
+        body: String,
+        to_mm: [f64; 2],
+        z_mm: Option<f64>,
+        turn_deg: f64,
+    },
     /// The Kode Dot held at this pitch and roll, in degrees.
     Tilt(f64, f64),
     /// What a page would send as it is: a tag, a card or a remote near it.
@@ -231,6 +246,8 @@ enum Thing {
     Servo,
     Motor,
     Part,
+    /// Two bodies, and how far they are from each other.
+    Pair,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -246,13 +263,30 @@ const OF_BODY: [&str; 6] = ["x_mm", "y_mm", "z_mm", "moved_mm", "tilt_deg", "tou
 const OF_SERVO: [&str; 5] = ["angle_deg", "sent_deg", "off_deg", "torque_mNm", "overcome_ms"];
 const OF_MOTOR: [&str; 4] = ["rpm", "current_mA", "torque_mNm", "stalled_ms"];
 
+const OF_PAIR: [&str; 2] = ["mm", "closest_mm"];
+/// Between the two names of a pair, in one.
+const AND: &str = " and ";
+
 impl Expect {
     fn read(v: &Value) -> Result<Expect, String> {
-        let o = v.as_object().ok_or("\"expect\" is an object")?;
-        let things = [("body", Thing::Body), ("servo", Thing::Servo), ("motor", Thing::Motor), ("part", Thing::Part)];
+        let mut o = v.as_object().ok_or("\"expect\" is an object")?.clone();
+        if let Some(two) = o.get("between") {
+            let names: Vec<&str> = two.as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+            let [a, b] = names[..] else { return Err("\"between\" is the names of two bodies".into()) };
+            o["between"] = json!([a, b].join(AND));
+        }
+        let things = [
+            ("body", Thing::Body),
+            ("servo", Thing::Servo),
+            ("motor", Thing::Motor),
+            ("part", Thing::Part),
+            ("between", Thing::Pair),
+        ];
         let named: Vec<_> = things.iter().filter_map(|(k, t)| Some((*k, *t, o.get(*k)?.as_str()?))).collect();
         let [(key, kind, name)] = named[..] else {
-            return Err("\"expect\" names one \"body\", \"servo\", \"motor\" or \"part\"".into());
+            return Err(
+                "\"expect\" names one \"body\", \"servo\", \"motor\" or \"part\", or two bodies \"between\"".into()
+            );
         };
         let mut wants = vec![];
         for (k, v) in o.iter().filter(|(k, _)| *k != key) {
@@ -261,6 +295,7 @@ impl Expect {
                 Thing::Servo => &OF_SERVO,
                 Thing::Motor => &OF_MOTOR,
                 Thing::Part => &[],
+                Thing::Pair => &OF_PAIR,
             };
             if !known.is_empty() && !known.contains(&k.as_str()) {
                 return Err(format!("a {key} has no {k:?} ({})", known.join(", ")));
@@ -291,13 +326,27 @@ impl Expect {
 
     /// What this kind of thing is called, of all that there are in @how.
     fn among(&self, how: &Value) -> Result<Value, String> {
+        if self.kind == Thing::Pair {
+            fn of(n: &Value) -> [&str; 2] {
+                [&n["between"][0], &n["between"][1]].map(|v| v.as_str().unwrap_or(""))
+            }
+            let all = how["table"]["nearest"].as_array().map(Vec::as_slice).unwrap_or_default();
+            let it = all.iter().find(|n| of(n).join(AND) == self.name || [of(n)[1], of(n)[0]].join(AND) == self.name);
+            return it.cloned().ok_or_else(|| {
+                let names: Vec<String> = all.iter().map(|n| of(n).join(AND)).collect();
+                format!("how far it is from {} is not known: only between things that can move, by what carries them all ({})", self.name, names.join(", "))
+            });
+        }
         let (all, what) = match self.kind {
             Thing::Body => (&how["table"]["bodies"], "body of the table"),
             Thing::Servo => (&how["table"]["servos"], "servo of the table"),
             Thing::Motor => (&how["table"]["motors"], "motor of the table"),
             Thing::Part => (&how["parts"], "part on J3"),
+            Thing::Pair => unreachable!("found above"),
         };
-        all.get(&self.name).cloned().ok_or_else(|| {
+        // J3 has a part by its id with no hyphens (servo-door is servo_door): either is it.
+        let j3 = self.name.replace('-', "_");
+        all.get(&self.name).or_else(|| all.get(&j3)).cloned().ok_or_else(|| {
             let names: Vec<&str> = all.as_object().into_iter().flatten().map(|(k, _)| k.as_str()).collect();
             let names = if names.is_empty() { "there is none".into() } else { names.join(", ") };
             format!("there is no {what} called {:?} ({names})", self.name)
@@ -474,6 +523,24 @@ pub fn check_scenario(s: &Value) -> Result<Scenario, ReviewError> {
                     _ => return err(format!("step {n}: a hand takes a body, by its name, \"to_mm\": [x, y, z]")),
                 }
             }
+            "put" => {
+                let to: Vec<f64> =
+                    o.get("to_mm").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_f64).collect();
+                let turn_deg = match o.get("turn_deg") {
+                    None => 0.0,
+                    Some(t) => t.as_f64().ok_or_else(|| ReviewError(format!("step {n}: turn_deg is a number")))?,
+                };
+                match (v.as_str(), &to[..]) {
+                    (Some(body), &[x, y, ref z @ ..]) if z.len() < 2 => {
+                        Step::Put { body: body.into(), to_mm: [x, y], z_mm: z.first().copied(), turn_deg }
+                    }
+                    _ => {
+                        return err(format!(
+                            "step {n}: what is put is a body, by its name, \"to_mm\": [x, y] or [x, y, z]"
+                        ))
+                    }
+                }
+            }
             "tilt" => {
                 let at: Vec<f64> = v.as_array().into_iter().flatten().filter_map(Value::as_f64).collect();
                 match at[..] {
@@ -572,6 +639,9 @@ async fn hold(clock: &(dyn Fn() -> Option<u64> + Sync), d: Duration, slack: Dura
     }
 }
 
+/// The firmware's clock going back by no more than this is no reset, ns.
+const OUT_OF_ORDER_NS: u64 = 50_000_000;
+
 /// How long the firmware's clock has run since this was made; the wall's,
 /// where there is none. The clock starts again at a chip reset (kodeOS going
 /// home reboots): what it ran is summed, step by step, a step back counting
@@ -591,8 +661,15 @@ impl Ran<'_> {
     fn so_far(&mut self) -> Duration {
         let Some(last) = self.last else { return self.since.elapsed() };
         if let Some(now) = (self.clock)() {
-            self.ran = self.ran.saturating_add(if now >= last { now - last } else { now });
-            self.last = Some(now);
+            // Two messages may come in the wrong order, a moment apart: the
+            // time stands still until the later one's. Only a reset goes back more.
+            if now >= last {
+                self.ran = self.ran.saturating_add(now - last);
+                self.last = Some(now);
+            } else if last - now > OUT_OF_ORDER_NS {
+                self.ran = self.ran.saturating_add(now);
+                self.last = Some(now);
+            }
         }
         Duration::from_nanos(self.ran)
     }
@@ -795,6 +872,7 @@ impl Run {
     }
 
     fn tell(&self, how: Value) {
+        self.bridge.note("step", how.clone());
         self.bridge.broadcast(json!({"try": how}));
     }
 
@@ -842,6 +920,16 @@ impl Run {
                 self.held(*for_s).await;
                 if let Some(t) = b.table() {
                     t.let_go();
+                }
+            }
+            Step::Put { body, to_mm, z_mm, turn_deg } => {
+                let at = to_mm.map(|v| v / 1000.0);
+                let put = match b.table() {
+                    Some(t) => t.put(body, at, z_mm.map(|z| z / 1000.0), turn_deg.to_radians()).await,
+                    None => false,
+                };
+                if !put {
+                    return self.check(&format!("put: {body}"), false, "there is no such loose thing on the table");
                 }
             }
             Step::Tilt(pitch, roll) => b.from_page(proto::MOTION, &tilted(*pitch, *roll)).await,
@@ -1080,6 +1168,7 @@ async fn review_in(
     } else {
         None
     };
+    let written = out.join("journal.jsonl");
     // The 3D table is drawn by a page, and a page needs serving.
     let drawn = s.steps.iter().any(|s| matches!(s, Step::Picture(_)));
     let page = match drawn {
@@ -1108,6 +1197,9 @@ async fn review_in(
         table: bench.table,
         about: bench.about,
         app: None,
+        journal: Arc::new(
+            crate::journal::Journal::written(&written).unwrap_or_else(|_| crate::journal::Journal::unwritten()),
+        ),
     });
     *running.lock().unwrap() = Some(bridge.clone());
     let _served = page.map(|l| {
@@ -1240,6 +1332,7 @@ pub async fn try_on(bridge: &Arc<Bridge>, scenario: &Value, on: bool, out: &Path
     if let Some(t) = bridge.table() {
         t.state(true).await; // what has happened is counted from here
     }
+    let from = bridge.cfg.journal.last();
     let clock_at = bridge.clone();
     let clock = move || sim_now(&clock_at);
     let (mut ran, began) = (Ran::new(&clock), Instant::now());
@@ -1270,9 +1363,12 @@ pub async fn try_on(bridge: &Arc<Bridge>, scenario: &Value, on: bool, out: &Path
     let skip = said.len().saturating_sub(60);
     how["console"] = json!(said[skip..]);
     let round = |v: f64| (v * 100.0).round() / 100.0;
+    let is = ["touch", "apart", "closest", "goes", "stops", "tips", "upright", "slow", "state"].map(String::from);
+    let wanted = crate::journal::Wanted { since: Some(from), is: is.to_vec(), last: Some(80) };
+    let happened = bridge.cfg.journal.read(&wanted)["events"].take();
     Ok(json!({
         "ok": ok, "checks": r.checks, "steps_played": r.played, "steps": s.steps.len(),
-        "screenshots": r.shots, "out": out, "emulated_s": round(sim_s), "pace": round(sim_s / wall_s.max(0.001)),
+        "happened": happened, "screenshots": r.shots, "out": out, "emulated_s": round(sim_s), "pace": round(sim_s / wall_s.max(0.001)),
         "how": how,
     }))
 }
@@ -1411,6 +1507,30 @@ mod tests {
         let mut out = vec![];
         flate2::read::ZlibDecoder::new(data).read_to_end(&mut out).unwrap();
         out
+    }
+
+    #[test]
+    fn what_is_put_and_how_near_two_things_came() {
+        let one = |step: Value| check_scenario(&json!({"steps": [step]})).map(|s| s.steps[0].clone());
+        let put = |z_mm| Step::Put { body: "post".into(), to_mm: [90.0, -172.0], z_mm, turn_deg: 0.0 };
+        assert_eq!(one(json!({"put": "post", "to_mm": [90, -172]})), Ok(put(None)));
+        assert_eq!(one(json!({"put": "post", "to_mm": [90, -172, 5]})), Ok(put(Some(5.0))));
+        for wrong in [
+            json!({"put": "post"}),
+            json!({"put": "post", "to_mm": [90, -172], "turn_deg": "a lot"}),
+            json!({"expect": {"between": ["robot"], "mm": {"above": 1}}}),
+            json!({"expect": {"between": ["robot", "post"], "z_mm": {"above": 1}}}),
+        ] {
+            assert!(one(wrong.clone()).is_err(), "{wrong}");
+        }
+        let how = json!({"table": {"nearest": [{"between": ["robot", "post"], "mm": 88.0, "closest_mm": 22.0}]}});
+        let met = |two: [&str; 2], above: f64| {
+            let e = Expect::read(&json!({"between": two, "closest_mm": {"above": above}})).unwrap();
+            e.among(&how).map(|it| e.met(&it).0)
+        };
+        assert_eq!(met(["robot", "post"], 20.0), Ok(true));
+        assert_eq!(met(["post", "robot"], 25.0), Ok(false), "in whichever order");
+        assert!(met(["robot", "pot"], 20.0).unwrap_err().contains("robot and post"));
     }
 
     #[test]
@@ -1621,6 +1741,19 @@ mod tests {
         hold(&|| Some(7), Duration::from_millis(50), Duration::from_millis(200)).await;
         let took = start.elapsed();
         assert!(took >= Duration::from_millis(250) && took < Duration::from_millis(1500), "{took:?}");
+    }
+
+    #[test]
+    fn a_clock_a_moment_back_is_no_reset() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        // Two threads of the board tell the time, one a little later.
+        let asked = AtomicU64::new(0);
+        let clock = move || Some(20_000_000_000 + 3_000 * (asked.fetch_add(1, Ordering::SeqCst) % 2));
+        let mut ran = Ran::new(&clock);
+        for _ in 0..10 {
+            ran.so_far();
+        }
+        assert_eq!(ran.so_far(), Duration::from_nanos(3_000));
     }
 
     #[tokio::test]

@@ -49,9 +49,9 @@ const sound = new Sound(link);
 // All that listens is made first, and then the line is opened: the screen, the
 // console so far and what is plugged in come at once, as the page joins.
 
-const [about, opened] = await Promise.all([fetch("../api/scene").then((r) => (r.ok ? r.json() : null)).catch(() => null), Opener.opened()]);
+const [about, library, opened] = await Promise.all([fetch("../api/scene").then((r) => (r.ok ? r.json() : null)).catch(() => null), fetch("../api/library").then((r) => r.json()).catch(() => ({ parts: [] })), Opener.opened()]);
 now.opened = opened;
-const world = about && new World(stage, about);
+const world = about && new World(stage, about, library.parts);
 const [x, y] = about?.scene.dot ?? [0, 0];
 const dot = new Dot(stage, link, x * 1000, -y * 1000);
 if (world) link.on("poses", (p) => world.hear(p));
@@ -68,7 +68,7 @@ if (rides) (dot.seat = (group) => world.place(rides, group))(dot.group);
 // With no pose heard yet, the bodies are where the scene starts: the first pose comes with the clock.
 if (world) {
   stage.scene.updateMatrixWorld(true);
-  world.wires = new Wires(world, dot, (lines) => opener.notice(t("There is something to know about the wires"), lines.map(([text, x]) => said({ text, with: [x] })), t("Got it")));
+  world.wires = new Wires(world, dot, (lines) => opener.notice(t("There is something to know about the wires"), lines.map(([text, ...x]) => said({ text, with: x })), t("Got it")));
   stage.moving.push(() => world.wires.follow());
 }
 

@@ -1,0 +1,13 @@
+{
+  "part": "kode:fck",
+  "name": {"en": "F*CK module", "es": "Módulo F*CK"},
+  "summary": {"en": "Plugs into the Kode Dot.", "es": "Se enchufa al Kode Dot."},
+  "kind": "module",
+  "provisional": false,
+  "model": "fck-module.glb",
+  "acts_as": null,
+  "pins": [],
+  "options": {},
+  "figures": {},
+  "shown_only": true
+}

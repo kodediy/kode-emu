@@ -1,0 +1,33 @@
+{
+  "part": "kode:maker",
+  "name": {"en": "Maker module", "es": "Módulo Maker"},
+  "summary": {
+    "en": "Plugs into the Kode Dot and brings its pins out to sockets and a small breadboard.",
+    "es": "Se enchufa al Kode Dot y saca sus pines a conectores y a una placa de pruebas pequeña."
+  },
+  "kind": "module",
+  "provisional": false,
+  "model": "maker-module.glb",
+  "acts_as": null,
+  "pins": [
+    {"name": "5V", "type": "supply", "group": "power"},
+    {"name": "3V3", "type": "supply", "group": "power"},
+    {"name": "GND", "type": "ground", "group": "power"},
+    {"name": "GPIO8", "type": "digital", "group": "signals"},
+    {"name": "GPIO9", "type": "digital", "group": "signals"},
+    {"name": "GPIO10", "type": "digital", "group": "signals"},
+    {"name": "GPIO11", "type": "digital", "group": "signals"},
+    {"name": "GPIO12", "type": "digital", "group": "signals"},
+    {"name": "GPIO13", "type": "digital", "group": "signals"},
+    {"name": "GPIO14", "type": "digital", "group": "signals"},
+    {"name": "GPIO15", "type": "digital", "group": "signals"},
+    {"name": "GPIO16", "type": "analog", "group": "signals"},
+    {"name": "GPIO17", "type": "analog", "group": "signals"},
+    {"name": "GPIO18", "type": "analog", "group": "signals"},
+    {"name": "GPIO19", "type": "analog", "group": "signals"},
+    {"name": "GPIO20", "type": "analog", "group": "signals"},
+    {"name": "GPIO21", "type": "analog", "group": "signals"}
+  ],
+  "options": {},
+  "figures": {}
+}

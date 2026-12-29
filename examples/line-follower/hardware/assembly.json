@@ -1,0 +1,15 @@
+{
+  "steps": [
+    { "title": "Print the five pieces", "body": "The files in print/, in PLA: the chassis, the cradle, the lift arm, its right pivot and the fork. They come as they stand on the robot: turn each one in the slicer so that it lies on a flat face." },
+    { "title": "Screw the motors to the chassis", "body": "One on each side of the bracket, with the shaft at the back and two M3 screws and nuts each. Leave their wires out through the top.", "warning": "Do not overtighten: the motor's plastic case cracks." },
+    { "title": "Screw the line sensor under the chassis", "body": "Two M2 screws, its three eyes looking at the floor and its socket up through the opening." },
+    { "title": "Put the servo and the laser in the cradle", "body": "The servo inside, on its two posts, with the shaft out through the left side. The laser in the nose, looking forwards, with two M2 screws." },
+    { "title": "Bring the wires out", "body": "Those of the motors, the servo and the two sensors go up through the opening at the back of the cradle, behind where the module will be." },
+    { "title": "Close the body", "body": "Lower the cradle over the chassis, the motor shafts up its two side slots, and put three M3 screws in from below. Then push the wheels on." },
+    { "title": "Mount the lift arm", "body": "With the servo at 0 degrees and the arm down, put the arm's left side on the servo's shaft with the servo's own screw. On the right, put the pivot through the arm and screw it to the cradle with an M3.", "warning": "Do not turn the servo's shaft by hand: its gears are small." },
+    { "title": "Slide the fork on", "body": "From above, down the arm's two rails, until it clicks." },
+    { "title": "Put the Kode Dot in", "body": "Plug the Robotics module into it, then lay it in the cradle with the screen forwards." },
+    { "title": "Wire it, with the Kode Dot off", "body": "Left motor to AOUT1 and AOUT2, right one to BOUT1 and BOUT2. The servo to GPIO11, 5V and GND. The line sensor to GPIO16, 17 and 18, 3V3 and GND. The laser to GPIO8 (SCL), GPIO9 (SDA), 3V3 and GND.", "warning": "Both sensors go to 3V3, never to 5V." },
+    { "title": "Try it", "body": "Put it on the line and press the top button. If a wheel turns backwards, swap that motor's two wires." }
+  ]
+}

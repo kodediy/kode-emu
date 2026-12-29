@@ -17,16 +17,19 @@ carries ([how](#the-design)). It does not compile: the app comes compiled
 4. Test it: do what a person would do to it, and check what must happen.
 5. When a check fails, look at what was measured, change the project, open it
    again and play the same test. Do not loosen a check to make it pass.
-6. Say what was tested, what was not, and what is estimated.
+6. Read the log: what touched what, how near things came, what stopped and
+   when, in the order it happened. It says why a check failed.
+7. Say what was tested, what was not, and what is estimated.
 
 With the Model Context Protocol (`kode-emu mcp`) those are the tools `design`,
-`open`, `look` and `test`. From a terminal:
+`open`, `look`, `test` and `log`. From a terminal:
 
 ```sh
 kode-emu design PROJECT TOOL '{"its": "arguments"}'   # one of the CAD's tools
 kode-emu run PROJECT              # or open it in the app
 kode-emu look --out shots/        # how it is, and two pictures
 kode-emu test test.json           # played in its window
+kode-emu log --follow              # what happens, as it happens
 kode-emu review PROJECT test.json --out result/   # the same with no window
 ```
 
@@ -35,9 +38,11 @@ kode-emu review PROJECT test.json --out result/   # the same with no window
 ```text
 hardware/parts.json          the parts
 hardware/circuit.json        the wires
+hardware/assembly.json       the steps to put it together
 hardware/design/<name>.sc    the design: the original, these three come from it
 hardware/models/X.stl        each piece as the physics takes it, in millimetres
 hardware/models/X.glb        the same piece as it is seen, with its colours
+hardware/print/X.3mf         a printed piece, for the slicer (`print` in parts.json)
 hardware/physics/design.xml  its weights, its joints and what each piece touches with
 hardware/physics/scene.xml   the table: design.xml, and what is on it besides
 firmware/<app>/              the app: an ESP-IDF project with kode-sdk
@@ -48,33 +53,98 @@ tests/*.json                 what must happen when it works
 `firmware/<app>/build/`, where `idf.py build` leaves it, is looked at too; the
 newest of the two runs. `examples/servo-arm` in kode-emu is a whole one.
 
+Each thing has one original: change that, and take the rest from it again. The
+design is the `.sc`; its models, its prints and its weights are never edited.
+
+### The parts and the wires
+
 ```json
-{ "title": "Barrier", "summary": "It lifts when the button is pressed.",
+{ "version": 1, "title": "Barrier", "summary": "It lifts when the button is pressed.",
   "parts": [
-    { "id": "dot", "name": "Kode Dot", "kind": "board", "model": "kode:dot" },
-    { "id": "maker", "name": "Maker module", "kind": "module", "model": "kode:maker" },
-    { "id": "lift", "name": "Kode micro servo", "kind": "actuator", "emulate": "sg90" } ] }
+    { "id": "dot", "part": "kode:dot" },
+    { "id": "maker", "part": "kode:maker" },
+    { "id": "servo", "part": "kode:servo" },
+    { "id": "led", "part": "kode:led", "options": { "color": "green" } },
+    { "id": "resistor", "part": "kode:resistor", "options": { "ohms": 330 } },
+    { "id": "barrier-arm", "print": { "file": "print/barrier-arm.3mf", "material": "PLA" } } ] }
 ```
 
 ```json
 { "connections": [
-    { "from": "lift.SIG", "to": "maker.GPIO12", "function": "pwm" },
-    { "from": "lift.5V", "to": "maker.5V", "function": "power" },
-    { "from": "lift.GND", "to": "maker.GND", "function": "ground" } ] }
+    { "from": "servo.SIG", "to": "maker.GPIO12" },
+    { "from": "servo.5V", "to": "maker.5V" },
+    { "from": "servo.GND", "to": "maker.GND" },
+    { "from": "resistor.1", "to": "maker.GPIO11" },
+    { "from": "led.A", "to": "resistor.2" },
+    { "from": "led.K", "to": "maker.GND", "note": "The short leg" } ] }
 ```
 
-- `emulate` says which of kode-emu's parts it is. Without it kode-emu goes by
-  the part's name, and says so. A part it does not have is left out, and said.
-- The Maker's header has GPIO 8 to 21. Only 15 to 20 read a voltage.
-- With a Robotics module (`"id": "robotics", "model": "kode:robotics"`) in place
-  of the Maker, a motor's wires go from `left.1` and `left.2` to
-  `robotics.AOUT1` and `AOUT2` (or `BOUT1` and `BOUT2`), a servo's to
-  `robotics.GPIO11`, analog eyes to `GPIO16` to `18`, I2C to `GPIO8` (SCL) and
-  `GPIO9` (SDA). `examples/line-follower` has them all.
+- Each part has an `id`, and either `part`, one of Kode's library below, or
+  `print`, a piece you design. Nothing else says what it is: its name, its pins
+  and its weight are the library's.
+- `options` are what you choose when you buy it, among those of its line in the
+  table. If its pins or its shape were others, it would be another part.
+- `qty` is for what has no wires. Each part that is wired has its own line.
+- The wires are only in `circuit.json`, and are counted from there. `note` is
+  the only other thing a wire may have.
+- How it goes together is said in `assembly.json` and the `README.md`.
+- `version` is a whole number, 1 today. A project with none is an earlier one
+  and opens as it did.
 
-| `emulate` | what it is | its pins | what a hand can do to it |
+| `part` | what it is | its pins | its options |
+|---|---|---|---|
+<!-- LIBRARY -->
+
+A provisional one works, but its shape and its figures will change.
+
+- Wire each part's supply too, 5V or 3V3 and GND: with one missing it does
+  nothing, and kode-emu says which. A LED needs only GND; a button, GND or 3V3.
+- Only GPIO 16 to 21 read a voltage.
+- With a Robotics module in place of the Maker, a motor's wires go from
+  `tt-motor-left.1` and `.2` to `robotics.AOUT1` and `AOUT2` (or `BOUT1` and
+  `BOUT2`), a servo's to `robotics.GPIO11`, analog eyes to `GPIO16` to `18`, I2C
+  to `GPIO8` (SCL) and `GPIO9` (SDA). `examples/line-follower` has them all.
+
+### What a part is called
+
+A part has one `id`, and it is called that everywhere: its wires, its component
+and its joint in the design, its files (`lift-arm.stl`, `.glb`, `.3mf`), its
+actuator and its sites.
+
+- In English, lowercase, with hyphens, and no two alike.
+- A part of the library is called as it is there: `servo`. When there are
+  several, add where each is (`tt-motor-left`, `tt-motor-right`) or, if that
+  does not tell them apart, what it is for (`servo-door`).
+- A printed piece is called by what it is: `lift-arm`.
+
+### The pins, in the app
+
+Opening the project writes `firmware/<app>/main/pins.h` from the circuit, and
+the app takes its pins from there, never from numbers of its own:
+
+```c
+#include "kode.h"
+#include "pins.h"     /* SERVO_PIN, LED_PIN; a part of several signals: LINE_SENSOR_OUT1 */
+```
+
+- Include it in one `.c`, after the libraries, and compile the app after the
+  project has been opened once. That first time it says the app is not built.
+- Through a Robotics module it has what its library takes: `TT_MOTOR_LEFT` is
+  `ROBOTICS_MOTOR_A`, and `robotics_header_position(LINE_SENSOR_OUT1_POSITION)`
+  gives that pin.
+- If a wire changes and the app is not compiled again, kode-emu says so.
+
+### What a hand can do to a part
+
+For a test: `{ "part": "button", "input": "press" }`, by the part's `id`.
+
+| it acts as | what it is | its signals | what a hand can do to it |
 |---|---|---|---|
 <!-- PARTS -->
+
+`kode:button` acts as `pushbutton`, `kode:servo` as `sg90` and
+`kode:distance-sensor` as `vl53l1x`; the others by their own name. Those that are
+not in the library are for projects with no version.
 
 ## The design
 
@@ -115,17 +185,17 @@ What kode-emu goes by is names:
   its weight and its shape:
 
   ```json
-  { "command": "joint.origin", "params": { "name": "kode:servo/lift", "occurrence": "base", "point": [0, 0, 31], "z": [1, 0, 0], "x": [0, -1, 0], "export_frame": true } }
+  { "command": "joint.origin", "params": { "name": "kode:servo/servo", "occurrence": "base", "point": [0, 0, 31], "z": [1, 0, 0], "x": [0, -1, 0], "export_frame": true } }
   ```
 
   | name | where, and which way |
   |---|---|
   | `kode:servo/ID` | the middle of its bottom, z along the shaft, the cable towards -y. Case 12.2 by 22.8 (y from -6 to 16.8), ears to 32.5 at z 16 to 18.5, the horn's face at z = 31.7 |
-  | `kode:dc-motor/ID` | the middle of the gearbox's shaft, whose outer end is at z = 9; the can towards -y |
+  | `kode:tt-motor/ID` | the middle of the gearbox's shaft, whose outer end is at z = 9; the can towards -y |
   | `kode:tt-wheel/ID` | the wheel's outer face, the motor towards -z; radius 34.5. On the piece that turns, which may be an empty component |
   | `kode:dot` | the middle of its screen, x to its right, y up it, z out of it. Only if it rides on what you make |
   | `kode:robotics` | the same for the Robotics module |
-  | `line:OUT1`…, or a sensor's `id` | where it looks from, along z |
+  | `line-sensor:OUT1`…, or a sensor's `id` | where it looks from, along z |
 - To see how something of Kode's fits, and measure against it, put it in the
   design where its point is: `component.insert_design {"path": "kode:servo",
   "translate": [0, 0, 31]}`, with `axis` and `angle` to turn it. Any component
@@ -133,6 +203,15 @@ What kode-emu goes by is names:
   detailed one makes each change slower to take.
 - **A piece touches as it is**, hollows too. If a simple shape will do,
   `body.collision` gives it one, or none.
+- **Leave room between pieces**, on each side: 0.1 mm for what goes in pressed,
+  0.2 for what fits close, 0.3 for what turns or slides. Make them parameters of
+  the design, to be changed in one place. They are what is usual for a printer
+  with filament; none has been printed here yet.
+- **How a piece is held is yours to design**: a screw, a printed pin, a tab, a
+  shape that grips. Measure Kode's part in its own file below, see that yours
+  goes in, stays and can be printed, and look for pieces inside each other: the
+  physics does not say how well a joint holds.
+<!-- DESIGNS -->
 - **Weights** come from the volume and the material: assign `PLA`
   (`material.assign`), or `body.mass` for something weighed. How a piece slides
   is `material.contact`; with none it is rubber on rubber.
@@ -169,17 +248,13 @@ MuJoCo's own format, in metres, kilograms and radians, z up.
   hinge; how hard it pushes is worked out from the module's bridge (0.4 A at
   most a motor). On its joint, estimated: `armature="1.7e-4"
   frictionloss=".0094" damping="1e-5"`.
-- A sensor looks from a `<site>`, along the site's own z: `line:OUT1` to
-  `line:OUT3` for the eyes of the part `line`, and one called as the part's
+- A sensor looks from a `<site>`, along the site's own z: `line-sensor:OUT1`
+  to `:OUT3` for the eyes of the part `line-sensor`, and one called as the part's
   `id` for a distance sensor. It does not see what it is fixed to, only what is
   beyond or moves apart. An eye sees the colour of what is in front of it, so a
   track is black tape drawn on something white, 0.3 mm thick.
-- What a servo turns is a child of the servo's own body, whose mesh is the
-  file its part has as `"model"`. For a Kode micro servo that is
-  `examples/servo-arm/hardware/models/micro-servo.stl` of kode-emu: its shaft
-  is the z axis, its bottom is at 0 and its cable comes out towards -y. It is
-  drawn then as it really is, with its wires, for which the part also has
-  `"pins": { "SIG": [-2.5, -11, 4], "5V": [0, -11, 4], "GND": [2.5, -11, 4] }`.
+- What a servo turns is a child of the body the servo is fixed to, and a
+  `<site name="kode:servo/ID">` there says where the servo is.
 - Give each body its real weight: a `density` of 1240 for solid PLA, less for
   a print with infill.
 - Name every body that a test will talk about.
@@ -189,8 +264,8 @@ MuJoCo's own format, in metres, kilograms and radians, z up.
   and things bump into them: do not draw them.
 - For a Kode Dot that rides on what you make, a `<site name="kode:dot">` on that
   body says where: the middle of its screen, x to its right, y up it, z out of
-  it. `kode:robotics` puts the Robotics module on it. `kode:dc-motor/left`,
-  `kode:tt-wheel/left` and `kode:servo/lift` draw Kode's own motor, wheel and
+  it. `kode:robotics` puts the Robotics module on it. `kode:tt-motor/tt-motor-left`,
+  `kode:tt-wheel/tt-wheel-left` and `kode:servo/servo` draw Kode's own motor, wheel and
   servo (what follows the `/` is the part's `id`, and its wires come out of it).
   They are only drawn: give the body their weight and a simple shape to touch
   with.
@@ -202,14 +277,18 @@ MuJoCo's own format, in metres, kilograms and radians, z up.
 - **The wires lay themselves.** Each connection of `circuit.json` between a
   part and the module is drawn, those of a part side by side, round whatever is
   in the way, moving pieces too, and loose enough for them to move. Do not draw
-  them. All they need is where they leave the part: Kode's own servo and motor
-  know it, and any other part says it with its `"model"`, the file its mesh is
-  drawn from, and `"pins"`, where each is in that file, as the servo's above.
+  them. All they need is where they leave the part: the
+  library knows it. The stand-in sensors are drawn from a mesh of the project's
+  called as the part, `line-sensor.stl`.
   A wire between two parts is not drawn yet.
 - A print that closes a part in needs an opening for its wires. With none,
   kode-emu says so and draws no wire, rather than one through the wall.
-- Only if you want one to go by a certain place: a `<site name="wire:lift/1">`
-  there, and `/2`, `/3`… for more, for the wires of the part `lift`.
+  Wires that share an opening go beside or over each other: when they do not
+  all fit, that is said too. In what `look` gives, `wires.crossed` is whose wires
+  go through whose, and `inside`, how much of them is in a piece: both should be
+  empty or 0.
+- Only if you want one to go by a certain place: a `<site name="wire:servo/1">`
+  there, and `/2`, `/3`… for more, for the wires of the part `servo`.
 - A mesh in millimetres takes `scale="0.001 0.001 0.001"`, and collides as its
   convex hull: a fork or a box that must hold something needs simple shapes in
   its place (`group="3"`, which is not drawn, with `contype="0"
@@ -231,10 +310,17 @@ each printed body, from the same pose:
 { "command": "file.export", "params": { "path": "models/base.glb", "bodies": ["Base"], "chord": 0.005, "hierarchy": false } }
 ```
 
+And for the slicer, with `"print": { "file": "print/base.3mf" }` in parts.json:
+
+```json
+{ "command": "file.export", "params": { "path": "print/base.3mf", "bodies": ["Base"], "chord": 0.01, "flat_faces": "compact", "curved_faces": "chord" } }
+```
+
+- Never print the physics' STL: its curves are coarse on purpose.
 - `chord` is how far, in mm, a curve may be from the real one. 0.005 looks round
   from very near, and a flat face gets no more triangles than its edges ask for:
   the seven pieces of `examples/line-follower` are 54 000 between them.
-- Export both again whenever the design changes. A GLB that is over 1 mm from
+- Export them all again whenever the design changes. A GLB that is over 1 mm from
   its STL is not drawn, and `look` says so in its `errors`.
 - From another CAD: glTF's own axes and units, y up and metres, where the STL is
   z up.
@@ -250,8 +336,9 @@ It is an ESP-IDF project with kode-sdk, for the `esp32p4`, and needs ESP-IDF
    ([their guide](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/get-started/macos-setup.html),
    with what else it needs; [Kode's](https://docs.kode.diy/build/setup.md)
    does it with windows). It downloads over 2 GB: ask the person first.
-2. Start from [kode-app-template](https://github.com/kodediy/kode-app-template),
-   cloned into `firmware/<app>/`, with the app's name in its `CMakeLists.txt`.
+2. Start every new app from [kode-app-template](https://github.com/kodediy/kode-app-template),
+   cloned into `firmware/<app>/`, with the app's name in its `CMakeLists.txt`. Keep its two files,
+   `app_ao.c` and `app_main.c`, and its `appdata/`: Kode's catalog asks for them.
 3. In that folder: `. ~/.espressif/tools/activate_idf_v6.1.1.sh && idf.py build`.
    The first time takes minutes. Then open the project again.
 
@@ -278,7 +365,7 @@ nothing.
   { "picture": "before" },
   { "button": "top", "say": "Press the top button" },
   { "expect": { "body": "cube3", "z_mm": { "below": 25 } }, "timeout_s": 40, "say": "The tower comes down" },
-  { "expect": { "servo": "shoulder", "off_deg": { "below": 5 } }, "timeout_s": 3, "for_s": 1 },
+  { "expect": { "servo": "servo-shoulder", "off_deg": { "below": 5 } }, "timeout_s": 3, "for_s": 1 },
   { "picture": "after" } ] }
 ```
 
@@ -291,6 +378,7 @@ What is done to it:
 | `{"tilt": [30, 0]}` | the Kode Dot held at a pitch and a roll, in degrees, as its motion sensor feels it |
 | `{"part": "knob", "input": "set:position=80"}` | a hand on a part: see the table of parts |
 | `{"hand": "cube1", "to_mm": [0, 50, 80], "for_s": 1}` | a hand takes a thing of the table there, and lets it go |
+| `{"put": "post", "to_mm": [90, -172], "turn_deg": 0}` | a loose thing of the table there at once, still, and as it stood at the start; a third number is its height |
 | `{"nfc": {"uid": "04a1b2c3", "text": "hello"}}` | an NFC tag on the Kode Dot; `null` takes it away |
 | `{"rfid": {"em4100": "0123456789"}}` | a 125 kHz card on it; `null` takes it away |
 | `{"ir": {"nec": {"addr": 4, "cmd": 8}}}` | a remote control pointed at it |
@@ -312,6 +400,10 @@ What is checked. The test ends at the first check that fails:
   still over 5 degrees away).
 - `"motor"`: `rpm`, `current_mA` and `stalled_ms` (how long it pushed all it
   could without turning).
+- `"between": ["robot", "post"]`: how far one is from the other where they are
+  nearest, `mm` now and `closest_mm` since the test began. Below 0 they touch,
+  and 300 is that or more. Only between things that can move, by the name of
+  the body that carries each whole. It goes by the shapes that collide.
 - `"part"`: whatever it shows, such as a LED's `"on": true` or
   `"brightness": {"above": 0.5}`. `look` says what there is.
 
@@ -331,6 +423,22 @@ the button is pressed (`"moved_mm": {"below": 1}, "for_s": 2`).
 
 Keep it in the project's `tests/`, so that it is played again after each change.
 
+Something may only happen while the invention moves: put it in its way, and
+take it out again. `"go_on": true` plays the steps from how things are now, so
+one may put a thing, read the log, and decide.
+
+```json
+{ "steps": [
+  { "button": "top" },
+  { "put": "post", "to_mm": [90, -172], "say": "The post, in its way" },
+  { "expect_console": "in the way", "timeout_s": 10 },
+  { "expect": { "between": ["robot", "post"], "closest_mm": { "above": 20 } }, "say": "It did not touch it" },
+  { "put": "post", "to_mm": [0, 0], "say": "Out of its way" },
+  { "expect_console": "On my way", "timeout_s": 3 } ] }
+```
+
+The answer has what `happened` meanwhile, from the log below.
+
 When it fails:
 
 - *a servo has had no pulse*: the pin in the app and the one in the circuit
@@ -339,6 +447,46 @@ When it fails:
   something is in its way. Less weight, a shorter lever, or move the obstacle.
 - *`angle_deg` right and the thing in the wrong place*: the scene's geometry,
   or the turn goes the other way.
+
+## The log
+
+All that happens is kept as it happens, whatever the project: `kode-emu log`
+in a terminal, the tool `log`, or `GET /api/log`. Each event is a JSON object
+with its number `n`, what it `is`, the Kode Dot's `ms`, and `at`, the seconds of
+the computer's clock.
+
+| `is` | what happened |
+|---|---|
+| `touch`, `apart` | `a` and `b` touched, at `speed_mm_s`, `by` which of their pieces; and let go, after `for_ms` |
+| `closest` | two things came this near, `mm` at `at_ms`, and went away again |
+| `goes`, `stops` | a loose thing started to move, or is still, and where |
+| `tips`, `upright` | it leans over 20 degrees from how it stood; and is up again |
+| `hand`, `put` | a hand takes a thing or lets it go; a thing was put there |
+| `buttons`, `finger`, `part` | what was done to the Kode Dot and to its parts |
+| `console` | a line that it said |
+| `state` | the Kode Dot runs, is off, or crashed |
+| `step` | a test's step began or ended |
+| `slow` | a picture of the window came late: after `for_ms`, of which its own work was `ours_ms` |
+| `page_error`, `hidden` | something failed in the window; it was covered (it draws nothing then), or seen again |
+
+Two more are figures, and are only given when they are asked for:
+
+| `is` | what it says |
+|---|---|
+| `table` | ten times a second, what has changed. `bodies`: x, y, z in mm, where it faces and how far it leans in degrees. `servos`: sent and angle. `motors`: rpm. `sensors`: a distance sensor's mm (-1, nothing in reach), an eye's mV. `near`: mm between two things |
+| `pictures` | each second, `per_second`, the longest one was waited for (`worst_ms`) and the most the window worked in one (`ours_ms`) |
+
+```sh
+kode-emu log                              # the last 200 events
+kode-emu log --is touch,closest,stops     # only these
+kode-emu log --is table --last 50         # where all was, these five seconds
+kode-emu log --since 1200                 # what came after number 1200
+```
+
+An answer over HTTP or from the tool has the `last` number there is: ask from it
+(`since`) to read on and miss nothing. The last 20 runs stay on this computer,
+one file each: `~/Library/Logs/Kode Emu` on a Mac. With nothing running,
+`kode-emu log` reads the newest. Nothing is sent anywhere.
 
 ## What it does not prove
 

@@ -1,0 +1,51 @@
+{
+  "part": "kode:tt-motor",
+  "name": {"en": "TT motor", "es": "Motor TT"},
+  "summary": {
+    "en": "The yellow motor with its gears inside: turns wheels, with a shaft on either side.",
+    "es": "El motor amarillo con sus engranajes dentro: mueve ruedas, con un eje a cada lado."
+  },
+  "kind": "motor",
+  "provisional": false,
+  "model": "kode-dc-motor.glb",
+  "acts_as": "tt_motor",
+  "pins": [{"name": "1", "type": "motor", "in_model": "A"}, {"name": "2", "type": "motor", "in_model": "B"}],
+  "options": {},
+  "figures": {
+    "weight": {
+      "value": 30.6,
+      "unit": "g",
+      "origin": "datasheet",
+      "source": {"en": "Adafruit 3777 data sheet, a similar one", "es": "Hoja de datos del Adafruit 3777, uno parecido"}
+    },
+    "speed": {
+      "value": 250,
+      "unit": "rpm",
+      "origin": "datasheet",
+      "source": {"en": "Adafruit 3777 data sheet, a similar one", "es": "Hoja de datos del Adafruit 3777, uno parecido"}
+    },
+    "torque": {
+      "value": 0.0785,
+      "unit": "N m",
+      "origin": "datasheet",
+      "source": {"en": "Adafruit 3777 data sheet, a similar one", "es": "Hoja de datos del Adafruit 3777, uno parecido"}
+    },
+    "stall_current": {
+      "value": 1.5,
+      "unit": "A",
+      "origin": "datasheet",
+      "source": {"en": "Adafruit 3777 data sheet, a similar one", "es": "Hoja de datos del Adafruit 3777, uno parecido"}
+    },
+    "voltage": {
+      "value": 5,
+      "unit": "V",
+      "origin": "datasheet",
+      "source": {"en": "Adafruit 3777 data sheet, a similar one", "es": "Hoja de datos del Adafruit 3777, uno parecido"}
+    }
+  },
+  "shapes": [{"type": "box", "pos": [0, -0.0237, -0.0094], "size": [0.01125, 0.035, 0.0094], "touches": false}],
+  "note": {
+    "en": "These are at 6 V: its speed with nothing on it, its torque stopped. With the Robotics it gets 5 V and 0.4 A at most, so it is weaker and slower.",
+    "es": "Son datos a 6 V: la velocidad sin nada encima y la fuerza parado. Con el Robotics recibe 5 V y 0,4 A como mucho, así que hace menos fuerza y va más lento."
+  }
+}

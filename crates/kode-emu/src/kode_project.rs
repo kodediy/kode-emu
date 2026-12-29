@@ -13,11 +13,11 @@
 //!   tests/*.json                what must happen when it works (kode-emu's too)
 //! ```
 //!
-//! Four things are not in Kode's contract today: `hardware/physics/`,
-//! `hardware/design/`, `tests/` and a
-//! part's `"emulate": "sg90"`, which says which of kode-emu's parts it is.
-//! Without `emulate`, a part is taken by its name or its `kind`, and one that
-//! is not recognised is said and left out.
+//! parts.json says its `version`: each part is then one of Kode's library
+//! (`"part": "kode:servo"`) or a printed one ([`crate::format`]). With no
+//! version it is an earlier project, in Kode's contract with a part's
+//! `"emulate": "sg90"` besides; without that, a part is taken by its name or
+//! its `kind`, and one that is not recognised is said and left out.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -26,6 +26,7 @@ use serde_json::{json, Value};
 
 use crate::open::{name, said, Said};
 use crate::parts::{self, Kind, Plugged};
+use crate::{format, library, pins};
 
 const PARTS: &str = "hardware/parts.json";
 const CIRCUIT: &str = "hardware/circuit.json";
@@ -40,6 +41,8 @@ pub struct KodeProject {
     pub j3: Vec<Plugged>,
     parts: Value,
     circuit: Value,
+    /// The `pins.h` of its apps; None, a project of before.
+    pins: Option<String>,
     /// What a person should know of the reading: a part left out, one guessed.
     pub notes: Vec<Said>,
 }
@@ -56,13 +59,33 @@ impl KodeProject {
         KodeProject::is(&root).then(|| {
             let parts = read(&root, PARTS)?;
             let circuit = if root.join(CIRCUIT).is_file() { read(&root, CIRCUIT)? } else { json!({}) };
-            let (j3, notes) = wire(&parts, &circuit)?;
-            Ok(KodeProject { root, j3, notes, parts, circuit })
+            let (parts, mut notes) = format::read(parts, &circuit)?;
+            for p in parts["parts"].as_array().into_iter().flatten().filter(|_| format::is(&parts)) {
+                if let Some(file) = p["print"]["file"].as_str().filter(|f| !root.join("hardware").join(f).is_file()) {
+                    notes.push(said!("{0} is not there: {1}", p["id"].as_str().unwrap_or(""), file));
+                }
+            }
+            let wired = wire(&parts, &circuit)?;
+            notes.extend(wired.notes);
+            Ok(KodeProject { root, j3: wired.j3, notes, pins: wired.pins, parts, circuit })
         })
     }
 
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// Leaves each app its `pins.h`, to be compiled with.
+    pub fn write_pins(&self) {
+        if let Some(header) = &self.pins {
+            entries(&self.root.join("firmware")).iter().for_each(|app| pins::write(app, header));
+        }
+    }
+
+    /// Whether @app was compiled for other wires than the circuit's.
+    pub fn stale(&self, app: &Path) -> bool {
+        let image = || std::fs::read(app).unwrap_or_default();
+        self.pins.as_ref().is_some_and(|header| pins::stale(&image(), header))
     }
 
     /// What was read, on the terminal, with @app the build it runs.
@@ -112,7 +135,16 @@ impl KodeProject {
             "summary": self.parts["summary"],
             "parts": parts,
             "connections": self.circuit["connections"],
+            // The cables to have: a leg in the breadboard takes none.
+            "wires": self.wires(),
         })
+    }
+
+    /// How many of its connections reach a board.
+    fn wires(&self) -> usize {
+        let list = self.parts["parts"].as_array().map(Vec::as_slice).unwrap_or_default();
+        let boards: Vec<&str> = list.iter().filter(|p| board(p)).filter_map(|p| p["id"].as_str()).collect();
+        self.circuit["connections"].as_array().map_or(0, |c| c.iter().filter(|c| reaches_one(c, &boards)).count())
     }
 
     /// The MuJoCo scene its servos move, when it has one.
@@ -199,6 +231,27 @@ fn entries(dir: &Path) -> Vec<PathBuf> {
     std::fs::read_dir(dir).map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default()
 }
 
+/// Whether @part is what @model or @name says. By its model, or by its name: a
+/// part need not say a model.
+fn is(part: &Value, model: &str, name: &str) -> bool {
+    match part["model"].as_str() {
+        Some(m) => m.starts_with(model),
+        None => part["name"].as_str().is_some_and(|n| n.to_ascii_lowercase().contains(name)),
+    }
+}
+
+/// The boards with J3 on them: one header, whichever of them is wired.
+fn board(part: &Value) -> bool {
+    is(part, "kode:dot", "kode dot") || is(part, "kode:maker", "maker") || is(part, "kode:robotics", "robotics")
+}
+
+/// Whether the connection @c has an end on one of @boards.
+fn reaches_one(c: &Value, boards: &[&str]) -> bool {
+    ["from", "to"]
+        .iter()
+        .any(|e| c[*e].as_str().and_then(|s| s.split_once('.')).is_some_and(|(id, _)| boards.contains(&id)))
+}
+
 /// Which wires touch: each pin's group, by the group's first pin.
 #[derive(Default)]
 struct Nets(BTreeMap<String, String>);
@@ -225,6 +278,79 @@ fn power(pin: &str) -> bool {
         pin.to_ascii_uppercase().as_str(),
         "5V" | "3V3" | "3.3V" | "VCC" | "VDD" | "VIN" | "V+" | "GND" | "+" | "-"
     )
+}
+
+/// Whether @pin is a ground, by its name.
+fn ground(pin: &str) -> bool {
+    pin.starts_with("GND") || matches!(pin, "-" | "OUT-" | "VSS" | "GROUND")
+}
+
+/// What a part has to be wired to before it works, besides its signals.
+struct Feed {
+    /// The supply it usually takes, to say it; None, it takes none.
+    supply: Option<&'static str>,
+    ground: bool,
+    /// Any of the two does, and through a resistor too: a button's other leg.
+    either: bool,
+}
+
+fn feed(kind: &Kind) -> Feed {
+    let (supply, ground, either) = match kind.id {
+        // On the module's bridge, or a module that plugs in whole.
+        "tt_motor" | "robotics" | "ov5640" => (None, false, false),
+        "pushbutton" | "ntc_thermistor" => (None, false, true),
+        // The encoder's + only feeds its pull-ups, and the chip has its own.
+        "led" | "ky040" => (None, true, false),
+        "sg90" | "ws2812" | "mhz19b" => (Some("5V"), true, false),
+        _ => (Some("3V3"), true, false),
+    };
+    Feed { supply, ground, either }
+}
+
+/// Every wire, the supply's too: where 5V, 3V3 and GND get to.
+#[derive(Default)]
+struct Supply {
+    /// Metal to metal, and through resistors as well.
+    straight: Nets,
+    through: Nets,
+    pins: BTreeMap<String, BTreeSet<String>>,
+}
+
+impl Supply {
+    fn join(&mut self, a: &str, b: &str) {
+        self.straight.join(a, b);
+        self.through.join(a, b);
+    }
+
+    /// What @id misses to work, with its signals on the pins @kind has: the
+    /// wires to say. Empty, it is fed.
+    fn missing(&self, id: &str, kind: &Kind) -> Vec<&'static str> {
+        let feed = feed(kind);
+        let rails = ["-", "+"].map(|r| self.straight.root(r));
+        let mut gpios: BTreeSet<String> =
+            parts::J3.into_iter().map(|g| self.straight.root(&format!("J3.{g}"))).collect();
+        gpios.retain(|g| !rails.contains(g));
+        let signal = |pin: &str| gpios.contains(&self.straight.root(&format!("{id}.{pin}")));
+        let reaches = |nets: &Nets, rail: &str| {
+            let rail = nets.root(rail);
+            // The leg a signal comes in by does not feed it: a pull-up is no supply.
+            let pins = self.pins.get(id).into_iter().flatten();
+            pins.filter(|p| !signal(p)).any(|p| nets.root(&format!("{id}.{p}")) == rail)
+        };
+        if feed.either {
+            let fed = reaches(&self.through, "-") || reaches(&self.through, "+");
+            return if fed { vec![] } else { vec!["GND"] };
+        }
+        let mut missing = vec![];
+        if let Some(supply) = feed.supply.filter(|_| !reaches(&self.straight, "+")) {
+            missing.push(supply);
+        }
+        // A LED's resistor may be on either side of it.
+        if feed.ground && !reaches(if kind.id == "led" { &self.through } else { &self.straight }, "-") {
+            missing.push("GND");
+        }
+        missing
+    }
 }
 
 /// The J3 pin a board prints as @pin: IO12 on the Kode Dot, GPIO12 on the
@@ -304,7 +430,15 @@ fn analog_pins() -> String {
 }
 
 /// What the parts and their wires put on J3, and what there is to say of it.
-fn wire(parts_json: &Value, circuit: &Value) -> Result<(Vec<Plugged>, Vec<Said>), Said> {
+#[derive(Debug)]
+struct Wired {
+    j3: Vec<Plugged>,
+    notes: Vec<Said>,
+    pins: Option<String>,
+}
+
+fn wire(parts_json: &Value, circuit: &Value) -> Result<Wired, Said> {
+    let versioned = format::is(parts_json);
     let list = parts_json["parts"].as_array().ok_or_else(|| said!("hardware/parts.json has no list of parts"))?;
     let mut by_id: BTreeMap<&str, &Value> = BTreeMap::new();
     for p in list {
@@ -313,23 +447,30 @@ fn wire(parts_json: &Value, circuit: &Value) -> Result<(Vec<Plugged>, Vec<Said>)
             return Err(said!("Two parts in hardware/parts.json have the same id, {0}", id));
         }
     }
-    // By its model, or by its name: a part need not say a model.
-    let is = |id: &str, model: &str, name: &str| {
-        let part = by_id[id];
-        match part["model"].as_str() {
-            Some(m) => m.starts_with(model),
-            None => part["name"].as_str().is_some_and(|n| n.to_ascii_lowercase().contains(name)),
-        }
-    };
-    let maker = |id: &str| is(id, "kode:maker", "maker");
-    let robotics = |id: &str| is(id, "kode:robotics", "robotics");
-    // The boards with J3 on them: one header, whichever of them is wired.
-    let board = |id: &str| is(id, "kode:dot", "kode dot") || maker(id) || robotics(id);
-    let holes = |id: &str| maker(id) || is(id, "kode:breadboard-", "breadboard");
+    let maker = |id: &str| is(by_id[id], "kode:maker", "maker");
+    let robotics = |id: &str| is(by_id[id], "kode:robotics", "robotics");
+    let board = |id: &str| board(by_id[id]);
+    let holes = |id: &str| maker(id) || is(by_id[id], "kode:breadboard-", "breadboard");
     // A resistor, not a potentiometer someone calls passive.
     let passive = |id: &str| by_id[id]["kind"] == "passive" && matches!(kind_of(by_id[id]), Ok(None));
 
     let mut nets = Nets::default();
+    let mut supply = Supply::default();
+    // Where a wire's end is, for the supply: a rail, a hole or a part's pin.
+    let place = |id: &str, pin: &str| -> String {
+        let up = pin.to_ascii_uppercase();
+        // What feeds others: a board, a battery, or the way out of a converter.
+        let source = by_id[id]["kind"] == "power" || by_id[id]["kind"] == "board";
+        let out = up.starts_with("OUT") || up.starts_with("VOUT");
+        let unknown = matches!(kind_of(by_id[id]), Ok(None)) && !passive(id) && !holes(id);
+        let rail = (board(id) && power(pin)) || source || (unknown && out);
+        match strip(pin) {
+            Some(s) if holes(id) => format!("{id}.{s}"),
+            _ if board(id) && header(pin).is_some() => format!("J3.{}", header(pin).unwrap_or(0)),
+            _ if rail => if ground(&up) { "-" } else { "+" }.to_string(),
+            _ => format!("{id}.{up}"),
+        }
+    };
     // Each part's pins that carry a signal.
     let mut used: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     for c in circuit["connections"].as_array().map(Vec::as_slice).unwrap_or_default() {
@@ -342,7 +483,23 @@ fn wire(parts_json: &Value, circuit: &Value) -> Result<(Vec<Plugged>, Vec<Said>)
                 .ok_or_else(|| {
                     said!("A wire goes to {0}, and there is no such part in hardware/parts.json", format!("{said:?}"))
                 })?;
+            // The library knows the pins of its parts: a wrong one is a slip.
+            let known = by_id[id]["part"].as_str().and_then(library::part).map(library::Part::pins);
+            if known.is_some_and(|k| !k.iter().any(|n| n.eq_ignore_ascii_case(pin)))
+                && !(holes(id) && strip(pin).is_some())
+                && !(board(id) && header(pin).is_some())
+            {
+                return Err(said!("A wire goes to {0} on {1}, which has no such pin", pin, id));
+            }
             ends.push((id, pin));
+        }
+        let [a, b] = [0, 1].map(|i| place(ends[i].0, ends[i].1));
+        supply.join(&a, &b);
+        for ((id, pin), at) in ends.iter().zip([&a, &b]) {
+            supply.pins.entry((*id).to_string()).or_default().insert(pin.to_ascii_uppercase());
+            if passive(id) {
+                supply.through.join(at, &format!("{id}.through"));
+            }
         }
         if matches!(c["function"].as_str(), Some("power" | "ground")) || ends.iter().any(|(_, pin)| power(pin)) {
             continue;
@@ -371,13 +528,21 @@ fn wire(parts_json: &Value, circuit: &Value) -> Result<(Vec<Plugged>, Vec<Said>)
         let net = nets.root(&format!("{id}.{pin}"));
         parts::J3.into_iter().find(|g| nets.root(&format!("J3.{g}")) == net)
     };
-    let (mut asked, mut notes) = (vec![], vec![]);
+    let (mut asked, mut notes, mut on_pins) = (vec![], vec![], vec![]);
     // The Robotics plugs in whole, the way that keeps its analog pins.
     if let Some(id) = by_id.keys().find(|id| robotics(id)) {
         asked.push(json!({"name": on_j3(id), "kind": "robotics", "pins": {
             "SCL": "IO8", "SDA": "IO9", "SERVO": "IO11", "NFAULT": "IO12", "BIN1": "IO13", "BIN2": "IO14",
             "AIN2": "IO21", "NSLEEP": "IO19", "AIN1": "IO20",
         }}));
+    }
+    // A module that plugs in whole, and that the app would find nothing of.
+    for (id, p) in by_id.iter().filter(|(id, p)| p["part"].is_string() && p["kind"] == "module" && !board(id)) {
+        notes.push(said!(
+            "Kode Emu only shows {0} so far, a {1}: the app will not notice it",
+            id,
+            p["name"].as_str().unwrap_or("")
+        ));
     }
     // What each pin of the header has: the part, its pin and what kind of line it is.
     let mut taken: BTreeMap<String, (String, &str, parts::Wire)> = BTreeMap::new();
@@ -390,6 +555,9 @@ fn wire(parts_json: &Value, circuit: &Value) -> Result<(Vec<Plugged>, Vec<Said>)
             notes.push(said!("{0} is wired, but Kode Emu does not have that part yet: the app will not notice it", id));
             continue;
         };
+        if by_id[id]["kind"] == "module" {
+            continue;
+        }
         let mut at = serde_json::Map::new();
         for (name, _) in kind.pins {
             // A part of one signal: the pin that reaches J3, whatever it is
@@ -433,9 +601,17 @@ fn wire(parts_json: &Value, circuit: &Value) -> Result<(Vec<Plugged>, Vec<Said>)
             }
             taken.insert(g, (id.to_string(), *pin, *wire));
         }
+        on_pins.push(pins::reached(id, kind, &at));
+        let missing = supply.missing(id, kind);
+        if !missing.is_empty() {
+            notes.push(said!("{0} has no power, so it does nothing: wire it to {1}", id, missing.join(", ")));
+            continue;
+        }
         asked.push(json!({"name": on_j3(id), "kind": kind.id, "pins": at}));
     }
-    Ok((parts::plan(&json!(asked)).map_err(|e| said!("The circuit does not fit the Kode Dot: {0}", e))?, notes))
+    let j3 = parts::plan(&json!(asked)).map_err(|e| said!("The circuit does not fit the Kode Dot: {0}", e))?;
+    let pins = versioned.then(|| pins::header(&on_pins, by_id.keys().any(|id| robotics(id))));
+    Ok(Wired { j3, notes, pins })
 }
 
 #[cfg(test)]
@@ -444,7 +620,7 @@ mod tests {
 
     fn wired(parts: Value, wires: &[(&str, &str)]) -> Result<(Vec<Plugged>, Vec<Said>), Said> {
         let c: Vec<Value> = wires.iter().map(|(a, b)| json!({"from": a, "to": b, "function": "digital"})).collect();
-        wire(&json!({"parts": parts}), &json!({"connections": c}))
+        wire(&json!({"parts": parts}), &json!({"connections": c})).map(|w| (w.j3, w.notes))
     }
 
     fn dot_and(part: Value) -> Value {
@@ -458,6 +634,48 @@ mod tests {
         let part = |model: &str| json!({"id": "m", "name": "Left", "kind": "actuator", "model": model});
         assert_eq!(kind_of(&part("kode:tt-motor")).unwrap().map(|(k, g)| (k.id, g)), Some(("tt_motor", false)));
         assert!(kind_of(&part("kode:tt-wheel")).unwrap().is_none());
+    }
+
+    /// The examples as they were before the format had versions: people have projects like them.
+    #[test]
+    fn a_project_with_no_version_is_read_as_ever() {
+        let was = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/before-versions");
+        for (project, j3) in [
+            ("dimmer", "knob potentiometer, light led, switch pushbutton"),
+            ("servo-arm", "elbow sg90, shoulder sg90"),
+            (
+                "line-follower",
+                "robotics robotics, distance vl53l1x, left tt_motor, lift sg90, line line_sensor, right tt_motor",
+            ),
+        ] {
+            let file = |f: &str| read(&was.join(project), f).unwrap();
+            let circuit = file("circuit.json");
+            let (parts, notes) = format::read(file("parts.json"), &circuit).unwrap();
+            assert!(notes.is_empty() && parts == file("parts.json"), "{project}");
+            let w = wire(&parts, &circuit).unwrap();
+            let is: Vec<String> = w.j3.iter().map(|p| format!("{} {}", p.name, p.kind.id)).collect();
+            assert_eq!((is.join(", ").as_str(), w.pins, w.notes.len()), (j3, None, 0), "{project}");
+        }
+    }
+
+    #[test]
+    fn a_project_of_version_1_goes_by_the_library() {
+        let parts = json!({"version": 1, "parts": [
+            {"id": "dot", "part": "kode:dot"}, {"id": "maker", "part": "kode:maker"},
+            {"id": "servo-door", "part": "kode:servo"}, {"id": "mesh", "part": "kode:mesh"}]});
+        let wire = |more: Value| {
+            let mut c =
+                json!([{"from": "servo-door.5V", "to": "maker.5V"}, {"from": "servo-door.GND", "to": "maker.GND"}]);
+            c.as_array_mut().unwrap().push(more);
+            let c = json!({"connections": c});
+            wire(&format::read(parts.clone(), &c)?.0, &c)
+        };
+        let w = wire(json!({"from": "servo-door.SIG", "to": "maker.GPIO12"})).unwrap();
+        assert!(w.pins.unwrap().contains("#define SERVO_DOOR_PIN  12\n"));
+        assert_eq!((w.j3.len(), w.j3[0].name.as_str(), w.notes.len()), (1, "servo_door", 1), "{:?}", w.notes);
+        assert!(w.notes[0].to_string().contains("only shows mesh"));
+        let e = wire(json!({"from": "servo-door.PWM", "to": "maker.GPIO12"})).unwrap_err();
+        assert_eq!(e.to_string(), "A wire goes to PWM on servo-door, which has no such pin");
     }
 
     #[test]
@@ -495,6 +713,13 @@ mod tests {
             ("line.OUT3", "robotics.GPIO18"),
             ("laser.SCL", "robotics.GPIO8"),
             ("laser.SDA", "robotics.GPIO9"),
+            ("lift.5V", "robotics.5V"),
+            ("lift.GND", "robotics.GND"),
+            ("line.VCC", "robotics.3V3"),
+            ("line.GND", "robotics.GND"),
+            // One after the other.
+            ("laser.VCC", "line.VCC"),
+            ("laser.GND", "line.GND"),
         ];
         let (j3, notes) = wired(parts, &wires).unwrap();
         assert!(notes.is_empty(), "{notes:?}");
@@ -533,10 +758,65 @@ mod tests {
         let oled = json!({"id": "oled", "name": "OLED SSD1306", "kind": "display"});
         let (j3, _) = wired(
             dot_and(oled),
-            &[("oled.scl", "dot.IO8"), ("oled.SDA", "dot.IO9"), ("dot.IO8", "dot.3V3"), ("dot.IO9", "dot.3V3")],
+            &[
+                ("oled.scl", "dot.IO8"),
+                ("oled.SDA", "dot.IO9"),
+                ("dot.IO8", "dot.3V3"),
+                ("dot.IO9", "dot.3V3"),
+                ("oled.VCC", "dot.3V3"),
+                ("oled.GND", "dot.GND"),
+            ],
         )
         .unwrap();
         assert_eq!((parts::gpio(j3[0].pins["SCL"]), parts::gpio(j3[0].pins["SDA"])), (Some(8), Some(9)));
+    }
+
+    #[test]
+    fn a_part_with_no_power_is_not_there_and_says_its_wire() {
+        // Whether it is plugged in, and what is said to be missing.
+        let try_it = |part: Value, wires: &[(&str, &str)]| {
+            let (j3, notes) = wired(dot_and(part), wires).unwrap();
+            let no: Vec<&Said> = notes.iter().filter(|n| n.to_string().contains("has no power")).collect();
+            assert_eq!(j3.is_empty(), !no.is_empty(), "{notes:?}");
+            no.first().map_or(String::new(), |n| n.with[1].clone())
+        };
+        let servo = || json!({"id": "s", "name": "Servo", "kind": "actuator", "emulate": "sg90"});
+        let sig = ("s.SIG", "maker.GPIO12");
+        let (five, gnd) = (("s.5V", "maker.5V"), ("maker.GND", "s.GND"));
+        assert_eq!(try_it(servo(), &[sig]), "5V, GND");
+        assert_eq!(try_it(servo(), &[sig, five]), "GND");
+        assert_eq!(try_it(servo(), &[sig, gnd]), "5V");
+        assert_eq!(try_it(servo(), &[sig, five, gnd]), "");
+        // Whatever its pins are called, and by the breadboard.
+        assert_eq!(
+            try_it(servo(), &[sig, ("s.red", "maker.a1"), ("maker.e1", "maker.5V"), ("s.brown", "dot.GND")]),
+            ""
+        );
+        assert_eq!(
+            try_it(servo(), &[sig, ("s.red", "maker.a1"), ("maker.e2", "maker.5V"), ("s.brown", "dot.GND")]),
+            "5V"
+        );
+        // A pull-up on its signal is no supply.
+        let oled = json!({"id": "o", "name": "SSD1306", "kind": "display"});
+        let bus = [("o.SCL", "dot.IO8"), ("o.SDA", "dot.IO9"), ("o.SDA", "r.1"), ("r.2", "dot.3V3")];
+        assert_eq!(try_it(oled, &bus), "3V3, GND");
+        // A LED and a button want only the way back, through a resistor too.
+        let led = || json!({"id": "l", "name": "LED", "kind": "led"});
+        assert_eq!(try_it(led(), &[("l.A", "maker.GPIO11")]), "GND");
+        assert_eq!(try_it(led(), &[("l.A", "maker.GPIO11"), ("l.K", "r.1"), ("r.2", "maker.GND")]), "");
+        let button = || json!({"id": "b", "name": "Button", "kind": "button"});
+        assert_eq!(try_it(button(), &[("b.1", "maker.GPIO14"), ("b.1", "r.1"), ("r.2", "maker.3V3")]), "GND");
+        assert_eq!(try_it(button(), &[("b.1", "maker.GPIO14"), ("b.2", "maker.3V3")]), "");
+    }
+
+    #[test]
+    fn a_battery_of_its_own_feeds_a_part() {
+        let parts = json!([{"id": "dot", "name": "Kode Dot", "kind": "board"},
+            {"id": "s", "name": "Servo", "kind": "actuator", "emulate": "sg90"},
+            {"id": "pack", "name": "4 x AA", "kind": "power"}]);
+        let wires = [("s.SIG", "dot.IO12"), ("s.5V", "pack.+"), ("s.GND", "pack.-"), ("pack.-", "dot.GND")];
+        let (j3, notes) = wired(parts, &wires).unwrap();
+        assert!(j3.len() == 1 && notes.is_empty(), "{notes:?}");
     }
 
     #[test]
@@ -550,7 +830,8 @@ mod tests {
         assert!(wired(dot_and(knob), &[("knob.W", "dot.IO8")]).unwrap_err().to_string().contains("analog"));
         let two = json!([{"id": "dot", "name": "Kode Dot", "kind": "board"}, {"id": "a", "name": "LED", "kind": "led"},
                          {"id": "b", "name": "LED", "kind": "led"}]);
-        let e = wired(two, &[("a.A", "dot.IO11"), ("b.A", "dot.IO11")]).unwrap_err();
+        let e = wired(two, &[("a.A", "dot.IO11"), ("b.A", "dot.IO11"), ("a.K", "dot.GND"), ("b.K", "dot.GND")])
+            .unwrap_err();
         assert_eq!(e.to_string(), "a and b are both on IO11: only one can be");
         let odd = json!({"id": "x", "name": "x", "kind": "sensor", "emulate": "lidar"});
         assert!(wired(dot_and(odd), &[("x.TX", "dot.IO8")]).unwrap_err().to_string().contains("lidar"));

@@ -3,18 +3,14 @@
  * @file dimmer_main.c
  * @brief A light with a knob: the knob dims it, the button turns it on and off.
  *
- * Wired as hardware/circuit.json says, by the numbers printed on the Maker
- * module: the button on GPIO14, the knob on GPIO21 (an analog pin) and the LED,
- * through a resistor, on GPIO11.
+ * What is wired where is in hardware/circuit.json, and pins.h, which Kode Emu
+ * makes from it, has the pins: LED_PIN, POTENTIOMETER_PIN and BUTTON_PIN.
  */
 #include <stdbool.h>
 #include <stdint.h>
 
 #include "kode.h"
-
-#define BUTTON_PIN   14U     /**< Low while it is held.                       */
-#define KNOB_PIN     21U     /**< The potentiometer's middle: 0 to 3.3 V.     */
-#define LED_PIN      11U     /**< The LED, dimmed by PWM.                     */
+#include "pins.h"
 
 #define KNOB_FULL_MV 3300U   /**< The knob at the end of its travel.          */
 #define LED_HZ       1000U   /**< Fast enough that a LED does not flicker.    */
@@ -45,7 +41,7 @@ void app_main(void)
         }
         held = now;
 
-        uint32_t mv = kode_pin_read_analog(KNOB_PIN);
+        uint32_t mv = kode_pin_read_analog(POTENTIOMETER_PIN);
         uint32_t pct = (mv >= KNOB_FULL_MV) ? 100U : (mv * 100U) / KNOB_FULL_MV;
         pct = on ? pct : 0U;
         if ( pct != shown )

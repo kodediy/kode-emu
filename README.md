@@ -103,6 +103,7 @@ kode-emu install https://github.com/kodediy/kode-app-template   # the same, clon
 kode-emu build ~/my-app                                # only build it
 kode-emu review my-app.bin                             # boot it headless and check it, with a verdict
 kode-emu test test.json                                # play a test in the window that is open
+kode-emu log --follow                                  # what happens, as it happens
 kode-emu mcp                                           # for an AI: it opens, looks at and tests what you make
 ```
 

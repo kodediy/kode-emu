@@ -188,7 +188,7 @@ input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 20px;
 /* A part on the Maker module, what it shows and what is done to it. */
 .row.part { margin-top: 15px; font-weight: 600; }
 .row.part .shows { flex: 1; display: flex; align-items: center; gap: 8px; font-weight: 400; color: var(--kode-text-muted); }
-.lamp { width: 15px; height: 15px; border-radius: 50%; --on: 0; background: color-mix(in srgb, #FF4B3E calc(var(--on) * 100%), #1919192b); box-shadow: 0 0 calc(var(--on) * 12px) #FF4B3E; }
+.lamp { width: 15px; height: 15px; border-radius: 50%; --on: 0; --colour: #FF4B3E; background: color-mix(in srgb, var(--colour) calc(var(--on) * 100%), #1919192b); box-shadow: 0 0 calc(var(--on) * 12px) var(--colour); }
 .soft.held { background: var(--kode-bold-yellow); }
 #card .soft.wide { margin-top: 8px; }
 .oled { display: block; width: 100%; margin-top: 8px; border-radius: 10px; image-rendering: pixelated; background: #000; }

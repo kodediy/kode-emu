@@ -5,33 +5,26 @@
 // The wires of a part go side by side, and apart only where they connect.
 
 import * as THREE from "three";
-import { even, hang, Grid, inside, long } from "./route.js";
+import { apart, crossings, Grid, hang, inside, long, PITCH, R, strands } from "./route.js";
 import { RoundedBoxGeometry } from "./vendor/RoundedBoxGeometry.js";
 
 const V = (...a) => new THREE.Vector3(...a), M = () => new THREE.Matrix4();
 const MM = M().makeScale(1000, 1000, 1000);
 
-/** The Robotics' connectors, by its schematic and model: mm in the model's frame, y out of the board. */
-const ROBOTICS = [
-  { row: ["GND", "5V", "GPIO11"], at: (i) => [-18.5, 4, -11.64 + 2.54 * i], plug: "row" },
-  { row: ["GND", "GPIO10", "GPIO9", "GPIO8", "3V3"], at: (i) => [-18.5, 10.1, -1.52 + 2.54 * i], plug: "one" },
-  { row: ["3V3", "GPIO15", "GPIO16", "GPIO17", "GPIO18", "GND"], at: (i) => [18.5, 10.1, 5.1 - 2.54 * i], plug: "one" },
-  { row: ["AOUT1", "AOUT2"], at: (i) => [8.23 + 3.81 * i, 4.4, -21.8], out: [0, 0, -1] },
-  { row: ["BOUT1", "BOUT2"], at: (i) => [-12.25 + 3.81 * i, 4.4, -21.8], out: [0, 0, -1] },
-];
+/** How a wire goes into each of the Robotics' connectors; their pins are in the library. */
+const PLUGS = { servo: { plug: "row" }, "motor A": { out: [0, 0, -1] }, "motor B": { out: [0, 0, -1] } };
 /** A plug on a header's pin, or in a socket. */
 const PLUG = 14;
-/** Between the middles of two wires of a ribbon, and how thick each is round its middle. */
-const PITCH = 1.25, R = 0.6, SIDES = 7;
+/** The sides of a wire as it is drawn. */
+const SIDES = 7;
 const COLOURS = { power: "#D8262C", ground: "#2A2523", servo: "#FF9A1F", brown: "#5A3A22", more: ["#F4C430", "#3FA65A", "#2F7DD1", "#EDEBE4", "#8E5BB5", "#FF9A1F"] };
 const POWER = /^(5V|3V3|3\.3V|VCC|VDD|VIN|V\+|\+)$/i, GROUND = /^(GND|VSS|-)$/i;
 
 /** A board's pin as the models call it: IO12 and 12 are GPIO12. */
 const pinName = (n) => (/^(GPIO|IO)?\d+$/i.test(n) ? `GPIO${n.match(/\d+/)[0]}` : /^3\.3V$/i.test(n) ? "3V3" : n.toUpperCase());
-const ease = (x) => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); };
 
 export class Wires {
-  /** @said takes what a person should know: [text, part]. Call once all is loaded and in its place. */
+  /** @said takes what a person should know: [text, part…]. Call once all is loaded and in its place. */
   constructor(world, dot, said) {
     Object.assign(this, { world, dot, said, ribbons: [], notDrawn: [], shown: true });
     const ride = world.site("dot");
@@ -47,6 +40,9 @@ export class Wires {
     this.read();
     if (this.ribbons.length) this.lay();
   }
+
+  /** What the library says of @part, such as kode:servo. */
+  library(part) { return this.world.library.find((p) => p.part === part); }
 
   show(on) { this.shown = this.group.visible = on; }
 
@@ -102,7 +98,7 @@ export class Wires {
   leaves(part) {
     if (!part) return null;
     const { world } = this, { about } = world;
-    const seat = world.seats?.find((s) => s.name.endsWith(`/${part.id}`) && /^kode:(servo|dc-motor)\//.test(s.name));
+    const seat = world.seats?.find((s) => s.name.endsWith(`/${part.id}`) && /^kode:(servo|tt-motor|dc-motor)\//.test(s.name));
     if (seat) {
       const pins = seat.pins, servo = seat.name.startsWith("kode:servo");
       const at = servo ? [["GND", -0.0011], ["5V", 0], ["SIG", 0.0011]].map(([n, x]) => [n, V(...pins.CABLE[0]).add(V(x, 0, 0))]) : [["1", pins.A[0]], ["2", pins.B[0]]].map(([n, p]) => [n, V(...p)]);
@@ -111,12 +107,16 @@ export class Wires {
     const piece = [...world.pieces.values()].find((p) => p.servo !== undefined && p.part?.id === part.id);
     if (piece?.wires) return { kind: "servo", on: piece.mesh, body: piece.body, out: Object.values(piece.wires)[0].out, long: 0, pins: Object.fromEntries(Object.entries(piece.wires).map(([n, w]) => [n, w.at])) };
     const drawn = piece ? { mesh: piece.mesh, from: piece.from, body: piece.body } : world.drawn.find((d) => world.partOf(d.from)(part));
-    if (!drawn || !part.pins) return null;
+    // One that the library has no model of yet has its pins from the middle of what is drawn.
+    const own = part.pins ? null : this.library(part.part)?.pins.filter((p) => p.at.length);
+    if (!drawn || !(part.pins || own?.length)) return null;
     // Points of the part's file, as MuJoCo keeps the mesh: scaled, centred and turned.
     const { pos, quat: [w, x, y, z], scale } = about.meshes[drawn.from], turn = new THREE.Quaternion(x, y, z, w).invert();
-    const pins = Object.fromEntries(Object.entries(part.pins).map(([n, at]) => [n, V(...at.map((v, i) => v * scale[i])).sub(V(...pos)).applyQuaternion(turn)]));
     // Straight out of the side they are on.
-    const g = drawn.mesh.geometry, box = g.boundingBox ?? (g.computeBoundingBox(), g.boundingBox), mid = Object.values(pins).reduce((s, p) => s.add(p), V()).divideScalar(Object.keys(pins).length);
+    const g = drawn.mesh.geometry, box = g.boundingBox ?? (g.computeBoundingBox(), g.boundingBox), middle = box.getCenter(V());
+    const pins = Object.fromEntries(own ? own.map((p) => [p.name, V(...p.at[0]).applyQuaternion(turn).add(middle)])
+      : Object.entries(part.pins).map(([n, at]) => [n, V(...at.map((v, i) => v * scale[i])).sub(V(...pos)).applyQuaternion(turn)]));
+    const mid = Object.values(pins).reduce((s, p) => s.add(p), V()).divideScalar(Object.keys(pins).length);
     const off = mid.sub(box.getCenter(V())).divide(box.getSize(V()).multiplyScalar(0.5)), axis = ["x", "y", "z"].sort((a, b) => Math.abs(off[b]) - Math.abs(off[a]))[0];
     return { kind: piece ? "servo" : "part", on: drawn.mesh, body: drawn.body, out: V().setComponent("xyz".indexOf(axis), Math.sign(off[axis])), long: piece ? 0 : 4, pins };
   }
@@ -124,9 +124,13 @@ export class Wires {
   /** Where @wires go into the module: each its .b, in the module's frame. */
   arrives(wires, used) {
     if (this.dot.module === "robotics") {
-      const most = ROBOTICS.map((c) => [wires.filter((w) => c.row.includes(w.to)).length, c]).sort((a, b) => b[0] - a[0])[0][1];
-      for (const w of wires) if (most.row.includes(w.to)) w.b = V(...most.at(most.row.indexOf(w.to))).multiplyScalar(0.001);
-      return { on: this.dot.maker, out: V(...(most.out ?? [0, 1, 0])), long: most.plug ? PLUG : 0, plug: most.plug };
+      // All to the connector that has most of them.
+      const pins = this.library("kode:robotics")?.pins ?? [], groups = [...new Set(pins.map((p) => p.group))];
+      const at = (group, w) => pins.find((p) => p.group === group && p.name === w.to)?.at[0];
+      const most = groups.map((g) => [wires.filter((w) => at(g, w)).length, g]).sort((a, b) => b[0] - a[0])[0]?.[1];
+      for (const w of wires) if (at(most, w)) w.b = V(...at(most, w));
+      const { out = [0, 1, 0], plug = PLUGS[most]?.out ? undefined : "one" } = PLUGS[most] ?? {};
+      return { on: this.dot.maker, out: V(...out), long: plug ? PLUG : 0, plug };
     }
     for (const w of wires) {
       const holes = this.dot.pins[w.to];
@@ -191,7 +195,8 @@ export class Wires {
       const mid = (m, k) => at(m, r.wires.reduce((q, w) => q.add(w[k]), V()).divideScalar(r.wires.length));
       const a = mid(s, "a"), b = mid(e, "b");
       if (r.chain?.length) r.reach = Math.max(...this.poses(r.start.body, r.chain).map((m) => at(m.multiply(zero.clone().multiply(this.start(r.start.body)).invert()), a).distanceTo(b)));
-      return { a: a.toArray(), outA: way(s, r.start.out).toArray(), longA: r.start.long, b: b.toArray(), outB: way(e, r.end.out).toArray(), longB: r.end.long, wires: r.wires.length,
+      const pins = (m, k) => r.wires.map((w) => at(m, w[k]).toArray()), outA = way(s, r.start.out).toArray(), outB = way(e, r.end.out).toArray();
+      return { ends: { A: pins(s, "a"), B: pins(e, "b"), outA, outB, longA: r.start.long, longB: r.end.long }, a: a.toArray(), outA, longA: r.start.long, b: b.toArray(), outB, longB: r.end.long, wires: r.wires.length,
         moves: !!r.chain?.length || !r.chain, via: r.via.map((v) => at(zero.clone().multiply(this.start(v.body)), V(...v.pos).multiplyScalar(1000)).toArray()) };
     });
     // In front of the module and of the screen, only if there is no other way.
@@ -204,7 +209,7 @@ export class Wires {
       this.ms = Math.round(performance.now() - t);
       this.still = new Grid(data.fixed);
       this.moving.forEach((m, i) => { m.grid = data.moving[i] && new Grid(data.moving[i]); });
-      data.paths.forEach((p, i) => this.draw(this.ribbons[i], p, ribbons[i]));
+      data.paths.forEach((p, i) => this.draw(this.ribbons[i], p, data.rolls[i], ribbons[i]));
       this.unsaid = true;
     };
     worker.postMessage({ fixed, moving, ribbons, front, floor: this.floor }, [...fixed, ...moving.flatMap((m) => m.meshes)].map((m) => m.pos.buffer));
@@ -212,14 +217,14 @@ export class Wires {
 
   // ---- Drawing it ----
 
-  draw(r, path, { moves, a, b, longA, longB }) {
+  draw(r, path, roll, { moves, a, b, longA, longB }) {
     if (!path) return;
     const n = path.length, k = r.wires.length;
     // One whose end moves has enough for wherever it goes, and some more.
     r.long = Math.max(long(path), moves ? (r.reach ?? 0) * 1.12 + longB : 0);
     r.each = r.long / (n - 1);
     r.hold = [longA + 4, longB + 6].map((v) => Math.max(2, Math.ceil(v / r.each)));
-    Object.assign(r, { path, was: { a: V(...a), b: V(...b) }, awake: moves ? 60 : 0, moves });
+    Object.assign(r, { path, roll, was: { a: V(...a), b: V(...b) }, awake: moves ? 60 : 0, moves });
     const colour = new Float32Array(n * k * SIDES * 3), index = [];
     for (let j = 0; j < k; j++) for (let i = 0; i < n; i++) for (let s = 0; s < SIDES; s++) {
       const at = (j * n + i) * SIDES + s, next = (j * n + i) * SIDES + (s + 1) % SIDES;
@@ -260,6 +265,10 @@ export class Wires {
       for (let i = 0; i < r.hold[1]; i++) put(n - 1 - i, e.b, e.outB, i * r.each);
       grids ??= this.grids();
       hang(r.path, { hold: r.hold, each: r.each, clear: 2.5, floor: this.floor, grids });
+      // Off the other wires: those at rest only push.
+      r.ends = this.pins(r, e);
+      r.s = strands(r.path, r.ends, r.each, r.roll);
+      apart(this.ribbons.filter((o) => o.path).map((o) => ({ p: o.path, s: o.s, ends: o.ends, each: o.each, roll: o.roll, hold: o.hold, still: o !== r })));
       this.place(r, e);
     }
     // As they lie once at rest: on their way there they may touch.
@@ -271,33 +280,20 @@ export class Wires {
     return [{ grid: this.still }, ...this.moving.filter((m) => m.grid).map(({ b, grid }) => { const from = this.into(b).multiply(M().copy(MM).invert()); return { grid, from: from.elements, to: from.clone().invert().elements }; })];
   }
 
-  /** The lines of @r's wires: side by side along its way, each to its own pin at the ends. */
-  lines(r, { s, e, outA, outB }) {
-    const p = r.path.map((q) => V(...q)), n = p.length, k = r.wires.length, step = r.each;
-    const T = p.map((_, i) => p[Math.min(n - 1, i + 1)].clone().sub(p[Math.max(0, i - 1)]).normalize());
-    const A = r.wires.map((w) => w.a.clone().applyMatrix4(s)), B = r.wires.map((w) => w.b.clone().applyMatrix4(e)), flat = (v, t) => (v.addScaledVector(t, -v.dot(t)).lengthSq() > 1e-6 ? v.normalize() : V(t.y, t.z, t.x).cross(t).normalize());
-    const rowA = A[k - 1].clone().sub(A[0]), rowB = B[k - 1].clone().sub(B[0]), spread = Math.max(...B.map((v) => v.distanceTo(B[0])));
-    // The flat of it carried along, and what is left to turn spread over it all.
-    const W = [flat(rowA, T[0])], turn = new THREE.Quaternion();
-    for (let i = 1; i < n; i++) W.push(W[i - 1].clone().applyQuaternion(turn.setFromUnitVectors(T[i - 1], T[i])));
-    const last = flat(rowB, T[n - 1]), twist = Math.atan2(W[n - 1].clone().cross(last).dot(T[n - 1]), W[n - 1].dot(last));
-    W.forEach((w, i) => w.applyAxisAngle(T[i], twist * ease((i - 6) / (n - 12))));
-    const fan = Math.max(15, spread * 0.8);
-    return A.map((a, j) => p.map((c, i) => {
-      const q = c.clone().addScaledVector(W[i], (j - (k - 1) / 2) * PITCH), sa = i * step, sb = (n - 1 - i) * step;
-      const ka = 1 - ease((sa - r.start.long - 1) / 7), kb = 1 - ease((sb - r.end.long - 1) / fan);
-      if (ka > 0) q.lerp(a.clone().addScaledVector(outA, sa), ka);
-      if (kb > 0) q.lerp(B[j].clone().addScaledVector(outB, sb), kb);
-      return q;
-    }));
+  /** The two ends of @r's wires, one by one, as strands takes them. */
+  pins(r, { s, e, outA, outB }) {
+    const at = (m, k) => r.wires.map((w) => w[k].clone().applyMatrix4(m).toArray());
+    return { A: at(s, "a"), B: at(e, "b"), outA: outA.toArray(), outB: outB.toArray(), longA: r.start.long, longB: r.end.long };
   }
 
   place(r, e = this.ends(r)) {
-    const lines = this.lines(r, e), { position, normal } = r.mesh.geometry.attributes, N = V(0, 0, 1), t = V(), side = V(), d = V();
+    r.ends = this.pins(r, e);
+    r.s = strands(r.path, r.ends, r.each, r.roll);
+    const { lines } = r.s, { position, normal } = r.mesh.geometry.attributes, N = V(0, 0, 1), t = V(), side = V(), d = V(), q = V();
     let o = 0;
     for (const l of lines) {
       for (let i = 0; i < l.length; i++) {
-        t.copy(l[Math.min(l.length - 1, i + 1)]).sub(l[Math.max(0, i - 1)]).normalize();
+        t.fromArray(l[Math.min(l.length - 1, i + 1)]).sub(q.fromArray(l[Math.max(0, i - 1)])).normalize();
         N.addScaledVector(t, -N.dot(t));
         if (N.lengthSq() < 1e-4) N.set(t.y, t.z, t.x).cross(t);
         N.normalize();
@@ -305,7 +301,7 @@ export class Wires {
         for (let s = 0; s < SIDES; s++, o += 3) {
           const a = s / SIDES * 2 * Math.PI;
           d.copy(N).multiplyScalar(Math.cos(a)).addScaledVector(side, Math.sin(a)).toArray(normal.array, o);
-          position.array[o] = l[i].x + d.x * R; position.array[o + 1] = l[i].y + d.y * R; position.array[o + 2] = l[i].z + d.z * R;
+          position.array[o] = l[i][0] + d.x * R; position.array[o + 1] = l[i][1] + d.y * R; position.array[o + 2] = l[i][2] + d.z * R;
         }
       }
     }
@@ -319,7 +315,6 @@ export class Wires {
     if (r.end.plug === "row") seat(r.plugs[0], e.b, e.outB, B.at(-1).clone().sub(B[0]), PLUG);
     else r.plugs.forEach((x, i) => seat(x, B[i], e.outB, across, PLUG));
     if (r.head) seat(r.head, e.a, e.outA, r.wires.at(-1).a.clone().sub(r.wires[0].a).transformDirection(e.s), r.start.long);
-    r.drawn = lines;
   }
 
   /** What cannot be done well is said. */
@@ -330,17 +325,24 @@ export class Wires {
       r.hits = this.touching(r);
       if (r.hits > 4) say.push(["{0}'s wires do not fit where they have to go by, and touch a piece", r.id]);
     }
+    for (const [a, b, n] of this.crossed()) if (n > 0) say.push(["The wires of {0} and {1} do not fit where they go by together, and go through each other", a, b]);
     if (say.length) this.said(say);
   }
 
   /** How many points of @r's wires are inside something now, away from its ends. */
   touching(r) {
-    return inside(this.grids(), r.drawn.map((l) => l.map((v) => v.toArray())), [r.start.long + 9, r.end.long + 16].map((v) => Math.ceil(v / r.each)));
+    return inside(this.grids(), r.s.lines, [r.start.long + 9, r.end.long + 16].map((v) => Math.ceil(v / r.each)));
   }
 
-  /** For whoever looks from outside: mm, and the points of each that are inside something. */
+  /** Whose wires go through whose, now: [part, part, how many times]. */
+  crossed() {
+    const all = this.ribbons.filter((r) => r.path);
+    return Object.entries(crossings(all)).map(([k, n]) => [...k.split(" ").map((i) => all[i].id), n]);
+  }
+
+  /** For whoever looks from outside: mm, the points of each that are inside something, and whose wires go through whose. */
   figures() {
-    return { ms: this.ms ?? null, not_drawn: this.notDrawn, ribbons: Object.fromEntries(this.ribbons.map((r) => [r.id, r.path ? { mm: Math.round(r.long), wires: r.wires.length, inside: this.touching(r), tightest_mm: Math.round(tightest(r.path)) } : null])) };
+    return { ms: this.ms ?? null, not_drawn: this.notDrawn, crossed: this.crossed(), ribbons: Object.fromEntries(this.ribbons.map((r) => [r.id, r.path ? { mm: Math.round(r.long), wires: r.wires.length, inside: this.touching(r), tightest_mm: Math.round(tightest(r.path)) } : null])) };
   }
 }
 

@@ -1,18 +1,17 @@
 # An arm of two servos, as a Kode project
 
-A trial of Kode's own project folder in kode-emu, with a real app: it runs in
-the emulated Kode Dot and moves an arm designed in SolidCraft, with MuJoCo
-working out the physics. The folder is the one of
-[hardware.md](https://api.kode.diy/agents/hardware.md) and
-[files.md](https://api.kode.diy/agents/files.md):
+A whole Kode project with a real app: it runs in the emulated Kode Dot and moves an arm designed in SolidCraft, with MuJoCo
+working out the physics:
 
 ```text
 blueprint.json            the project's name
 hardware/parts.json       the Dot, the Maker, two servos and three printed pieces
 hardware/circuit.json     the wires: the shoulder on GPIO12, the elbow on GPIO13
 hardware/assembly.json    the steps
-hardware/models/          the pieces, in mm: what is printed, drawn and moved
-hardware/physics/         NEW: how it moves, MuJoCo's own format
+hardware/design/          the pieces' design (SolidCraft): the original
+hardware/models/          the pieces, in mm: what is drawn and moved
+hardware/print/           the pieces to print, with finer curves
+hardware/physics/         how it moves, MuJoCo's own format
 firmware/servo_arm/       the app: it works out both angles and sends the pulses
 ```
 
@@ -33,19 +32,14 @@ app's `.bin`.
 Press the Kode Dot's top button: the arm writes KODE in the air and knocks the
 tower down.
 
-## What is added to Kode's format
+## The parts and how it moves
 
-- **`"emulate": "sg90"`** on a part: which of kode-emu's parts it is. Kode's
-  `kind` stops at `actuator`. Without it kode-emu goes by the part's name, and
-  says so.
-- **`hardware/physics/scene.xml`**: the joints, weights and motors, in MJCF, as
-  SolidCraft exports it. An actuator is tied to a part by having its `id`: there
-  is no table between them. Its meshes are the STL of `hardware/models/`; what is
-  seen is the GLB beside each, with the design's colours and finer curves. Both
-  come from `hardware/design/arm.sc` (docs/MAKING.md says how).
-
-`sim.json` is not used. `canvas.json`, `scene.json` and `shape` are not read yet:
-kode-emu lays the parts out by itself.
+Each part of `parts.json` is one of Kode's library (`"part": "kode:servo"`) or a
+printed piece. The app takes its pins from `pins.h`, which kode-emu makes from
+the circuit. An actuator of `hardware/physics/scene.xml` is tied to a part by
+having its `id`. Its meshes are the STL of `hardware/models/`; what is seen is the
+GLB beside each, with the design's colours and finer curves. Both come from
+`hardware/design/arm.sc`. `docs/MAKING.md` says all of it.
 
 ## How they stay in step
 

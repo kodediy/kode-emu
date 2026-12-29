@@ -4,9 +4,19 @@
 
 /** Closer than this to something solid, a wire touches it. */
 const TOUCH = 1;
+/** Nearer than this to a piece, a wire of a ribbon is pushed off it. */
+const WALL = 2;
 /** The most cells of a grid: about a second of work. */
 const CELLS = 1.2e6;
 
+/** Between the middles of two wires of a ribbon, and how thick each is round its middle; a plug is thicker. */
+export const PITCH = 1.25, R = 0.6;
+const PLUG_R = 1.2;
+
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const unit = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+const step = (x) => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); };
 const mul = (m, x, y, z) => [m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]];
 const sub = (a, b) => a.map((v, i) => v - b[i]);
 const len = (a) => Math.hypot(...a);
@@ -155,8 +165,8 @@ export function even(p, n) {
 }
 export const long = (p) => p.reduce((s, q, i) => s + (i ? len(sub(q, p[i - 1])) : 0), 0);
 
-/** A stiff cable eased onto its way: smooth, @clear of what is solid in each of @grids; it starts and ends straight for @hold points. */
-function ease(grids, p, clear, hold, pinned, floor) {
+/** A stiff cable eased onto its way: smooth, @clear of what is solid in each of @grids; it starts and ends straight for @hold points; @wires, the grid of those already there and how clear of them. */
+function ease(grids, p, clear, hold, pinned, floor, wires) {
   for (let r = 0; r < 280; r++) {
     const was = p.map((q) => [...q]);
     for (let i = hold[0]; i < p.length - hold[1]; i++) {
@@ -165,11 +175,126 @@ function ease(grids, p, clear, hold, pinned, floor) {
       to[2] = Math.max(floor, to[2] - 0.02);
       // The last rounds only smooth what the pushes left.
       if (r < 260) for (const grid of grids) { const far = grid.far(...to); if (far < clear) { const o = grid.out(...was[i]), k = Math.min(0.6, (clear - far) * 0.35); to.forEach((_, q) => { to[q] += o[q] * k; }); } }
-      // Never into it, nor through it.
+      if (wires && r < 260) { const far = wires[0].far(...to); if (far < wires[1]) { const o = wires[0].out(...was[i]), k = Math.min(0.6, (wires[1] - far) * 0.35); for (let q = 0; q < 3; q++) to[q] += o[q] * k; } }
+      // Never into it, nor through it; nor through a wire.
+      if (wires && wires[0].far(...to) === 0 && wires[0].far(...was[i]) > 0) continue;
       if (grids.every((grid) => grid.far(...to) >= Math.min(TOUCH, grid.far(...was[i])))) p[i] = to;
     }
   }
   return p;
+}
+
+/**
+ * The wires of a ribbon: side by side along its way @p, each to its own pin at
+ * the ends. @ends: { A, B: each wire's two pins; outA, outB, longA, longB };
+ * @each, how far a point of the way is from the next; @roll, how much more it
+ * is turned round its way at each point. Gives { lines, wide, free }: where each
+ * goes, which way the ribbon's flat lies, and how far each point follows the way.
+ */
+export function strands(p, { A, B, outA, outB, longA, longB }, each, roll) {
+  const n = p.length, k = A.length, T = p.map((_, i) => unit(sub(p[Math.min(n - 1, i + 1)], p[Math.max(0, i - 1)])));
+  const flat = (v, t) => { const f = along(v, t, -dot(v, t)); return len(f) > 1e-3 ? unit(f) : unit(cross([t[1], t[2], t[0]], t)); };
+  // The flat of it carried along, and what is left to turn spread over it all.
+  const W = [flat(sub(A[k - 1], A[0]), T[0])];
+  for (let i = 1; i < n; i++) W.push(flat(W[i - 1], T[i]));
+  const last = flat(sub(B[k - 1], B[0]), T[n - 1]), twist = Math.atan2(dot(cross(W[n - 1], last), T[n - 1]), dot(W[n - 1], last));
+  const fan = Math.max(15, Math.max(...B.map((v) => len(sub(v, B[0])))) * 0.8), free = new Float32Array(n);
+  const lines = A.map(() => []);
+  for (let i = 0; i < n; i++) {
+    const a = twist * step((i - 6) / (n - 12)) + (roll?.[i] ?? 0), c = Math.cos(a), z = Math.sin(a), up = cross(T[i], W[i]);
+    W[i] = W[i].map((v, q) => v * c + up[q] * z);
+    const sa = i * each, sb = (n - 1 - i) * each, ka = 1 - step((sa - longA - 1) / 7), kb = 1 - step((sb - longB - 1) / fan);
+    free[i] = (1 - ka) * (1 - kb);
+    for (let j = 0; j < k; j++) {
+      const q = along(p[i], W[i], (j - (k - 1) / 2) * PITCH);
+      for (let x = 0; x < 3; x++) {
+        if (ka > 0) q[x] += (A[j][x] + outA[x] * sa - q[x]) * ka;
+        if (kb > 0) q[x] += (B[j][x] + outB[x] * sb - q[x]) * kb;
+      }
+      lines[j].push(q);
+    }
+  }
+  return { lines, wide: W, along: T, free };
+}
+
+/** All points of @all's wires, twice as many as they have, by where they are: calls f(one, another, dx, dy, dz, apart, touch) for those of two ribbons nearer than @room more than touching. */
+function near(all, room, f) {
+  const size = 2 * PLUG_R + room, at = new Map(), key = (x, y, z) => (x + 512) * 1048576 + (y + 512) * 1024 + z + 512, dots = [];
+  all.forEach((r, a) => r.s.lines.forEach((l, j) => {
+    for (let h = 0; h < 2 * l.length - 1; h++) {
+      const i = h >> 1, q = h & 1 ? [(l[i][0] + l[i + 1][0]) / 2, (l[i][1] + l[i + 1][1]) / 2, (l[i][2] + l[i + 1][2]) / 2] : l[i];
+      dots.push({ a, j, i, q, r: h / 2 * r.each <= r.ends.longA || (l.length - 1 - h / 2) * r.each <= r.ends.longB ? PLUG_R : R });
+    }
+  }));
+  for (const d of dots) {
+    const [x, y, z] = d.q.map((v) => Math.floor(v / size));
+    for (let X = -1; X <= 1; X++) for (let Y = -1; Y <= 1; Y++) for (let Z = -1; Z <= 1; Z++) for (const o of at.get(key(x + X, y + Y, z + Z)) ?? []) {
+      if (o.a === d.a) continue;
+      const u = d.q[0] - o.q[0], v = d.q[1] - o.q[1], w = d.q[2] - o.q[2], l = Math.hypot(u, v, w), touch = d.r + o.r;
+      if (l < touch + room) f(o, d, u, v, w, l, touch);
+    }
+    const k = key(x, y, z), cell = at.get(k);
+    if (cell) cell.push(d); else at.set(k, [d]);
+  }
+}
+
+/**
+ * Ribbons that touch pushed off each other, a little: each of @all is
+ * { p, ends, each, roll, hold, s: its strands, still, walls }. One that is still only
+ * pushes; walls, the grids of what is solid, if it keeps off that here.
+ */
+export function apart(all) {
+  const by = all.map((r) => r.p.map(() => null));
+  const put = (d, u, v, w) => {
+    const r = all[d.a], i = d.i;
+    if (r.still || i < r.hold[0] || i >= r.p.length - r.hold[1]) return;
+    const m = by[d.a][i] ??= [0, 0, 0, 0, 0], off = (d.j - (r.s.lines.length - 1) / 2) * PITCH, up = cross(r.s.along[i], r.s.wide[i]);
+    m[0] += u; m[1] += v; m[2] += w; m[3] += (u * up[0] + v * up[1] + w * up[2]) * off / (off * off + 2); m[4]++;
+  };
+  near(all, 0.5, (o, d, u, v, w, l, touch) => {
+    const k = (touch + 0.5 - l) / 2 / (l || 1);
+    put(d, u * k, v * k, w * k); put(o, -u * k, -v * k, -w * k);
+  });
+  // Each wire off the pieces too, not only the middle of them all.
+  all.forEach((r, a) => {
+    if (r.still || !r.walls) return;
+    const skip = [r.ends.longA + 5, r.ends.longB + 5].map((v) => Math.ceil(v / r.each));
+    r.s.lines.forEach((l, j) => {
+      for (let i = skip[0]; i < l.length - skip[1]; i++) for (const g of r.walls) {
+        const far = g.far(...l[i]);
+        if (far >= WALL) continue;
+        const o = g.out(...(far > 0 ? l[i] : r.p[i])), k = (WALL - far) * 0.5;
+        put({ a, i, j }, o[0] * k, o[1] * k, o[2] * k);
+      }
+    });
+  });
+  let moved = 0;
+  all.forEach((r, a) => {
+    const n = r.p.length, push = by[a];
+    if (r.still) return;
+    // A cable gives over some length, not at a point.
+    const soft = push.map((_, i) => { const m = [0, 0, 0, 0]; let some = 0; for (let q = -2; q <= 2; q++) { const o = push[i + q]; if (!o) continue; some = 1; const f = [0.4, 0.75, 1, 0.75, 0.4][q + 2] / o[4]; for (let x = 0; x < 4; x++) m[x] += o[x] * f; } return some ? m : null; });
+    for (let i = r.hold[0]; i < n - r.hold[1]; i++) if (soft[i]) {
+      const l = Math.hypot(soft[i][0], soft[i][1], soft[i][2]), k = Math.min(1, 0.8 / (l || 1)), to = r.p[i].map((v, x) => v + soft[i][x] * k);
+      if (r.may && !r.may(to, r.p[i])) continue;
+      r.p[i] = to; r.roll[i] += Math.max(-0.1, Math.min(0.1, soft[i][3])); moved++;
+    }
+    const was = r.roll.slice();
+    for (let i = 1; i < n - 1; i++) r.roll[i] = was[i] + ((was[i - 1] + was[i + 1]) / 2 - was[i]) * 0.5;
+  });
+  return moved;
+}
+
+/** Where wires go through each other: { "a b": how many times }, a and b the places in @all of the ribbons they are of. */
+export function crossings(all) {
+  const met = new Map(), out = {};
+  near(all, -0.15, (o, d) => { const k = `${o.a} ${d.a} ${o.j} ${d.j}`; if (!met.has(k)) met.set(k, new Set()); met.get(k).add(o.i); });
+  for (const [k, at] of met) {
+    const pair = k.split(" ").slice(0, 2).join(" ");
+    // Points one after another are one place.
+    for (const i of at) if (!at.has(i - 1)) out[pair] = (out[pair] ?? 0) + 1;
+  }
+  return out;
 }
 
 const TAUT = 2;   // mm between the points of a way
@@ -180,10 +305,11 @@ const TAUT = 2;   // mm between the points of a way
  *   moving    [{ meshes, start, poses }]: those of each body that moves, in its own
  *             frame; where it is as it all starts, and other places it goes to
  *   ribbons   [{ a, outA, longA, b, outB, longB, wires, via, moves }]: from a to b,
- *             leaving each straight along its out, for its long at least; via, points to go by
+ *             leaving each straight along its out, for its long at least; via, points to go by;
+ *             ends, as strands takes them
  *   floor     how high the table is: a wire lies on it, and falls to it
  *   front     { m, min, max }: a box, in the frame @m takes a point to, with wires only if they must
- * Gives { paths, fixed, moving }: a line for each, or null where there is no way
+ * Gives { paths, rolls, fixed, moving }: a line for each, or null where there is no way
  * but through something, and the grids, to follow what moves later.
  */
 export function route({ fixed, moving, ribbons, front, floor }) {
@@ -220,7 +346,7 @@ export function route({ fixed, moving, ribbons, front, floor }) {
   for (let i = 0; i < swept.length; i++) if (swept[i]) room.d[i] = 0;
   room.measure();
   // What each cell costs any wire: up in the air a little, in front of the module more, under the table no way.
-  const taken = new Uint8Array(all.d.length), any = new Float32Array(all.d.length), more = new Float32Array(all.d.length), { cell, n: [nx, ny, nz] } = all;
+  const any = new Float32Array(all.d.length), more = new Float32Array(all.d.length), { cell, n: [nx, ny, nz] } = all;
   for (let z = 0, i = 0; z < nz; z++) for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++, i++) {
     const X = min[0] + x * cell, Y = min[1] + y * cell, Z = min[2] + z * cell, high = Z - floor;
     any[i] = high < 0 ? 1e4 : 0.6 * Math.min(1, high / 40);
@@ -230,27 +356,71 @@ export function route({ fixed, moving, ribbons, front, floor }) {
     const u = m[0] * X + m[4] * Y + m[8] * Z + m[12], w = m[2] * X + m[6] * Y + m[10] * Z + m[14];
     if (u > lo[0] && u < hi[0] && w > lo[2] && w < hi[2]) any[i] += 4;
   }
-  const paths = ribbons.map(() => null);
-  // The wide ones first: they fit in fewer places.
-  for (const r of [...ribbons].sort((p, q) => q.wires - p.wires)) {
-    for (let i = 0; i < more.length; i++) more[i] = any[i] + taken[i] * 14 + (!r.moves && room.d[i] < 4 ? 30 : 0);
+  /** The way of @r, given where the wires of @before already are. */
+  const lay = (r, before) => {
+    const wide = r.wires * PITCH / 2, beside = wide + 1.5, wires = new Grid({ ...still, d: new Float32Array(all.d.length).fill(1e3) });
+    for (const o of before) for (const l of o.s.lines) for (let i = 1; i < l.length; i++) for (const f of [0, 0.5]) { const id = wires.id(...along(l[i], sub(l[i - 1], l[i]), f)); if (id >= 0) wires.d[id] = 0; }
+    // The plugs and pins of those still to come are not to be gone through either.
+    for (const o of ribbons) if (o !== r && !before.some((q) => q.r === o)) for (const [pins, out, far] of [[o.ends.A, o.outA, o.longA + 6], [o.ends.B, o.outB, o.longB + 6]]) for (const p of pins) for (let q = 0; q <= far; q++) { const id = wires.id(...along(p, out, q)); if (id >= 0) wires.d[id] = 0; }
+    wires.measure();
+    for (let i = 0; i < more.length; i++) more[i] = any[i] + (wires.d[i] === 0 ? 60 : wires.d[i] < beside ? 8 * (beside - wires.d[i]) / beside : 0) + (!r.moves && room.d[i] < 4 ? 30 : 0);
     // Straight out of each end, as far as there is room.
     const lead = (p, out, least, most) => { let s = least; while (s < most && all.far(...along(p, out, s + 1)) > 0) s++; return along(p, out, s); };
     const A = lead(r.a, r.outA, r.longA + 1, r.longA + 5), B = lead(r.b, r.outB, r.longB + 1, r.longB + 16);
     const stops = [A, ...r.via, B].map((p) => all.free(p, 8));
-    if (stops.some((s) => s < 0)) continue;
+    if (stops.some((s) => s < 0)) return null;
     const legs = stops.slice(1).map((to, i) => all.way(stops[i], to, more));
-    if (legs.some((l) => !l)) continue;
-    const line = [r.a, A, ...legs.flat(), B, r.b], n = Math.max(24, Math.min(160, Math.round(long(line) / TAUT))), p = even(line, n), each = long(line) / (n - 1);
+    if (legs.some((l) => !l)) return null;
+    const line = [r.a, A, ...legs.flat(), B, r.b], n = Math.max(24, Math.min(160, Math.round(long(line) / TAUT))), each = long(line) / (n - 1);
+    let p = even(line, n);
     const pinned = new Set(r.via.map((v) => p.reduce((best, q, i) => (len(sub(q, v)) < len(sub(p[best], v)) ? i : best), 0)));
-    const hold = [Math.max(1, Math.ceil((r.longA + 2) / each)), Math.max(1, Math.ceil((r.longB + 2) / each))];
-    ease(r.moves ? [all] : [all, room], p, 4.5 + Math.max(0, r.wires - 2) * 0.45, hold, pinned, lies);
-    paths[ribbons.indexOf(r)] = even(p, n);
-    // The next ones go beside it, not through it.
-    const wide = Math.ceil(0.625 * r.wires / all.cell) + 1;
-    for (const q of p.slice(4, -4)) for (let x = -wide; x <= wide; x++) for (let y = -wide; y <= wide; y++) for (let z = -wide; z <= wide; z++) { const i = all.id(q[0] + x * all.cell, q[1] + y * all.cell, q[2] + z * all.cell); if (i >= 0 && Math.hypot(x, y, z) <= wide) taken[i] = 1; }
+    const hold = [Math.max(1, Math.ceil((r.longA + 2) / each)), Math.max(1, Math.ceil((r.longB + 2) / each))], grids = r.moves ? [all] : [all, room];
+    ease(grids, p, 4.5 + Math.max(0, r.wires - 2) * 0.45, hold, pinned, lies, before.length ? [wires, 2 + wide * 0.5] : null);
+    p = even(p, n);
+    const o = { r, p, ends: r.ends, each: long(p) / (n - 1), hold, pinned, roll: new Float32Array(n), grids, walls: [all] };
+    o.may = (to, was) => to[2] >= lies && grids.every((g) => g.far(...to) >= Math.min(TOUCH, g.far(...was)));
+    o.s = strands(p, o.ends, o.each, o.roll);
+    return o;
+  };
+  // The wide ones first: they fit in fewer places. When some go through each other, those first, and again.
+  let order = [...ribbons].sort((p, q) => q.wires - p.wires), best = null;
+  for (let t = 0; t < 3; t++) {
+    const laid = [];
+    for (const r of order) { const o = lay(r, laid); if (o) laid.push(o); }
+    settle(laid, lies);
+    const met = crossings(laid), hits = laid.map((o) => inside([{ grid: all }], o.s.lines, [o.ends.longA + 9, o.ends.longB + 16].map((v) => Math.ceil(v / o.each))));
+    const n = Object.values(met).reduce((q, v) => q + v, 0) * 3 + hits.reduce((q, v) => q + v, 0);
+    if (!best || n < best.n) best = { n, laid };
+    if (!n) break;
+    const bad = new Set(Object.keys(met).flatMap((k) => k.split(" ").map((i) => laid[i].r)));
+    hits.forEach((v, i) => { if (v) bad.add(laid[i].r); });
+    const next = [...order.filter((r) => bad.has(r)).reverse(), ...order.filter((r) => !bad.has(r))];
+    if (next.every((r, i) => r === order[i])) break;
+    order = next;
   }
-  return { paths, fixed: still, moving: bodies };
+  const of = (r) => best.laid.find((o) => o.r === r), paths = ribbons.map((r) => of(r)?.p ?? null), rolls = ribbons.map((r) => of(r)?.roll ?? null);
+  return { paths, rolls, fixed: still, moving: bodies };
+}
+
+/** Ribbons laid one by one, eased together until none is in another. */
+function settle(all, floor) {
+  for (let t = 0; t < 160; t++) {
+    for (const o of all) {
+      const { p, hold, pinned, grids } = o, was = p.map((q) => q), n = p.length;
+      // It keeps the bends it has, and loses the corners: not pulled taut, it stays loose.
+      const bend = (i) => (i < 1 || i > n - 2 ? [0, 0, 0] : was[i].map((v, k) => (was[i - 1][k] + was[i + 1][k]) / 2 - v));
+      if (t < 150) for (let i = hold[0]; i < p.length - hold[1]; i++) {
+        if (pinned.has(i)) continue;
+        const [a, b, c] = [bend(i - 1), bend(i), bend(i + 1)], to = was[i].map((v, k) => v + (b[k] - (a[k] + c[k]) / 2) * 0.22 + b[k] * 0.02);
+        for (const g of grids) { const far = g.far(...to), clear = 2.5; if (far < clear) { const u = g.out(...was[i]); for (let k = 0; k < 3; k++) to[k] += u[k] * (clear - far) * 0.3; } }
+        to[2] = Math.max(floor, to[2]);
+        if (o.may(to, was[i])) p[i] = to;
+      }
+      o.s = strands(p, o.ends, o.each, o.roll);
+    }
+    if (!apart(all) && t > 20) break;
+  }
+  for (const o of all) o.s = strands(o.p, o.ends, o.each, o.roll);
 }
 
 /**
@@ -295,7 +465,7 @@ export function inside(grids, lines, skip) {
 
 if (typeof WorkerGlobalScope !== "undefined" && self instanceof WorkerGlobalScope) {
   self.onmessage = ({ data }) => {
-    const { paths, fixed, moving } = route(data);
-    self.postMessage({ paths, fixed: { ...fixed }, moving: moving.map((g) => g && { ...g }) }, [fixed.d.buffer, ...moving.filter(Boolean).map((g) => g.d.buffer)]);
+    const { paths, rolls, fixed, moving } = route(data);
+    self.postMessage({ paths, rolls, fixed: { ...fixed }, moving: moving.map((g) => g && { ...g }) }, [fixed.d.buffer, ...moving.filter(Boolean).map((g) => g.d.buffer)]);
   };
 }

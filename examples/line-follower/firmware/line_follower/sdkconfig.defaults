@@ -1,25 +1,36 @@
-# line_follower's own settings. Everything about the board - flash, PSRAM,
-# cache, the console - arrives from kbsp's sdkconfig.board, which
-# CMakeLists.txt fetches and reads first. Do not copy any of it here.
+# This app's own settings. Everything about the board - flash, PSRAM, cache,
+# the console - arrives from kbsp's sdkconfig.board, which CMakeLists.txt
+# fetches and reads first. Do not copy any of it here.
 
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="managed_components/kodediy__kbsp/partitions.csv"
 
-# The role AO_Boot plays: an app never writes otadata, which is kodeOS's alone,
-# and ESP-IDF refuses a write into the app's own image. Where a reset lands is
-# the boot request's business (README, The boot model).
+# The role AO_Boot plays, and the safety property the slot model rests on:
+# this firmware never writes otadata, so any reset returns to kodeOS.
 CONFIG_KODEOS_BOOT_ROLE_APP=y
 
-# Kept, so there is somewhere to watch this AO from on the bench.
+# The console over the USB-C cable: somewhere to watch the app from on the
+# bench.
 CONFIG_KODEOS_CONSOLE=y
+
+# No radio: the app uses no network, and it runs on an emulated Kode Dot with
+# no C5. J3's 3.3 V, which feed the module's chips and both sensors, are
+# switched by the C5: with no radio in the image the SDK takes them as always
+# on. What the C5 does with that supply when an app starts is not promised, so
+# on a real Kode Dot try it first; if the module is not found, delete the three
+# lines below.
+CONFIG_KODEOS_RADIO=n
+
+# Turning AO_Radio off is not enough to keep esp-hosted out: kdrv depends on
+# esp_wifi_remote, whose presence makes ESP_HOSTED_ENABLED default to y, and
+# the component then installs a constructor that claims the SDMMC controller
+# before app_main. KODEOS_RADIO selects the symbol; Kconfig cannot express
+# "deselect", so a firmware that wants no radio says the opposite out loud.
+CONFIG_ESP_HOSTED_ENABLED=n
+
+# No radio, so no BLE host: the board file turns the NimBLE lines on.
+CONFIG_BT_ENABLED=n
 
 # The SDK's own log lines are compiled in at every level, and most of them are
 # INFO: a shipped app that will never print them can compile them away, which
-# is well over a hundred kB of format strings. Left at everything here, because
-# an example is run on the bench first (components/klog/Kconfig says what goes).
+# is well over a hundred kB of format strings.
 # CONFIG_KLOG_MAXIMUM_LEVEL_WARN=y
-
-# J3's 3.3 V, which feed the module's chips and both sensors, are switched by
-# the Dot's C5. With no radio in the image the SDK takes them as always on, and
-# the app runs on an emulated Kode Dot with no C5. On a real one turn it on:
-# what the C5 does with that supply when an app starts is not promised.
-CONFIG_KODEOS_RADIO=n

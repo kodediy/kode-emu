@@ -1,0 +1,9 @@
+{ "settle_s": 3, "timeout_s": 600, "steps": [
+  { "expect_console": "Press the top button", "timeout_s": 20 },
+  { "button": "top", "say": "The first errand" },
+  { "expect_console": "Done", "timeout_s": 190, "say": "It leaves the pot at the next stop" },
+  { "wait": 1 },
+  { "expect": { "body": "pot", "z_mm": { "below": 5 } }, "timeout_s": 3 },
+  { "button": "top", "say": "The second: the pot it has just left is not in its way" },
+  { "expect": { "body": "pot", "z_mm": { "above": 40 } }, "timeout_s": 10, "say": "It lifts it again" },
+  { "picture": "again" } ] }

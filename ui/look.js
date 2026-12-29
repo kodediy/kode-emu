@@ -2,6 +2,8 @@
 // /api/look.jpg): a change is checked with this, and nobody has to take over
 // the screen of the person who is using it.
 
+import { idOf } from "./words.js";
+
 /** Pictures are counted over this long. */
 const OVER_MS = 5000;
 /** A picture this late is seen: the journal says so. */
@@ -76,7 +78,7 @@ export class Look {
       pictures: gaps.length ? { per_second: of(1000 * gaps.length / (at.at(-1) - at[0])), usual_ms: of(gaps[gaps.length >> 1]), slow_ms: of(gaps[Math.floor(gaps.length * 0.99)]), worst_ms: of(gaps.at(-1)) } : null,
       pace: now.pace ?? null, sim_ms: now.ms ?? null,
       size: [c.width, c.height], graphics: gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER),
-      servos: Object.fromEntries((world?.servos ?? []).map(([sent, angle, torque], i) => [world.about.servos[i].part, { sent: of(sent), angle: of(angle), torque: of(torque) }])),
+      servos: Object.fromEntries((world?.servos ?? []).map(([sent, angle, torque], i) => [idOf(now, world.about.servos[i].part), { sent: of(sent), angle: of(angle), torque: of(torque) }])),
       wires: world?.wires?.figures() ?? null,
       // Metres, z up, as in the project's scene.
       bodies: Object.fromEntries((world?.bodies ?? []).map((b) => [b.name, b.position.toArray().map(of)])),

@@ -114,6 +114,8 @@ document.documentElement.lang = es ? "es" : "en";
 
 /** What people call a part of a project, in the window's language. */
 export const called = (p) => p?.names?.[es ? "es" : "en"] ?? p?.name;
+/** The id the project gives the part J3 has as @name (servo_door is servo-door). */
+export const idOf = (now, name) => now.opened?.parts?.find((p) => p.j3 === name)?.id ?? name;
 
 /** @text in the window's language, its {x} filled with @x. */
 export const t = (text, x) => ((es && ES[text]) || text).replace("{x}", () => x);

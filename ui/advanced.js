@@ -2,7 +2,7 @@
 // the servos' numbers, what the physics sees, and the Kode Dot's console.
 
 import { el, toggle } from "./make.js";
-import { num, t } from "./words.js";
+import { idOf, num, t } from "./words.js";
 
 const KEPT = 1500;
 
@@ -16,7 +16,7 @@ export class Advanced {
     const type = el("input", { type: "text", placeholder: t("Type to the Kode Dot"), spellcheck: false, autocomplete: "off" });
     type.onkeydown = (e) => { if (e.key === "Enter") { link.ask({ console_in: type.value }); type.value = ""; } };
     const rows = el("tbody"), servos = world?.about.servos ?? [];
-    const cells = servos.map((s) => { const c = [0, 1, 2].map(() => el("td")); rows.append(el("tr", {}, el("td", {}, s.part), ...c)); return c; });
+    const cells = servos.map((s) => { const c = [0, 1, 2].map(() => el("td")); rows.append(el("tr", {}, el("td", {}, idOf(now, s.part)), ...c)); return c; });
     box.append(...[
       el("h2", {}, t("Advanced"), el("button", { onclick: () => this.show(false), "aria-label": t("Close") }, "✕")),
       el("div.facts", {}, paceBox, fpsBox, clockBox),

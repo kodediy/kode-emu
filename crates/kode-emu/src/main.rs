@@ -225,6 +225,9 @@ enum Cmd {
         /// A Kode Dot whose C5 never comes up: no WiFi, the radio fails
         #[arg(long)]
         no_wifi: bool,
+        /// No phone on its Bluetooth: nothing is installed for it
+        #[arg(long)]
+        no_phone: bool,
         /// A network with no way out but DNS, as a review's ("network":
         /// "none"): nothing to ask the time of, so the clock stays unset
         #[arg(long)]
@@ -304,6 +307,7 @@ fn main() -> ExitCode {
             no_open,
             forward,
             no_wifi,
+            no_phone,
             no_internet,
             sd,
             no_sd,
@@ -447,6 +451,7 @@ fn main() -> ExitCode {
                 open: !no_open,
                 forwards: forward,
                 wifi: !no_wifi,
+                phone: !no_phone,
                 restrict: no_internet,
                 sd: sd.unwrap_or_else(sdcard::default_path),
                 sd_in: !no_sd,

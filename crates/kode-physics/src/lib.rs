@@ -101,7 +101,7 @@ extern "C" {
     fn mj_deleteModel(m: *mut Model);
     fn mj_resetData(m: *const Model, d: *mut Data);
     fn mj_forward(m: *const Model, d: *mut Data);
-    fn mj_step(m: *const Model, d: *mut Data);
+    fn kp_step(m: *const Model, d: *mut Data);
 }
 
 const BODY: c_int = 0;
@@ -607,6 +607,7 @@ impl World {
             // The first time heard, a reset, or a jump: from here on.
             _ => {
                 self.at_ns = Some(ns);
+                self.heed.clock_from(ns);
                 return;
             }
         };
@@ -627,7 +628,7 @@ impl World {
                         HAND_N,
                     );
                 }
-                mj_step(self.model, self.data);
+                kp_step(self.model, self.data);
             }
             self.see();
             self.at_ns = Some(self.at_ns() + self.step_ns);
@@ -1142,6 +1143,18 @@ mod tests {
         assert!(touch["speed_mm_s"].as_f64().unwrap() > 10.0, "{touch}");
         assert!(is("goes").is_some() && is("table").is_some(), "{told:?}");
         assert!(far(&w).1 < 1.0, "{:?}", far(&w));
+
+        // The Kode Dot starts its app and counts from nothing again: what comes near is not missed.
+        w.grab(None);
+        assert!(w.put("post", [x, y + 0.25], None, 0.5));
+        w.run_to(10 * MS);
+        w.watch();
+        assert!(w.put("post", [x, y + 0.15], None, 0.5));
+        for ms in (10..200).step_by(5) {
+            w.run_to(ms * MS);
+            w.news();
+        }
+        assert!(far(&w).1 < least - 50.0, "{:?}", far(&w));
     }
 
     #[test]
@@ -1318,6 +1331,40 @@ mod tests {
             assert_eq!(j["axis"].as_array().unwrap().len(), 3);
             assert!(j["range"][0].as_f64().unwrap() < j["range"][1].as_f64().unwrap(), "{j}");
         }
+    }
+
+    #[test]
+    fn what_stands_on_a_turntable_stays_where_it_is() {
+        let dir = std::env::temp_dir().join(format!("kode-physics-turns-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // A figure 34 mm from the middle, @turns a minute: how far it goes in 4 s.
+        let goes = |friction: f64, turns: f64| {
+            let speed = turns * std::f64::consts::TAU / 60.;
+            let xml = format!(
+                r#"<mujoco><option timestep="0.0005" integrator="implicitfast" cone="elliptic"/>
+                <default><geom friction="{friction} .005 .0001"/></default>
+                <worldbody><body name="plate" pos="0 0 .03"><joint name="j" axis="0 0 1" damping="1"/>
+                <geom type="cylinder" size=".1 .002" mass=".05"/></body>
+                <body name="figure" pos=".034 0 .0325"><freejoint/><geom type="box" size=".008 .008 .015" pos="0 0 .015" mass=".02"/></body>
+                </worldbody><actuator><velocity name="v" joint="j" kv="5" ctrlrange="{0} {1}"/></actuator>
+                <keyframe><key ctrl="{0}"/></keyframe></mujoco>"#,
+                speed * 1.2,
+                speed * 1.2 + 1e-6,
+            );
+            std::fs::write(dir.join("s.xml"), xml).unwrap();
+            let mut w = World::open(&dir.join("s.xml"), &Wired::default()).unwrap();
+            let i = body(&w, "figure");
+            let far = |w: &World| f64::from(at(w, i)[0]).hypot(f64::from(at(w, i)[1])) * 1000.;
+            run(&mut w, 0, 1000);
+            let from = far(&w);
+            run(&mut w, 1000, 4000);
+            (from, far(&w) - from)
+        };
+        let (from, moved) = goes(1., 37.);
+        assert!((from - 34.).abs() < 0.2 && moved.abs() < 0.1, "{from} {moved}");
+        // Too fast for how little it grips, it goes.
+        assert!(goes(0.1, 90.).0 > 45.);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

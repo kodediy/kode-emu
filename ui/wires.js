@@ -291,6 +291,12 @@ export class Wires {
     if (this.unsaid && !this.ribbons.some((r) => r.awake)) { this.unsaid = false; this.check(); }
   }
 
+  /** Is their way still being looked for? */
+  get laying() { return this.ms === undefined && this.ribbons.length > 0; }
+
+  /** Lets them fall to where they rest, all at once: a page that draws only when it is asked has no pictures for that. */
+  rest() { for (let i = 0; i < 100 && this.unsaid; i++) this.follow(); }
+
   /** What the wires go round, where it is now. */
   grids() {
     return [{ grid: this.still }, ...this.moving.filter((m) => m.grid).map(({ b, grid }) => { const from = this.into(b).multiply(M().copy(MM).invert()); return { b, grid, from: from.elements, to: from.clone().invert().elements }; })];
@@ -356,7 +362,8 @@ export class Wires {
 
   /** For whoever looks from outside: mm, the points of each that are inside something, and whose wires go through whose. */
   figures() {
-    return { ms: this.ms ?? null, laying: this.ms === undefined && this.ribbons.length > 0, not_drawn: [...this.notDrawn, ...(this.ms === undefined ? [] : this.ribbons.filter((r) => !r.path)).map((r) => ({ part: r.id, why: "there is no way that does not go through a piece: it needs an opening" }))], crossed: this.crossed(), ribbons: Object.fromEntries(this.ribbons.map((r) => [r.id, r.path ? { mm: Math.round(r.long), wires: r.wires.length, inside: this.touching(r), tightest_mm: Math.round(tightest(r.path)) } : null])) };
+    this.rest();
+    return { ms: this.ms ?? null, laying: this.laying, not_drawn: [...this.notDrawn, ...(this.ms === undefined ? [] : this.ribbons.filter((r) => !r.path)).map((r) => ({ part: r.id, why: "there is no way that does not go through a piece: it needs an opening" }))], crossed: this.crossed(), ribbons: Object.fromEntries(this.ribbons.map((r) => [r.id, r.path ? { mm: Math.round(r.long), wires: r.wires.length, inside: this.touching(r), tightest_mm: Math.round(tightest(r.path)) } : null])) };
   }
 }
 

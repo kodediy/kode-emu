@@ -325,6 +325,51 @@ int kp_put(const mjModel* m, mjData* d, int i, const double pos[3], const double
   return 1;
 }
 
+/* What body @i's point @at, fixed to it, is thrown by the body's turning alone. */
+static void swung(const mjModel* m, mjData* d, int i, const double at[3], mjtNum* jac, double out[3]) {
+  mju_zero3(out);
+  const mjtNum* turns = d->cvel + 6 * i;
+  if (mju_dot3(turns, turns) < 1e-6) return;
+  mj_jacDot(m, d, jac, NULL, at, i);
+  mju_mulMatVec(out, jac, d->qvel, 3, (int)m->nv);
+}
+
+/*
+ * mj_step, with a grip that turns with what turns. MuJoCo holds a contact by the
+ * speed its two surfaces have now, and leaves out that a surface that goes round
+ * is about to go another way: a figure on a turntable crept outwards 7 mm a
+ * second. What is left out is put in here, as far as the two turn together: a
+ * wheel touches with another point of it each moment, and this is not so for it.
+ * It still slides when the friction is not enough, and as soft or firm as the
+ * scene says.
+ */
+void kp_step(const mjModel* m, mjData* d) {
+  if (m->opt.cone != mjCONE_ELLIPTIC || m->opt.integrator == mjINT_RK4) {
+    mj_step(m, d);
+    return;
+  }
+  mj_step1(m, d);
+  mj_markStack(d);
+  mjtNum* jac = mj_stackAllocNum(d, 3 * m->nv);
+  for (int i = 0; i < d->ncon; i++) {
+    const mjContact* c = d->contact + i;
+    int a = (int)c->efc_address;
+    if (a < 0 || c->dim < 3 || c->geom[0] < 0 || c->geom[1] < 0) continue;
+    int i1 = m->geom_bodyid[c->geom[0]], i2 = m->geom_bodyid[c->geom[1]];
+    const mjtNum *w1 = d->cvel + 6 * i1, *w2 = d->cvel + 6 * i2;
+    double apart[3], one[3], two[3], most = mju_max(mju_dot3(w1, w1), mju_dot3(w2, w2));
+    mju_sub3(apart, w2, w1);
+    double same = 1 - mju_dot3(apart, apart) / mju_max(most, 1e-6);
+    if (same <= 0) continue;
+    swung(m, d, i1, c->pos, jac, one);
+    swung(m, d, i2, c->pos, jac, two);
+    mju_subFrom3(two, one);
+    for (int r = 1; r < 3; r++) d->efc_aref[a + r] -= same * mju_dot3(c->frame + 3 * r, two);
+  }
+  mj_freeStack(d);
+  mj_step2(m, d);
+}
+
 /*
  * Everything as it starts, but joint j, a hinge or one that slides, at step k
  * of n along where it can go; and what is in what then (kp_touches). `at`: how

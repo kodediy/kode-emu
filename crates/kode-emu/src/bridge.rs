@@ -463,6 +463,12 @@ fn first_join(line: &str) -> bool {
     line.contains("kaos.radio C5: KODE services") && line.contains(" 0 networks,")
 }
 
+/// An app with a network begins (kode-sdk's AO_Net). Its console takes a join
+/// from here on, and brings the radio up for it.
+fn net_began(line: &str) -> bool {
+    line.contains("kaos.net network services up")
+}
+
 /// kodeOS started looking for a network it knows, with WiFi up.
 fn search_began(line: &str) -> bool {
     line.contains("kaos.radio looking for a network we know")
@@ -490,8 +496,18 @@ fn said_at(line: &str) -> Option<u64> {
 /// starts right after the join, with the network already saved, and drops
 /// the link to try it again in vain (#47): then it is joined once more, when
 /// the round is over.
+///
+/// While kodeOS installs a project's app it waits for that app: the install is
+/// kept for the next times, with WiFi off as on a new board. With it on, the
+/// app would search before anything else, and find nothing for a whole sweep.
+/// The app is joined as it begins: with WiFi off its radio stays down, and
+/// says nothing of its C5.
 #[derive(Default)]
 struct AutoJoin {
+    /// A project's app is on its way in.
+    waiting: bool,
+    /// A project's app is what runs.
+    app: bool,
     raw: bool,
     /// kodeOS is searching for a network it knows: a join now is refused
     /// as busy.
@@ -507,6 +523,17 @@ struct AutoJoin {
 }
 
 impl AutoJoin {
+    /// After a chip reset: a transfer or a search under way died with it.
+    fn rebooted(&self) -> AutoJoin {
+        AutoJoin { waiting: self.waiting, app: self.app, ..AutoJoin::default() }
+    }
+
+    /// What runs said its name: an app's, or kodeOS's.
+    fn runs(&mut self, app: bool) {
+        self.app = app && (self.waiting || self.app);
+        self.waiting &= !app;
+    }
+
     /// Is it time to join, now that the console said `line`?
     fn heard(&mut self, line: &str) -> bool {
         if search_began(line) {
@@ -528,16 +555,15 @@ impl AutoJoin {
             self.raw = false;
             return self.due();
         }
-        if first_join(line) {
+        if first_join(line) && !self.asked || self.app && net_began(line) {
             self.owed = true;
-            return self.due();
         }
-        false
+        self.due()
     }
 
     /// Join now if it is owed and nothing is in the way.
     fn due(&mut self) -> bool {
-        if self.owed && !self.raw && !self.searching {
+        if self.owed && !self.raw && !self.searching && !self.waiting {
             self.owed = false;
             // The second join is the last: it is not watched for another race.
             self.asked = !std::mem::replace(&mut self.asked_before, true);
@@ -800,6 +826,9 @@ impl Bridge {
             st.powering_off = false;
             st.app = None;
             st.recent.clear();
+            let app = self.app.lock().unwrap_or_else(PoisonError::into_inner).is_some();
+            // A flash of its own (`--save-state`) is not kept as an install.
+            st.join = AutoJoin { waiting: app && !self.cfg.launch.save_state, ..AutoJoin::default() };
         }
         // The card in the slot at power-on; later, set_card_in.
         let mut launch = self.cfg.launch.clone();
@@ -887,7 +916,11 @@ impl Bridge {
             let (tx, lines) = mpsc::unbounded_channel();
             me.line_watch.lock().unwrap_or_else(PoisonError::into_inner).push(tx);
             if let Err(e) = me.install_with(one, image.clone()).await {
-                me.lock().wrong.push(format!("{NOT_IN}{}", e.0));
+                {
+                    let mut st = me.lock();
+                    st.wrong.push(format!("{NOT_IN}{}", e.0));
+                    st.join.waiting = false;
+                }
                 return me.line(&format!("[kode-emu] the app did not install: {}", e.0));
             }
             if let Err(e) = me.keep_install(&emu, lines, &image).await {
@@ -1211,7 +1244,7 @@ impl Bridge {
             u.rebooted();
         }
         let mut st = self.lock();
-        st.join = AutoJoin::default(); // a transfer under way died with it
+        st.join = st.join.rebooted();
         st.dark();
         st.led = Some(vec![0; 3]);
         st.broadcast(Msg::Bin(proto::encode(proto::LED, &[0; 3]).into()));
@@ -1242,13 +1275,15 @@ impl Bridge {
         let join;
         {
             let mut st = self.lock();
-            join = st.join.heard(line);
             if line.contains("into the mailbox") {
                 st.app = None;
                 st.wrong.retain(|w| !w.starts_with(NOT_IN));
             } else if let Some(name) = crate::review::project_in(line) {
                 st.app = (name != crate::review::KODEOS).then_some(name);
+                let app = st.app.is_some();
+                st.join.runs(app);
             }
+            join = st.join.heard(line);
             st.recent.push_back(line.to_string());
             while st.recent.len() > CONSOLE_KEPT {
                 st.recent.pop_front();
@@ -1268,7 +1303,7 @@ impl Bridge {
             // joins the one network the simulator has once, as they would
             // their own. An app that asks for WiFi then gets an address, as
             // on a board that knows its network.
-            self.line(&format!("[kode-emu] joining {} for you: the C5 knows no network yet", crate::c5::SSID));
+            self.line(&format!("[kode-emu] joining {} for you", crate::c5::SSID));
             self.console_in(&format!("wifi_join ssid=\"{}\"", crate::c5::SSID));
         }
     }
@@ -2413,7 +2448,7 @@ mod tests {
         let mut j = AutoJoin::default();
         assert!(j.heard(blank));
         assert!(!j.heard("!N 3741 kaos.radio C5: KODE services v3, 1 networks, 0 BLE keys, identity 0x00"));
-        assert!(!j.heard("[kode-emu] joining kode-emu for you: the C5 knows no network yet"));
+        assert!(!j.heard("[kode-emu] joining kode-emu for you"));
         // An app that brought WiFi up: kodeOS searches for a network it
         // knows, and a join during that is refused as busy. After it, then.
         let mut j = AutoJoin::default();
@@ -2421,6 +2456,33 @@ mod tests {
         assert!(!j.heard(blank), "kodeOS is searching");
         assert!(j.heard("!N 25186 kaos.radio none of the 0 remembered networks in range would let us on"));
         assert!(!j.heard("!N 25186 kaos.radio none of the 0 remembered networks in range would let us on"), "once");
+    }
+
+    #[test]
+    fn a_projects_app_is_joined_and_not_its_install() {
+        let blank = "!N 2829 kaos.radio C5: KODE services v3, 0 networks, 0 BLE keys, identity 0x00";
+        let mut j = AutoJoin { waiting: true, ..AutoJoin::default() };
+        assert!(!j.heard(blank), "kodeOS, installing it");
+        assert!(!j.heard("!I 661 kaos.net network services up (offline until there is an address)"));
+        let mut j = j.rebooted();
+        j.runs(true);
+        assert!(!j.heard("!N 313 kode network 1 (Dec 29 2026 22:01:15, ESP-IDF v6.1), an app"));
+        assert!(j.heard("!I 316 kaos.net network services up (offline until there is an address)"));
+        assert!(!j.heard(blank), "asked for already");
+        assert!(!j.heard("!N 4245 kaos.radio joined 'kode-emu' as 192.168.4.2"));
+        // Started again, it is still that app; kodeOS's own boot is not.
+        let mut j = j.rebooted();
+        j.runs(true);
+        assert!(j.heard("!I 316 kaos.net network services up (offline until there is an address)"));
+        let mut j = j.rebooted();
+        j.runs(false);
+        assert!(!j.heard("!I 661 kaos.net network services up (offline until there is an address)"));
+        // It did not go in: kodeOS stays, and gets the join it was owed.
+        let mut j = AutoJoin { waiting: true, ..AutoJoin::default() };
+        assert!(!j.heard(blank));
+        j.waiting = false;
+        assert!(j.heard("[kode-emu] the app did not install: no"));
+        assert!(!j.heard("!I 9000 kode.app x"));
     }
 
     #[test]

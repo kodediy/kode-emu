@@ -6,7 +6,7 @@
 
 **The Kode Dot emulator: kodeOS and your apps, without the board**
 
-[![esp-emu 1.6.0](https://img.shields.io/badge/esp--emu-1.6.0-E7352C?logo=espressif&logoColor=white)](https://github.com/espressif/esp-emulator)
+[![esp-emu 1.7.0](https://img.shields.io/badge/esp--emu-1.7.0-E7352C?logo=espressif&logoColor=white)](https://github.com/espressif/esp-emulator)
 [![ESP-IDF v6.1](https://img.shields.io/badge/ESP--IDF-v6.1-E7352C?logo=espressif&logoColor=white)](https://github.com/espressif/esp-idf)
 ![Language: Rust](https://img.shields.io/badge/language-Rust-555555?logo=rust&logoColor=white)
 [![Licence: GPL-3.0-or-later](https://img.shields.io/badge/licence-GPL--3.0--or--later-2ea44f)](LICENSE)
@@ -44,7 +44,7 @@ Several people in the [Discord](https://discord.gg/gZSNXRytFV) are writing their
 
 ## Status
 
-kode-emu runs on esp-emu 1.6.0, which models the Kode Dot's screen (MIPI-DSI), its microSD (SDMMC) and its ESP32-C5 (ESP-Hosted over SDIO). **A binary built for the board runs unchanged**: kodeOS's own release, `kode-emu build`'s, an app from apps.kode.diy. There is one build: what `kode-emu build` makes is what you flash on a Kode Dot. The C5 runs Kode's own C5 firmware, [kode_slave_c5](https://github.com/kodediy/kode_slave_c5), in a second esp-emu beside the P4.
+kode-emu runs on esp-emu 1.7.0, which models the Kode Dot's screen (MIPI-DSI), its microSD (SDMMC) and its ESP32-C5 (ESP-Hosted over SDIO). **A binary built for the board runs unchanged**: kodeOS's own release, `kode-emu build`'s, an app from apps.kode.diy. There is one build: what `kode-emu build` makes is what you flash on a Kode Dot. The C5 runs Kode's own C5 firmware, [kode_slave_c5](https://github.com/kodediy/kode_slave_c5), in a second esp-emu beside the P4.
 
 | Part of the Kode Dot | Today | Waits for |
 |---|---|---|
@@ -54,12 +54,12 @@ kode-emu runs on esp-emu 1.6.0, which models the Kode Dot's screen (MIPI-DSI), i
 | IMU and magnetometer | ✅ posed from the window: tilt, heading, a shake, a magnet | |
 | Screen (MIPI-DSI, 410×502) | ✅ esp-emu's DSI, the firmware's own `esp_lcd` | |
 | microSD | ✅ esp-emu's SDMMC, a card image on your computer | in and out while it runs |
-| WiFi (ESP32-C5) | ✅ Kode's C5 firmware in esp-emu, over ESP-Hosted; one open network, `kode-emu` | |
+| WiFi (ESP32-C5) | ✅ Kode's C5 firmware, which comes with kode-emu, in esp-emu, over ESP-Hosted; one open network, `kode-emu` | |
 | Bluetooth (ESP32-C5) | ✅ a phone in the window: it scans, connects, pairs with the code on the screen, and reads, writes and subscribes (Google Bumble's virtual link, installed the first time) | |
 | JPEG and PPA | 🟡 esp-emu has them; kode-emu's tests do not try them yet | |
 | USB port | ✅ esp-emu's USB-OTG, the firmware's own TinyUSB, in every binary (SD Reader and BadUSB from the store); kode-emu is the computer on the cable: disks, keyboards and mice | |
 | Infrared (on the ESP32-C5) | ✅ what an app sends is decoded in the window (NEC), and a remote's keys are played into its receiver | |
-| Light sleep, the 32 kHz crystal | 🟡 the P4's are in esp-emu 1.6.0, not yet tried by kode-emu's tests; the C5 has neither | esp-emu, for the C5 |
+| Light sleep, the 32 kHz crystal | 🟡 the P4's are in esp-emu, not yet tried by kode-emu's tests; the C5 has neither | esp-emu, for the C5 |
 | 125 kHz RFID | ✅ an EM4100 card held to the antenna from the window, read by the front end's own ADC | |
 | NFC | ✅ the ST25R3916B reader answered as ST's RFAL drives it; a Type 2 tag (a 4- or 7-byte UID and an NDEF text) held to it from the window | |
 | Expansion header (J3) | 🟡 Espressif's virtual parts plugged into its positions from the window (a button, a knob, a thermistor, SHT31, SSD1306, TMP123, MH-Z19B, KY-040, SG90, DHT22, WS2812), and Kode's Camera and Robotics modules | in and out while it runs; a LED restarts the Kode Dot |
@@ -88,7 +88,7 @@ ln -sf "$PWD/target/release/kode-emu" ~/.local/bin/kode-emu
 ```
 
 - Keep the folder where it is: kode-emu uses its `web/`.
-- On its first run, kode-emu installs esp-emu 1.6.0 with Espressif's installer, and builds the C5's firmware with your ESP-IDF, both in its own cache.
+- On its first run, kode-emu installs esp-emu 1.7.0 with Espressif's installer, in its own cache.
 - On Linux, install `rsync` and `mtools` too (Debian/Ubuntu: `sudo apt install rsync mtools`): kode-emu copies the project with rsync and makes the microSD image with mtools.
 
 ## Use
@@ -109,7 +109,7 @@ kode-emu mcp                                           # for an AI: it opens, lo
 
 - `kode-emu run` builds the project as for the board (your folder is never touched: it builds a copy in its cache), boots it and opens the window. Closing the window stops it.
 - The terminal that runs kode-emu is the Kode Dot's console too, its USB-Serial/JTAG as on the board: type `help`.
-- **WiFi:** the Kode Dot sees one network, `kode-emu`, with no password. Join it as on a board; behind it is your computer's connection.
+- **WiFi:** the Kode Dot sees one network, `kode-emu`, with no password, and an app that uses the network is joined to it as it starts. Behind it is your computer's connection.
 
 [The guide](docs/GUIDE.md) explains every command and option, the network, the microSD, installing apps, reviews, motion and the USB port.
 

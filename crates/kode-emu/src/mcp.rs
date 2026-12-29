@@ -152,7 +152,9 @@ impl Server {
                 }
                 std::thread::sleep(Duration::from_millis(300));
             };
-            let ok = !how["app"].is_null() && how["dot"] == "running";
+            // With no app to put in, the table is open: that is all there was to do, and `wrong` says the rest.
+            let bare = how["wrong"].to_string().contains(crate::bridge::NO_APP);
+            let ok = (bare || !how["app"].is_null()) && how["dot"] == "running";
             Ok(Done {
                 said: json!({"ok": ok, "notes": opened["notes"], "tests": tests.unwrap_or_default(), "how": how}),
                 pictures: vec![],

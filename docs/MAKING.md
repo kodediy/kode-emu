@@ -61,6 +61,8 @@ newest of the two runs. `examples/servo-arm` in kode-emu is a whole one.
 
 - `emulate` says which of kode-emu's parts it is. Without it kode-emu goes by
   the part's name, and says so. A part it does not have is left out, and said.
+- Wire each part's supply too, 5V or 3V3 and GND: with one missing it does
+  nothing, and kode-emu says which. A LED needs only GND; a button, GND or 3V3.
 - The Maker's header has GPIO 8 to 21. Only 15 to 20 read a voltage.
 - With a Robotics module (`"id": "robotics", "model": "kode:robotics"`) in place
   of the Maker, a motor's wires go from `left.1` and `left.2` to

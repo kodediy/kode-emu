@@ -32,7 +32,7 @@ const DESIGNS: &str = "hardware/design";
 const MODELS: &str = "hardware/models";
 const PHYSICS: &str = "hardware/physics";
 /// Counts up when what is made of a design changes: all of them are made again.
-const MAKER: u32 = 1;
+const MAKER: u32 = 2;
 
 // ---- the CAD, running -------------------------------------------------------
 
@@ -432,6 +432,7 @@ fn take(
     let components = cad.run("component.list", json!({"bodies": true}))?;
     let joints = cad.run("joint.list", json!({}))?;
     let xml = std::fs::read_to_string(work.0.join("d.xml")).map_err(io)?;
+    let xml = joints_called(&xml, &joints);
     let doc = Document::parse(&xml).map_err(|e| e.to_string())?;
     let file = name(&cad.file);
     let mut made = Made::new(&components, &joints, turns, elsewhere);
@@ -586,6 +587,36 @@ fn found<T>(written: &str, is: impl Fn(&str) -> Option<T>) -> Option<T> {
     })
 }
 
+/// @xml with its joints called as in the design, where the CAD writes `servo_door`
+/// for servo-door: a scene written by hand goes by that name.
+fn joints_called(xml: &str, joints: &Value) -> String {
+    let names = joints["joints"].as_array().into_iter().flatten().filter_map(|j| j["name"].as_str());
+    let as_drawn: BTreeMap<String, &str> = names.map(|n| (plain(n), n)).collect();
+    let Ok(doc) = Document::parse(xml) else { return xml.into() };
+    let mut taken = BTreeSet::new();
+    let mut new = BTreeMap::new();
+    for n in doc.descendants().filter(|n| n.has_tag_name("joint") && n.has_attribute("type")) {
+        let Some(written) = n.attribute("name") else { continue };
+        let called = found(written, |n| as_drawn.get(n).copied()).filter(|c| !taken.contains(c)).unwrap_or(written);
+        taken.insert(called);
+        new.insert(written, called);
+    }
+    let mut out = xml.to_string();
+    // From the end, so that what is before stays where it was.
+    let says = |tag: &str, a: &str| a.starts_with("joint") || (tag == "joint" && a == "name");
+    let nodes: Vec<Node> = doc.descendants().filter(Node::is_element).collect();
+    let mut at: Vec<(std::ops::Range<usize>, &str)> = nodes
+        .iter()
+        .flat_map(|n| n.attributes().filter(|a| says(n.tag_name().name(), a.name())))
+        .filter_map(|a| Some((a.range_value(), *new.get(a.value())?)))
+        .collect();
+    at.sort_by_key(|(r, _)| std::cmp::Reverse(r.start));
+    for (r, called) in at {
+        out.replace_range(r, &escaped(called));
+    }
+    out
+}
+
 fn escaped(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('"', "&quot;")
 }
@@ -705,12 +736,13 @@ impl<'a> Made<'a> {
             doc.descendants().filter(|n| n.has_tag_name("joint") && n.has_attribute("type")).collect();
         let is = |all: &[String], j: &str| all.iter().find(|p| same(p, j)).cloned();
         for j in &joints {
-            let called = j.attribute("name").unwrap_or("");
+            let written = j.attribute("name").unwrap_or("");
+            let called = escaped(written);
             let effort = doc
                 .descendants()
-                .find(|n| n.has_tag_name("motor") && n.attribute("joint") == Some(called))
+                .find(|n| n.has_tag_name("motor") && n.attribute("joint") == Some(written))
                 .and_then(|n| n.attribute("ctrlrange"));
-            if let Some(p) = is(&self.turns.servos, called).filter(|p| !self.elsewhere.contains(p)) {
+            if let Some(p) = is(&self.turns.servos, written).filter(|p| !self.elsewhere.contains(p)) {
                 let Some(range) = j.attribute("range") else {
                     self.notes.push(format!("the joint {p} has no limits, and a servo's say where its shortest and its longest pulse take it"));
                     continue;
@@ -721,7 +753,7 @@ impl<'a> Made<'a> {
                     r#"    <position name="{0}" joint="{called}" kp="1.2" ctrlrange="{range}" forcerange="{force}"/>"#,
                     escaped(&p)
                 );
-            } else if let Some(p) = is(&self.turns.motors, called).filter(|p| !self.elsewhere.contains(p)) {
+            } else if let Some(p) = is(&self.turns.motors, written).filter(|p| !self.elsewhere.contains(p)) {
                 let _ = writeln!(moved, r#"    <motor name="{}" joint="{called}"/>"#, escaped(&p));
             }
         }
@@ -924,6 +956,16 @@ mod tests {
         let mut own = insert(json!({"path": "hardware/design/foot.sc"}));
         from_library(&mut own, Path::new("/library"));
         assert_eq!(own, insert(json!({"path": "hardware/design/foot.sc"})));
+    }
+
+    #[test]
+    fn a_joint_is_called_as_it_is_drawn() {
+        let xml = r#"<m><joint name="servo_door" type="hinge"/><joint name="lid_2" type="hinge"/>
+          <motor name="servo_door" joint="servo_door"/><equality><joint joint1="lid_2" joint2="servo_door"/></equality></m>"#;
+        let drawn = json!({"joints": [{"name": "servo-door"}, {"name": "lid"}]});
+        let is = r#"<m><joint name="servo-door" type="hinge"/><joint name="lid" type="hinge"/>
+          <motor name="servo_door" joint="servo-door"/><equality><joint joint1="lid" joint2="servo-door"/></equality></m>"#;
+        assert_eq!(joints_called(xml, &drawn), is);
     }
 
     /// A car as the CAD writes it: its frame of two pieces, a wheel, a leg placed twice.

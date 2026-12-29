@@ -11,7 +11,7 @@ hardware/assembly.json    the steps
 hardware/design/          the pieces' design (SolidCraft): the original
 hardware/models/          the pieces, in mm: what is drawn and moved
 hardware/print/           the pieces to print, with finer curves
-hardware/physics/         how it moves, MuJoCo's own format
+hardware/physics/         how it moves: design.xml, taken from the design, and scene.xml, the table and the cubes
 firmware/servo_arm/       the app: it works out both angles and sends the pulses
 ```
 
@@ -38,8 +38,9 @@ Each part of `parts.json` is one of Kode's library (`"part": "kode:servo"`) or a
 printed piece. The app takes its pins from `pins.h`, which kode-emu makes from
 the circuit. An actuator of `hardware/physics/scene.xml` is tied to a part by
 having its `id`. Its meshes are the STL of `hardware/models/`; what is seen is the
-GLB beside each, with the design's colours and finer curves. Both come from
-`hardware/design/arm.sc`. `docs/MAKING.md` says all of it.
+GLB beside each, with the design's colours and finer curves. kode-emu takes both
+from `hardware/design/arm.sc`, with the weights and the joints (`design.xml`),
+when the design changes. `docs/MAKING.md` says all of it.
 
 ## How they stay in step
 

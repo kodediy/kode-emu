@@ -1121,7 +1121,7 @@ mod tests {
         w.pulse("servo-shoulder", 0, 1_500_000);
         w.pulse("servo-elbow", 0, 1_500_000);
         run(&mut w, 0, 200);
-        let forearm = body(&w, "Forearm");
+        let forearm = body(&w, "forearm");
         let [x, y, z] = at(&w, forearm).map(f64::from);
         w.grab(Some(Grab { body: forearm, at: [0.0; 3], to: [x - 0.06, y, z - 0.03] }));
         run(&mut w, 200, 600);
@@ -1231,7 +1231,7 @@ mod tests {
         w.pulse("servo-elbow", 0, 1_500_000);
         run(&mut w, 0, 200);
         assert_eq!(w.state()["servos"]["servo-shoulder"]["so_far"]["overcome_ms"], 0);
-        let forearm = body(&w, "Forearm");
+        let forearm = body(&w, "forearm");
         let [x, y, z] = at(&w, forearm).map(f64::from);
         w.grab(Some(Grab { body: forearm, at: [0.0; 3], to: [x - 0.06, y, z - 0.03] }));
         run(&mut w, 200, 600);
@@ -1264,12 +1264,15 @@ mod tests {
     fn its_meshes_come_whole() {
         let w = arm();
         let scene = w.scene();
+        let mut drawn = 0;
         for (i, m) in scene["meshes"].as_array().unwrap().iter().enumerate() {
             let b = w.mesh(i).unwrap();
             let n = |at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap()) as usize;
             assert_eq!(b.len(), 8 + 12 * n(0) + 12 * n(4));
-            assert!(m["file"].as_str().unwrap().ends_with(".stl"), "{m}");
+            // What only touches has its points in the XML, and no file.
+            drawn += usize::from(m["file"].as_str().is_some_and(|f| f.ends_with(".stl")));
         }
+        assert_eq!(drawn, 3);
         assert!(w.mesh(99).is_none());
     }
 }

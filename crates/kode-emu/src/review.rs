@@ -275,10 +275,18 @@ impl Expect {
             let [a, b] = names[..] else { return Err("\"between\" is the names of two bodies".into()) };
             o["between"] = json!([a, b].join(AND));
         }
-        let things = [("body", Thing::Body), ("servo", Thing::Servo), ("motor", Thing::Motor), ("part", Thing::Part), ("between", Thing::Pair)];
+        let things = [
+            ("body", Thing::Body),
+            ("servo", Thing::Servo),
+            ("motor", Thing::Motor),
+            ("part", Thing::Part),
+            ("between", Thing::Pair),
+        ];
         let named: Vec<_> = things.iter().filter_map(|(k, t)| Some((*k, *t, o.get(*k)?.as_str()?))).collect();
         let [(key, kind, name)] = named[..] else {
-            return Err("\"expect\" names one \"body\", \"servo\", \"motor\" or \"part\", or two bodies \"between\"".into());
+            return Err(
+                "\"expect\" names one \"body\", \"servo\", \"motor\" or \"part\", or two bodies \"between\"".into()
+            );
         };
         let mut wants = vec![];
         for (k, v) in o.iter().filter(|(k, _)| *k != key) {
@@ -524,7 +532,11 @@ pub fn check_scenario(s: &Value) -> Result<Scenario, ReviewError> {
                     (Some(body), &[x, y, ref z @ ..]) if z.len() < 2 => {
                         Step::Put { body: body.into(), to_mm: [x, y], z_mm: z.first().copied(), turn_deg }
                     }
-                    _ => return err(format!("step {n}: what is put is a body, by its name, \"to_mm\": [x, y] or [x, y, z]")),
+                    _ => {
+                        return err(format!(
+                            "step {n}: what is put is a body, by its name, \"to_mm\": [x, y] or [x, y, z]"
+                        ))
+                    }
                 }
             }
             "tilt" => {
@@ -1173,7 +1185,9 @@ async fn review_in(
         table: bench.table,
         about: bench.about,
         app: None,
-        journal: Arc::new(crate::journal::Journal::written(&written).unwrap_or_else(|_| crate::journal::Journal::unwritten())),
+        journal: Arc::new(
+            crate::journal::Journal::written(&written).unwrap_or_else(|_| crate::journal::Journal::unwritten()),
+        ),
     });
     *running.lock().unwrap() = Some(bridge.clone());
     let _served = page.map(|l| {
@@ -1481,6 +1495,30 @@ mod tests {
         let mut out = vec![];
         flate2::read::ZlibDecoder::new(data).read_to_end(&mut out).unwrap();
         out
+    }
+
+    #[test]
+    fn what_is_put_and_how_near_two_things_came() {
+        let one = |step: Value| check_scenario(&json!({"steps": [step]})).map(|s| s.steps[0].clone());
+        let put = |z_mm| Step::Put { body: "post".into(), to_mm: [90.0, -172.0], z_mm, turn_deg: 0.0 };
+        assert_eq!(one(json!({"put": "post", "to_mm": [90, -172]})), Ok(put(None)));
+        assert_eq!(one(json!({"put": "post", "to_mm": [90, -172, 5]})), Ok(put(Some(5.0))));
+        for wrong in [
+            json!({"put": "post"}),
+            json!({"put": "post", "to_mm": [90, -172], "turn_deg": "a lot"}),
+            json!({"expect": {"between": ["robot"], "mm": {"above": 1}}}),
+            json!({"expect": {"between": ["robot", "post"], "z_mm": {"above": 1}}}),
+        ] {
+            assert!(one(wrong.clone()).is_err(), "{wrong}");
+        }
+        let how = json!({"table": {"nearest": [{"between": ["robot", "post"], "mm": 88.0, "closest_mm": 22.0}]}});
+        let met = |two: [&str; 2], above: f64| {
+            let e = Expect::read(&json!({"between": two, "closest_mm": {"above": above}})).unwrap();
+            e.among(&how).map(|it| e.met(&it).0)
+        };
+        assert_eq!(met(["robot", "post"], 20.0), Ok(true));
+        assert_eq!(met(["post", "robot"], 25.0), Ok(false), "in whichever order");
+        assert!(met(["robot", "pot"], 20.0).unwrap_err().contains("robot and post"));
     }
 
     #[test]

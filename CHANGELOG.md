@@ -35,6 +35,12 @@ change how kode-emu is used, and says so here.
 - **The project's wires on the 3D table**, laid by themselves from its
   `circuit.json`: a part's go side by side, round the pieces and each other, and
   follow what moves. When there is no way or no room for them, the window says so.
+- **A log of what happens** (`kode-emu log`, the tool `log`, `GET /api/log`):
+  what touches what and how fast, how near things came, what starts and stops,
+  where all is ten times a second, the console, a test's steps, and the pictures
+  that came late. One file a run, kept on this computer.
+- A test's step `put` places a loose thing of the table, and `expect` takes
+  `between`, how near two things are and came.
 - **docs/ARCHITECTURE.md**: how the pieces fit, on your computer and in a tab.
 
 ### Changed

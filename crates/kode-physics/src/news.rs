@@ -163,7 +163,8 @@ impl World {
             }
             self.heed.touches.push(Touch { a: sa, b: sb, since: now, last: now });
             let speed = [root[a], root[b]].map(|r| self.going(r).0).into_iter().fold(0.0, f64::max);
-            let mut what = json!({"a": self.side_name(sa), "b": self.side_name(sb), "speed_mm_s": round(speed * 1000.0)});
+            let mut what =
+                json!({"a": self.side_name(sa), "b": self.side_name(sb), "speed_mm_s": round(speed * 1000.0)});
             let by = [a, b].map(|k| if body[k] == 0 { self.side_name(sb) } else { self.body_name(body[k]) });
             if by[0] != what["a"] || by[1] != what["b"] {
                 what["by"] = json!(by);

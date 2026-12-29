@@ -2014,7 +2014,7 @@ impl Bridge {
             self.part_input(&s("name"), &s("input")).await;
         }
         if let Some(said) = j.get("log") {
-            self.cfg.journal.from_page(said.clone(), self.sim_time_ns().unwrap_or(0) / 1_000_000);
+            self.cfg.journal.page_says(said.clone(), self.sim_time_ns().unwrap_or(0) / 1_000_000);
         }
         if let (Some(t), Some(asked)) = (self.table(), j.get("table")) {
             t.asked(asked);

@@ -6,6 +6,7 @@ import * as THREE from "three";
 import { loader } from "./dot.js";
 import { Smoke } from "./smoke.js";
 import { RoundedBoxGeometry } from "./vendor/RoundedBoxGeometry.js";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
 /** The picture is this far behind the last pose heard, so there is always a next one to go to. */
 const BEHIND_MS = 34;
@@ -82,6 +83,38 @@ function drawnOnce(model) {
   });
 }
 
+/**
+ * The GLB beside the file of @mesh (y up, metres), as one shape in the frame
+ * MuJoCo keeps that mesh in, and its materials. Null when it is not where
+ * @shape, the physics' own, is: exported in another pose, or before a change.
+ */
+async function look(i, mesh, shape) {
+  const { scene } = await loader.loadAsync(`../api/scene/look/${i}`), parts = [], materials = [];
+  scene.rotation.x = Math.PI / 2;
+  scene.updateMatrixWorld(true);
+  const into = new THREE.Matrix4().compose(new THREE.Vector3(...mesh.pos), quat(mesh.quat), new THREE.Vector3(1, 1, 1)).invert();
+  scene.traverse((o) => {
+    if (!o.isMesh) return;
+    const g = new THREE.BufferGeometry(), n = o.geometry.attributes.position.count;
+    // Whatever way the file keeps its numbers, and all with the same ones: only so are they one.
+    for (const [name, size] of [["position", 3], ["normal", 3], ["uv", 2]]) {
+      const from = o.geometry.attributes[name], to = new THREE.BufferAttribute(new Float32Array(n * size), size);
+      for (let k = 0; from && k < n; k++) for (let c = 0; c < size; c++) to.setComponent(k, c, from.getComponent(k, c));
+      g.setAttribute(name, to);
+    }
+    g.setIndex(o.geometry.index ?? [...Array(n).keys()]);
+    if (!o.geometry.attributes.normal) g.computeVertexNormals();
+    parts.push(g.applyMatrix4(into.clone().multiply(o.matrixWorld)));
+    materials.push(o.material);
+  });
+  const all = parts.length ? mergeGeometries(parts, true) : null;
+  if (!all) return null;
+  for (const g of [all, shape]) g.computeBoundingBox();
+  const [a, b] = [all.boundingBox, shape.boundingBox];
+  if (a.min.distanceTo(b.min) > 0.001 || a.max.distanceTo(b.max) > 0.001) return null;
+  return { shape: all, material: materials.length > 1 ? materials : materials[0] };
+}
+
 export class World {
   constructor(stage, { scene, project }) {
     this.about = scene;
@@ -116,6 +149,13 @@ export class World {
       g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(b, 8, nv * 3), 3));
       g.setIndex(new THREE.BufferAttribute(new Uint32Array(b, 8 + nv * 12, nf * 3), 1));
       return creased(g, 0.7);
+    }));
+    // What is seen: the design's own colours and finer curves, where the project brings them.
+    this.looks = await Promise.all(this.about.meshes.map(async (m, i) => {
+      if (!m.look) return null;
+      const file = m.file.split("/").pop().replace(/\.[^.]*$/, ".glb"), l = await look(i, m, meshes[i]).catch((e) => (console.error(`${file}: ${e.message ?? e}`), undefined));
+      if (l === null) console.error(`${file} is not the shape of the mesh beside it, or not in its place: that mesh is drawn. Export both again from the design.`);
+      return l;
     }));
     this.about.geoms.forEach((g, i) => this.draw(g, i, meshes));
     await Promise.all([this.kodeServos(), this.kodeModels()]);
@@ -163,11 +203,12 @@ export class World {
     else if (g.kind === "capsule") shape = new THREE.CapsuleGeometry(x, 2 * y, 10, 28).rotateX(Math.PI / 2);
     if (!shape) return;   // the table is the window's
     // Groups 3 and up are what only the physics sees.
-    const unseen = g.group >= 3;
+    const unseen = g.group >= 3, seen = unseen || g.kind !== "mesh" ? null : this.looks[g.mesh];
+    if (seen) shape = seen.shape;
     const [r, gr, b, a] = g.rgba;
     const m = new THREE.Mesh(shape, unseen
       ? new THREE.MeshBasicMaterial({ color: "#FF3D81", wireframe: true, transparent: true, opacity: 0.5 })
-      : new THREE.MeshPhysicalMaterial({ color: new THREE.Color().setRGB(r, gr, b, THREE.SRGBColorSpace), roughness: 0.46, clearcoat: 0.25, clearcoatRoughness: 0.5, transparent: a < 1, opacity: a }));
+      : seen?.material ?? new THREE.MeshPhysicalMaterial({ color: new THREE.Color().setRGB(r, gr, b, THREE.SRGBColorSpace), roughness: 0.46, clearcoat: 0.25, clearcoatRoughness: 0.5, transparent: a < 1, opacity: a }));
     m.position.set(...g.pos);
     m.quaternion.copy(quat(g.quat));
     this.bodies[g.body].add(m);

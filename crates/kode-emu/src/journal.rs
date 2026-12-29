@@ -185,7 +185,7 @@ impl Journal {
     }
 
     /// What a page says of itself, if it is one of the things it may.
-    pub fn from_page(&self, mut what: Value, ms: u64) {
+    pub fn page_says(&self, mut what: Value, ms: u64) {
         if what["is"].as_str().is_some_and(|is| FROM_PAGE.contains(&is)) {
             what["ms"] = json!(ms);
             self.put(what);
@@ -238,18 +238,14 @@ mod tests {
         let is = |v: Value| -> Vec<String> {
             v["events"].as_array().unwrap().iter().map(|e| e["is"].as_str().unwrap().to_string()).collect()
         };
-        let want = |since, is: &[&str], last| Wanted {
-            since,
-            is: is.iter().map(|s| s.to_string()).collect(),
-            last,
-        };
+        let want = |since, is: &[&str], last| Wanted { since, is: is.iter().map(|s| s.to_string()).collect(), last };
         assert_eq!(is(j.read(&Wanted::default())), ["touch", "stops"]);
         assert_eq!(is(j.read(&want(Some(1), &[], None))), ["stops"]);
         assert_eq!(is(j.read(&want(None, &["all"], Some(2)))), ["table", "stops"]);
         assert_eq!(is(j.read(&want(None, &["table"], None))), ["table"]);
         // A page says only what it is of a page to say.
-        j.from_page(json!({"is": "touch"}), 5);
-        j.from_page(json!({"is": "slow", "for_ms": 80}), 5);
+        j.page_says(json!({"is": "touch"}), 5);
+        j.page_says(json!({"is": "slow", "for_ms": 80}), 5);
         assert_eq!((j.last(), is(j.read(&want(Some(3), &[], None)))), (4, vec!["slow".to_string()]));
         drop(j);
         for _ in 0..100 {

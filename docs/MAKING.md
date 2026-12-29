@@ -15,15 +15,18 @@ comes compiled ([how](#compiling-the-app)) and the pieces come designed.
 4. Test it: do what a person would do to it, and check what must happen.
 5. When a check fails, look at what was measured, change the project, open it
    again and play the same test. Do not loosen a check to make it pass.
-6. Say what was tested, what was not, and what is estimated.
+6. Read the log: what touched what, how near things came, what stopped and
+   when, in the order it happened. It says why a check failed.
+7. Say what was tested, what was not, and what is estimated.
 
 With the Model Context Protocol (`kode-emu mcp`) those are the tools `open`,
-`look` and `test`. From a terminal:
+`look`, `test` and `log`. From a terminal:
 
 ```sh
 kode-emu run PROJECT              # or open it in the app
 kode-emu look --out shots/        # how it is, and two pictures
 kode-emu test test.json           # played in its window
+kode-emu log --follow              # what happens, as it happens
 kode-emu review PROJECT test.json --out result/   # the same with no window
 ```
 
@@ -32,9 +35,12 @@ kode-emu review PROJECT test.json --out result/   # the same with no window
 ```text
 hardware/parts.json          the parts
 hardware/circuit.json        the wires
-hardware/models/*.stl        the pieces, in millimetres
+hardware/design/*.sc         the design (SolidCraft): the original, the rest comes from it
+hardware/models/X.stl        each piece as the physics takes it, in millimetres
+hardware/models/X.glb        the same piece as it is seen, with its colours
 hardware/physics/scene.xml   what moves, and how (only if something moves)
 firmware/<app>/              the app: an ESP-IDF project with kode-sdk
+tests/*.json                 what must happen when it works
 .kode/artifacts/firmware/<app>/<app>.bin   the app compiled by `kode build`
 ```
 
@@ -134,6 +140,29 @@ SolidCraft exports it.
   its place (`group="3"`, which is not drawn, with `contype="0"
   conaffinity="0"` on the mesh).
 
+## How the pieces look
+
+Beside each piece's `X.stl` put an `X.glb` taken from the same design: it is
+drawn in its place, with the design's colours and smooth curves. The physics
+goes on with the STL. The scene names only the STL, and with no GLB beside it
+that is what is drawn, in its `rgba`. Call both as the piece's `id`.
+
+In SolidCraft, give each body its colour (`appearance.assign`), and then for
+each printed body, from the same pose:
+
+```json
+{ "command": "file.export", "params": { "path": "models/base.stl", "bodies": ["Base"], "chord": 0.05, "flat_faces": "compact", "curved_faces": "chord" } }
+{ "command": "file.export", "params": { "path": "models/base.glb", "bodies": ["Base"], "chord": 0.005, "hierarchy": false } }
+```
+
+- `chord` is how far, in mm, a curve may be from the real one. 0.005 looks round
+  from very near, and a flat face gets no more triangles than its edges ask for:
+  the seven pieces of `examples/line-follower` are 54 000 between them.
+- Export both again whenever the design changes. A GLB that is over 1 mm from
+  its STL is not drawn, and `look` says so in its `errors`.
+- From another CAD: glTF's own axes and units, y up and metres, where the STL is
+  z up.
+
 ## Compiling the app
 
 It is an ESP-IDF project with kode-sdk, for the `esp32p4`, and needs ESP-IDF
@@ -186,6 +215,7 @@ What is done to it:
 | `{"tilt": [30, 0]}` | the Kode Dot held at a pitch and a roll, in degrees, as its motion sensor feels it |
 | `{"part": "knob", "input": "set:position=80"}` | a hand on a part: see the table of parts |
 | `{"hand": "cube1", "to_mm": [0, 50, 80], "for_s": 1}` | a hand takes a thing of the table there, and lets it go |
+| `{"put": "post", "to_mm": [90, -172], "turn_deg": 0}` | a loose thing of the table there at once, still, and as it stood at the start; a third number is its height |
 | `{"nfc": {"uid": "04a1b2c3", "text": "hello"}}` | an NFC tag on the Kode Dot; `null` takes it away |
 | `{"rfid": {"em4100": "0123456789"}}` | a 125 kHz card on it; `null` takes it away |
 | `{"ir": {"nec": {"addr": 4, "cmd": 8}}}` | a remote control pointed at it |
@@ -207,6 +237,10 @@ What is checked. The test ends at the first check that fails:
   still over 5 degrees away).
 - `"motor"`: `rpm`, `current_mA` and `stalled_ms` (how long it pushed all it
   could without turning).
+- `"between": ["robot", "post"]`: how far one is from the other where they are
+  nearest, `mm` now and `closest_mm` since the test began. Below 0 they touch,
+  and 300 is that or more. Only between things that can move, by the name of
+  the body that carries each whole. It goes by the shapes that collide.
 - `"part"`: whatever it shows, such as a LED's `"on": true` or
   `"brightness": {"above": 0.5}`. `look` says what there is.
 
@@ -224,6 +258,24 @@ fails the test if the console says it.
 A good test also tries what should not happen: the barrier stays down until
 the button is pressed (`"moved_mm": {"below": 1}, "for_s": 2`).
 
+Keep it in the project's `tests/`, so that it is played again after each change.
+
+Something may only happen while the invention moves: put it in its way, and
+take it out again. `"go_on": true` plays the steps from how things are now, so
+one may put a thing, read the log, and decide.
+
+```json
+{ "steps": [
+  { "button": "top" },
+  { "put": "post", "to_mm": [90, -172], "say": "The post, in its way" },
+  { "expect_console": "in the way", "timeout_s": 10 },
+  { "expect": { "between": ["robot", "post"], "closest_mm": { "above": 20 } }, "say": "It did not touch it" },
+  { "put": "post", "to_mm": [0, 0], "say": "Out of its way" },
+  { "expect_console": "On my way", "timeout_s": 3 } ] }
+```
+
+The answer has what `happened` meanwhile, from the log below.
+
 When it fails:
 
 - *a servo has had no pulse*: the pin in the app and the one in the circuit
@@ -232,6 +284,46 @@ When it fails:
   something is in its way. Less weight, a shorter lever, or move the obstacle.
 - *`angle_deg` right and the thing in the wrong place*: the scene's geometry,
   or the turn goes the other way.
+
+## The log
+
+All that happens is kept as it happens, whatever the project: `kode-emu log`
+in a terminal, the tool `log`, or `GET /api/log`. Each event is a JSON object
+with its number `n`, what it `is`, the Kode Dot's `ms`, and `at`, the seconds of
+the computer's clock.
+
+| `is` | what happened |
+|---|---|
+| `touch`, `apart` | `a` and `b` touched, at `speed_mm_s`, `by` which of their pieces; and let go, after `for_ms` |
+| `closest` | two things came this near, `mm` at `at_ms`, and went away again |
+| `goes`, `stops` | a loose thing started to move, or is still, and where |
+| `tips`, `upright` | it leans over 20 degrees from how it stood; and is up again |
+| `hand`, `put` | a hand takes a thing or lets it go; a thing was put there |
+| `buttons`, `finger`, `part` | what was done to the Kode Dot and to its parts |
+| `console` | a line that it said |
+| `state` | the Kode Dot runs, is off, or crashed |
+| `step` | a test's step began or ended |
+| `slow` | a picture of the window came late: after `for_ms`, of which its own work was `ours_ms` |
+| `page_error`, `hidden` | something failed in the window; it was covered, or seen again |
+
+Two more are figures, and are only given when they are asked for:
+
+| `is` | what it says |
+|---|---|
+| `table` | ten times a second, what has changed. `bodies`: x, y, z in mm, where it faces and how far it leans in degrees. `servos`: sent and angle. `motors`: rpm. `sensors`: a distance sensor's mm (-1, nothing in reach), an eye's mV. `near`: mm between two things |
+| `pictures` | each second, `per_second`, the longest one was waited for (`worst_ms`) and the most the window worked in one (`ours_ms`) |
+
+```sh
+kode-emu log                              # the last 200 events
+kode-emu log --is touch,closest,stops     # only these
+kode-emu log --is table --last 50         # where all was, these five seconds
+kode-emu log --since 1200                 # what came after number 1200
+```
+
+An answer over HTTP or from the tool has the `last` number there is: ask from it
+(`since`) to read on and miss nothing. The last 20 runs stay on this computer,
+one file each: `~/Library/Logs/Kode Emu` on a Mac. With nothing running,
+`kode-emu log` reads the newest. Nothing is sent anywhere.
 
 ## What it does not prove
 

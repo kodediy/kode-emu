@@ -2,7 +2,7 @@
 //! ([`kode_physics`]), on a thread of its own. The bridge tells it each pulse
 //! and how far the emulated time has come; it says back where everything is.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Sender};
 
 use kode_physics::{Grab, Senses, Wired, World};
@@ -44,6 +44,7 @@ pub struct Table {
     tx: Sender<Said>,
     scene: Value,
     meshes: Vec<Vec<u8>>,
+    looks: Vec<Option<PathBuf>>,
     undriven: Vec<String>,
 }
 
@@ -61,7 +62,17 @@ impl Table {
         news: impl Fn(Value) + Send + 'static,
     ) -> Result<Table, String> {
         let mut world = World::open(xml, wired)?;
-        let scene = world.scene();
+        let mut scene = world.scene();
+        // A mesh the physics takes is drawn from the GLB beside it, if there is one.
+        let looks: Vec<_> = scene["meshes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|m| m["file"].as_str().map(|f| Path::new(f).with_extension("glb")).filter(|f| f.is_file()))
+            .collect();
+        for (i, look) in looks.iter().enumerate() {
+            scene["meshes"][i]["look"] = json!(look.is_some());
+        }
         let meshes = (0..).map_while(|i| world.mesh(i)).collect();
         let undriven = world.undriven();
         let (tx, rx) = channel();
@@ -124,7 +135,7 @@ impl Table {
                 }
             })
             .map_err(|e| e.to_string())?;
-        Ok(Table { tx, scene, meshes, undriven })
+        Ok(Table { tx, scene, meshes, looks, undriven })
     }
 
     /// What a page draws: see [`World::scene`].
@@ -184,6 +195,11 @@ impl Table {
         self.meshes.get(i)
     }
 
+    /// The GLB that mesh @i is drawn from: `X.glb` beside its `X.stl`.
+    pub fn look(&self, i: usize) -> Option<&Path> {
+        self.looks.get(i)?.as_deref()
+    }
+
     pub fn pulse(&self, part: &str, at_ns: u64, high_ns: u64) {
         let _ = self.tx.send(Said::Pulse { part: part.into(), at_ns, high_ns });
     }
@@ -226,6 +242,29 @@ impl Table {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn a_piece_is_drawn_from_the_glb_beside_its_mesh() {
+        let dir = std::env::temp_dir().join(format!("kode-emu-look-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let shape = "v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\nf 1 3 2\nf 1 2 4\nf 1 4 3\nf 2 3 4\n";
+        for name in ["with", "without"] {
+            std::fs::write(dir.join(format!("{name}.obj")), shape).unwrap();
+        }
+        std::fs::write(dir.join("with.glb"), "glTF").unwrap();
+        std::fs::write(
+            dir.join("scene.xml"),
+            r#"<mujoco><asset><mesh file="with.obj"/><mesh file="without.obj"/></asset><worldbody>
+               <geom type="mesh" mesh="with"/><geom type="mesh" mesh="without"/></worldbody></mujoco>"#,
+        )
+        .unwrap();
+        let t = Table::open(&dir.join("scene.xml"), &Wired::default(), |_| {}, |_| true, |_| {}).unwrap();
+        let looks: Vec<_> = t.scene()["meshes"].as_array().unwrap().iter().map(|m| m["look"] == true).collect();
+        assert_eq!(looks, [true, false]);
+        assert_eq!(t.look(0), Some(dir.join("with.glb").as_path()));
+        assert_eq!([t.look(1), t.look(2)], [None, None]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn a_motor_with_no_model_of_kodes_is_known() {

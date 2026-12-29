@@ -72,6 +72,7 @@ const ES = {
   "{0} has no app: nothing in firmware/": "{0} no tiene ninguna app: no hay nada en firmware/",
   "The app in firmware/{0} is not built yet, and Kode Emu does not build it: run kode build firmware/{0} in the project": "La app de firmware/{0} está sin compilar, y Kode Emu no compila: ejecuta kode build firmware/{0} en el proyecto",
   "It has several apps, and this is {0}. To try another, open its .bin: {1}": "Tiene varias apps, y esta es {0}. Para probar otra, abre su .bin: {1}",
+  "{0} weighs {1} MB, and kode push leaves out what is over 10: whoever gets the project will not have it": "{0} pesa {1} MB, y kode push deja fuera lo que pasa de 10: a quien reciba el proyecto no le llegará",
   "{0} is badly written: line {1}, column {2}": "{0} está mal escrito: línea {1}, columna {2}",
   "{0} asks to be emulated as {1}, which Kode Emu does not have. It has: {2}": "{0} pide emularse como {1}, y Kode Emu no tiene esa pieza. Tiene: {2}",
   "hardware/parts.json has no list of parts": "hardware/parts.json no tiene la lista de piezas",

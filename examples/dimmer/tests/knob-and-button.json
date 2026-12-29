@@ -1,0 +1,7 @@
+{ "settle_s": 1, "timeout_s": 240, "steps": [
+  { "part": "knob", "input": "set:position=90", "say": "Turn the knob up" },
+  { "expect": { "part": "light", "brightness": { "above": 0.7 } }, "timeout_s": 5, "say": "The light is bright" },
+  { "part": "knob", "input": "set:position=20", "say": "Turn it down" },
+  { "expect": { "part": "light", "brightness": { "below": 0.4 } }, "timeout_s": 5, "say": "The light is low" },
+  { "part": "switch", "input": "press", "say": "Press the button" },
+  { "expect": { "part": "light", "on": false }, "timeout_s": 5, "for_s": 1, "say": "The light is off" } ] }

@@ -17,8 +17,8 @@ pub fn moved() -> bool {
         && !ask(
             words("Put Kode Emu in Applications?", "¿Pasar Kode Emu a Aplicaciones?"),
             words(
-                "It is still in the file you downloaded. From Applications it stays on this Mac and updates itself.",
-                "Todavía está en el archivo que has descargado. En Aplicaciones se queda en este Mac y se actualiza sola.",
+                "It is still in the file you downloaded. In Applications it stays on this Mac.",
+                "Todavía está en el archivo que has descargado. En Aplicaciones se queda en este Mac.",
             ),
             words("Move it and open it", "Pasarla y abrirla"),
             Some(words("Not now", "Ahora no")),

@@ -216,8 +216,9 @@ What kode-emu goes by is names:
   | `kode:servo/ID` | the middle of its bottom, z along the shaft, the cable towards -y. Case 12.2 by 22.8 (y from -6 to 16.8), ears 32.5 long at z 17.2 to 19.7, the shaft's end at z = 32.5 |
   | `kode:tt-motor/ID` | the middle of the gearbox's shaft, whose outer end is at z = 9; the can towards -y |
   | `kode:tt-wheel/ID` | the wheel's outer face, the motor towards -z; radius 34.5. On the piece that turns, which may be an empty component |
-  | `kode:dot` | the middle of its screen, x to its right, y up it, z out of it. Only if it rides on what you make |
-  | `kode:robotics` | the same for the Robotics module |
+  | `kode:dot` | the middle of its screen, x to its right, y up it, z out of it: 46.6 wide, y from -49.7 to 27.3, 19.5 thick behind the glass, and its buttons 2 in front. Only if it rides on what you make |
+  | `kode:robotics` | the middle of its board, z out of the side with the connectors: 47 by 44.7, 10.2 in front and 1.8 behind, four 3.2 holes at x ±18.5, y -14.86 and 17.36. Plugged into the Dot, it is at (0, 50.16, -12.73) from the Dot's point, turned as it is |
+  | `kode:maker` | the same for the Maker module: 60 wide, y from -30.5 to 28, four 3.2 holes at x ±25, y -23 and 23.5. Plugged in, at (0, 58.3, -12.73) |
   | `line-sensor:OUT1`…, or a sensor's `id` | where it looks from, along z |
 - To see how something of Kode's fits, and measure against it, put it in the
   design where its point is: `component.insert_design {"path": "kode:servo",
@@ -228,6 +229,12 @@ What kode-emu goes by is names:
   detailed one makes each change slower to take.
 - To measure it alone, with the design as it is, any of the CAD's tools takes
   `"in": "kode:servo"`: `{"tool": "measure", "args": {"in": "kode:servo"}}`.
+- Drawn for both: `kode:servo`, `kode:tt-motor`, `kode:tt-wheel`, `kode:dot`,
+  `kode:robotics`, `kode:maker`, `kode:line-sensor` and `kode:distance-sensor`,
+  each from its point above (the line sensor's is its middle eye). `measure` gives
+  each of their pieces by its name: the Dot's `Screen`, `Button A` or `Infrared
+  window`, not to be covered. The two sensors are stand-ins until the real ones
+  are chosen: a 34 by 18.5 board and a 20 by 10.4 one.
 - **A piece touches as it is**, holes and inner corners too, to about 0.05 mm. If
   a simple shape will do, `body.collision` gives it one, or none. When what two
   pieces touch with goes further into each other than the pieces do, `open` says

@@ -275,7 +275,13 @@ fn draw_kodes(part: &str, tool: &str, args: &Value) -> Result<Answer, String> {
     let short = part.strip_prefix(KODES).unwrap_or(part);
     let from = library().join(format!("{short}.sc"));
     if !short.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') || !from.is_file() {
-        return Err(format!("{part} is not drawn in Kode's library"));
+        let mut drawn: Vec<String> = std::fs::read_dir(library())
+            .into_iter()
+            .flatten()
+            .filter_map(|f| f.ok()?.file_name().to_str()?.strip_suffix(".sc").map(|n| format!("{KODES}{n}")))
+            .collect();
+        drawn.sort();
+        return Err(format!("{part} is not drawn in Kode's library, only {}", drawn.join(", ")));
     }
     let at = Work(std::env::temp_dir().join(format!("kode-emu-part-{}", std::process::id())));
     std::fs::create_dir_all(&at.0).map_err(|e| e.to_string())?;

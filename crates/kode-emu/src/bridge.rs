@@ -1485,6 +1485,13 @@ impl Bridge {
                     p.name
                 ));
             }
+            for p in st.j3.iter().filter(|p| !t.drawn(&p.name)) {
+                let model = if crate::parts::is_servo(p) { "servo" } else { "dc-motor" };
+                wrong.push(format!(
+                    "{} is not drawn as it is: put a <site name=\"kode:{model}/{0}\"> on the body that carries it, where its shaft is",
+                    p.name
+                ));
+            }
             for a in t.undriven() {
                 wrong.push(format!("the scene's actuator {a} is driven by no servo of the circuit"));
             }

@@ -13,9 +13,13 @@ const BEHIND_MS = 34;
 const POSE = 7, SERVO = 3;
 /** The trail: its marks, how long it lasts, and how thick it is where the tip goes slowly. */
 const TRAIL = { most: 2400, ms: 14000, r: 0.0009, step: 0.0007 };
+const SERVO_OUTSIDE = /^(CASE|LABEL|OUTPUT)/;
 
 /** Kode's models, by what a site called kode:… names. */
 const MODELS = { "dc-motor": "kode-dc-motor", servo: "kode-servo", "tt-wheel": "tt-wheel" };
+
+/** The plain shape of a Kode micro servo (examples/servo-arm/hardware/models/micro-servo.stl): its two corners, in metres. */
+const SERVO_SHAPE = [[-0.0061, -0.01085, 0], [0.0061, 0.02165, 0.0325]];
 
 const quat = ([w, x, y, z]) => new THREE.Quaternion(x, y, z, w);
 
@@ -136,6 +140,8 @@ export class World {
     const servo = this.about.servos.findIndex((s) => this.about.bodies[s.moves].parent === g.body && g.mesh !== null);
     const is = g.mesh === null ? () => false : this.partOf(g.mesh), parts = this.project?.parts ?? [];
     const part = servo >= 0 ? parts.find((p) => p.j3 === this.about.servos[servo].part && is(p)) : parts.find((p) => is(p) && !p.emulate);
+    m.userData.piece = null;   // what is fixed to nothing is the table's: in the way of a hand, and no piece
+    if (g.body === 0 && !part) return;
     const piece = this.piece(g.body);
     if (part) piece.part = part;
     if (part && servo >= 0) Object.assign(piece, { servo, mesh: m, from: g.mesh });
@@ -170,14 +176,14 @@ export class World {
       seat.add(m);
       this.bodies[s.body].add(seat);
       this.seats.push({ name: s.name, body: s.body, model: m, pins });
-      // These are inside something or solid: clear plastic would only cost a second drawing of it all.
       m.traverse((o) => {
         if (!o.isMesh) return;
-        if (o.material.transmission) o.material = Object.assign(o.material.clone(), { transmission: 0 });
-        o.castShadow = o.receiveShadow = file === MODELS["tt-wheel"];
+        // A clear case lets the light in: only its outside takes shadows and casts one.
+        o.castShadow = o.receiveShadow = file !== MODELS.servo || SERVO_OUTSIDE.test(o.name);
         o.userData.piece = piece.id;
         piece.meshes.push(o);
       });
+      if (file === MODELS.servo) this.smoke.add(m);
     }));
   }
 
@@ -189,6 +195,13 @@ export class World {
     group.updateMatrixWorld(true);
   }
 
+  /** Is piece @p drawn from the plain shape of a Kode micro servo, whatever its project calls it? To half a millimetre. */
+  isServo(p) {
+    const { pos, quat: q } = this.about.meshes[p.from], turn = quat(q), at = p.mesh.geometry.attributes.position, v = new THREE.Vector3(), box = new THREE.Box3();
+    for (let i = 0; i < at.count; i++) box.expandByPoint(v.fromBufferAttribute(at, i).applyQuaternion(turn).add(new THREE.Vector3(...pos)));
+    return [box.min, box.max].every((c, i) => c.distanceTo(new THREE.Vector3(...SERVO_SHAPE[i])) < 0.0005);
+  }
+
   /**
    * A Kode micro servo drawn as it is, from Kode's own model, in place of the
    * plain shape its project moves: the shaft of both on one axis, the bottom
@@ -196,7 +209,7 @@ export class World {
    * z up with its cable towards -y. Its output turns with what it moves.
    */
   async kodeServos() {
-    const ours = [...this.pieces.values()].filter((p) => p.servo !== undefined && /kode.*servo/i.test(p.part.name));
+    const ours = [...this.pieces.values()].filter((p) => p.servo !== undefined && (/kode.*servo/i.test(p.part.name) || this.isServo(p)));
     if (!ours.length) return;
     const [model, { pins }] = await Promise.all([loader.loadAsync("../models/kode-servo.glb"), fetch("../models/kode-servo.pins.json").then((r) => r.json())]);
     for (const p of ours) {
@@ -210,7 +223,7 @@ export class World {
         if (!o.isMesh) return;
         // Its case lets the light in: only its outside takes shadows, and the
         // plain shape casts the one of it all.
-        o.receiveShadow = /^(CASE|LABEL|OUTPUT)/.test(o.name);
+        o.receiveShadow = SERVO_OUTSIDE.test(o.name);
         o.userData.piece = p.id;
         p.meshes.push(o);
       });

@@ -109,6 +109,11 @@ SolidCraft exports it.
   servo (what follows the `/` is the part's `id`, and its wires come out of it).
   They are only drawn: give the body their weight and a simple shape to touch
   with.
+- A motor, a wheel or a servo of Kode's is always drawn by these, never by a mesh
+  or a shape of your own, even inside something: leave its mesh out, or in
+  `group="3"`. The site's z is the shaft. Motor: the middle of the gearbox's
+  shaft, its outer end at z = 9 mm, the can towards -y. Wheel: its outer face,
+  the motor towards -z. Servo: its bottom, the shaft towards z, the cable towards -y.
 - **The wires lay themselves.** Each connection of `circuit.json` between a
   part and the module is drawn, those of a part side by side, round whatever is
   in the way, moving pieces too, and loose enough for them to move. Do not draw

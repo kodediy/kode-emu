@@ -79,8 +79,8 @@ configures nor solves its dependencies again.
    ```
    The binary uses the page (`web/`) and the parts (`parts/`) of the checkout
    it was built from, so keep the checkout where it is.
-3. `esp-emu` **1.6.0** - installed by kode-emu on its first run, with
-   Espressif's installer, into `~/Library/Caches/kode-emu/esp-emu-1.6.0`
+3. `esp-emu` **1.7.0** - installed by kode-emu on its first run, with
+   Espressif's installer, into `~/Library/Caches/kode-emu/esp-emu-1.7.0`
    (`$KODE_EMU_TOOLS` moves that folder; an `esp-emu` on PATH is left alone;
    `KODE_EMU_ESP_EMU` names another binary to run instead). Beside it, on the
    first run too, the C5's firmware: kode_slave_c5, fetched from GitHub and
@@ -665,7 +665,7 @@ stop talking, not the cable go.
 | The C5's infrared | ✓ what an app sends is decoded, and a remote's keys reach the receiver (below) |
 | The C5's 32 kHz crystal | ✗ |
 | JPEG and PPA | ~ esp-emu's (not decoding to YUV); not yet tried by kode-emu's tests |
-| Light sleep | ~ the P4's is in esp-emu 1.6.0 (woken by the timer or a GPIO), not yet tried by kode-emu's tests; ✗ the C5's |
+| Light sleep | ~ the P4's is in esp-emu (woken by the timer or a GPIO), not yet tried by kode-emu's tests; ✗ the C5's |
 | IMU (QMI8658A), magnetometer (QMC5883P) | ✓ the page poses the board (pitch, roll, heading), shakes it and brings a magnet near; the chips answer in the scales the driver asked for (below) |
 | 125 kHz RFID | ✓ an EM4100 card held to the antenna (below) |
 | NFC | ✓ a Type 2 tag held to the reader (below) |

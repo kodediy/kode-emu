@@ -12,7 +12,7 @@ the computer on its cable, and the console is the firmware's USB-Serial/JTAG,
 so kemu, the component kode-emu linked into a build for the emulator, is
 gone.
 
-## Where each part stands (on esp-emu 1.6.0)
+## Where each part stands (on esp-emu 1.7.0)
 
 | Part of the Kode Dot | Today | Waits for |
 |---|---|---|

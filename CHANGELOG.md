@@ -8,6 +8,8 @@ change how kode-emu is used, and says so here.
 
 ### Changed
 
+- **Runs on esp-emu 1.7.0.** With 1.6.0 the link to the C5 could hang when an
+  app started right after it was installed, and the app had no WiFi.
 - **The parts look as in Kode's pictures.** The table has the same light as
   them, clear glass only shines, and holes and what is between pins are dark.
 - **The microSD card and what `--save-state` keeps are no longer in the

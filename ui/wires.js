@@ -205,7 +205,7 @@ export class Wires {
       this.still = new Grid(data.fixed);
       this.moving.forEach((m, i) => { m.grid = data.moving[i] && new Grid(data.moving[i]); });
       data.paths.forEach((p, i) => this.draw(this.ribbons[i], p, ribbons[i]));
-      this.check();
+      this.unsaid = true;
     };
     worker.postMessage({ fixed, moving, ribbons, front, floor: this.floor }, [...fixed, ...moving.flatMap((m) => m.meshes)].map((m) => m.pos.buffer));
   }
@@ -262,6 +262,8 @@ export class Wires {
       hang(r.path, { hold: r.hold, each: r.each, clear: 2.5, floor: this.floor, grids });
       this.place(r, e);
     }
+    // As they lie once at rest: on their way there they may touch.
+    if (this.unsaid && !this.ribbons.some((r) => r.awake)) { this.unsaid = false; this.check(); }
   }
 
   /** What the wires go round, where it is now. */

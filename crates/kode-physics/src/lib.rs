@@ -1141,7 +1141,7 @@ mod tests {
         run(&mut w, 0, 1000);
         // Watched from now on it has not leaned, and it is not as the scene has it.
         w.watch();
-        let arm = &w.state()["bodies"]["Forearm"];
+        let arm = &w.state()["bodies"]["forearm"];
         assert_eq!(arm["tilt_deg"], 0.0, "{arm}");
         assert!(arm["design_tilt_deg"].as_f64().unwrap() > 45.0, "{arm}");
         w.restart();

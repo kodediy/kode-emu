@@ -4,6 +4,7 @@ import { Look } from "./look.js";   // first: it hears what goes wrong in the re
 import * as THREE from "three";
 import { Advanced } from "./advanced.js";
 import { Cards } from "./cards.js";
+import { Code } from "./code.js";
 import { Connect } from "./connect.js";
 import { Dot } from "./dot.js";
 import { Hands } from "./hands.js";
@@ -111,6 +112,7 @@ const ICON = {
   ai: '<path d="M10 3.5 12 9l5.5 2-5.5 2-2 5.5L8 13l-5.5-2L8 9z"/><path d="M18.5 3v4M16.5 5h4M18.5 16v4M16.5 18h4"/>',
   scene: '<path d="M4 21h8M8 21v-5M8 16l4-8 6 3"/><circle cx="8" cy="16" r="1.6"/><circle cx="12" cy="8" r="1.6"/><path d="M18 9v4"/>',
   library: '<rect x="3.5" y="3.5" width="7" height="7" rx="1.8"/><circle cx="17" cy="7" r="3.5"/><path d="M7 13.5 10.8 20H3.2z"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.8"/>',
+  code: '<path d="M8 6.5 2.8 12 8 17.5M16 6.5l5.2 5.5-5.2 5.5M13.6 4.5l-3.2 15"/>',
   table: '<path d="M6.5 5h11L21 16H3zM5 16v3.5M19 16v3.5"/>',
   back: '<path d="M4 5v5h5"/><path d="M4.6 10A8 8 0 1 1 4 13.5"/>',
   sound: '<path d="M4 9.5v5h3.5L12 19V5L7.5 9.5z"/><path d="M16 9a4.5 4.5 0 0 1 0 6M18.7 6.5a8 8 0 0 1 0 11"/>',
@@ -134,22 +136,28 @@ const brain = button("ai", t("Connect an AI"), () => connect.open(), ".ai");
 connect.onhere = (name) => { brain.querySelector("span").textContent = name ?? t("Connect an AI"); brain.classList.toggle("here", !!name); };
 connect.onhere(connect.who());
 /** Kode's parts, on their own table; the project's goes on underneath, and is drawn when it is back. */
-const shelf = new Library(library.parts, stage, () => shelve(false));
-const parts = button("library", t("Library"), () => shelve(!shelf.open), ".quiet");
-function shelve(on) {
-  if (on) { cards.open(null); hands.hover(null); if (!advanced.box.hidden) advanced.show(false); }
-  document.body.classList.toggle("library", on);
-  parts.setAttribute("aria-pressed", String(on));
-  shelf.show(on);
-  stage.sleep(on);
+const shelf = new Library(library.parts, stage, () => cover(null));
+const parts = button("library", t("Library"), () => cover(shelf.open ? null : shelf), ".quiet");
+/** The project's files; an app opened by itself has none. */
+const code = opened?.kind === "project" ? new Code(() => fetch("../api/files").then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status)))), (path) => fetch(`../api/files/one?path=${encodeURIComponent(path)}`), () => cover(null)) : null;
+const pages = code && button("code", t("Code"), () => cover(code.open ? null : code), ".quiet");
+/** @what goes over the project's table, which is not drawn meanwhile: the library, the code or nothing. */
+function cover(what) {
+  if (what) { cards.open(null); hands.hover(null); if (!advanced.box.hidden) advanced.show(false); }
+  document.body.classList.toggle("over", !!what);
+  for (const [it, its] of [[shelf, parts], [code, pages]]) {
+    if (!it) continue;
+    its.setAttribute("aria-pressed", String(it === what));
+    if (it !== what) it.show(false);
+  }
+  what?.show(true);
+  stage.sleep(!!what);
+  seen.counted = null;   // no picture was late while none was asked for
 }
-addEventListener("pagehide", () => { link.end(); for (const s of [stage, shelf.stage]) s?.letGo(); });
-// A browser may keep the page to come back to, but there is nothing left in it.
-addEventListener("pageshow", (e) => { if (e.persisted) location.reload(); });
 $("dock").append(...[
   button("open", t("Open…"), () => opener.pick(), ".quiet"),
-  brain, parts,
-  button("table", t("Table"), () => shelve(false), ".back"),
+  brain, parts, pages,
+  button("table", t("Table"), () => cover(null), ".back"),
   el("hr.of-table"),
   button("all", t("Everything"), () => look("all"), ".view.of-table"),
   button("dot", t("Kode Dot"), () => look("dot"), ".view.of-table"),
@@ -221,7 +229,7 @@ async function put(file) {
 }
 const opener = new Opener(now, show, put);
 
-new Look(link, stage, world, now, () => $("status").hidden ? "" : $("status").textContent, shelf);
-link.on("show", ({ library }) => shelve(!!library));
+const seen = new Look(link, stage, world, now, () => $("status").hidden ? "" : $("status").textContent, shelf, code);
+link.on("show", (to) => cover(to.library ? shelf : to.code ? code : null));
 
-window.kode = { stage, dot, world, link, now, cards, look, shelf };   // for the console, and the tests
+window.kode = { stage, dot, world, link, now, cards, look, shelf, code };   // for the console, and the tests

@@ -29,9 +29,6 @@ export class Link extends EventTarget {
     ws.onclose = () => { this.say("state", { state: "lost" }); setTimeout(() => this.connect(), 1000); };
   }
 
-  /** For good, as the page goes. */
-  end() { this.ws.onclose = this.ws.onmessage = null; this.ws.close(); }
-
   json(j) {
     if ("state" in j) this.say("state", { state: j.state, detail: j.detail });
     for (const k of ["console", "battery", "sd", "j3", "j3_catalogue", "part_state", "part_render", "look", "show", "try", "ais"]) if (k in j) this.say(k, j[k]);

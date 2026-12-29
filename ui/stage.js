@@ -75,16 +75,6 @@ export class Stage {
     });
   }
 
-  /** The page is going: what is big goes now, and not when the browser gets to
-   *  it, which after opening some projects was a GB later. */
-  letGo() {
-    this.renderer.setAnimationLoop(null);
-    this.scene.traverse((o) => {
-      for (const a of [o.geometry?.index, ...Object.values(o.geometry?.attributes ?? {})]) (a?.data ?? a)?.array.buffer.transfer?.(0);
-    });
-    this.renderer.forceContextLoss();
-  }
-
   /** Hands all that is on it to the graphics card a little at a time, before it is seen:
    *  drawn for the first time in one go, it holds the window for some tenths of a second. */
   async warm() {

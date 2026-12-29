@@ -77,6 +77,7 @@ test("when they do not all fit in it, that shows", () => {
 
 test("wires that go through each other are counted, a place each", () => {
   const line = (f) => ({ ends: { longA: 0, longB: 0 }, each: 2, s: { lines: [Array.from({ length: 30 }, (_, i) => f(i * 2 - 29))] } });
+  assert.deepEqual(crossings([]), {});   // asked before any is laid; first, while there is nothing kept
   assert.deepEqual(crossings([line((t) => [t, 0, 0]), line((t) => [0, t, 0])]), { "0 1": 1 });
   assert.deepEqual(crossings([line((t) => [t, 0, 0]), line((t) => [0, t, 1.3])]), {});
 });

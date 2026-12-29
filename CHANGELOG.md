@@ -18,12 +18,14 @@ change how kode-emu is used, and says so here.
   waits for the Kode Dot, and stayed there.
 - **The window takes much less memory**: the project's table and the library are
   drawn by the same graphics, and a picture that the graphics card has is not
-  kept twice. What a project leaves goes as the next one is opened.
-  The wires find their way in two thirds of the time, and with a tenth of the
+  kept twice. The
+  wires find their way in two thirds of the time, and with a tenth of the
   memory.
 
 ### Added
 
+- **The project's code in the window**: "Code" in the bar shows its folder's tree
+  and the file that is pressed. It is only seen, not changed.
 - **The 3D bench, the Code tab and the Apps tab.** The window shows the Kode
   Dot on a bench in 3D, with what is plugged into J3 and its wires (2D is one
   click away); a project's files can be edited and run from the Code tab, and

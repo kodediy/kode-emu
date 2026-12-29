@@ -227,7 +227,7 @@ export function strands(p, { A, B, outA, outB, longA, longB }, each, roll) {
 
 /** The points near() goes over: which ribbon each is of, which wire of it, its place on the way, where it is
  *  and how thick; the one after it in its cell. Kept from one time to the next, for there are hundreds. */
-let dots = { size: 0 };
+let dots = { size: -1 };   // none yet, not even for none
 const dotsFor = (n) => {
   if (dots.size >= n) return dots;
   const size = n * 2, i = () => new Int32Array(size), f = () => new Float64Array(size);

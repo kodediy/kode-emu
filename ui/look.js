@@ -35,7 +35,7 @@ export class Look {
     };
     document.addEventListener("visibilitychange", seen);
     // It may open hidden, and then nothing changes to say so.
-    link.addEventListener("state", () => { if (document.hidden) seen(); }, { once: true });
+    if (document.hidden) { if (link.ws?.readyState === WebSocket.OPEN) seen(); else link.addEventListener("state", seen, { once: true }); }
     link.on("look", async ({ id, picture }) => {
       if (this.answered.has(id)) return;   // asked again meanwhile
       this.answered.add(id);

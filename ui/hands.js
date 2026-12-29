@@ -14,7 +14,7 @@ export class Hands {
   constructor(stage, link, dot, world, { open, title }) {
     Object.assign(this, { stage, link, dot, world, open, title });
     this.held = null;
-    const c = stage.renderer.domElement;
+    const c = stage.host;
     // Before the camera's own: a press on something is a hand, not a turn of the table.
     c.addEventListener("pointerdown", (e) => this.down(e), { capture: true });
     c.addEventListener("pointermove", (e) => this.over(e));
@@ -52,7 +52,7 @@ export class Hands {
       this.held = { pull: piece.body, body, at: body.worldToLocal(h.point.clone()), to: h.point.clone(), plane, on: false };
     } else return;
     e.stopImmediatePropagation();
-    this.stage.renderer.domElement.setPointerCapture(e.pointerId);
+    this.stage.host.setPointerCapture(e.pointerId);
     this.cursor(this.held.pull ? "taken" : "press");
   }
 

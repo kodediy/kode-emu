@@ -59,7 +59,7 @@ export class Smoke {
     this.scene = new THREE.Scene();
     this.scene.matrixWorldAutoUpdate = false;
     this.models = [];
-    this.target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
+    this.target = stage.shared.smoke ??= new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
     this.across = { value: this.target.texture };
     this.size = { value: new THREE.Vector2() };
     this.done = new Map();   // materials already smoked

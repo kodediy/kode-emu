@@ -134,7 +134,7 @@ const brain = button("ai", t("Connect an AI"), () => connect.open(), ".ai");
 connect.onhere = (name) => { brain.querySelector("span").textContent = name ?? t("Connect an AI"); brain.classList.toggle("here", !!name); };
 connect.onhere(connect.who());
 /** Kode's parts, on their own table; the project's goes on underneath, and is drawn when it is back. */
-const shelf = new Library(library.parts, () => shelve(false));
+const shelf = new Library(library.parts, stage, () => shelve(false));
 const parts = button("library", t("Library"), () => shelve(!shelf.open), ".quiet");
 function shelve(on) {
   if (on) { cards.open(null); hands.hover(null); if (!advanced.box.hidden) advanced.show(false); }

@@ -8,20 +8,31 @@ import { mat, sizeFor, THICK } from "./mat.js";
 
 /** Opened by kode-emu for its pictures alone (window.rs): drawn when one is asked for, and not all the time. */
 const UNSEEN = new URLSearchParams(location.search).has("unseen");
+
+/** What draws, with the graphics card's memory for a whole window's pictures: some hundreds of MB. */
+function graphics() {
+  // Logarithmic depth: the glass, its print and the panel lie hundredths of a millimetre apart.
+  const r = new THREE.WebGLRenderer({ antialias: true, alpha: true, logarithmicDepthBuffer: true, powerPreference: "high-performance" });
+  r.setPixelRatio(Math.min(devicePixelRatio, 2));
+  // What is seen through smoked plastic is blurred by its grain: it takes no more than this.
+  r.transmissionResolutionScale = 1 / r.getPixelRatio();
+  r.shadowMap.enabled = true;
+  r.shadowMap.type = THREE.PCFShadowMap;
+  return r;
+}
+
 export class Stage {
-  constructor(host) {
+  /** @under is the one that this one goes over, if any: only one is seen at a
+   *  time, and what draws goes from one to the other. */
+  constructor(host, under = null) {
     this.host = host;
+    this.shared = under?.shared ?? { renderer: graphics(), front: null };
     this.before = [];   // called right before each picture
     this.moving = [];   // called with the seconds since the last picture
-    // Logarithmic depth: the glass, its print and the panel lie hundredths of a millimetre apart.
-    const r = this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, logarithmicDepthBuffer: true, powerPreference: "high-performance" });
-    r.setPixelRatio(Math.min(devicePixelRatio, 2));
-    r.shadowMap.enabled = true;
-    r.shadowMap.type = THREE.PCFShadowMap;
-    host.append(r.domElement);
+    this.renderer = this.shared.renderer;
 
     const scene = this.scene = new THREE.Scene();
-    const sun = this.sun = light(r, scene);
+    const sun = this.sun = light(this.shared, scene);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
     Object.assign(sun.shadow.camera, { left: -300, right: 300, top: 300, bottom: -300, near: 10, far: 1000 });
@@ -36,7 +47,7 @@ export class Stage {
     scene.add(floor);
 
     this.camera = new THREE.PerspectiveCamera(32, 1, 5, 5000);
-    const c = this.controls = new OrbitControls(this.camera, r.domElement);
+    const c = this.controls = new OrbitControls(this.camera, host);
     Object.assign(c, { enableDamping: true, dampingFactor: 0.09, maxPolarAngle: Math.PI * 0.495, minDistance: 70, maxDistance: 1300, zoomToCursor: true });
     c.addEventListener("start", () => { this.flight = null; this.byHand = true; });
 
@@ -49,7 +60,14 @@ export class Stage {
 
   /** While something else covers it whole, it draws nothing of its own accord. */
   sleep(asleep) {
-    this.renderer.setAnimationLoop(asleep ? null : (now) => {
+    const { shared, renderer } = this;
+    if (asleep) {
+      if (shared.front === this) { shared.front = null; renderer.setAnimationLoop(null); }
+      return;
+    }
+    shared.front = this;
+    this.host.append(renderer.domElement);
+    renderer.setAnimationLoop((now) => {
       const from = performance.now();
       this.step(now);
       if (!UNSEEN && !this.warming) this.draw();
@@ -77,6 +95,8 @@ export class Stage {
         from = performance.now();
       };
       for (const p of pictures) { r.initTexture(p); await breathe(); }
+      // The graphics card has them now: here they would only take room, 16 MB the biggest ones.
+      for (const { image } of pictures) if (image instanceof ImageBitmap) image.close();
       // A shape goes over when it is first drawn: each is, on a single dot that nobody sees.
       const dot = new THREE.WebGLRenderTarget(1, 1), one = new THREE.Mesh(undefined, new THREE.MeshBasicMaterial()), alone = new THREE.Scene().add(one);
       one.frustumCulled = false;
@@ -128,13 +148,15 @@ export class Stage {
   }
 
   draw() {
+    const is = this.renderer.getSize(new THREE.Vector2());
+    if (is.x !== this.size.x || is.y !== this.size.y) this.renderer.setSize(this.size.x, this.size.y, false);
     for (const f of this.before) f();
     this.renderer.render(this.scene, this.camera);
   }
 
   fit() {
     const w = this.host.clientWidth || 1, h = this.host.clientHeight || 1;
-    this.renderer.setSize(w, h, false);
+    this.size = new THREE.Vector2(w, h);   // of its pictures, from the next one on
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     if (this.looked && !this.byHand) this.look(...this.looked, true);
@@ -177,7 +199,7 @@ export class Stage {
 
   /** The ray under the pointer of event @e. */
   ray(e) {
-    const r = this.renderer.domElement.getBoundingClientRect(), ray = new THREE.Raycaster();
+    const r = this.host.getBoundingClientRect(), ray = new THREE.Raycaster();
     ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2), this.camera);
     return ray;
   }

@@ -33,11 +33,12 @@ const small = () => innerWidth <= 760;
 const still = matchMedia("(prefers-reduced-motion: reduce)");
 
 export class Library {
-  /** @parts as kode-emu gives them; @leave is called to go back to the project's table. */
-  constructor(parts, leave) {
+  /** @parts as kode-emu gives them; @under is the project's table; @leave is called to go back to the project's table. */
+  constructor(parts, under, leave) {
     // Those with a model that is the part's own, and not a stand-in for one still to be chosen.
     this.parts = parts.filter((p) => p.model && !p.provisional);
     this.box = document.getElementById("library");
+    this.under = under;
     this.leave = leave;
     this.pieces = [];
     this.held = this.over = null;
@@ -60,7 +61,7 @@ export class Library {
     const host = el("div.table"), say = el("p", {}, t("Getting the parts out…"));
     this.tags = el("div.tags"); this.spots = el("div.spots"); this.sheet = el("aside.sheet", { hidden: true });
     this.box.append(host, el("header", {}, el("h1", {}, t("Library")), say), this.tags, this.spots, this.sheet);
-    const stage = this.stage = new Stage(host);
+    const stage = this.stage = new Stage(host, this.under);
     this.onlaid?.(stage);
     this.smoke = new Smoke(stage);
     stage.lay(new THREE.Box3(V(-210, 0, -135), V(210, 40, 135)));
@@ -68,7 +69,7 @@ export class Library {
     stage.controls.addEventListener("start", () => this.box.classList.add("moved"));
     stage.moving.push((dt) => this.move(dt));
     stage.before.push(() => this.label());
-    this.hands(stage.renderer.domElement);
+    this.hands(host);
     try {
       this.pieces = await Promise.all(this.parts.map((p) => this.piece(p)));
       for (const p of this.pieces) { stage.scene.add(p.group); this.tags.append(p.tag); }
@@ -164,21 +165,21 @@ export class Library {
     this.stage.host.dataset.cursor = p ? "press" : this.held ? "take" : "";
   }
 
-  hands(canvas) {
+  hands(host) {
     const hit = (e) => this.stage.ray(e).intersectObjects(this.pieces.map((p) => p.group), true)[0]?.object.userData.piece ?? null;
     let from = null;
-    canvas.addEventListener("pointerdown", (e) => {
+    host.addEventListener("pointerdown", (e) => {
       from = { x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY, id: e.pointerId };
       if (this.held) this.stage.host.dataset.cursor = "taken";
     });
-    canvas.addEventListener("pointermove", (e) => {
+    host.addEventListener("pointermove", (e) => {
       if (from && this.held && e.pointerId === from.id) {
         // The piece goes with the pointer, as a ball would.
         this.held.to.premultiply(new THREE.Quaternion().setFromEuler(new THREE.Euler((e.clientY - from.ly) * 0.009, (e.clientX - from.lx) * 0.009, 0)));
         from.lx = e.clientX; from.ly = e.clientY;
       } else if (!this.held && !from) this.hover(hit(e));
     });
-    canvas.addEventListener("pointerup", (e) => {
+    host.addEventListener("pointerup", (e) => {
       if (from && Math.hypot(e.clientX - from.x, e.clientY - from.y) < 5) {
         const p = hit(e);
         if (!this.held) { if (p) this.take(p); } else if (!p) this.drop();
@@ -186,7 +187,7 @@ export class Library {
       from = null;
       this.stage.host.dataset.cursor = this.held ? "take" : "";
     });
-    canvas.addEventListener("pointercancel", () => { from = null; });
+    host.addEventListener("pointercancel", () => { from = null; });
   }
 
   key(e) {

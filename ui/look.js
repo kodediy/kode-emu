@@ -23,6 +23,7 @@ export class Look {
   constructor(link, stage, world, now, status, shelf) {
     Object.assign(this, { link, stage, world, now, status, shelf, at: [], answered: new Set() });
     this.watch(stage);
+    stage.renderer.domElement.addEventListener("webglcontextlost", () => note("the graphics were lost"));
     shelf.onlaid = (its) => this.watch(its);
     const seen = () => {
       this.second = null;
@@ -44,7 +45,6 @@ export class Look {
 
   /** Counts @stage's pictures while it is the one in front. */
   watch(stage) {
-    stage.renderer.domElement.addEventListener("webglcontextlost", () => note("the graphics were lost"));
     stage.moving.push(() => {
       if (stage !== this.front) return;
       if (stage !== this.counted) { this.counted = stage; this.at.length = 0; this.second = null; }

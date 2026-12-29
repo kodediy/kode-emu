@@ -30,7 +30,9 @@ function room(renderer) {
     m.lookAt(0, 0, 0);
     scene.add(m);
   }
-  return new THREE.PMREMGenerator(renderer).fromScene(scene, 0.02, 0.01, 10).texture;
+  const maker = new THREE.PMREMGenerator(renderer), { texture } = maker.fromScene(scene, 0.02, 0.01, 10);
+  maker.dispose();
+  return texture;
 }
 
 /** Colours come out as they are, and only what would burn is held back.
@@ -44,10 +46,10 @@ THREE.ShaderChunk.tonemapping_pars_fragment = THREE.ShaderChunk.tonemapping_pars
 	return mix( vec3( held ), color * held / top, 1.0 / ( 0.15 * ( top - held ) + 1.0 ) );
 }`);
 
-/** Lights @scene; the sun is given back, for its shadows to be fitted to the table. */
-export function light(renderer, scene) {
-  renderer.toneMapping = THREE.CustomToneMapping;
-  scene.environment = room(renderer);
+/** Lights @scene; the sun is given back, for its shadows to be fitted to the table. The room is the same one on every table. */
+export function light(shared, scene) {
+  shared.renderer.toneMapping = THREE.CustomToneMapping;
+  scene.environment = shared.room ??= room(shared.renderer);
   const sun = new THREE.DirectionalLight("#fff", SUN.shines);
   sun.position.copy(from(SUN)).multiplyScalar(480);
   scene.add(sun);

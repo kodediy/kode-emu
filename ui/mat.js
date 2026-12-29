@@ -54,6 +54,8 @@ export function mat({ name, w, d }, anisotropy) {
     x.fillStyle = "#DED7CD"; x.textAlign = "left"; x.textBaseline = "alphabetic"; x.font = `700 ${words}px Outfit, sans-serif`;
     x.fillText(`Cutting mat ${name} · ${w / 10} × ${d / 10} cm`, left, foot);
     map.needsUpdate = true;
+    // Once the graphics card has it, it is of no more use here.
+    if (logo) map.onUpdate = () => { c.width = c.height = 0; };
   };
   draw();
   const logo = new Image();

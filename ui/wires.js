@@ -320,12 +320,8 @@ export class Wires {
   /** What cannot be done well is said. */
   check() {
     const say = [];
-    for (const r of this.ribbons) {
-      if (!r.path) { say.push(["There is no way for {0}'s wires that does not go through a piece: they need an opening", r.id]); continue; }
-      r.hits = this.touching(r);
-      if (r.hits > 4) say.push(["{0}'s wires do not fit where they have to go by, and touch a piece", r.id]);
-    }
-    for (const [a, b, n] of this.crossed()) if (n > 0) say.push(["The wires of {0} and {1} do not fit where they go by together, and go through each other", a, b]);
+    // Those that touch a piece or cross are in figures(): a person sees them well enough.
+    for (const r of this.ribbons) if (!r.path) say.push(["There is no way for {0}'s wires that does not go through a piece: they need an opening", r.id]);
     if (say.length) this.said(say);
   }
 

@@ -30,7 +30,9 @@ export class Opener {
       if (e.dataTransfer.items[0]?.webkitGetAsEntry?.()?.isDirectory) this.cannot(file?.name, t("A folder is opened from Kode Emu's app, or in a terminal with kode-emu run and the folder."));
       else if (file) this.file(file);
     });
-    if (now.opened?.notes?.length) this.notice(t("It is open, and there is something to know"), now.opened.notes.map(said), t("Got it"));
+    // Only what changes what the person sees; the rest is in the log.
+    const plain = [...new Set((now.opened?.notes ?? []).map((n) => said({ text: n.plainly, with: n.with })))];
+    if (plain.length) this.notice(t("It is open, and there is something to know"), plain, t("Got it"));
   }
 
   /** Before the line is opened, as it may be lost while the page is still being laid: with another run at its end, the page starts again. */

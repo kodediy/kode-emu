@@ -347,9 +347,12 @@ int kp_try(const mjModel* m, mjData* d, int j, int k, int n, double* at) {
 int kp_joints(const mjModel* m) { return (int)m->njnt; }
 const char* kp_joint_name(const mjModel* m, int j) { return mj_id2name(m, mjOBJ_JOINT, j); }
 
-/* How deep contact i is, and the middle of it. */
-double kp_deep(const mjData* d, int i, double at[3]) {
+int kp_slides(const mjModel* m, int j) { return m->jnt_type[j] == mjJNT_SLIDE; }
+
+/* How deep contact i is, the middle of it, and which way it goes in. */
+double kp_deep(const mjData* d, int i, double at[3], double along[3]) {
   mju_copy3(at, d->contact[i].pos);
+  mju_copy3(along, d->contact[i].frame);
   return -d->contact[i].dist;
 }
 

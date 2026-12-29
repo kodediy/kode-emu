@@ -325,7 +325,7 @@ fn main() -> ExitCode {
                         k.say(o.app.as_deref());
                         project = None;
                     }
-                    for n in &o.notes {
+                    for n in o.notes.iter().map(ToString::to_string).chain(o.details.iter().cloned()) {
                         eprintln!("kode-emu:   {n}");
                     }
                     app = o.app.clone();

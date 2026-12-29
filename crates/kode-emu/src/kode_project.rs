@@ -214,11 +214,14 @@ impl KodeProject {
         })?;
         if apps.len() > 1 {
             let others: Vec<String> = apps.iter().filter(|a| *a != app).map(|a| name(a)).collect();
-            notes.push(said!(
-                "It has several apps, and this is {0}. To try another, open its .bin: {1}",
-                name(app),
-                others.join(", ")
-            ));
+            notes.push(
+                said!(
+                    "It has several apps, and this is {0}. To try another, open its .bin: {1}",
+                    name(app),
+                    others.join(", ")
+                )
+                .plainly("It has several apps, and this is {0}"),
+            );
         }
         Ok(bin)
     }
@@ -401,6 +404,7 @@ fn kind_of(part: &Value) -> Result<Option<(&'static Kind, bool)>, Said> {
                 asked,
                 known.join(", ")
             )
+            .plainly("{0} does nothing: Kode Emu does not have that part yet")
         })?;
         return Ok(Some((kind, false)));
     }
@@ -554,11 +558,14 @@ fn wire(parts_json: &Value, circuit: &Value) -> Result<Wired, Said> {
     }
     // A module that plugs in whole, and that the app would find nothing of.
     for (id, p) in by_id.iter().filter(|(id, p)| p["part"].is_string() && p["kind"] == "module" && !board(id)) {
-        notes.push(said!(
-            "Kode Emu only shows {0} so far, a {1}: the app will not notice it",
-            id,
-            p["name"].as_str().unwrap_or("")
-        ));
+        notes.push(
+            said!(
+                "Kode Emu only shows {0} so far, a {1}: the app will not notice it",
+                id,
+                p["name"].as_str().unwrap_or("")
+            )
+            .plainly("{0} is only to look at: Kode Emu does not make it work yet"),
+        );
     }
     // What each pin of the header has: the part, its pin and what kind of line it is.
     let mut taken: BTreeMap<String, (String, &str, parts::Wire)> = BTreeMap::new();
@@ -568,7 +575,10 @@ fn wire(parts_json: &Value, circuit: &Value) -> Result<Wired, Said> {
             continue;
         }
         let Some((kind, guessed)) = kind_of(part)? else {
-            notes.push(said!("{0} is wired, but Kode Emu does not have that part yet: the app will not notice it", id));
+            notes.push(
+                said!("{0} is wired, but Kode Emu does not have that part yet: the app will not notice it", id)
+                    .plainly("{0} does nothing: Kode Emu does not have that part yet"),
+            );
             continue;
         };
         if by_id[id]["kind"] == "module" {
@@ -587,7 +597,10 @@ fn wire(parts_json: &Value, circuit: &Value) -> Result<Wired, Said> {
             }
         }
         if let Some((missing, _)) = kind.pins.iter().find(|(n, _)| !at.contains_key(*n)) {
-            notes.push(said!("{0} is not plugged in: its {1} pin reaches no pin of the Kode Dot", id, missing));
+            notes.push(
+                said!("{0} is not plugged in: its {1} pin reaches no pin of the Kode Dot", id, missing)
+                    .plainly("{0} does nothing: it is not well plugged in"),
+            );
             continue;
         }
         if guessed {
@@ -620,7 +633,10 @@ fn wire(parts_json: &Value, circuit: &Value) -> Result<Wired, Said> {
         on_pins.push(pins::reached(id, kind, &at));
         let missing = supply.missing(id, kind);
         if !missing.is_empty() {
-            notes.push(said!("{0} has no power, so it does nothing: wire it to {1}", id, missing.join(", ")));
+            notes.push(
+                said!("{0} has no power, so it does nothing: wire it to {1}", id, missing.join(", "))
+                    .plainly("{0} does nothing: it has no power"),
+            );
             continue;
         }
         asked.push(json!({"name": on_j3(id), "kind": kind.id, "pins": at}));

@@ -14,7 +14,7 @@ const ES = {
   "Drag it to feel its strength.": "Tira de él para notar su fuerza.",
   "Loose: drag it wherever you like.": "Está suelto: llévalo adonde quieras.",
   "Fixed to the table.": "Fijo a la mesa.", "Drag it: it gives as far as its servos let it.": "Tira de ella: cede lo que sus servos le dejan.",
-  "Weight": "Peso", "Light trail": "Estela de luz", "What the physics sees": "Lo que ve la física", "Wires": "Cables",
+  "Weight": "Peso", "All of it": "Todo junto", "Light trail": "Estela de luz", "What the physics sees": "Lo que ve la física", "Wires": "Cables",
   "real time": "tiempo real", "frames/s": "imágenes/s", "emulated": "emulado",
   "Servo": "Servo", "sent": "enviado", "is at": "está a", "force": "fuerza", "Show": "Mostrar", "Console": "Consola",
   "Testing it…": "Probándolo…", "It works": "Funciona", "Something fails": "Algo falla",
@@ -97,3 +97,9 @@ export const said = ({ text, with: what }) => t(text).replace(/\{(\d)\}/g, (_, i
 export const has = (text) => text in ES;   // for the tests
 /** A number as this language writes it. */
 export const num = (v, digits = 0) => v.toLocaleString(es ? "es" : "en", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+
+/** @kg as a person reads it. Tenths only under 10 g: "291,9 g" is taken for hundreds of kilos. */
+export function weight(kg) {
+  const g = kg * 1000;
+  return Math.round(g) >= 1000 ? `${num(kg, 1)} kg` : `${num(g, g < 9.95 ? 1 : 0)} g`;
+}

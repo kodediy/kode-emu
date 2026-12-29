@@ -3,7 +3,7 @@
 
 import * as THREE from "three";
 import { el, slider, toggle } from "./make.js";
-import { num, t } from "./words.js";
+import { num, weight, t } from "./words.js";
 
 const deg = (r) => r * 180 / Math.PI;
 
@@ -164,9 +164,10 @@ export class Cards {
   }
 
   ofBody(p) {
-    const w = this.world, holdsTip = w.marks?.body === p.body;
+    const w = this.world, holdsTip = w.marks?.body === p.body, all = w.massOfAll(p.body);
     return [p.loose ? t("Loose: drag it wherever you like.") : p.movable ? t("Drag it: it gives as far as its servos let it.") : t("Fixed to the table."),
-      el("div.row", {}, el("span", {}, t("Weight")), el("span.num", {}, `${num(p.mass * 1000, p.mass < 0.01 ? 1 : 0)} g`)),
+      p.mass > 0 && el("div.row", {}, el("span", {}, t("Weight")), el("span.num", {}, weight(p.mass))),
+      all > p.mass && el("div.row", {}, el("span", {}, t("All of it")), el("span.num", {}, weight(all))),
       holdsTip ? toggle(t("Light trail"), w.trailOn, (on) => { w.trailOn = on; w.clearTrail(); }) : null].filter(Boolean);
   }
 }

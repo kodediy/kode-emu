@@ -142,7 +142,7 @@ function status(text, act) {
   s.className = act ? "bad" : "";
   s.replaceChildren(text ?? "", ...(act ? [act] : []));
 }
-const turnOn = () => el("button", { onclick: () => link.ask({ power: "on" }) }, t("Turn on"));
+function turnOn() { return el("button", { onclick: () => link.ask({ power: "on" }) }, t("Turn on")); }   // a state can come before this line runs
 function show() {
   if (now.opening) status(t("Opening {x}…", now.opening));
   else if (now.state === "lost") status(t("Lost the emulator; looking for it…"));

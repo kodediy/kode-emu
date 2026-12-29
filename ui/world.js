@@ -103,6 +103,12 @@ export class World {
     return false;
   }
 
+  /** What everything joined to body @i weighs, itself too, in kg. The table (0) joins nothing. */
+  massOfAll(i) {
+    const { bodies } = this.about, root = (j) => { while (bodies[j].parent > 0) j = bodies[j].parent; return j; };
+    return i > 0 ? bodies.reduce((sum, b, j) => sum + (j > 0 && root(j) === root(i) ? b.mass : 0), 0) : 0;
+  }
+
   draw(g, i, meshes) {
     const [x, y, z] = g.size;
     let shape = null;

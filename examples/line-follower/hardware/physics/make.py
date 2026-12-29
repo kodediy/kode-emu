@@ -168,6 +168,7 @@ def robot(work: Path, p: dict) -> str:
 
 
 R, X = 190, 200          # the ends' radius and where they start: tighter, and the motors at 0.4 A hardly turn it with the pot up
+NEAR = 110               # from a stop's first mark to the second
 WIDE, HIGH = 15, 0.3     # insulating tape, a little thick so that it is seen
 
 
@@ -187,9 +188,10 @@ def track() -> str:
         long = math.hypot(x1 - x0, y1 - y0)
         # As much longer as closes the corner on its outside.
         put((x0 + x1) / 2, (y0 + y1) / 2, long + 1.6, WIDE, math.atan2(y1 - y0, x1 - x0))
-    # The marks, across the line: where it picks up, and where it puts down.
-    put(20, R, WIDE, 70, 0)
-    put(-150, -R, WIDE, 70, 0)
+    # The stops, two marks each across the line: where it picks up, and where it puts down.
+    for x, y, ahead in ((-20, R, -1), (-80, -R, 1)):
+        put(x - ahead * NEAR, y, WIDE, 70, 0)
+        put(x, y, WIDE, 70, 0)
     return f"""<!-- Made by make.py: a white sheet and black tape {WIDE} mm wide. -->
 <mujoco>
   <default><default class="tape"><geom type="box" contype="0" conaffinity="0" group="1" rgba=".035 .035 .04 1"/></default></default>
@@ -209,6 +211,6 @@ if __name__ == "__main__":
         MODELS.mkdir(exist_ok=True)
         for f in PRINTED.values():
             (MODELS / f"{f}.stl").write_bytes((work / f"{f}.stl").read_bytes())
-        # On the bump's straight, its eyes over the line, facing +x.
-        (HERE / "robot.xml").write_text(robot(work, p).replace("ROBOT_AT", f"-0.13 {-R / 1000} 0"))
+        # On the bump's straight, just past a stop, facing +x.
+        (HERE / "robot.xml").write_text(robot(work, p).replace("ROBOT_AT", f"-0.112 {-R / 1000} 0"))
     (HERE / "track.xml").write_text(track())

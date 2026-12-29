@@ -1,6 +1,6 @@
 {
   "title": "Line follower",
-  "summary": "A robot that follows a line, picks up the pot it finds at a mark and leaves it at the next one. Press the top button.",
+  "summary": "A robot that follows a line, takes a pot from one stop to the next and waits if something is in its way. Press the top button.",
   "parts": [
     {"id": "dot", "name": "Kode Dot", "kind": "board", "qty": 1, "owned": true, "model": "kode:dot"},
     {"id": "robotics", "name": "Robotics module", "kind": "module", "qty": 1, "model": "kode:robotics"},

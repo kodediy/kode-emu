@@ -130,7 +130,8 @@ function listen() {
 let read = [];
 setInterval(async () => {
   try {
-    const at = performance.now(), ms = (await (await fetch("../api/stats")).json()).sim_ms;
+    const at = performance.now(), { sim_ms: ms, version } = await (await fetch("../api/stats")).json();
+    $("version").textContent = now.version = version;
     if (ms < (now.ms ?? 0)) read = [];   // it was reset
     now.ms = ms;
     // Joined late, or in kodeOS itself: no app to wait for.

@@ -1,5 +1,6 @@
 # The Mac app (app/), built on a Mac and opened there: it has to turn the Kode
-# Dot on and show its table. The app is left as an artifact, to try it by hand.
+# Dot on, play its table and say how it went. The app is left in the log,
+# encrypted, to try it by hand.
 name: app
 
 on:
@@ -62,19 +63,10 @@ jobs:
         if: always()
         run: ditto -c -k --keepParent ~/try/"Kode Emu.app" kode-emu-mac.zip
 
-      # Whoever works on this branch from a place that reaches the log and not
-      # the artifacts takes the app out of here. To go with this branch.
-      - name: The app, in the log
+      # Not released yet, and this repository's logs and artifacts are
+      # public: it goes out encrypted, for whoever has the certificate's key.
+      - name: The app, encrypted, in the log
         run: |
           shasum -a 256 kode-emu-mac.zip
-          base64 -b 4000 -i kode-emu-mac.zip | sed 's/^/APP /'
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: kode-emu-mac
-          path: kode-emu-mac.zip
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: shots
-          path: shots
+          openssl cms -encrypt -binary -aes256 -outform DER -in kode-emu-mac.zip -out app.cms app/build-cert.pem
+          base64 -b 4000 -i app.cms | sed 's/^/APP /'

@@ -25,7 +25,7 @@ const BUTTONS = 0x81, TOP = 1;   // crates/kodedot-board/src/proto.rs
 const buttons = (mask) => ws.send(new Uint8Array([0x4b, 0x44, BUTTONS, 1, 0, 0, 0, mask]));
 
 const top = (l) => l.bodies.cube3[2] * 1000;   // the tower's highest cube, in mm
-const say = (l) => console.log(JSON.stringify({ pictures: l.pictures, pace: l.pace, hidden: l.hidden, size: l.size, graphics: l.graphics }));
+const say = (l) => console.log(JSON.stringify({ version: l.version, pictures: l.pictures, pace: l.pace, hidden: l.hidden, size: l.size, graphics: l.graphics }));
 const start = await until("the app is on and the tower stands", (l) => l.ready && top(l) > 30, 90);
 await picture("1-start");
 buttons(TOP); await wait(300); buttons(0);

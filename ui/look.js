@@ -35,7 +35,7 @@ export class Look {
     const gl = stage.renderer.getContext(), info = gl.getExtension("WEBGL_debug_renderer_info");
     const of = (n) => +n.toFixed(4), c = stage.renderer.domElement;
     return {
-      ready: now.ready, state: now.state, status: this.status(), errors,
+      version: now.version, ready: now.ready, state: now.state, status: this.status(), errors,
       // Hidden, a window draws nothing, and its pictures say nothing.
       hidden: document.hidden,
       pictures: gaps.length ? { per_second: of(1000 * gaps.length / (at.at(-1) - at[0])), usual_ms: of(gaps[gaps.length >> 1]), slow_ms: of(gaps[Math.floor(gaps.length * 0.99)]), worst_ms: of(gaps.at(-1)) } : null,

@@ -36,12 +36,12 @@ const GRAIN = 0.5;
 
 /** The grain of its walls scatters light: this much of the case is seen as a
  *  dull grey, of this colour, and not through it. */
-const FROST = { part: 0.04, color: "#9a9896" };
+const FROST = { part: 0.02, color: "#9a9896" };
 /** What is left of what is seen right through it, both walls and all the turns
  *  in between: what the pigment takes in a straight line is not half of it. */
 const THROUGH = 0.1;
 /** How much light gets to what is inside: its metals mirror the walls around them, too. */
-const INSIDE = 0.2, METAL = 0.6, SCREW = 0.15;
+const INSIDE = 0.2, METAL = 0.5, SCREW = 0.15, GREEN = 0.06;
 /** What is on the case, or comes out of it: in the full light. */
 const ON_IT = /^(LABEL|OUTPUT|EXIT_WIRE|CONDUCTOR|GROMMET)/;
 
@@ -99,7 +99,7 @@ export class Smoke {
 
   /** Of @from, in the half light inside. */
   shaded(from) {
-    if (!this.done.has(from)) { const m = from.clone(); m.color.multiplyScalar(/screw/.test(m.name) ? SCREW : m.metalness > 0.5 ? METAL : INSIDE); this.done.set(from, m); }
+    if (!this.done.has(from)) { const m = from.clone(); m.color.multiplyScalar(/screw/.test(m.name) ? SCREW : /green/.test(m.name) ? GREEN : m.metalness > 0.5 ? METAL : INSIDE); this.done.set(from, m); }
     return this.done.get(from);
   }
 
@@ -124,6 +124,7 @@ export class Smoke {
     m.thickness = 0;   // the picture itself stays where it is
     m.transmission = 1 - FROST.part;
     m.color.set(FROST.color);
+    m.specularIntensity = 0.7;   // its grain breaks what it mirrors
     m.side = THREE.FrontSide;   // both sides would cost a second picture of the table
     const lost = { value: new THREE.Vector3(...kept.map((k) => -Math.log(Math.max(k, 1e-4)))) };
     m.onBeforeCompile = (s) => {

@@ -224,6 +224,8 @@ pub struct Launch {
     /// Does the C5 come up? Without it the P4's SDIO link finds no card, as
     /// on a board whose C5 is dead.
     pub wifi: bool,
+    /// Is there a phone on its Bluetooth ([`crate::ble`])? It needs Python.
+    pub phone: bool,
     /// What is plugged into the expansion header J3: esp-emu's board file
     /// (`--cosim-board`), its `.wasm` parts beside it. None: nothing.
     pub board: Option<PathBuf>,
@@ -313,7 +315,7 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
     // What the board, the infrared and the Bluetooth phone do, for the bridge.
     let (ev_tx, ev_rx) = mpsc::unbounded_channel();
     // The phone first: its controller is listening when the C5 boots.
-    let phone = if cfg.wifi { start_phone(ev_tx.clone()).await } else { None };
+    let phone = if cfg.wifi && cfg.phone { start_phone(ev_tx.clone()).await } else { None };
     let ble_port = phone.as_ref().map(|(port, _)| *port);
     let c5 = if cfg.wifi { Some(start_c5(&exe, cfg, ble_port).await?) } else { None };
     let sock = c5.as_ref().map(|c| c.scratch[0].clone());

@@ -263,7 +263,7 @@ impl Desk {
         }
         let mut child = c
             .arg(path)
-            .args(["--port", "0", "--no-open", "--no-wifi", "--until-eof", "--sd"])
+            .args(["--port", "0", "--no-open", "--no-phone", "--until-eof", "--sd"])
             .arg(crate::emu::cache_dir().join("sd/agent.img")) // the person's own may be in use
             .stdin(Stdio::piped())
             .stdout(Stdio::null())

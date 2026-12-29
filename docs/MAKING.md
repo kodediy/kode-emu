@@ -549,4 +549,7 @@ A servo moves here even when the app has not asked for the 5 V it needs on the
 battery.
 A motor's figures are a data sheet's too, and how a printed foot slides is a
 guess: try more friction than you expect.
-WiFi and Bluetooth need the C5's firmware.
+An app that uses the network is on the WiFi `kode-emu` by itself, and behind it
+is this computer's internet. A ping always comes back, even with no internet:
+to see that the app reaches a server, ask that server for something. The Mac app
+has no phone to try Bluetooth with.

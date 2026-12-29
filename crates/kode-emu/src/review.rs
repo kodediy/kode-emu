@@ -1187,6 +1187,7 @@ async fn review_in(
             outputs: vec![],
             sensed: Default::default(),
             wifi: s.wifi,
+            phone: true,
         },
         http_port: page.as_ref().and_then(|l| l.local_addr().ok()).map_or(0, |a| a.port()),
         sd: card,

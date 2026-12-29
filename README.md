@@ -54,7 +54,7 @@ kode-emu runs on esp-emu 1.7.0, which models the Kode Dot's screen (MIPI-DSI), i
 | IMU and magnetometer | ✅ posed from the window: tilt, heading, a shake, a magnet | |
 | Screen (MIPI-DSI, 410×502) | ✅ esp-emu's DSI, the firmware's own `esp_lcd` | |
 | microSD | ✅ esp-emu's SDMMC, a card image on your computer | in and out while it runs |
-| WiFi (ESP32-C5) | ✅ Kode's C5 firmware in esp-emu, over ESP-Hosted; one open network, `kode-emu` | |
+| WiFi (ESP32-C5) | ✅ Kode's C5 firmware, which comes with kode-emu, in esp-emu, over ESP-Hosted; one open network, `kode-emu` | |
 | Bluetooth (ESP32-C5) | ✅ a phone in the window: it scans, connects, pairs with the code on the screen, and reads, writes and subscribes (Google Bumble's virtual link, installed the first time) | |
 | JPEG and PPA | 🟡 esp-emu has them; kode-emu's tests do not try them yet | |
 | USB port | ✅ esp-emu's USB-OTG, the firmware's own TinyUSB, in every binary (SD Reader and BadUSB from the store); kode-emu is the computer on the cable: disks, keyboards and mice | |
@@ -88,7 +88,7 @@ ln -sf "$PWD/target/release/kode-emu" ~/.local/bin/kode-emu
 ```
 
 - Keep the folder where it is: kode-emu uses its `web/`.
-- On its first run, kode-emu installs esp-emu 1.7.0 with Espressif's installer, and builds the C5's firmware with your ESP-IDF, both in its own cache.
+- On its first run, kode-emu installs esp-emu 1.7.0 with Espressif's installer, in its own cache.
 - On Linux, install `rsync` and `mtools` too (Debian/Ubuntu: `sudo apt install rsync mtools`): kode-emu copies the project with rsync and makes the microSD image with mtools.
 
 ## Use
@@ -109,7 +109,7 @@ kode-emu mcp                                           # for an AI: it opens, lo
 
 - `kode-emu run` builds the project as for the board (your folder is never touched: it builds a copy in its cache), boots it and opens the window. Closing the window stops it.
 - The terminal that runs kode-emu is the Kode Dot's console too, its USB-Serial/JTAG as on the board: type `help`.
-- **WiFi:** the Kode Dot sees one network, `kode-emu`, with no password. Join it as on a board; behind it is your computer's connection.
+- **WiFi:** the Kode Dot sees one network, `kode-emu`, with no password, and an app that uses the network is joined to it as it starts. Behind it is your computer's connection.
 
 [The guide](docs/GUIDE.md) explains every command and option, the network, the microSD, installing apps, reviews, motion and the USB port.
 

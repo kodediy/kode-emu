@@ -21,7 +21,7 @@ const BOOTED: u32 = 0x0000_5555;
 /// The images begin here, after the directory and the request.
 const IMAGES_AT: u32 = 0x10000;
 
-const MAGIC: &[u8; 8] = b"KODEIN01";
+const MAGIC: &[u8; 8] = b"KODEIN02"; // 02: with WiFi off, as on a new board
 /// How many are kept: the last ones used.
 const KEPT: usize = 8;
 

@@ -9,6 +9,7 @@ This file says which licence applies to each part of this repository. Read it be
 | the yellow gear motor in `web/models/kode-dc-motor.glb` and the wheel in `web/models/tt-wheel.glb` | their author | used with permission; not under the GPL of this repository |
 | `web/vendor/three/`, `ui/vendor/RoundedBoxGeometry.js` | three.js authors | MIT (`web/vendor/three/LICENSE`) |
 | `web/vendor/codemirror/` | Marijn Haverbeke and others | MIT (`web/vendor/codemirror/LICENSE`) |
+| `radio/kode_c5-*/`, the firmware of the Kode Dot's ESP32-C5, built | Kode and Espressif Systems | Apache-2.0; its text and the notices of what is linked into it are in `radio/licenses/` |
 | `web/brand/web/dm-sans.woff2`, `web/brand/web/outfit.woff2` | the DM Sans and the Outfit project authors | SIL Open Font License 1.1 (`web/brand/OFL-dm-sans.txt`, `web/brand/OFL-outfit.txt`) |
 
 ## The code of Kode
@@ -30,7 +31,7 @@ This licence gives no right to use the names Kode, Kode Dot, kodeOS and Kody, or
 These are not in this repository, and each has its own licence:
 
 - **esp-emu**, Espressif's emulator. kode-emu installs the pinned version on its first run with Espressif's installer, in its own cache. Its terms are Espressif's ([espressif/esp-emulator](https://github.com/espressif/esp-emulator)).
-- **The C5's firmware**, [kode_slave_c5](https://github.com/kodediy/kode_slave_c5): kode-emu fetches the pinned release from GitHub on its first run and builds it with your ESP-IDF, in its own cache. It is Espressif's esp-hosted slave with Kode's changes, under Apache-2.0 (its `NOTICE.md`).
+- **The C5's firmware**, [kode_slave_c5](https://github.com/kodediy/kode_slave_c5): the pinned release comes built in `radio/`. Without that folder, kode-emu fetches it from GitHub on its first run and builds it with your ESP-IDF, in its own cache. It is Espressif's esp-hosted slave with Kode's changes, under Apache-2.0 (its `NOTICE.md`).
 - **Google Bumble**, the Bluetooth stack the phone runs on: kode-emu installs the pinned version from PyPI the first time a Kode Dot with its C5 runs, into a venv in its own tools folder. It is under Apache-2.0 ([google/bumble](https://github.com/google/bumble)). The phone's two controller acknowledgements in `crates/kode-emu/src/ble_phone.py` follow esp-emulator's `tools/bumble_test.py` (Apache-2.0, Espressif Systems).
 - **Espressif's virtual parts**, in `parts/espressif/`: the `.wasm` modules of the examples kit of esp-emu 1.6.0 (`esp-emu-1.6.0-examples.tar.gz`), copied unchanged. Their sources are in [espressif/esp-emulator](https://github.com/espressif/esp-emulator) (`examples/parts`), under Apache-2.0; its licence is beside them (`parts/espressif/LICENSE`).
 - **MuJoCo**, the physics: `tools/get_mujoco.sh` fetches the pinned library from PyPI (`mujoco_core`), and the Mac app carries it with its licences. It is under Apache-2.0 ([google-deepmind/mujoco](https://github.com/google-deepmind/mujoco)).

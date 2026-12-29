@@ -1,7 +1,7 @@
 // ui/route.js in node: where the wires go. node --test tests/test_route.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { even, hang, long, route } from "../ui/route.js";
+import { crossings, even, hang, inside, long, route, strands } from "../ui/route.js";
 
 /** A box's six sides, or those not in @open, as a mesh. */
 function box([x0, y0, z0], [x1, y1, z1], open = []) {
@@ -9,7 +9,16 @@ function box([x0, y0, z0], [x1, y1, z1], open = []) {
   const sides = { "-x": [0, 2, 6, 4], "+x": [1, 3, 7, 5], "-y": [0, 1, 5, 4], "+y": [2, 3, 7, 6], "-z": [0, 1, 3, 2], "+z": [4, 5, 7, 6] };
   return { pos: Float32Array.from(p), index: Uint32Array.from(Object.entries(sides).filter(([s]) => !open.includes(s)).flatMap(([, [a, b, c, d]]) => [a, b, c, a, c, d])) };
 }
-const ribbon = (a, outA, b, outB, more) => ({ a, outA, longA: 0, b, outB, longB: 0, wires: 3, via: [], moves: false, ...more });
+const ribbon = (a, outA, b, outB, more) => {
+  const wires = more?.wires ?? 3, row = ([x, y, z]) => Array.from({ length: wires }, (_, i) => [x, y + (i - (wires - 1) / 2) * 1.25, z]);
+  return { a, outA, longA: 0, b, outB, longB: 0, wires, via: [], moves: false, ends: { A: row(a), B: row(b), outA, outB, longA: 0, longB: 0 }, ...more };
+};
+/** The ribbons as they are drawn, from what route gives. */
+const drawn = (ribbons, { paths, rolls }) => ribbons.map((r, i) => { const p = paths[i], each = long(p) / (p.length - 1); return { ends: r.ends, each, s: strands(p, r.ends, each, rolls[i]) }; });
+/** A wall across the way, 6 mm thick, with an opening of @w by @h in the middle, 20 mm up. */
+const wall = (w, h) => [box([-3, -70, 0], [3, -w / 2, 90]), box([-3, w / 2, 0], [3, 70, 90]), box([-3, -w / 2, 0], [3, w / 2, 20]), box([-3, -w / 2, 20 + h], [3, w / 2, 90])];
+/** Four ribbons from one side of it to the other, each to the other end of the row: they have to cross. */
+const four = () => [-24, -8, 8, 24].map((y, i) => ribbon([-45, y, 12], [1, 0, 0], [45, -y, 12], [-1, 0, 0], { wires: 2 + i }));
 const run = (ribbons, fixed, moving = []) => route({ fixed, moving, ribbons, front: null, floor: 0 });
 const isIn = (p, [x0, y0, z0], [x1, y1, z1]) => p[0] > x0 && p[0] < x1 && p[1] > y0 && p[1] < y1 && p[2] > z0 && p[2] < z1;
 const least = (p, to) => Math.min(...p.map((q) => Math.hypot(...q.map((v, i) => v - to[i]))));
@@ -51,4 +60,23 @@ test("one that hangs is no longer than it is, lies on the table and keeps out of
   for (let k = 0; k <= 120; k++) { p[0] = [-60 + k / 6, 0, 60 - k / 4]; p[1] = [p[0][0] + each, 0, p[0][2]]; hang(p, { hold: [2, 2], each, clear: 2.5, floor: 0, grids: [{ grid: fixed }] }); }
   assert.ok(long(p) < 135, `${long(p)}`);
   assert.ok(!p.some((q) => q[2] < 0 || isIn(q, [-10, -40, 0], [10, 40, 30])));
+});
+
+test("ribbons that cross and share an opening go over and beside each other, not through", () => {
+  const rs = four(), to = run(rs, wall(16, 14)), all = drawn(rs, to);
+  assert.deepEqual(crossings(all), {});
+  for (const o of all) assert.equal(inside([{ grid: to.fixed }], o.s.lines, [3, 3]), 0);
+});
+
+test("when they do not all fit in it, that shows", () => {
+  // Closed in, with that for only way out.
+  const rs = four(), to = run(rs, [...wall(5, 4), box([-65, -65, 0], [0, 65, 85], ["+x"])]);
+  const some = to.paths.includes(null) || Object.keys(crossings(drawn(rs, to))).length > 0 || drawn(rs, to).some((o) => inside([{ grid: to.fixed }], o.s.lines, [3, 3]) > 4);
+  assert.ok(some);
+});
+
+test("wires that go through each other are counted, a place each", () => {
+  const line = (f) => ({ ends: { longA: 0, longB: 0 }, each: 2, s: { lines: [Array.from({ length: 30 }, (_, i) => f(i * 2 - 29))] } });
+  assert.deepEqual(crossings([line((t) => [t, 0, 0]), line((t) => [0, t, 0])]), { "0 1": 1 });
+  assert.deepEqual(crossings([line((t) => [t, 0, 0]), line((t) => [0, t, 1.3])]), {});
 });

@@ -123,6 +123,10 @@ SolidCraft exports it.
   A wire between two parts is not drawn yet.
 - A print that closes a part in needs an opening for its wires. With none,
   kode-emu says so and draws no wire, rather than one through the wall.
+  Wires that share an opening go beside or over each other: when they do not
+  all fit, that is said too. In what `look` gives, `wires.crossed` is whose wires
+  go through whose, and `inside`, how much of them is in a piece: both should be
+  empty or 0.
 - Only if you want one to go by a certain place: a `<site name="wire:lift/1">`
   there, and `/2`, `/3`… for more, for the wires of the part `lift`.
 - A mesh in millimetres takes `scale="0.001 0.001 0.001"`, and collides as its

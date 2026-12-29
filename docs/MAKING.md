@@ -59,6 +59,11 @@ newest of the two runs. `examples/servo-arm` in kode-emu is a whole one.
 - `emulate` says which of kode-emu's parts it is. Without it kode-emu goes by
   the part's name, and says so. A part it does not have is left out, and said.
 - The Maker's header has GPIO 8 to 21. Only 15 to 20 read a voltage.
+- With a Robotics module (`"id": "robotics", "model": "kode:robotics"`) in place
+  of the Maker, a motor's wires go from `left.1` and `left.2` to
+  `robotics.AOUT1` and `AOUT2` (or `BOUT1` and `BOUT2`), a servo's to
+  `robotics.GPIO11`, analog eyes to `GPIO16` to `18`, I2C to `GPIO8` (SCL) and
+  `GPIO9` (SDA). `examples/line-follower` has them all.
 
 | `emulate` | what it is | its pins | what a hand can do to it |
 |---|---|---|---|
@@ -76,6 +81,14 @@ SolidCraft exports it.
 - A micro servo's figures, from an MG90S's data sheet and not measured:
   `kp="1.2" forcerange="-0.1765 0.1765"`, and on its joint
   `damping="0.01686" armature="5e-5"`. It weighs 13.4 g.
+- A TT motor has a `<motor>` actuator called as the part's `id`, on the wheel's
+  hinge; how hard it pushes is worked out from the module's bridge (0.4 A at
+  most a motor). On its joint, estimated: `armature="1.7e-4"
+  frictionloss=".0094" damping="1e-5"`.
+- A sensor looks from a `<site>`, along the site's own z: `line:OUT1` to
+  `line:OUT3` for the eyes of the part `line`, and one called as the part's
+  `id` for a distance sensor. An eye sees the colour of what is in front of it,
+  so a track is black tape drawn on something white, 0.3 mm thick.
 - What a servo turns is a child of the servo's own body, whose mesh is the
   file its part has as `"model"`. For a Kode micro servo that is
   `examples/servo-arm/hardware/models/micro-servo.stl` of kode-emu: its shaft
@@ -89,6 +102,12 @@ SolidCraft exports it.
   start with `<option timestep="0.0005" integrator="implicitfast"/>`.
 - The Kode Dot and its Maker are put to the right of everything by kode-emu,
   and things bump into them: do not draw them.
+- For a Kode Dot that rides on what you make, a `<site name="kode:dot">` on that
+  body says where: the middle of its screen, x to its right, y up it, z out of
+  it. `kode:robotics` puts the Robotics module on it. `kode:dc-motor/left`,
+  `kode:tt-wheel/left` and `kode:servo/lift` draw Kode's own motor, wheel and
+  servo (what follows the `/` is yours). They are only drawn: give the body their
+  weight and a simple shape to touch with.
 - A mesh in millimetres takes `scale="0.001 0.001 0.001"`, and collides as its
   convex hull: a fork or a box that must hold something needs simple shapes in
   its place (`group="3"`, which is not drawn, with `contype="0"
@@ -165,6 +184,8 @@ What is checked. The test ends at the first check that fails:
 - `"servo"`: `sent_deg`, `angle_deg`, `off_deg` (between the two),
   `torque_mNm` and `overcome_ms` (how long it pulled all it could and was
   still over 5 degrees away).
+- `"motor"`: `rpm`, `current_mA` and `stalled_ms` (how long it pushed all it
+  could without turning).
 - `"part"`: whatever it shows, such as a LED's `"on": true` or
   `"brightness": {"above": 0.5}`. `look` says what there is.
 
@@ -197,5 +218,6 @@ The strength and speed of the servos come from a data sheet. Friction, the
 play of a printed joint, a battery that sags and the wires' pull are not in it.
 A servo moves here even when the app has not asked for the 5 V it needs on the
 battery.
-WiFi and Bluetooth need the C5's firmware. Motors, and sensors that see the
-table, are not there yet.
+A motor's figures are a data sheet's too, and how a printed foot slides is a
+guess: try more friction than you expect.
+WiFi and Bluetooth need the C5's firmware.

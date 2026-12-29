@@ -8,7 +8,7 @@
     <geom name="table" type="plane" size="2 2 .01" rgba=".93 .93 .91 1"/>
     <light directional="true" pos="-0.25 -0.45 0.6" dir="0.4 0.7 -1"/>
     <!-- On the line, its lugs over the notches when the robot stops at the mark. -->
-    <body name="pot" pos="-0.056 0.130 0">
+    <body name="pot" pos="-0.060 0.190 0">
       <freejoint/>
       <geom name="pot" type="box" pos="0 0 .0125" size=".015 .015 .0125" mass=".020" rgba="1 .77 .30 1"/>
       <geom name="rim" type="box" pos="0 0 .0275" size=".0165 .0165 .0025" mass=".004" rgba="1 .77 .30 1"/>

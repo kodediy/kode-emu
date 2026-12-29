@@ -9,7 +9,7 @@ const ES = {
   "Touch its screen, press its buttons.": "Toca su pantalla y pulsa sus botones.",
   "Hold to tilt it": "Arrastra para inclinarlo", "Shake it": "Agítalo", "Restart": "Reinícialo",
   "Battery": "Batería", "USB cable": "Cable USB", "microSD in": "microSD dentro",
-  "Maker module": "Módulo Maker", "Its sockets, wired to:": "Tiene conectado:",
+  "Maker module": "Módulo Maker", "Robotics module": "Módulo Robotics", "Its sockets, wired to:": "Tiene conectado:",
   "Sent to {x}°": "Enviado a {x}°", "Effort": "Esfuerzo", "Pin": "Pin",
   "Drag it to feel its strength.": "Tira de él para notar su fuerza.",
   "Loose: drag it wherever you like.": "Está suelto: llévalo adonde quieras.",

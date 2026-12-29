@@ -61,17 +61,21 @@ listen();
 Opener.follow(link, now);
 link.connect();
 await wired;
-await Promise.all([dot.load(now.j3.length > 0), world?.load()]);
+const rides = world?.site("dot");   // on what the scene moves, not on the table
+await Promise.all([dot.load(world?.site("robotics") ? "robotics" : now.j3.length > 0 && "maker"), world?.load()]);
+if (rides) (dot.seat = (group) => world.place(rides, group))(dot.group);
 // With no pose heard yet, the bodies are where the scene starts: the first pose comes with the clock.
 if (world) stage.moving.push(() => world.join(dot, (part) => { const p = now.j3.find((q) => q.name === part); return p && now.gpio(Object.values(p.pins)[0]); }));
 
 const boxes = {
   dot: () => new THREE.Box3().setFromObject(dot.glass).expandByVector(new THREE.Vector3(8, 4, 26)).translate(new THREE.Vector3(0, 0, 10)),
-  scene: () => world.box().union(new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(-20, 80, 0), new THREE.Vector3(120, 160, 60))),
+  scene: () => rides ? world.box() : world.box().union(new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(-20, 80, 0), new THREE.Vector3(120, 160, 60))),
 };
 boxes.all = () => { const b = new THREE.Box3().setFromObject(dot.group); return world ? b.union(boxes.scene()) : b; };
 const from = { dot: new THREE.Vector3(0, 1, 0.42), scene: new THREE.Vector3(-0.12, 0.3, 1), all: new THREE.Vector3(0.06, 0.62, 1) };
 if (!world) from.all = from.dot;
+// Riding, it is looked at from in front of its screen, wherever that is now.
+if (rides) Object.defineProperty(from, "dot", { get: () => new THREE.Vector3(0, 1, 0.25).applyQuaternion(dot.group.quaternion) });
 const look = (what, at_once) => { $("about").classList.toggle("away", what !== "all"); stage.look(boxes[what](), from[what], at_once); };
 {
   // As it all starts, whenever this page came: the mat stays the same while things move.

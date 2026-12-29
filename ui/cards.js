@@ -16,7 +16,7 @@ export class Cards {
 
   title(id) {
     if (id === "dot") return t("Kode Dot");
-    if (id === "maker") return t("Maker module");
+    if (id === "maker") return t(this.dot.module === "robotics" ? "Robotics module" : "Maker module");
     return this.world?.pieces.get(id)?.title ?? "";
   }
 

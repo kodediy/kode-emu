@@ -125,8 +125,9 @@ impl Dot {
         let mut claims = vec![Claim::Gpio {
             drive: (1 << PIN_IOEXP_INT) | (1 << PIN_BUTTON_TOP) | (1 << PIN_NFC_IRQ),
             // The NFC reader's chip select: where each of its accesses begins and ends.
-            watch: (1 << nfc::PIN_CS) | self.outs,
-            edge: 0,
+            watch: 1 << nfc::PIN_CS,
+            // In runs: a motor's PWM is 40 000 of them a second.
+            edge: self.outs,
             // The 125 kHz front end's carrier: whether its field is on.
             pwm: (1 << rfid::PIN_CARRIER) | self.outs,
         }];
@@ -234,6 +235,9 @@ impl Dot {
             }
             Payload::Level { pin, level } if pin < 64 && self.outs & (1 << pin) != 0 => {
                 self.seen.push(Out::Pin { pin, level });
+            }
+            Payload::GpioEdges { pin, first_level, widths_ns } if pin < 64 && self.outs & (1 << pin) != 0 => {
+                self.seen.push(Out::Pin { pin, level: first_level ^ (widths_ns.len() % 2 != 0) });
             }
             Payload::PwmState { pin, period_ns, high_ns } if pin < 64 && self.outs & (1 << pin) != 0 => {
                 self.seen.push(Out::Pwm { pin, at_ns: now, period_ns, high_ns });

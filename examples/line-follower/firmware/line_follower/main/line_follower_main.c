@@ -31,11 +31,11 @@
 #define WATCHDOG_MS    1000U   /**< Nothing asked for this long: the module stops all.        */
 
 /* ---- Driving, in % of the motors ---- */
-#define CRUISE         50.0f
-#define SLOW           32.0f   /**< Near the pot.                                              */
-#define RAMP_MS        300U    /**< From still to full.                                        */
-#define STEER          7.5f    /**< For each mm that the line is off to a side.                */
-#define STEER_RATE     0.35f   /**< For each mm a second that it goes off.                     */
+#define CRUISE         55.0f
+#define SLOW           30.0f   /**< Near the pot.                                              */
+#define RAMP_MS        60U     /**< From still to full: with more, it steers too late.         */
+#define STEER          6.0f    /**< For each mm that the line is off to a side.                */
+#define STEER_RATE     0.30f   /**< For each mm a second that it goes off.                     */
 
 /* ---- The line ---- */
 #define EYE_MM         8.0f    /**< From one eye to the next.                                  */
@@ -48,7 +48,7 @@
 #define FORK_UP        80U
 #define FORK_SPEED     40U     /**< Degrees a second.                                          */
 #define POT_NEAR_MM    130U    /**< The laser sees it: slow down.                              */
-#define PUSH_MS        260U    /**< From the mark until the pot is right in the fork.          */
+#define PUSH_MS        100U    /**< From the mark until the pot is right in the fork.          */
 #define AWAY_MS        900U    /**< Backwards, out of the pot it left.                         */
 #define BLOCKED_MM     90U     /**< Carrying, something this near stops it.                    */
 
@@ -170,7 +170,8 @@ static end_t follow(uint32_t blind, bool *pot)
             float speed = near ? SLOW : CRUISE;
             float turn = (STEER * off + STEER_RATE * (off - before) * 1000.0f / (float)TICK_MS) * speed / CRUISE;
             before = off;
-            drive(speed - turn, speed + turn);
+            /* The inner wheel stands still at most: the other way, the SDK would brake it first. */
+            drive(fmaxf(0.0f, speed - turn), fmaxf(0.0f, speed + turn));
             gone += TICK_MS;
         }
         vTaskDelayUntil(&wake, pdMS_TO_TICKS(TICK_MS));

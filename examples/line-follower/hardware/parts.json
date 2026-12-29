@@ -12,9 +12,9 @@
     {"id": "distance", "name": "VL53L1X distance sensor", "kind": "sensor", "qty": 1, "emulate": "vl53l1x"},
     {"id": "chassis", "name": "Chassis", "kind": "accessory", "qty": 1, "print": {"file": "models/chassis.stl", "material": "PLA"}},
     {"id": "cradle", "name": "Shell", "kind": "accessory", "qty": 1, "print": {"file": "models/cradle.stl", "material": "PLA"}},
-    {"id": "arm-left", "name": "Left arm", "kind": "accessory", "qty": 1, "print": {"file": "models/arm-left.stl", "material": "PLA"}},
-    {"id": "arm-right", "name": "Right arm", "kind": "accessory", "qty": 1, "print": {"file": "models/arm-right.stl", "material": "PLA"}},
-    {"id": "fork", "name": "Fork", "kind": "accessory", "qty": 1, "print": {"file": "models/fork.stl", "material": "PLA"}},
+    {"id": "lift-arm", "name": "Lift arm", "kind": "accessory", "qty": 1, "print": {"file": "models/lift-arm.stl", "material": "PLA"}},
+    {"id": "pivot", "name": "Right pivot of the arm", "kind": "accessory", "qty": 1, "print": {"file": "models/pivot.stl", "material": "PLA"}},
+    {"id": "fork", "name": "Fork", "kind": "accessory", "qty": 1, "notes": "It slides down on the arm's two rails, with no screws", "print": {"file": "models/fork.stl", "material": "PLA"}},
     {"id": "wires", "name": "Jumper wires", "kind": "cable", "qty": 20}
   ]
 }

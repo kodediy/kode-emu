@@ -323,6 +323,7 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
     // One pipe for both, merged: a crash's last
     // lines come out in the order they were written.
     cmd.stdin(Stdio::piped()).stdout(out_w).stderr(out_w2).kill_on_drop(true);
+    sleep_to_the_microsecond(&mut cmd);
     drop((control_socket, cosim_socket));
     let mut child = match cmd.spawn() {
         Ok(c) => c,
@@ -470,6 +471,22 @@ impl Drop for Unlaunched {
             unsafe { libc::kill(self.pid, libc::SIGTERM) };
         }
     }
+}
+
+/// esp-emu sleeps from one emulated event to the next, and Linux adds 50 us to
+/// each sleep unless told not to: with two motors at 20 kHz that is a robot
+/// fifteen times slower than its own clock.
+fn sleep_to_the_microsecond(cmd: &mut Command) {
+    #[cfg(target_os = "linux")]
+    // SAFETY: prctl is async-signal-safe and touches only the child.
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::prctl(libc::PR_SET_TIMERSLACK, 1 as libc::c_ulong);
+            Ok(())
+        });
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = cmd;
 }
 
 /// `--sd`: the image in the Kode Dot's slot, SDMMC slot 0.

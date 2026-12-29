@@ -19,7 +19,7 @@ import solidcraft
 HERE = Path(__file__).resolve().parent
 DESIGN = HERE.parent / "design/line-follower.sc"
 MODELS = HERE.parent / "models"
-PRINTED = {"Chassis": "chassis", "Cradle": "cradle", "Arm L": "arm-left", "Arm R": "arm-right", "Fork": "fork", "Line sensor": "line-sensor", "Distance sensor": "distance-sensor"}
+PRINTED = {"Chassis": "chassis", "Cradle": "cradle", "Pivot": "pivot", "Lift arm": "lift-arm", "Fork": "fork", "Line sensor": "line-sensor", "Distance sensor": "distance-sensor"}
 DARK, BLUE = ".15 .157 .169 1", ".12 .62 .86 1"
 
 
@@ -102,16 +102,20 @@ def robot(work: Path, p: dict) -> str:
       <body name="{side} wheel" pos="{mm(0, s * 48.2, axle)}">
         {inertial(m, d, [ids[body]], (0, s * .0482, axle / 1000))}
         <joint name="{joint}" class="gearbox" axis="0 1 0"/>
-        <geom name="{side} tyre" class="touch" type="cylinder" size="{mm(axle, 12.4)}" quat="1 1 0 0" friction="0.9 .005 .0001"/>
+        <geom name="{side} tyre" class="touch" type="cylinder" size="{mm(axle, 6.2)}" quat="1 1 0 0" friction="0.9 .005 .0001"/>
         <site name="kode:tt-wheel/{side}" pos="{mm(0, s * 12.5, 0)}" xyaxes="0 0 {-s} -1 0 0"/>
       </body>"""
     eyes = "\n      ".join(
         f'<site name="line:OUT{i + 1}" pos="{mm(p["eyes"], y, p["eye"])}" quat="0 1 0 0" size="0.0012"/>' for i, y in enumerate((8, 0, -8)))
     hull = lambda n, x, z, wide: f'<geom name="{n}" class="touch" type="box" pos="{mm(sum(x) / 2, 0, sum(z) / 2)}" size="{mm((x[1] - x[0]) / 2, wide / 2, (z[1] - z[0]) / 2)}"/>'
-    # The nose leans back, and what the distance sensor looks along with it.
+    # The distance sensor looks up a little, over the floor.
     lean = math.radians(p["lean"]) if p["lean"] > 1 else p["lean"]
-    nose = p["front"] - (p["tof"] - p["under"]) * math.tan(lean)
+    nose = p["front"]
     look = nums([math.cos((math.pi / 2 - lean) / 2), 0, math.sin((math.pi / 2 - lean) / 2), 0])
+    # A tyre is 24.8 mm wide and rests on all of it; MuJoCo rests a cylinder on its
+    # two ends. Half as wide, it takes the same to turn it on the spot.
+    # The foot is printed: smooth PLA slides at 0.1 to 0.45 in what is published
+    # (PMC12349581, dry, on steel); 0.2 is an estimate for a smooth track, not measured.
     return f"""<!-- Made by make.py from ../design/line-follower.sc: change those, not this. Metres, kg, rad.
      Weights: SolidCraft's volumes; the Kode Dot (85 g), the Robotics (20 g) and the motors (30.6 g) are estimates or data sheets.
      The gearbox is a yellow TT motor's, 1:48: what turns inside it as the wheel feels it (armature) and its rubbing (frictionloss), estimated. -->
@@ -132,11 +136,11 @@ def robot(work: Path, p: dict) -> str:
       {inertial(m, d, fixed)}
       {draw("chassis", DARK)}
       {draw("cradle", DARK)}
+      {draw("pivot", DARK)}
       {draw("line-sensor", ".10 .12 .13 1")}
       {draw("distance-sensor", ".10 .12 .13 1")}
-      {hull("nose", (63, p["front"]), (p["under"], 30), p["top_w"])}
-      {hull("pods", (-p["back"], 63), (p["belly"], p["pod_t"]), p["pod_w"])}
-      {hull("roof", (-p["back"], 33), (p["pod_t"], 63), p["top_w"])}
+      {hull("body", (-p["back"], p["front"]), (p["under"], 45), p["top_w"])}
+      {hull("roof", (0, 45), (45, p["top"]), p["top_w"])}
       <geom name="dot" class="touch" type="box" pos="{mm(*box)}" xyaxes="{axes}" size="{mm(p["dot_w"] / 2, p["dot_l"] / 2, p["dot_t"] / 2)}"/>
       <geom name="robotics" class="touch" type="box" pos="{mm(*(corner + up * 100 + out * 10))}" xyaxes="{axes}" size="{mm(23.5, 22.6, 6)}"/>
       <geom name="foot" class="touch" type="sphere" pos="{mm(p["foot"], 0, 5)}" size=".005" priority="1" friction=".2 .005 .0001"/>
@@ -145,17 +149,16 @@ def robot(work: Path, p: dict) -> str:
       <site name="kode:robotics" pos="{mm(*robotics)}" xyaxes="{axes}"/>
       {motor(1, "left")}
       {motor(-1, "right")}
-      <site name="kode:servo/lift" pos="{mm(px, 0.9, pz)}" xyaxes="0 0 -1 -1 0 0"/>
+      <site name="kode:servo/lift" pos="{mm(px, 4, pz)}" xyaxes="0 0 -1 -1 0 0"/>
       <!-- The line sensor's eyes: each looks along its own z. -->
       {eyes}
       <site name="distance" pos="{mm(nose, 0, p["tof"])}" quat="{look}" size="0.0012"/>{wheel(1, "left", "LeftWheel", "Wheel_L")}{wheel(-1, "right", "RightWheel", "Wheel_R")}
       <body name="lift" pos="{mm(px, 0, pz)}">
         {inertial(m, d, [ids["Arm"]], (px / 1000, 0, pz / 1000))}
         <joint name="Lift" axis="0 -1 0" range="0 .6109" damping=".01686" armature="5e-5"/>
-        {draw("arm-left", DARK, back)}
-        {draw("arm-right", DARK, back)}
+        {draw("lift-arm", DARK, back)}
         {draw("fork", BLUE, back)}
-        <geom name="fork" class="touch" type="box" pos="{mm(fx + 2 - px, 0, 10 - pz)}" size="{mm(2, p["arm_in"] + p["arm_t"], 3)}"/>
+        <geom name="fork" class="touch" type="box" pos="{mm(fx - 2.6 - px, 0, 10 - pz)}" size="{mm(6.6, p["arm_in"] + p["arm_t"], 3)}"/>
         {(chr(10) + "        ").join(fork)}
       </body>
     </body>
@@ -164,18 +167,18 @@ def robot(work: Path, p: dict) -> str:
 """
 
 
-R, X = 130, 260          # the ends' radius and where they start
+R, X = 190, 200          # the ends' radius and where they start: tighter, and the motors at 0.4 A hardly turn it with the pot up
 WIDE, HIGH = 15, 0.3     # insulating tape, a little thick so that it is seen
 
 
 def bump(x):
-    return -R + 25 * (1 - math.cos(2 * math.pi * (x + 50) / 310)) / 2
+    return -R + 20 * (1 - math.cos(2 * math.pi * (x + 50) / (X + 50))) / 2
 
 
 def track() -> str:
     """The line, once round to the left: a straight, a bump, a half turn, a straight and a half turn."""
     line = [(-X, -R), (-50, -R)]
-    line += [(-50 + 310 * i / 32, bump(-50 + 310 * i / 32)) for i in range(1, 33)]
+    line += [(x, bump(x)) for x in (-50 + (X + 50) * i / 32 for i in range(1, 33))]
     line += [(X + R * math.sin(a), -R * math.cos(a)) for a in (math.pi * i / 40 for i in range(1, 41))]
     line += [(-X - R * math.sin(a), R * math.cos(a)) for a in (math.pi * i / 40 for i in range(0, 41))]
     out, half = [], HIGH / 2000
@@ -186,7 +189,7 @@ def track() -> str:
         put((x0 + x1) / 2, (y0 + y1) / 2, long + 1.6, WIDE, math.atan2(y1 - y0, x1 - x0))
     # The marks, across the line: where it picks up, and where it puts down.
     put(20, R, WIDE, 70, 0)
-    put(-190, -R, WIDE, 70, 0)
+    put(-150, -R, WIDE, 70, 0)
     return f"""<!-- Made by make.py: a white sheet and black tape {WIDE} mm wide. -->
 <mujoco>
   <default><default class="tape"><geom type="box" contype="0" conaffinity="0" group="1" rgba=".035 .035 .04 1"/></default></default>

@@ -11,62 +11,61 @@
   <asset>
     <mesh name="chassis" file="chassis.stl" scale="0.001 0.001 0.001"/>
     <mesh name="cradle" file="cradle.stl" scale="0.001 0.001 0.001"/>
-    <mesh name="arm-left" file="arm-left.stl" scale="0.001 0.001 0.001"/>
-    <mesh name="arm-right" file="arm-right.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="pivot" file="pivot.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="lift-arm" file="lift-arm.stl" scale="0.001 0.001 0.001"/>
     <mesh name="fork" file="fork.stl" scale="0.001 0.001 0.001"/>
     <mesh name="line-sensor" file="line-sensor.stl" scale="0.001 0.001 0.001"/>
     <mesh name="distance-sensor" file="distance-sensor.stl" scale="0.001 0.001 0.001"/>
-    <mesh name="tineL0" vertex="0.109 0.02 -0.0464  0.109 0.025 -0.0464  0.1357 0.02 -0.0464  0.1357 0.025 -0.0464  0.1357 0.02 -0.0402  0.1357 0.025 -0.0402  0.1341 0.02 -0.0384  0.1341 0.025 -0.0384  0.1341 0.02 -0.0327029  0.1341 0.025 -0.0327029  0.109 0.02 -0.0284  0.109 0.025 -0.0284"/>
-    <mesh name="tineL1" vertex="0.1341 0.02 -0.0464  0.1341 0.025 -0.0464  0.1399 0.02 -0.0464  0.1399 0.025 -0.0464  0.1399 0.02 -0.0402  0.1399 0.025 -0.0402  0.1341 0.02 -0.0402  0.1341 0.025 -0.0402"/>
-    <mesh name="tineL2" vertex="0.1383 0.02 -0.0464  0.1383 0.025 -0.0464  0.149 0.02 -0.0464  0.149 0.025 -0.0464  0.155 0.02 -0.0434  0.155 0.025 -0.0434  0.155 0.02 -0.0414  0.155 0.025 -0.0414  0.144 0.02 -0.0344  0.144 0.025 -0.0344  0.1399 0.02 -0.0336971  0.1399 0.025 -0.0336971  0.1399 0.02 -0.0384  0.1399 0.025 -0.0384  0.1383 0.02 -0.0402  0.1383 0.025 -0.0402"/>
-    <mesh name="tineR0" vertex="0.109 -0.02 -0.0464  0.109 -0.025 -0.0464  0.1357 -0.02 -0.0464  0.1357 -0.025 -0.0464  0.1357 -0.02 -0.0402  0.1357 -0.025 -0.0402  0.1341 -0.02 -0.0384  0.1341 -0.025 -0.0384  0.1341 -0.02 -0.0327029  0.1341 -0.025 -0.0327029  0.109 -0.02 -0.0284  0.109 -0.025 -0.0284"/>
-    <mesh name="tineR1" vertex="0.1341 -0.02 -0.0464  0.1341 -0.025 -0.0464  0.1399 -0.02 -0.0464  0.1399 -0.025 -0.0464  0.1399 -0.02 -0.0402  0.1399 -0.025 -0.0402  0.1341 -0.02 -0.0402  0.1341 -0.025 -0.0402"/>
-    <mesh name="tineR2" vertex="0.1383 -0.02 -0.0464  0.1383 -0.025 -0.0464  0.149 -0.02 -0.0464  0.149 -0.025 -0.0464  0.155 -0.02 -0.0434  0.155 -0.025 -0.0434  0.155 -0.02 -0.0414  0.155 -0.025 -0.0414  0.144 -0.02 -0.0344  0.144 -0.025 -0.0344  0.1399 -0.02 -0.0336971  0.1399 -0.025 -0.0336971  0.1399 -0.02 -0.0384  0.1399 -0.025 -0.0384  0.1383 -0.02 -0.0402  0.1383 -0.025 -0.0402"/>
+    <mesh name="tineL0" vertex="0.0672 0.02 -0.052  0.0672 0.025 -0.052  0.0939 0.02 -0.052  0.0939 0.025 -0.052  0.0939 0.02 -0.0458  0.0939 0.025 -0.0458  0.0923 0.02 -0.044  0.0923 0.025 -0.044  0.0923 0.02 -0.0383029  0.0923 0.025 -0.0383029  0.0672 0.02 -0.034  0.0672 0.025 -0.034"/>
+    <mesh name="tineL1" vertex="0.0923 0.02 -0.052  0.0923 0.025 -0.052  0.0981 0.02 -0.052  0.0981 0.025 -0.052  0.0981 0.02 -0.0458  0.0981 0.025 -0.0458  0.0923 0.02 -0.0458  0.0923 0.025 -0.0458"/>
+    <mesh name="tineL2" vertex="0.0965 0.02 -0.052  0.0965 0.025 -0.052  0.1072 0.02 -0.052  0.1072 0.025 -0.052  0.1132 0.02 -0.049  0.1132 0.025 -0.049  0.1132 0.02 -0.047  0.1132 0.025 -0.047  0.1022 0.02 -0.04  0.1022 0.025 -0.04  0.0981 0.02 -0.0392971  0.0981 0.025 -0.0392971  0.0981 0.02 -0.044  0.0981 0.025 -0.044  0.0965 0.02 -0.0458  0.0965 0.025 -0.0458"/>
+    <mesh name="tineR0" vertex="0.0672 -0.02 -0.052  0.0672 -0.025 -0.052  0.0939 -0.02 -0.052  0.0939 -0.025 -0.052  0.0939 -0.02 -0.0458  0.0939 -0.025 -0.0458  0.0923 -0.02 -0.044  0.0923 -0.025 -0.044  0.0923 -0.02 -0.0383029  0.0923 -0.025 -0.0383029  0.0672 -0.02 -0.034  0.0672 -0.025 -0.034"/>
+    <mesh name="tineR1" vertex="0.0923 -0.02 -0.052  0.0923 -0.025 -0.052  0.0981 -0.02 -0.052  0.0981 -0.025 -0.052  0.0981 -0.02 -0.0458  0.0981 -0.025 -0.0458  0.0923 -0.02 -0.0458  0.0923 -0.025 -0.0458"/>
+    <mesh name="tineR2" vertex="0.0965 -0.02 -0.052  0.0965 -0.025 -0.052  0.1072 -0.02 -0.052  0.1072 -0.025 -0.052  0.1132 -0.02 -0.049  0.1132 -0.025 -0.049  0.1132 -0.02 -0.047  0.1132 -0.025 -0.047  0.1022 -0.02 -0.04  0.1022 -0.025 -0.04  0.0981 -0.02 -0.0392971  0.0981 -0.025 -0.0392971  0.0981 -0.02 -0.044  0.0981 -0.025 -0.044  0.0965 -0.02 -0.0458  0.0965 -0.025 -0.0458"/>
   </asset>
   <worldbody>
-    <body name="robot" pos="-0.13 -0.13 0">
+    <body name="robot" pos="-0.13 -0.19 0">
       <freejoint/>
-      <inertial pos="0.0474136 0.000533621 0.0443013" mass="0.307899" fullinertia="0.000228696 0.000541187 0.000523131 4.80351e-06 6.42794e-05 -1.65924e-06"/>
+      <inertial pos="0.0339305 0.000576616 0.0543571" mass="0.29186" fullinertia="0.000367586 0.000456848 0.000311506 1.92981e-06 1.87717e-06 -7.08594e-07"/>
       <geom class="drawn" mesh="chassis" pos="0 0 0" rgba=".15 .157 .169 1"/>
       <geom class="drawn" mesh="cradle" pos="0 0 0" rgba=".15 .157 .169 1"/>
+      <geom class="drawn" mesh="pivot" pos="0 0 0" rgba=".15 .157 .169 1"/>
       <geom class="drawn" mesh="line-sensor" pos="0 0 0" rgba=".10 .12 .13 1"/>
       <geom class="drawn" mesh="distance-sensor" pos="0 0 0" rgba=".10 .12 .13 1"/>
-      <geom name="nose" class="touch" type="box" pos="0.0905 0 0.0195" size="0.0275 0.0297 0.0105"/>
-      <geom name="pods" class="touch" type="box" pos="0.022 0 0.034" size="0.041 0.0335 0.0136"/>
-      <geom name="roof" class="touch" type="box" pos="0.007 0 0.0553" size="0.026 0.0297 0.0077"/>
-      <geom name="dot" class="touch" type="box" pos="0.0664925 0 0.0570636" xyaxes="0 1 0 -0.866025 0 0.5" size="0.0233 0.03852 0.00975"/>
-      <geom name="robotics" class="touch" type="box" pos="0.0133975 0 0.0876603" xyaxes="0 1 0 -0.866025 0 0.5" size="0.0235 0.0226 0.006"/>
-      <geom name="foot" class="touch" type="sphere" pos="0.1115 0 0.005" size=".005" priority="1" friction=".2 .005 .0001"/>
+      <geom name="body" class="touch" type="box" pos="0.0305 0 0.027" size="0.0495 0.0335 0.018"/>
+      <geom name="roof" class="touch" type="box" pos="0.0225 0 0.0665" size="0.0225 0.0335 0.0215"/>
+      <geom name="dot" class="touch" type="box" pos="0.05381 0 0.0721213" xyaxes="0 1 0 -0.642788 0 0.766044" size="0.0233 0.03852 0.00975"/>
+      <geom name="robotics" class="touch" type="box" pos="0.0143817 0 0.119032" xyaxes="0 1 0 -0.642788 0 0.766044" size="0.0235 0.0226 0.006"/>
+      <geom name="foot" class="touch" type="sphere" pos="0.0724 0 0.005" size=".005" priority="1" friction=".2 .005 .0001"/>
       <!-- Kode's own models: a page draws them here. -->
-      <site name="kode:dot" pos="0.0616853 0 0.0710973" xyaxes="0 1 0 -0.866025 0 0.5"/>
-      <site name="kode:robotics" pos="0.0118796 0 0.0851533" xyaxes="0 1 0 -0.866025 0 0.5"/>
+      <site name="kode:dot" pos="0.0540926 0 0.0869528" xyaxes="0 1 0 -0.642788 0 0.766044"/>
+      <site name="kode:robotics" pos="0.012098 0 0.117196" xyaxes="0 1 0 -0.642788 0 0.766044"/>
       <site name="kode:dc-motor/left" pos="0 0.03 0.03446" xyaxes="0 0 -1 -1 0 0"/>
       <site name="kode:dc-motor/right" pos="0 -0.03 0.03446" xyaxes="0 0 1 -1 0 0"/>
-      <site name="kode:servo/lift" pos="0.024 0.0009 0.0544" xyaxes="0 0 -1 -1 0 0"/>
+      <site name="kode:servo/lift" pos="0.032 0.004 0.06" xyaxes="0 0 -1 -1 0 0"/>
       <!-- The line sensor's eyes: each looks along its own z. -->
-      <site name="line:OUT1" pos="0.088 0.008 0.005" quat="0 1 0 0" size="0.0012"/>
-      <site name="line:OUT2" pos="0.088 0 0.005" quat="0 1 0 0" size="0.0012"/>
-      <site name="line:OUT3" pos="0.088 -0.008 0.005" quat="0 1 0 0" size="0.0012"/>
-      <site name="distance" pos="0.117016 0 0.016" quat="0.75471 0 0.656059 0" size="0.0012"/>
+      <site name="line:OUT1" pos="0.051 0.008 0.005" quat="0 1 0 0" size="0.0012"/>
+      <site name="line:OUT2" pos="0.051 0 0.005" quat="0 1 0 0" size="0.0012"/>
+      <site name="line:OUT3" pos="0.051 -0.008 0.005" quat="0 1 0 0" size="0.0012"/>
+      <site name="distance" pos="0.08 0 0.02" quat="0.75471 0 0.656059 0" size="0.0012"/>
       <body name="left wheel" pos="0 0.0482 0.03446">
         <inertial pos="-2.05611e-14 0.000627097 -3.76303e-13" mass="0.0230002" fullinertia="9.27911e-06 1.55964e-05 9.27961e-06 -3.92414e-19 -6.211e-18 -1.45181e-17"/>
         <joint name="LeftWheel" class="gearbox" axis="0 1 0"/>
-        <geom name="left tyre" class="touch" type="cylinder" size="0.03446 0.0124" quat="1 1 0 0" friction="0.9 .005 .0001"/>
+        <geom name="left tyre" class="touch" type="cylinder" size="0.03446 0.0062" quat="1 1 0 0" friction="0.9 .005 .0001"/>
         <site name="kode:tt-wheel/left" pos="0 0.0125 0" xyaxes="0 0 -1 -1 0 0"/>
       </body>
       <body name="right wheel" pos="0 -0.0482 0.03446">
         <inertial pos="-2.05611e-14 -0.000627097 3.76317e-13" mass="0.0230002" fullinertia="9.27911e-06 1.55964e-05 9.27961e-06 3.92414e-19 6.211e-18 -1.45181e-17"/>
         <joint name="RightWheel" class="gearbox" axis="0 1 0"/>
-        <geom name="right tyre" class="touch" type="cylinder" size="0.03446 0.0124" quat="1 1 0 0" friction="0.9 .005 .0001"/>
+        <geom name="right tyre" class="touch" type="cylinder" size="0.03446 0.0062" quat="1 1 0 0" friction="0.9 .005 .0001"/>
         <site name="kode:tt-wheel/right" pos="0 -0.0125 0" xyaxes="0 0 1 -1 0 0"/>
       </body>
-      <body name="lift" pos="0.024 0 0.0544">
-        <inertial pos="0.0875625 0.000208809 -0.0246098" mass="0.0277897" fullinertia="2.98241e-05 5.2279e-05 6.50855e-05 5.08102e-07 1.73986e-05 -1.42804e-07"/>
+      <body name="lift" pos="0.032 0 0.06">
+        <inertial pos="0.0593008 0.000240257 -0.0388781" mass="0.0268442" fullinertia="2.627e-05 2.00333e-05 3.70787e-05 3.82461e-07 6.7071e-06 -2.50745e-07"/>
         <joint name="Lift" axis="0 -1 0" range="0 .6109" damping=".01686" armature="5e-5"/>
-        <geom class="drawn" mesh="arm-left" pos="-0.024 0 -0.0544" rgba=".15 .157 .169 1"/>
-        <geom class="drawn" mesh="arm-right" pos="-0.024 0 -0.0544" rgba=".15 .157 .169 1"/>
-        <geom class="drawn" mesh="fork" pos="-0.024 0 -0.0544" rgba=".12 .62 .86 1"/>
-        <geom name="fork" class="touch" type="box" pos="0.108 0 -0.0444" size="0.002 0.0339 0.003"/>
+        <geom class="drawn" mesh="lift-arm" pos="-0.032 0 -0.06" rgba=".15 .157 .169 1"/>
+        <geom class="drawn" mesh="fork" pos="-0.032 0 -0.06" rgba=".12 .62 .86 1"/>
+        <geom name="fork" class="touch" type="box" pos="0.0616 0 -0.05" size="0.0066 0.0375 0.003"/>
         <geom class="touch" type="mesh" mesh="tineL0"/>
         <geom class="touch" type="mesh" mesh="tineL1"/>
         <geom class="touch" type="mesh" mesh="tineL2"/>

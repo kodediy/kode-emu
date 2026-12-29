@@ -7,8 +7,8 @@ import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
 import { SCREEN } from "./link.js";
 
 export const loader = new GLTFLoader().setDRACOLoader(new DRACOLoader().setDecoderPath("../vendor/three/draco/"));
-/** The Maker's middle from the middle of the screen, as Kode's CAD mounts it, in metres. */
-const MAKER_AT = [-0.000015, -0.01273, -0.058301];
+/** Each module's middle from the middle of the screen, as Kode's CAD mounts it, in metres. */
+const MODULES = { maker: [-0.000015, -0.01273, -0.058301], robotics: [-0.000015, -0.01273, -0.050161] };
 /** The table is this far under the front of the glass. */
 const HEIGHT = 19.5;
 const TRAVEL = 0.0006, ROCK = THREE.MathUtils.degToRad(3);
@@ -50,11 +50,12 @@ export class Dot {
     stage.moving.push((dt) => this.move(dt));
   }
 
-  async load(withMaker) {
+  /** With @module in its back, one of MODULES, or none. */
+  async load(module) {
     const [dot, maker, pins] = await Promise.all([
       loader.loadAsync("../models/kode-dot.glb"),
-      withMaker && loader.loadAsync("../models/maker-module.glb"),
-      withMaker && fetch("../models/maker-module.pins.json").then((r) => r.json()),
+      module && loader.loadAsync(`../models/${module}-module.glb`),
+      module && fetch(`../models/${module}-module.pins.json`).then((r) => r.json()),
     ]);
     const part = (n) => dot.scene.getObjectByName(n);
     dot.scene.traverse((o) => { if (o.isMesh) o.castShadow = o.receiveShadow = true; o.userData.piece = "dot"; });
@@ -92,11 +93,12 @@ export class Dot {
     pad.traverse((m) => { m.userData.button = "pad"; });
 
     if (!maker) return;
-    maker.scene.position.set(...MAKER_AT);
+    maker.scene.position.set(...MODULES[module]);
+    this.module = module;
     maker.scene.traverse((o) => { if (o.isMesh) o.castShadow = o.receiveShadow = true; o.userData.piece = "maker"; });
     this.model.add(maker.scene);
     this.maker = maker.scene;
-    this.sockets = Object.fromEntries(Object.entries(pins.pins).map(([n, at]) => [n, at.map((p) => new THREE.Vector3(...p).add(maker.scene.position))]));
+    this.sockets = Object.fromEntries(Object.entries(pins.pins ?? {}).map(([n, at]) => [n, at.map((p) => new THREE.Vector3(...p).add(maker.scene.position))]));
   }
 
   /** The mouth of socket @name on the table, its @i-th hole. */
@@ -130,6 +132,7 @@ export class Dot {
   }
 
   move(dt) {
+    if (this.seat) { this.seat(this.group); this.model.position.set(0, 0, 0); }
     const t = this.tilt, k = 1 - Math.exp(-dt * 14);
     let going = 0;
     for (const a in t) { const d = this.asked[a] - t[a]; going += Math.abs(d); t[a] = Math.abs(d) < 0.01 ? this.asked[a] : t[a] + d * k; }
@@ -138,6 +141,7 @@ export class Dot {
     if (!this.moved) return;
     if (!buzzing) this.buzz = null;
     const mm = () => (buzzing ? (Math.random() - 0.5) * 2 * this.buzz.mm : 0);
+    if (this.seat) return;   // it leans with what it is on
     this.group.rotation.set(THREE.MathUtils.degToRad(t.pitch), 0, THREE.MathUtils.degToRad(-t.roll));
     this.group.position.y = HEIGHT + t.up;
     this.model.position.set(mm(), 0, mm());

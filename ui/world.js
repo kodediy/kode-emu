@@ -3,7 +3,6 @@
 // own frame; the group turns them into the table's millimetres, y up.
 
 import * as THREE from "three";
-import { toCreasedNormals } from "three/addons/utils/BufferGeometryUtils.js";
 import { loader } from "./dot.js";
 import { Smoke } from "./smoke.js";
 import { RoundedBoxGeometry } from "./vendor/RoundedBoxGeometry.js";
@@ -16,7 +15,41 @@ const POSE = 7, SERVO = 3;
 const TRAIL = { most: 2400, ms: 14000, r: 0.0009, step: 0.0007 };
 const CABLE = ["SIG", "5V", "GND"], CABLE_COLOUR = { SIG: "#FF9A1F", "5V": "#D8262C", GND: "#5A3A22" };
 
+/** Kode's models, by what a site called kode:… names. */
+const MODELS = { "dc-motor": "kode-dc-motor", servo: "kode-servo", "tt-wheel": "tt-wheel" };
+
 const quat = ([w, x, y, z]) => new THREE.Quaternion(x, y, z, w);
+
+/**
+ * Flat faces flat, round ones round: at each corner, the normals of the faces
+ * around it that turn less than @angle, the big ones weighing more. three's
+ * toCreasedNormals counts them all the same, and the slivers of a rounded edge
+ * then dent the flat wall beside it.
+ */
+function creased(indexed, angle) {
+  const g = indexed.toNonIndexed(), p = g.attributes.position, n = p.count, least = Math.cos(angle);
+  const faces = [], at = new Map(), keys = [];
+  const [a, b, c] = [0, 1, 2].map(() => new THREE.Vector3());
+  for (let i = 0; i < n; i += 3) {
+    a.fromBufferAttribute(p, i); b.fromBufferAttribute(p, i + 1); c.fromBufferAttribute(p, i + 2);
+    const area = b.clone().sub(a).cross(c.clone().sub(a)), f = { area, unit: area.clone().normalize() };
+    faces.push(f);
+    for (const v of [a, b, c]) {
+      const k = `${Math.round(v.x * 1e6)},${Math.round(v.y * 1e6)},${Math.round(v.z * 1e6)}`;   // to the micron
+      keys.push(k);
+      if (at.has(k)) at.get(k).push(f); else at.set(k, [f]);
+    }
+  }
+  const out = new Float32Array(n * 3), sum = new THREE.Vector3();
+  for (let i = 0; i < n; i++) {
+    const own = faces[(i / 3) | 0].unit;
+    sum.set(0, 0, 0);
+    for (const f of at.get(keys[i])) if (f.unit.dot(own) > least) sum.add(f.area);
+    sum.normalize().toArray(out, i * 3);
+  }
+  g.setAttribute("normal", new THREE.BufferAttribute(out, 3));
+  return g;
+}
 
 export class World {
   constructor(stage, { scene, project }) {
@@ -47,13 +80,15 @@ export class World {
       const [nv, nf] = new Uint32Array(b, 0, 2), g = new THREE.BufferGeometry();
       g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(b, 8, nv * 3), 3));
       g.setIndex(new THREE.BufferAttribute(new Uint32Array(b, 8 + nv * 12, nf * 3), 1));
-      return toCreasedNormals(g, 0.7);   // flat faces flat, round ones round
+      return creased(g, 0.7);
     }));
     this.about.geoms.forEach((g, i) => this.draw(g, i, meshes));
-    await this.kodeServos();
+    await Promise.all([this.kodeServos(), this.kodeModels()]);
     this.wire();
     const tip = this.about.sites.find((s) => /^tip/i.test(s.name ?? ""));
     if (tip) this.trail(tip);
+    this.bodies.forEach((o, i) => { const { pos, quat: q } = this.about.bodies[i].starts; o.position.set(...pos); o.quaternion.copy(quat(q)); });
+    this.group.updateMatrixWorld(true);
   }
 
   /** The part of parts.json a mesh is printed or drawn from. */
@@ -94,14 +129,55 @@ export class World {
     const servo = this.about.servos.findIndex((s) => this.about.bodies[s.moves].parent === g.body && g.mesh !== null);
     const is = g.mesh === null ? () => false : this.partOf(g.mesh), parts = this.project?.parts ?? [];
     const part = servo >= 0 ? parts.find((p) => p.j3 === this.about.servos[servo].part && is(p)) : parts.find((p) => is(p) && !p.emulate);
-    const id = `body:${g.body}`;
-    const piece = this.pieces.get(id) ?? { id, body: g.body, meshes: [], movable: this.moves(g.body), loose: this.about.bodies[g.body].loose, mass: this.about.bodies[g.body].mass };
+    const piece = this.piece(g.body);
     if (part) piece.part = part;
     if (part && servo >= 0) Object.assign(piece, { servo, mesh: m, from: g.mesh });
     piece.title = piece.part?.name ?? this.about.bodies[g.body].name ?? "";
     piece.meshes.push(m);
-    m.userData.piece = id;
-    this.pieces.set(id, piece);
+    m.userData.piece = piece.id;
+  }
+
+  /** What is drawn of body @i, as one thing to take or click. */
+  piece(i) {
+    const id = `body:${i}`, { loose, mass, name } = this.about.bodies[i];
+    if (!this.pieces.has(id)) this.pieces.set(id, { id, body: i, meshes: [], movable: this.moves(i), loose, mass, title: name ?? "" });
+    return this.pieces.get(id);
+  }
+
+  /** The site called kode:@name, or kode:@name/anything. */
+  site(name) { return this.about.sites.find((s) => s.name?.split("/")[0] === `kode:${name}`); }
+
+  /**
+   * Kode's own models where the project's sites say, in the frame of its CAD:
+   * z out of the front, y up it. The Kode Dot and its module are the Dot's.
+   */
+  async kodeModels() {
+    await Promise.all(this.about.sites.map(async (s) => {
+      const file = MODELS[/^kode:([^/]+)/.exec(s.name ?? "")?.[1]];
+      if (!file) return;
+      const seat = new THREE.Group(), m = (await loader.loadAsync(`../models/${file}.glb`)).scene, piece = this.piece(s.body);
+      seat.position.set(...s.pos);
+      seat.quaternion.copy(quat(s.quat));
+      m.rotation.x = Math.PI / 2;   // the file is y up
+      seat.add(m);
+      this.bodies[s.body].add(seat);
+      // These are inside something or solid: clear plastic would only cost a second drawing of it all.
+      m.traverse((o) => {
+        if (!o.isMesh) return;
+        if (o.material.transmission) o.material = Object.assign(o.material.clone(), { transmission: 0 });
+        o.castShadow = o.receiveShadow = file === MODELS["tt-wheel"];
+        o.userData.piece = piece.id;
+        piece.meshes.push(o);
+      });
+    }));
+  }
+
+  /** Where site @s is on the table, for what is not one of the bodies. */
+  place(s, group) {
+    const at = new THREE.Vector3(...s.pos), b = this.bodies[s.body];
+    group.position.copy(b.localToWorld(at));
+    b.getWorldQuaternion(group.quaternion).multiply(quat(s.quat)).multiply(new THREE.Quaternion(Math.SQRT1_2, 0, 0, Math.SQRT1_2));
+    group.updateMatrixWorld(true);
   }
 
   /**

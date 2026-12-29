@@ -3,7 +3,7 @@
 
 import * as THREE from "three";
 import { el, slider, toggle } from "./make.js";
-import { num, weight, t } from "./words.js";
+import { idOf, num, weight, t } from "./words.js";
 
 const deg = (r) => r * 180 / Math.PI;
 /** A LED's light, by its option in the library. */
@@ -100,7 +100,7 @@ export class Cards {
   ofMaker() {
     const live = [];
     const rows = this.now.j3.flatMap((p) => {
-      const name = this.now.opened?.parts?.find((q) => q.j3 === p.name)?.id ?? p.name;
+      const name = idOf(this.now, p.name);
       const [shows, ...controls] = this.ofPart(p, live);
       return [el("div.row.part", {}, el("span", {}, name), shows, el("span.num", {}, Object.values(p.pins).map(this.now.gpio).join(" "))), ...controls];
     });

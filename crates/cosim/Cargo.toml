@@ -1,6 +1,6 @@
 [package]
 name = "cosim"
-version = "1.0.0-alpha.10"
+version = "1.0.0-alpha.12"
 description = "esp-emu's co-simulation bus (proto/esp_cosim.proto) over --cosim-tcp, encoded by hand"
 edition.workspace = true
 license.workspace = true

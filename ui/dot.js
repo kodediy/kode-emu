@@ -7,7 +7,18 @@ import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
 import { GLASS, finish } from "./finish.js";
 import { SCREEN } from "./link.js";
 
-export const loader = new GLTFLoader().setDRACOLoader(new DRACOLoader().setDecoderPath("../vendor/three/draco/"));
+/** Reads the models. Those that unpack them are four threads, each with its
+ *  memory: they are let go once there is nothing more to read, for now. */
+export const loader = {
+  reading: 0,
+  async loadAsync(url) {
+    this.unpack ??= new DRACOLoader().setDecoderPath("../vendor/three/draco/");
+    this.reading++;
+    try { return await new GLTFLoader().setDRACOLoader(this.unpack).loadAsync(url); } finally {
+      if (!--this.reading) { this.unpack.dispose(); this.unpack = null; }
+    }
+  },
+};
 /** Each module's middle from the middle of the screen, as Kode's CAD mounts it, in metres. */
 const MODULES = { maker: [-0.000015, -0.01273, -0.058301], robotics: [-0.000015, -0.01273, -0.050161] };
 /** The table is this far under the front of the glass. */
@@ -47,11 +58,15 @@ export class Dot {
     g.fillRect(0, 0, c.width, c.height);
     this.glassMap = new THREE.CanvasTexture(c);
     Object.assign(this.glassMap, { colorSpace: THREE.SRGBColorSpace, anisotropy: stage.renderer.capabilities.getMaxAnisotropy() });
+    // One picture for all that come: at some tens a second, a new one each time is a GB a minute to be cleaned up.
+    const im = g.createImageData(c.width, c.height), d = im.data;
     link.on("screen", ({ x, y, w, h, px }) => {
-      if (!w || !h || px.length < w * h) return;
-      const im = g.createImageData(w, h), d = im.data;
-      for (let i = 0, o = 0; i < w * h; i++, o += 4) { const v = px[i]; d[o] = RB[v >> 11]; d[o + 1] = G[(v >> 5) & 63]; d[o + 2] = RB[v & 31]; d[o + 3] = 255; }
-      g.putImageData(im, x, y);
+      if (!w || !h || x + w > c.width || y + h > c.height || px.length < w * h * 2) return;
+      for (let j = 0, i = 0; j < h; j++) for (let k = 0, o = ((y + j) * c.width + x) * 4; k < w; k++, i += 2, o += 4) {
+        const v = px[i] | px[i + 1] << 8;   // two bytes a pixel, the low one first
+        d[o] = RB[v >> 11]; d[o + 1] = G[(v >> 5) & 63]; d[o + 2] = RB[v & 31]; d[o + 3] = 255;
+      }
+      g.putImageData(im, 0, 0, x, y, w, h);
       this.glassMap.needsUpdate = true;
     });
     this.glassMaterial = new THREE.MeshBasicMaterial({ map: this.glassMap, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });

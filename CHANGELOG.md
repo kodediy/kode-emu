@@ -18,7 +18,7 @@ change how kode-emu is used, and says so here.
   waits for the Kode Dot, and stayed there.
 - **The window takes much less memory**: the project's table and the library are
   drawn by the same graphics, and a picture that the graphics card has is not
-  kept twice.
+  kept twice. What a project leaves goes as the next one is opened.
 
 ### Added
 

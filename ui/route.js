@@ -23,6 +23,9 @@ const len = (a) => Math.hypot(...a);
 /** @a, @k of the way along @d from it. */
 export const along = (a, d, k) => a.map((v, i) => v + d[i] * k);
 
+/** What the search for a way writes on, one for all of them: each is as big as the space. */
+let slate = { cost: [] };
+
 /** Cells of space, how far each is from what is solid. Made from its fields too, as a worker sends it. */
 export class Grid {
   constructor({ min, cell, n, d }) { Object.assign(this, { min, cell, n, d }); }
@@ -109,7 +112,9 @@ export class Grid {
   /** The cheapest way over free cells from cell @from to cell @to; @more is what each cell costs besides. */
   way(from, to, more) {
     const { d, cell, n: [a, b, c] } = this, N = d.length, WANT = 7;
-    const cost = new Float32Array(N).fill(Infinity), came = new Int32Array(N).fill(-1), done = new Uint8Array(N);
+    if (slate.cost.length !== N) slate = { cost: new Float32Array(N), came: new Int32Array(N), done: new Uint8Array(N) };
+    const { cost, came, done } = slate;
+    cost.fill(Infinity); came.fill(-1); done.fill(0);
     const step = [];
     for (let z = -1; z <= 1; z++) for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) if (x || y || z) step.push([x, y, z, x + a * (y + b * z), Math.hypot(x, y, z)]);
     const tx = to % a, ty = Math.floor(to / a) % b, tz = Math.floor(to / a / b);
@@ -356,9 +361,11 @@ export function route({ fixed, moving, ribbons, front, floor }) {
     const u = m[0] * X + m[4] * Y + m[8] * Z + m[12], w = m[2] * X + m[6] * Y + m[10] * Z + m[14];
     if (u > lo[0] && u < hi[0] && w > lo[2] && w < hi[2]) any[i] += 4;
   }
+  const wires = new Grid({ ...still, d: new Float32Array(all.d.length) });   // how far those already there are
   /** The way of @r, given where the wires of @before already are. */
   const lay = (r, before) => {
-    const wide = r.wires * PITCH / 2, beside = wide + 1.5, wires = new Grid({ ...still, d: new Float32Array(all.d.length).fill(1e3) });
+    const wide = r.wires * PITCH / 2, beside = wide + 1.5;
+    wires.d.fill(1e3);
     for (const o of before) for (const l of o.s.lines) for (let i = 1; i < l.length; i++) for (const f of [0, 0.5]) { const id = wires.id(...along(l[i], sub(l[i - 1], l[i]), f)); if (id >= 0) wires.d[id] = 0; }
     // The plugs and pins of those still to come are not to be gone through either.
     for (const o of ribbons) if (o !== r && !before.some((q) => q.r === o)) for (const [pins, out, far] of [[o.ends.A, o.outA, o.longA + 6], [o.ends.B, o.outB, o.longB + 6]]) for (const p of pins) for (let q = 0; q <= far; q++) { const id = wires.id(...along(p, out, q)); if (id >= 0) wires.d[id] = 0; }

@@ -143,6 +143,9 @@ function shelve(on) {
   shelf.show(on);
   stage.sleep(on);
 }
+addEventListener("pagehide", () => { link.end(); for (const s of [stage, shelf.stage]) s?.letGo(); });
+// A browser may keep the page to come back to, but there is nothing left in it.
+addEventListener("pageshow", (e) => { if (e.persisted) location.reload(); });
 $("dock").append(...[
   button("open", t("Open…"), () => opener.pick(), ".quiet"),
   brain, parts,

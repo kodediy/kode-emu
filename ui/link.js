@@ -29,6 +29,9 @@ export class Link extends EventTarget {
     ws.onclose = () => { this.say("state", { state: "lost" }); setTimeout(() => this.connect(), 1000); };
   }
 
+  /** For good, as the page goes. */
+  end() { this.ws.onclose = this.ws.onmessage = null; this.ws.close(); }
+
   json(j) {
     if ("state" in j) this.say("state", { state: j.state, detail: j.detail });
     for (const k of ["console", "battery", "sd", "j3", "j3_catalogue", "part_state", "part_render", "look", "show", "try", "ais"]) if (k in j) this.say(k, j[k]);
@@ -40,7 +43,7 @@ export class Link extends EventTarget {
       const type = v.getUint8(i + 2), len = v.getUint32(i + 3, true), at = i + 7;
       if (at + len > buf.byteLength) return;
       i = at + len;
-      if (type === T.SCREEN) this.say("screen", { x: v.getUint16(at, true), y: v.getUint16(at + 2, true), w: v.getUint16(at + 4, true), h: v.getUint16(at + 6, true), px: new Uint16Array(buf.slice(at + 8, at + len)) });
+      if (type === T.SCREEN) this.say("screen", { x: v.getUint16(at, true), y: v.getUint16(at + 2, true), w: v.getUint16(at + 4, true), h: v.getUint16(at + 6, true), px: new Uint8Array(buf, at + 8, len - 8) });
       else if (type === T.PANEL) this.say("panel", { on: v.getUint8(at) !== 0, brightness: v.getUint8(at + 1) });
       else if (type === T.LED) this.say("led", [v.getUint8(at), v.getUint8(at + 1), v.getUint8(at + 2)]);
       else if (type === T.HAPTIC) this.say("haptic", { strength: v.getUint8(at), ms: v.getUint16(at + 1, true) });

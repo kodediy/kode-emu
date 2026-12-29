@@ -3,7 +3,7 @@
 // own frame; the group turns them into the table's millimetres, y up.
 
 import * as THREE from "three";
-import { loader } from "./dot.js";
+import { GLASS, loader } from "./dot.js";
 import { Smoke } from "./smoke.js";
 import { called } from "./words.js";
 import { RoundedBoxGeometry } from "./vendor/RoundedBoxGeometry.js";
@@ -15,7 +15,7 @@ const BEHIND_MS = 34;
 const POSE = 7, SERVO = 3;
 /** The trail: its marks, how long it lasts, and how thick it is where the tip goes slowly. */
 const TRAIL = { most: 2400, ms: 14000, r: 0.0009, step: 0.0007 };
-const SERVO_OUTSIDE = /^(CASE|LABEL|OUTPUT)/;
+export const SERVO_OUTSIDE = /^(CASE|LABEL|OUTPUT)/;
 
 /** Kode's models, by what a site called kode:… names. */
 const MODELS = { "tt-motor": "kode-dc-motor", "dc-motor": "kode-dc-motor", servo: "kode-servo", "tt-wheel": "tt-wheel" };
@@ -75,12 +75,14 @@ function dim(model, room, cases = []) {
   for (const c of cases) Object.assign(c, { clear: dimmed(c.clear), plain: dimmed(c.plain) });
 }
 
-/** A small milky part, as a motor's clamp, see-through in the simple way: light
- *  bent through it would have the whole table drawn a second time. */
-function drawnOnce(model) {
+/** A small see-through part, in the simple way: light bent through it would
+ *  have the whole table drawn a second time. Milky, as a motor's clamp, or
+ *  clear, as a camera's lens: of that, only its shine is seen. */
+export function drawnOnce(model) {
   model.traverse((o) => {
     if (!(o.isMesh && o.material.transmission > 0)) return;
-    o.material = Object.assign(o.material.clone(), { transmission: 0, transparent: true, opacity: 0.75 });
+    if (o.material.roughness < 0.1) o.material = GLASS;
+    else o.material = Object.assign(o.material.clone(), { transmission: 0, transparent: true, opacity: 0.75 });
   });
 }
 

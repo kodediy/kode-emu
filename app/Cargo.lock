@@ -1507,7 +1507,7 @@ dependencies = [
 
 [[package]]
 name = "kode-emu-app"
-version = "1.0.0-alpha.12"
+version = "1.0.0-alpha.14"
 dependencies = [
  "libc",
  "rfd",

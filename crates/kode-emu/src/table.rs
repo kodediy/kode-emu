@@ -159,9 +159,14 @@ impl Table {
     /// Is the servo or motor @part drawn, by one of Kode's own models (a site
     /// called kode:...) or, a servo, by a mesh of the project's?
     pub fn drawn(&self, part: &str) -> bool {
+        // On J3 it is tt_motor_left, and in the project tt-motor-left.
+        let same = |a: &str, b: &str| a.replace('-', "_") == b.replace('-', "_");
         let list = |k: &str| self.scene[k].as_array().map(Vec::as_slice).unwrap_or_default();
         let site = |what: &str| {
-            list("sites").iter().filter_map(|s| s["name"].as_str()).any(|n| n == what || n == format!("{what}/{part}"))
+            list("sites")
+                .iter()
+                .filter_map(|s| s["name"].as_str())
+                .any(|n| n == what || same(n, &format!("{what}/{part}")))
         };
         if let Some(s) = list("servos").iter().find(|s| s["part"] == part) {
             let on = &list("bodies")[s["moves"].as_u64().unwrap_or(0) as usize]["parent"];
@@ -270,21 +275,21 @@ mod tests {
     fn a_motor_with_no_model_of_kodes_is_known() {
         let dir = std::env::temp_dir().join(format!("kode-emu-drawn-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let motor = |pin| kode_physics::OnBridge { part: format!("m{pin}"), awake: 19, inputs: [pin, pin + 1] };
+        let motor = |pin| kode_physics::OnBridge { part: format!("m_{pin}"), awake: 19, inputs: [pin, pin + 1] };
         let body =
             |n: &str, site: &str| format!(r#"<body name="{n}"><joint name="{n}"/><geom size=".01"/></body>{site}"#);
         std::fs::write(
             dir.join("scene.xml"),
             format!(
-                r#"<mujoco><worldbody>{}{}</worldbody><actuator><motor name="m1" joint="a"/><motor name="m3" joint="b"/></actuator></mujoco>"#,
-                body("a", r#"<site name="kode:dc-motor/m1"/>"#),
+                r#"<mujoco><worldbody>{}{}</worldbody><actuator><motor name="m_1" joint="a"/><motor name="m_3" joint="b"/></actuator></mujoco>"#,
+                body("a", r#"<site name="kode:dc-motor/m-1"/>"#),
                 body("b", "")
             ),
         )
         .unwrap();
         let wired = Wired { motors: vec![motor(1), motor(3)], ..Wired::default() };
         let t = Table::open(&dir.join("scene.xml"), &wired, |_| {}, |_| true, |_| {}).unwrap();
-        assert_eq!([t.drawn("m1"), t.drawn("m3")], [true, false]);
+        assert_eq!([t.drawn("m_1"), t.drawn("m_3")], [true, false]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

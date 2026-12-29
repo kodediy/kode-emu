@@ -7,6 +7,7 @@ import { Cards } from "./cards.js";
 import { Connect } from "./connect.js";
 import { Dot } from "./dot.js";
 import { Hands } from "./hands.js";
+import { Library } from "./library.js";
 import { Link } from "./link.js";
 import { el } from "./make.js";
 import { Opener } from "./open.js";
@@ -107,6 +108,8 @@ const ICON = {
   dot: '<rect x="6" y="2.5" width="12" height="19" rx="3"/><rect x="8.7" y="5.3" width="6.6" height="7.6" rx="1.6"/><path d="M9.7 17h.01M14.3 17h.01"/>',
   ai: '<path d="M10 3.5 12 9l5.5 2-5.5 2-2 5.5L8 13l-5.5-2L8 9z"/><path d="M18.5 3v4M16.5 5h4M18.5 16v4M16.5 18h4"/>',
   scene: '<path d="M4 21h8M8 21v-5M8 16l4-8 6 3"/><circle cx="8" cy="16" r="1.6"/><circle cx="12" cy="8" r="1.6"/><path d="M18 9v4"/>',
+  library: '<rect x="3.5" y="3.5" width="7" height="7" rx="1.8"/><circle cx="17" cy="7" r="3.5"/><path d="M7 13.5 10.8 20H3.2z"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.8"/>',
+  table: '<path d="M6.5 5h11L21 16H3zM5 16v3.5M19 16v3.5"/>',
   back: '<path d="M4 5v5h5"/><path d="M4.6 10A8 8 0 1 1 4 13.5"/>',
   sound: '<path d="M4 9.5v5h3.5L12 19V5L7.5 9.5z"/><path d="M16 9a4.5 4.5 0 0 1 0 6M18.7 6.5a8 8 0 0 1 0 11"/>',
   open: '<path d="M3 18V6.5A1.5 1.5 0 0 1 4.5 5h4l2 2.5h7A1.5 1.5 0 0 1 19 9v1.5"/><path d="M3 18.5 5.6 11h15.9L19 18.5z"/>',
@@ -119,24 +122,35 @@ const button = (icon, name, act, kind = "") => {
   b.append(el("span", {}, name));
   return b;
 };
-const speaker = button("sound", t("Sound"), () => { sound.on = !sound.on; speaker.setAttribute("aria-pressed", String(!sound.on)); speaker.style.opacity = sound.on ? 1 : 0.55; }, ".quiet");
-const more = button("advanced", t("Advanced"), () => advanced.show(advanced.box.hidden), ".quiet");
+const speaker = button("sound", t("Sound"), () => { sound.on = !sound.on; speaker.setAttribute("aria-pressed", String(!sound.on)); speaker.style.opacity = sound.on ? 1 : 0.55; }, ".quiet.of-table");
+const more = button("advanced", t("Advanced"), () => advanced.show(advanced.box.hidden), ".quiet.of-table");
 advanced.onshow = (on) => { more.setAttribute("aria-pressed", String(on)); document.body.classList.toggle("wide", on); };
 const brain = button("ai", t("Connect an AI"), () => connect.open(), ".ai");
 /** Who is here now, on its button; perhaps since before there was one. */
 connect.onhere = (name) => { brain.querySelector("span").textContent = name ?? t("Connect an AI"); brain.classList.toggle("here", !!name); };
 connect.onhere(connect.who());
+/** Kode's parts, on their own table; the project's goes on underneath, and is drawn when it is back. */
+const shelf = new Library(library.parts, () => shelve(false));
+const parts = button("library", t("Library"), () => shelve(!shelf.open), ".quiet");
+function shelve(on) {
+  if (on) { cards.open(null); hands.hover(null); if (!advanced.box.hidden) advanced.show(false); }
+  document.body.classList.toggle("library", on);
+  parts.setAttribute("aria-pressed", String(on));
+  shelf.show(on);
+  stage.sleep(on);
+}
 $("dock").append(...[
   button("open", t("Open…"), () => opener.pick(), ".quiet"),
-  brain,
-  el("hr"),
-  button("all", t("Everything"), () => look("all"), ".view"),
-  button("dot", t("Kode Dot"), () => look("dot"), ".view"),
-  world && button("scene", t("Scene"), () => look("scene"), ".view"),
+  brain, parts,
+  button("table", t("Table"), () => shelve(false), ".back"),
+  el("hr.of-table"),
+  button("all", t("Everything"), () => look("all"), ".view.of-table"),
+  button("dot", t("Kode Dot"), () => look("dot"), ".view.of-table"),
+  world && button("scene", t("Scene"), () => look("scene"), ".view.of-table"),
   // With no scene to touch, what is plugged in is reached here.
-  !world && now.j3.length > 0 && button("parts", t("Parts"), () => cards.open("maker"), ".view"),
-  el("hr"),
-  button("back", t("Start again"), () => { world?.clearTrail(); link.ask({ power: "again" }); }),
+  !world && now.j3.length > 0 && button("parts", t("Parts"), () => cards.open("maker"), ".view.of-table"),
+  el("hr.of-table"),
+  button("back", t("Start again"), () => { world?.clearTrail(); link.ask({ power: "again" }); }, ".of-table"),
   speaker, more].filter(Boolean));
 
 // ---- How it goes ----
@@ -200,6 +214,7 @@ async function put(file) {
 }
 const opener = new Opener(now, show, put);
 
-new Look(link, stage, world, now, () => $("status").hidden ? "" : $("status").textContent);
+new Look(link, stage, world, now, () => $("status").hidden ? "" : $("status").textContent, shelf);
+link.on("show", ({ library }) => shelve(!!library));
 
-window.kode = { stage, dot, world, link, now, cards, look };   // for the console, and the tests
+window.kode = { stage, dot, world, link, now, cards, look, shelf };   // for the console, and the tests

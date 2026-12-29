@@ -42,6 +42,7 @@ pub fn app(bridge: Arc<Bridge>) -> Router {
         .route("/api/look", get(look))
         .route("/api/look.jpg", get(look_picture))
         .route("/api/look/{id}", post(looked))
+        .route("/api/show", post(show))
         .route("/api/install", post(install))
         .route("/api/mailbox", post(mailbox))
         .route("/api/scene", get(scene))
@@ -210,6 +211,19 @@ async fn looked(
         return forbidden();
     }
     if bridge.looked(id, said) { StatusCode::NO_CONTENT } else { StatusCode::GONE }.into_response()
+}
+
+/// POST `{"library": true}`: the window goes to the library, or back to the
+/// project's table, as if its button had been pressed.
+async fn show(State(bridge): State<Arc<Bridge>>, headers: HeaderMap, Json(what): Json<serde_json::Value>) -> Response {
+    if !bridge.origin_ok(origin(&headers)) {
+        return forbidden();
+    }
+    let Some(library) = what["library"].as_bool() else {
+        return refuse(StatusCode::BAD_REQUEST, "it takes {\"library\": true} or {\"library\": false}");
+    };
+    bridge.show(library);
+    StatusCode::NO_CONTENT.into_response()
 }
 
 /// What the Kode Dot's servos move, and what the project says of itself.

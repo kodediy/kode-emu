@@ -12,7 +12,19 @@ const MODULES = { maker: [-0.000015, -0.01273, -0.058301], robotics: [-0.000015,
 /** The table is this far under the front of the glass. */
 const HEIGHT = 19.5;
 const TRAVEL = 0.0006, ROCK = THREE.MathUtils.degToRad(3);
+/** Clear glass over something dark: only its shine is seen. */
+export const GLASS = new THREE.MeshPhysicalMaterial({ color: "#000", transparent: true, opacity: 0.16, roughness: 0.05, clearcoat: 1, clearcoatRoughness: 0.03, depthWrite: false, side: THREE.DoubleSide });
 const RB = Uint8Array.from({ length: 32 }, (_, i) => (i * 527 + 23) >> 6), G = Uint8Array.from({ length: 64 }, (_, i) => (i * 259 + 33) >> 6);
+
+/** The Kode Dot's glass: its edge and its print black, its surface clear and shiny over the panel. */
+export function glaze(model) {
+  const black = (extra) => new THREE.MeshStandardMaterial({ color: "#030303", roughness: 0.5, envMapIntensity: 0.2, side: THREE.DoubleSide, ...extra });
+  const paint = (n, m) => { const o = model.getObjectByName(n); if (o) o.material = m; };
+  paint("DISPLAY_COVER_GLASS_1", black());
+  paint("DISPLAY_BLACK_PRINT", black({ polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
+  paint("DISPLAY_COVER_GLASS_2", GLASS);
+  for (const n of ["DISPLAY_PANEL", "DISPLAY_OCA"]) paint(n, new THREE.MeshBasicMaterial({ color: "#000", side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 }));
+}
 
 export class Dot {
   /** @link's Kode Dot, the middle of its screen at (@x, @z) on the table. */
@@ -59,13 +71,7 @@ export class Dot {
     const part = (n) => dot.scene.getObjectByName(n);
     dot.scene.traverse((o) => { if (o.isMesh) o.castShadow = o.receiveShadow = true; o.userData.piece = "dot"; });
 
-    // The glass: its edge and its print black, its surface clear and shiny over the lit panel.
-    const black = (extra) => new THREE.MeshStandardMaterial({ color: "#030303", roughness: 0.5, envMapIntensity: 0.2, side: THREE.DoubleSide, ...extra });
-    const paint = (n, m) => { const o = part(n); if (o) o.material = m; };
-    paint("DISPLAY_COVER_GLASS_1", black());
-    paint("DISPLAY_BLACK_PRINT", black({ polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
-    paint("DISPLAY_COVER_GLASS_2", new THREE.MeshPhysicalMaterial({ color: "#000", transparent: true, opacity: 0.16, roughness: 0.05, clearcoat: 1, clearcoatRoughness: 0.03, depthWrite: false, side: THREE.DoubleSide }));
-    for (const n of ["DISPLAY_PANEL", "DISPLAY_OCA"]) paint(n, new THREE.MeshBasicMaterial({ color: "#000", side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 }));
+    glaze(dot.scene);
     this.model.add(dot.scene);
     this.group.updateMatrixWorld(true);   // nothing is drawn yet, nor will be in a covered window
     const active = part("DISPLAY_ACTIVE_AREA");
@@ -78,7 +84,7 @@ export class Dot {
     this.group.add(this.glass);
 
     this.guide = new THREE.MeshStandardMaterial({ color: "#f3f2ee", roughness: 0.55, toneMapped: false });
-    for (const n of ["LIGHT_GUIDE", "LIGHT_GUIDE_RUNNER"]) paint(n, this.guide);
+    for (const n of ["LIGHT_GUIDE", "LIGHT_GUIDE_RUNNER"]) { const o = part(n); if (o) o.material = this.guide; }
     this.light();
 
     // B is the blue one, on top; A the red one. What hits one of them is that button's.

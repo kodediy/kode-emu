@@ -1,0 +1,54 @@
+// ui/route.js in node: where the wires go. node --test tests/test_route.mjs
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { even, hang, long, route } from "../ui/route.js";
+
+/** A box's six sides, or those not in @open, as a mesh. */
+function box([x0, y0, z0], [x1, y1, z1], open = []) {
+  const p = [0, 1, 2, 3, 4, 5, 6, 7].flatMap((i) => [i & 1 ? x1 : x0, i & 2 ? y1 : y0, i & 4 ? z1 : z0]);
+  const sides = { "-x": [0, 2, 6, 4], "+x": [1, 3, 7, 5], "-y": [0, 1, 5, 4], "+y": [2, 3, 7, 6], "-z": [0, 1, 3, 2], "+z": [4, 5, 7, 6] };
+  return { pos: Float32Array.from(p), index: Uint32Array.from(Object.entries(sides).filter(([s]) => !open.includes(s)).flatMap(([, [a, b, c, d]]) => [a, b, c, a, c, d])) };
+}
+const ribbon = (a, outA, b, outB, more) => ({ a, outA, longA: 0, b, outB, longB: 0, wires: 3, via: [], moves: false, ...more });
+const run = (ribbons, fixed, moving = []) => route({ fixed, moving, ribbons, front: null, floor: 0 });
+const isIn = (p, [x0, y0, z0], [x1, y1, z1]) => p[0] > x0 && p[0] < x1 && p[1] > y0 && p[1] < y1 && p[2] > z0 && p[2] < z1;
+const least = (p, to) => Math.min(...p.map((q) => Math.hypot(...q.map((v, i) => v - to[i]))));
+
+test("a wire goes round a piece, and never through it, not even inside it", () => {
+  const { paths: [p] } = run([ribbon([-40, 0, 20], [1, 0, 0], [40, 0, 20], [-1, 0, 0])], [box([-8, -30, 0], [8, 30, 60])]);
+  assert.ok(!p.some((q) => isIn(q, [-8, -30, 0], [8, 30, 60])), "it is outside");
+  assert.ok(long(p) > 95 && long(p) < 160, `round it, and no further: ${long(p)}`);
+  assert.deepEqual([p[0], p.at(-1)].map((q) => q.map(Math.round)), [[-40, 0, 20], [40, 0, 20]]);
+});
+
+test("out of a shell by the only side it has open", () => {
+  const { paths: [p] } = run([ribbon([0, 0, 15], [0, 0, 1], [70, 0, 15], [0, 0, 1])], [box([-25, -25, 5], [25, 25, 50], ["-y"])]);
+  const out = p.findIndex((q) => !isIn(q, [-25, -25, 5], [25, 25, 50]));
+  assert.ok(p[out][1] < -23, `it leaves at ${p[out]}`);
+});
+
+test("with no way out there is no way, and not one through the wall", () => {
+  assert.deepEqual(run([ribbon([0, 0, 25], [0, 0, 1], [70, 0, 15], [0, 0, 1])], [box([-25, -25, 5], [25, 25, 50])]).paths, [null]);
+});
+
+test("by the points a person gives", () => {
+  const by = [0, 35, 30], ask = (via) => run([ribbon([-40, 0, 20], [1, 0, 0], [40, 0, 20], [-1, 0, 0], { via })], []).paths[0];
+  assert.ok(least(ask([]), by) > 20);
+  assert.ok(least(ask([by]), by) < 3);
+});
+
+test("one that stays keeps off where a piece turns to", () => {
+  const I = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], up = (z) => [...I.slice(0, 14), z, 1];
+  const arm = { meshes: [box([-6, -20, 0], [6, 20, 12])], start: up(70), poses: [70, 60, 50, 40, 30, 20, 10, 0].map(up) };
+  const { paths: [p] } = run([ribbon([-50, 0, 12], [1, 0, 0], [50, 0, 12], [-1, 0, 0])], [], [arm]);
+  assert.ok(!p.some((q) => isIn(q, [-6, -20, 0], [6, 20, 90])), "it goes round all of its way");
+});
+
+test("one that hangs is no longer than it is, lies on the table and keeps out of things", () => {
+  const { fixed } = run([ribbon([-60, 0, 40], [1, 0, 0], [60, 0, 40], [-1, 0, 0])], [box([-10, -40, 0], [10, 40, 30])]);
+  const p = even([[-60, 0, 60], [60, 0, 60]], 60), each = 130 / 59;
+  // One end comes down and in, a little each time, as a servo takes it.
+  for (let k = 0; k <= 120; k++) { p[0] = [-60 + k / 6, 0, 60 - k / 4]; p[1] = [p[0][0] + each, 0, p[0][2]]; hang(p, { hold: [2, 2], each, clear: 2.5, floor: 0, grids: [{ grid: fixed }] }); }
+  assert.ok(long(p) < 135, `${long(p)}`);
+  assert.ok(!p.some((q) => q[2] < 0 || isIn(q, [-10, -40, 0], [10, 40, 30])));
+});

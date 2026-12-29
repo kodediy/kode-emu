@@ -85,6 +85,9 @@ const ES = {
   "There are {1} of {0}, but the circuit wires one: one is plugged in": "Hay {1} de {0}, pero el circuito conecta uno: se conecta uno",
   "{0} needs an analog pin and is on {1}. The analog ones are {2}": "{0} necesita un pin analógico y está en {1}. Los analógicos son {2}",
   "{0} and {1} are both on {2}: only one can be": "{0} y {1} están los dos en {2}: solo puede ir uno",
+  "There is something to know about the wires": "Hay algo que saber de los cables",
+  "There is no way for {0}'s wires that does not go through a piece: they need an opening": "Los cables de {0} no tienen por dónde pasar sin atravesar una pieza: necesitan una abertura",
+  "{0}'s wires do not fit where they have to go by, and touch a piece": "Los cables de {0} no caben por donde tienen que pasar y tocan una pieza",
   "The circuit does not fit the Kode Dot: {0}": "El circuito no encaja en el Kode Dot: {0}",
 };
 const es = (navigator.language || "").toLowerCase().startsWith("es");

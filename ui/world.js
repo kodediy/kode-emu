@@ -13,7 +13,6 @@ const BEHIND_MS = 34;
 const POSE = 7, SERVO = 3;
 /** The trail: its marks, how long it lasts, and how thick it is where the tip goes slowly. */
 const TRAIL = { most: 2400, ms: 14000, r: 0.0009, step: 0.0007 };
-const CABLE = ["SIG", "5V", "GND"], CABLE_COLOUR = { SIG: "#FF9A1F", "5V": "#D8262C", GND: "#5A3A22" };
 
 /** Kode's models, by what a site called kode:… names. */
 const MODELS = { "dc-motor": "kode-dc-motor", servo: "kode-servo", "tt-wheel": "tt-wheel" };
@@ -70,6 +69,8 @@ export class World {
     this.servos = [];     // [sent, is, torque] of each
     this.pieces = new Map();
     this.shapes = [];
+    this.drawn = [];      // each mesh of the project's: { mesh, from: its number, body }
+    this.seats = [];      // Kode's own models, by the site they are on: { name, body, model, pins }
     this.trailOn = true;
     stage.moving.push((dt) => this.move(dt));
   }
@@ -84,7 +85,6 @@ export class World {
     }));
     this.about.geoms.forEach((g, i) => this.draw(g, i, meshes));
     await Promise.all([this.kodeServos(), this.kodeModels()]);
-    this.wire();
     const tip = this.about.sites.find((s) => /^tip/i.test(s.name ?? ""));
     if (tip) this.trail(tip);
     this.bodies.forEach((o, i) => { const { pos, quat: q } = this.about.bodies[i].starts; o.position.set(...pos); o.quaternion.copy(quat(q)); });
@@ -130,6 +130,7 @@ export class World {
     this.bodies[g.body].add(m);
     if (unseen) { m.visible = false; m.raycast = () => {}; this.shapes.push(m); return; }
     m.castShadow = m.receiveShadow = true;
+    if (g.mesh !== null) this.drawn.push({ mesh: m, from: g.mesh, body: g.body });
 
     // Whose piece it is: a servo's, by the hinge on it; a printed part's; or the body's own.
     const servo = this.about.servos.findIndex((s) => this.about.bodies[s.moves].parent === g.body && g.mesh !== null);
@@ -161,12 +162,14 @@ export class World {
     await Promise.all(this.about.sites.map(async (s) => {
       const file = MODELS[/^kode:([^/]+)/.exec(s.name ?? "")?.[1]];
       if (!file) return;
-      const seat = new THREE.Group(), m = (await loader.loadAsync(`../models/${file}.glb`)).scene, piece = this.piece(s.body);
+      const seat = new THREE.Group(), piece = this.piece(s.body);
+      const [{ scene: m }, { pins }] = await Promise.all([loader.loadAsync(`../models/${file}.glb`), fetch(`../models/${file}.pins.json`).then((r) => r.json())]);
       seat.position.set(...s.pos);
       seat.quaternion.copy(quat(s.quat));
       m.rotation.x = Math.PI / 2;   // the file is y up
       seat.add(m);
       this.bodies[s.body].add(seat);
+      this.seats.push({ name: s.name, body: s.body, model: m, pins });
       // These are inside something or solid: clear plastic would only cost a second drawing of it all.
       m.traverse((o) => {
         if (!o.isMesh) return;
@@ -220,55 +223,6 @@ export class World {
       p.wires = Object.fromEntries([["GND", -half], ["5V", 0], ["SIG", half]].map(([pin, at]) => [pin,
         { at: new THREE.Vector3(x + at, -z, y).sub(new THREE.Vector3(...mesh.pos)).applyQuaternion(seat.quaternion), out: new THREE.Vector3(0, -1, 0).applyQuaternion(seat.quaternion) }]));
     }
-  }
-
-  /** Each servo's three wires, from where its model says they come out. */
-  wire() {
-    this.cables = [];
-    for (const p of this.pieces.values()) {
-      if (p.servo === undefined || !p.part.pins) continue;
-      const mesh = this.about.meshes[p.from], turn = quat(mesh.quat).invert();
-      // A point of the part's file, as MuJoCo keeps the mesh: scaled, centred and turned.
-      const inMesh = (at) => new THREE.Vector3(...at.map((v, i) => v * mesh.scale[i])).sub(new THREE.Vector3(...mesh.pos)).applyQuaternion(turn);
-      const box = p.mesh.geometry.boundingBox ?? (p.mesh.geometry.computeBoundingBox(), p.mesh.geometry.boundingBox);
-      for (const pin of CABLE) {
-        if (!p.part.pins[pin]) continue;
-        const at = p.wires?.[pin].at ?? inMesh(p.part.pins[pin]);
-        // Straight out of the side it is on.
-        const half = box.getSize(new THREE.Vector3()).multiplyScalar(0.5), off = at.clone().sub(box.getCenter(new THREE.Vector3())).divide(half);
-        const axis = ["x", "y", "z"].sort((a, b) => Math.abs(off[b]) - Math.abs(off[a]))[0];
-        const out = p.wires?.[pin].out ?? new THREE.Vector3().setComponent("xyz".indexOf(axis), Math.sign(off[axis]));
-        const cable = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({ color: CABLE_COLOUR[pin], roughness: 0.5 }));
-        cable.castShadow = true;
-        cable.raycast = () => {};
-        this.cables.push({ p, pin, at, out, cable, was: new THREE.Vector3(Infinity) });
-      }
-    }
-  }
-
-  /** The cables from the servos to @dot's sockets; again where an end has moved. */
-  join(dot, pinOf) {
-    this.cables?.forEach((c, i) => {
-      const { p, pin, at, out, cable, was } = c;
-      const from = p.mesh.localToWorld(at.clone());
-      const socket = pin === "SIG" ? pinOf(p.part.j3) : pin;
-      if (!socket || !dot.maker || (!dot.moved && from.distanceToSquared(was) < 0.01)) return;
-      const to = dot.socket(socket, p.servo);
-      if (!to) return;
-      was.copy(from);
-      const dir = p.mesh.localToWorld(at.clone().add(out)).sub(from).normalize();
-      const side = (CABLE.indexOf(pin) - 1) * 1.3;
-      // Out of the servo, down to rest on the table behind, and up into its socket.
-      const low = 2 + (i % 3) * 0.4;
-      const a = from.clone().addScaledVector(dir, 20), far = Math.min(from.z, to.z) - 18 - p.servo * 9 + side;
-      a.y = Math.max(a.y - 6, low);
-      const curve = new THREE.CatmullRomCurve3([from, from.clone().addScaledVector(dir, 7), a,
-        new THREE.Vector3(from.x + (to.x - from.x) * 0.35, Math.max(low, a.y * 0.3), Math.min(a.z, (a.z + far) / 2)),
-        new THREE.Vector3(from.x + (to.x - from.x) * 0.72, low + 5, far), to.clone().add(new THREE.Vector3(0, 20, -4 + side)), to.clone().add(new THREE.Vector3(0, 9, 0)), to]);
-      cable.geometry.dispose();
-      cable.geometry = new THREE.TubeGeometry(curve, 110, 0.55, 10);
-      if (!cable.parent) this.group.parent.add(cable);
-    });
   }
 
   /** Light where the tip has been, as in a long exposure: more where it goes slowly. */

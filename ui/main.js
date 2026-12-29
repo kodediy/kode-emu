@@ -12,8 +12,9 @@ import { el } from "./make.js";
 import { Opener } from "./open.js";
 import { Sound } from "./sound.js";
 import { Stage } from "./stage.js";
-import { num, t } from "./words.js";
+import { num, said, t } from "./words.js";
 import { Tries } from "./tries.js";
+import { Wires } from "./wires.js";
 import { World } from "./world.js";
 
 const $ = (id) => document.getElementById(id);
@@ -65,7 +66,11 @@ const rides = world?.site("dot");   // on what the scene moves, not on the table
 await Promise.all([dot.load(world?.site("robotics") ? "robotics" : now.j3.length > 0 && "maker"), world?.load()]);
 if (rides) (dot.seat = (group) => world.place(rides, group))(dot.group);
 // With no pose heard yet, the bodies are where the scene starts: the first pose comes with the clock.
-if (world) stage.moving.push(() => world.join(dot, (part) => { const p = now.j3.find((q) => q.name === part); return p && now.gpio(Object.values(p.pins)[0]); }));
+if (world) {
+  stage.scene.updateMatrixWorld(true);
+  world.wires = new Wires(world, dot, (lines) => opener.notice(t("There is something to know about the wires"), lines.map(([text, x]) => said({ text, with: [x] })), t("Got it")));
+  stage.moving.push(() => world.wires.follow());
+}
 
 const boxes = {
   dot: () => new THREE.Box3().setFromObject(dot.glass).expandByVector(new THREE.Vector3(8, 4, 26)).translate(new THREE.Vector3(0, 0, 10)),

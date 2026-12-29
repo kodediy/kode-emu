@@ -23,7 +23,7 @@ export class Advanced {
       servos.length ? el("table", {}, el("thead", {}, el("tr", {}, ...["Servo", "sent", "is at", "force"].map((h) => el("th", {}, t(h))))), rows) : null,
       world ? el("div", {}, el("h3", {}, t("Show")),
         toggle(t("What the physics sees"), false, (on) => world.shapes.forEach((s) => { s.visible = on; })),
-        toggle(t("Wires"), true, (on) => world.cables?.forEach((c) => { c.cable.visible = on; }))) : null,
+        toggle(t("Wires"), true, (on) => world.wires?.show(on))) : null,
       el("div.console", {}, el("h3", {}, t("Console")), this.log, type)].filter(Boolean));
 
     link.on("console", (line) => { this.waiting.push(line); if (this.waiting.length > KEPT) this.waiting.shift(); });

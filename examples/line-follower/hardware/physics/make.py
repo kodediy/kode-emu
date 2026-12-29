@@ -37,6 +37,7 @@ def track() -> str:
         put(x, y, WIDE, 70, 0)
     return f"""<!-- Made by make.py: a white sheet and black tape {WIDE} mm wide. -->
 <mujoco>
+  <compiler angle="radian"/>
   <default><default class="tape"><geom type="box" contype="0" conaffinity="0" group="1" rgba=".035 .035 .04 1"/></default></default>
   <worldbody>
     <geom name="sheet" type="box" contype="0" conaffinity="0" group="1" rgba=".95 .95 .94 1" pos="0 0 .00005" size="{(X + R + 32) / 1000} {(R + 45) / 1000} .00005"/>

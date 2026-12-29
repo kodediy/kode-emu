@@ -77,6 +77,19 @@ const ES = {
   "It has several apps, and this is {0}. To try another, open its .bin: {1}": "Tiene varias apps, y esta es {0}. Para probar otra, abre su .bin: {1}",
   "{0} weighs {1} MB, and kode push leaves out what is over 10: whoever gets the project will not have it": "{0} pesa {1} MB, y kode push deja fuera lo que pasa de 10: a quien reciba el proyecto no le llegará",
   "{0} is badly written: line {1}, column {2}": "{0} está mal escrito: línea {1}, columna {2}",
+  "hardware/parts.json does not say its version: it is taken for {0}": "hardware/parts.json no dice su versión: se toma por la {0}",
+  "This project has version {0} of the format, and this Kode Emu reads up to {1}: get the newest Kode Emu": "Este proyecto usa la versión {0} del formato, y este Kode Emu lee hasta la {1}: consigue el último Kode Emu",
+  "The version in hardware/parts.json has to be a whole number, such as {0}": "La versión en hardware/parts.json tiene que ser un número entero, como {0}",
+  "{0} is a {1}, which is not in Kode's library. It has: {2}": "{0} es {1}, que no está en la librería de Kode. Tiene: {2}",
+  "{0} would be called {1}, or {1}- and which of them it is": "{0} debería llamarse {1}, o {1}- y cuál de ellos es",
+  "{0} would be written in lowercase, with hyphens": "{0} debería ir en minúsculas y con guiones",
+  "{0} has to say either part or print, and only one of them": "{0} tiene que llevar part o print, y solo uno de los dos",
+  "{0} has no option called {1}": "{0} no tiene ninguna opción llamada {1}",
+  "{0} cannot be {1}. It can be: {2}": "{0} no puede ser {1}. Puede ser: {2}",
+  "{0}: {1} is not in the format, and does nothing": "{0}: {1} no está en el formato y no hace nada",
+  "{0} is not there: {1}": "Falta el archivo de {0}: {1}",
+  "Kode Emu only shows {0} so far, a {1}: the app will not notice it": "De momento Kode Emu solo enseña {0} ({1}): la app no lo notará",
+  "{0} was compiled for other wires than the circuit has now: compile it again": "{0} se compiló con otros cables que los que tiene ahora el circuito: vuelve a compilarla",
   "{0} asks to be emulated as {1}, which Kode Emu does not have. It has: {2}": "{0} pide emularse como {1}, y Kode Emu no tiene esa pieza. Tiene: {2}",
   "hardware/parts.json has no list of parts": "hardware/parts.json no tiene la lista de piezas",
   "A part in hardware/parts.json has no id": "En hardware/parts.json hay una pieza sin id",
@@ -88,7 +101,6 @@ const ES = {
   "{0} has no power, so it does nothing: wire it to {1}": "A {0} no le llega corriente y no hace nada: falta su cable a {1}",
   "{0} is taken for a {1} by its name": "{0}: por su nombre, se ha tomado como {1}",
   "There are {1} of {0}, but the circuit wires one: one is plugged in": "Hay {1} de {0}, pero el circuito conecta uno: se conecta uno",
-  "The parts list has {0} wires and the circuit needs {1}": "La lista de piezas tiene {0} cables y el circuito necesita {1}",
   "{0} needs an analog pin and is on {1}. The analog ones are {2}": "{0} necesita un pin analógico y está en {1}. Los analógicos son {2}",
   "{0} and {1} are both on {2}: only one can be": "{0} y {1} están los dos en {2}: solo puede ir uno",
   "There is something to know about the wires": "Hay algo que saber de los cables",
@@ -99,6 +111,9 @@ const ES = {
 };
 const es = (navigator.language || "").toLowerCase().startsWith("es");
 document.documentElement.lang = es ? "es" : "en";
+
+/** What people call a part of a project, in the window's language. */
+export const called = (p) => p?.names?.[es ? "es" : "en"] ?? p?.name;
 
 /** @text in the window's language, its {x} filled with @x. */
 export const t = (text, x) => ((es && ES[text]) || text).replace("{x}", () => x);

@@ -130,12 +130,16 @@ pub fn project(dir: &Path, app: Option<PathBuf>) -> Result<Opened, Said> {
         .unwrap_or_else(|| Err(said!("{0} is not a Kode project: it has no hardware/parts.json", name(dir))))?;
     let mut notes = kode.notes.clone();
     notes.extend(kode.too_big());
+    kode.write_pins();
     let app = match app {
         Some(app) => app,
         None => kode.app(&mut notes)?,
     };
     let image = read_app(&app)?;
     notes.extend(notes_of(&image, &app));
+    if kode.stale(&app) {
+        notes.push(said!("{0} was compiled for other wires than the circuit has now: compile it again", name(&app)));
+    }
     crate::design::refresh(kode.root(), &kode.turns(), &mut notes);
     if let Some(scene) = kode.scene() {
         let wired = parts::wired(&kode.j3);
@@ -368,6 +372,7 @@ mod tests {
             include_str!("kode_project.rs"),
             include_str!("connect.rs"),
             include_str!("design.rs"),
+            include_str!("format.rs"),
         ] {
             let source = source.split("#[cfg(test)]").next().unwrap();
             for text in source.split("said!(").skip(1).filter_map(|s| s.trim_start().strip_prefix('"')) {

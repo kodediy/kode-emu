@@ -6,6 +6,8 @@ import { el, slider, toggle } from "./make.js";
 import { num, weight, t } from "./words.js";
 
 const deg = (r) => r * 180 / Math.PI;
+/** A LED's light, by its option in the library. */
+const LAMPS = { red: "#FF4B3E", green: "#35C759", blue: "#2F7DFF", yellow: "#FFC400", white: "#FFF6DC" };
 
 export class Cards {
   constructor(stage, link, dot, world, now) {
@@ -112,6 +114,8 @@ export class Cards {
     const shows = el("span.shows"), out = [shows], state = () => now.parts[p.name] ?? {};
     if (p.kind === "led") {
       const lamp = el("i.lamp"), at = el("span.num");
+      const colour = LAMPS[now.opened?.parts?.find((q) => q.j3 === p.name)?.options?.color];
+      if (colour) lamp.style.setProperty("--colour", colour);
       shows.append(lamp, at);
       live.push(() => { const b = Number(state().brightness ?? 0); lamp.style.setProperty("--on", b); at.textContent = `${num(b * 100)} %`; });
     } else if (state().angle !== undefined || p.kind === "sg90") {

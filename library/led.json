@@ -1,0 +1,15 @@
+{
+  "part": "kode:led",
+  "name": {"en": "LED", "es": "LED"},
+  "summary": {
+    "en": "A small light. It needs a resistor on its way.",
+    "es": "Una luz pequeña. Necesita una resistencia en su camino."
+  },
+  "kind": "light",
+  "provisional": true,
+  "model": null,
+  "acts_as": "led",
+  "pins": [{"name": "A", "type": "digital"}, {"name": "K", "type": "ground"}],
+  "options": {"color": {"values": ["red", "green", "blue", "yellow", "white"], "default": "red"}},
+  "figures": {}
+}

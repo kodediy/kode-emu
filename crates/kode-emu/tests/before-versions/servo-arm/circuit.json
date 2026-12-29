@@ -1,0 +1,10 @@
+{
+  "connections": [
+    { "from": "shoulder.SIG", "to": "maker.GPIO12", "function": "pwm" },
+    { "from": "shoulder.5V", "to": "maker.5V", "function": "power" },
+    { "from": "shoulder.GND", "to": "maker.GND", "function": "ground" },
+    { "from": "elbow.SIG", "to": "maker.GPIO13", "function": "pwm" },
+    { "from": "elbow.5V", "to": "maker.5V", "function": "power" },
+    { "from": "elbow.GND", "to": "maker.GND", "function": "ground" }
+  ]
+}

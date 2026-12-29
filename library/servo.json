@@ -1,0 +1,43 @@
+{
+  "part": "kode:servo",
+  "name": {"en": "Micro servo", "es": "Micro servo"},
+  "summary": {
+    "en": "Turns to the angle the app asks for, 180 degrees in all, and holds it there.",
+    "es": "Gira hasta el ángulo que pide la app, 180 grados en total, y se queda ahí."
+  },
+  "kind": "motor",
+  "provisional": false,
+  "model": "kode-servo.glb",
+  "acts_as": "sg90",
+  "pins": [
+    {"name": "GND", "type": "ground", "in_model": "CABLE"},
+    {"name": "5V", "type": "supply", "in_model": "CABLE"},
+    {"name": "SIG", "type": "pwm", "in_model": "CABLE"}
+  ],
+  "options": {},
+  "figures": {
+    "weight": {
+      "value": 13.4,
+      "unit": "g",
+      "origin": "datasheet",
+      "source": "MG90S data sheet; Kode's own servo is not weighed yet"
+    },
+    "torque": {
+      "value": 0.1765,
+      "unit": "N m",
+      "origin": "datasheet",
+      "source": "MG90S data sheet, at 4.8 V; Kode's own servo is not measured yet"
+    },
+    "speed": {
+      "value": 100,
+      "unit": "rpm",
+      "origin": "datasheet",
+      "source": "MG90S data sheet, at 4.8 V; Kode's own servo is not measured yet. 0.1 s for 60 degrees, with no load"
+    },
+    "voltage": {"value": 5, "unit": "V", "origin": "datasheet", "source": "MG90S data sheet: 4.8 to 6 V"}
+  },
+  "shapes": [
+    {"type": "box", "pos": [0, 0.0054, 0.0114], "size": [0.0061, 0.0114, 0.0114]},
+    {"type": "box", "pos": [0, 0.0054, 0.01725], "size": [0.0061, 0.01625, 0.00125]}
+  ]
+}

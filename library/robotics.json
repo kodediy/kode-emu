@@ -1,0 +1,43 @@
+{
+  "part": "kode:robotics",
+  "name": {"en": "Robotics module", "es": "Módulo Robotics"},
+  "summary": {
+    "en": "Plugs into the Kode Dot and moves two TT motors and a servo, with room for sensors.",
+    "es": "Se enchufa al Kode Dot y mueve dos motores TT y un servo, con sitio para sensores."
+  },
+  "kind": "module",
+  "provisional": false,
+  "model": "robotics-module.glb",
+  "acts_as": "robotics",
+  "pins": [
+    {"name": "GND", "type": "ground", "group": "servo", "at": [[-0.0185, 0.004, -0.01164]]},
+    {"name": "5V", "type": "supply", "group": "servo", "at": [[-0.0185, 0.004, -0.0091]]},
+    {"name": "GPIO11", "type": "pwm", "group": "servo", "at": [[-0.0185, 0.004, -0.00656]]},
+    {"name": "GND", "type": "ground", "group": "I2C", "at": [[-0.0185, 0.0101, -0.00152]]},
+    {"name": "GPIO10", "type": "digital", "group": "I2C", "at": [[-0.0185, 0.0101, 0.00102]]},
+    {"name": "GPIO9", "type": "i2c", "group": "I2C", "at": [[-0.0185, 0.0101, 0.00356]]},
+    {"name": "GPIO8", "type": "i2c", "group": "I2C", "at": [[-0.0185, 0.0101, 0.0061]]},
+    {"name": "3V3", "type": "supply", "group": "I2C", "at": [[-0.0185, 0.0101, 0.00864]]},
+    {"name": "3V3", "type": "supply", "group": "sensors", "at": [[0.0185, 0.0101, 0.0051]]},
+    {"name": "GPIO15", "type": "digital", "group": "sensors", "at": [[0.0185, 0.0101, 0.00256]]},
+    {"name": "GPIO16", "type": "analog", "group": "sensors", "at": [[0.0185, 0.0101, 2e-05]]},
+    {"name": "GPIO17", "type": "analog", "group": "sensors", "at": [[0.0185, 0.0101, -0.00252]]},
+    {"name": "GPIO18", "type": "analog", "group": "sensors", "at": [[0.0185, 0.0101, -0.00506]]},
+    {"name": "GND", "type": "ground", "group": "sensors", "at": [[0.0185, 0.0101, -0.0076]]},
+    {"name": "AOUT1", "type": "motor", "group": "motor A", "at": [[0.00823, 0.0044, -0.0218]]},
+    {"name": "AOUT2", "type": "motor", "group": "motor A", "at": [[0.01204, 0.0044, -0.0218]]},
+    {"name": "BOUT1", "type": "motor", "group": "motor B", "at": [[-0.01225, 0.0044, -0.0218]]},
+    {"name": "BOUT2", "type": "motor", "group": "motor B", "at": [[-0.00844, 0.0044, -0.0218]]}
+  ],
+  "options": {},
+  "figures": {
+    "weight": {"value": 20, "unit": "g", "origin": "estimate", "source": "Claude's guess: to be weighed"},
+    "motor_current": {
+      "value": 0.4,
+      "unit": "A",
+      "origin": "datasheet",
+      "source": "Kode's schematic: a resistor at the bridge stops each motor there"
+    }
+  },
+  "shapes": [{"type": "box", "pos": [0, 0, 0.00293], "size": [0.0235, 0.0226, 0.006]}]
+}

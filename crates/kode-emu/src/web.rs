@@ -48,6 +48,7 @@ pub fn app(bridge: Arc<Bridge>) -> Router {
         .route("/api/scene/mesh/{i}", get(scene_mesh))
         .route("/api/scene/look/{i}", get(scene_look))
         .route("/api/project", get(project))
+        .route("/api/library", get(library))
         .route("/api/project/file", get(project_read).put(project_write))
         .route("/api/project/run", post(project_run))
         .route("/api/apps", get(apps))
@@ -220,6 +221,14 @@ async fn scene(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Respons
         Some(t) => Json(json!({"scene": t.scene(), "project": bridge.cfg.about})).into_response(),
         None => refuse(StatusCode::NOT_FOUND, "nothing on this table moves"),
     }
+}
+
+/// Kode's parts, each as `library/` has it, with where its pins are.
+async fn library(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Response {
+    if !bridge.origin_ok(origin(&headers)) {
+        return forbidden();
+    }
+    Json(crate::library::catalogue(&web_dir().join("models"))).into_response()
 }
 
 /// What is open: `kind` (a "project", an "app" by itself, or "other"), its

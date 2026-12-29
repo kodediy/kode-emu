@@ -31,7 +31,9 @@ pub fn guide() -> String {
         let inputs = if inputs.is_empty() { "none".into() } else { inputs.join(", ") };
         parts.push_str(&format!("| `{}` | {} | {} | {inputs} |\n", k.id, k.label, pins.join(", ")));
     }
-    include_str!("../../../docs/MAKING.md").replace("<!-- PARTS -->\n", &parts)
+    include_str!("../../../docs/MAKING.md")
+        .replace("<!-- PARTS -->\n", &parts)
+        .replace("<!-- LIBRARY -->\n", &crate::library::rows())
 }
 
 // ---- talking to it -------------------------------------------------------------

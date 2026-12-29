@@ -11,14 +11,8 @@ import { RoundedBoxGeometry } from "./vendor/RoundedBoxGeometry.js";
 const V = (...a) => new THREE.Vector3(...a), M = () => new THREE.Matrix4();
 const MM = M().makeScale(1000, 1000, 1000);
 
-/** The Robotics' connectors, by its schematic and model: mm in the model's frame, y out of the board. */
-const ROBOTICS = [
-  { row: ["GND", "5V", "GPIO11"], at: (i) => [-18.5, 4, -11.64 + 2.54 * i], plug: "row" },
-  { row: ["GND", "GPIO10", "GPIO9", "GPIO8", "3V3"], at: (i) => [-18.5, 10.1, -1.52 + 2.54 * i], plug: "one" },
-  { row: ["3V3", "GPIO15", "GPIO16", "GPIO17", "GPIO18", "GND"], at: (i) => [18.5, 10.1, 5.1 - 2.54 * i], plug: "one" },
-  { row: ["AOUT1", "AOUT2"], at: (i) => [8.23 + 3.81 * i, 4.4, -21.8], out: [0, 0, -1] },
-  { row: ["BOUT1", "BOUT2"], at: (i) => [-12.25 + 3.81 * i, 4.4, -21.8], out: [0, 0, -1] },
-];
+/** How a wire goes into each of the Robotics' connectors; their pins are in the library. */
+const PLUGS = { servo: { plug: "row" }, "motor A": { out: [0, 0, -1] }, "motor B": { out: [0, 0, -1] } };
 /** A plug on a header's pin, or in a socket. */
 const PLUG = 14;
 /** The sides of a wire as it is drawn. */
@@ -46,6 +40,9 @@ export class Wires {
     this.read();
     if (this.ribbons.length) this.lay();
   }
+
+  /** What the library says of @part, such as kode:servo. */
+  library(part) { return this.world.library.find((p) => p.part === part); }
 
   show(on) { this.shown = this.group.visible = on; }
 
@@ -101,7 +98,7 @@ export class Wires {
   leaves(part) {
     if (!part) return null;
     const { world } = this, { about } = world;
-    const seat = world.seats?.find((s) => s.name.endsWith(`/${part.id}`) && /^kode:(servo|dc-motor)\//.test(s.name));
+    const seat = world.seats?.find((s) => s.name.endsWith(`/${part.id}`) && /^kode:(servo|tt-motor|dc-motor)\//.test(s.name));
     if (seat) {
       const pins = seat.pins, servo = seat.name.startsWith("kode:servo");
       const at = servo ? [["GND", -0.0011], ["5V", 0], ["SIG", 0.0011]].map(([n, x]) => [n, V(...pins.CABLE[0]).add(V(x, 0, 0))]) : [["1", pins.A[0]], ["2", pins.B[0]]].map(([n, p]) => [n, V(...p)]);
@@ -110,12 +107,16 @@ export class Wires {
     const piece = [...world.pieces.values()].find((p) => p.servo !== undefined && p.part?.id === part.id);
     if (piece?.wires) return { kind: "servo", on: piece.mesh, body: piece.body, out: Object.values(piece.wires)[0].out, long: 0, pins: Object.fromEntries(Object.entries(piece.wires).map(([n, w]) => [n, w.at])) };
     const drawn = piece ? { mesh: piece.mesh, from: piece.from, body: piece.body } : world.drawn.find((d) => world.partOf(d.from)(part));
-    if (!drawn || !part.pins) return null;
+    // One that the library has no model of yet has its pins from the middle of what is drawn.
+    const own = part.pins ? null : this.library(part.part)?.pins.filter((p) => p.at.length);
+    if (!drawn || !(part.pins || own?.length)) return null;
     // Points of the part's file, as MuJoCo keeps the mesh: scaled, centred and turned.
     const { pos, quat: [w, x, y, z], scale } = about.meshes[drawn.from], turn = new THREE.Quaternion(x, y, z, w).invert();
-    const pins = Object.fromEntries(Object.entries(part.pins).map(([n, at]) => [n, V(...at.map((v, i) => v * scale[i])).sub(V(...pos)).applyQuaternion(turn)]));
     // Straight out of the side they are on.
-    const g = drawn.mesh.geometry, box = g.boundingBox ?? (g.computeBoundingBox(), g.boundingBox), mid = Object.values(pins).reduce((s, p) => s.add(p), V()).divideScalar(Object.keys(pins).length);
+    const g = drawn.mesh.geometry, box = g.boundingBox ?? (g.computeBoundingBox(), g.boundingBox), middle = box.getCenter(V());
+    const pins = Object.fromEntries(own ? own.map((p) => [p.name, V(...p.at[0]).applyQuaternion(turn).add(middle)])
+      : Object.entries(part.pins).map(([n, at]) => [n, V(...at.map((v, i) => v * scale[i])).sub(V(...pos)).applyQuaternion(turn)]));
+    const mid = Object.values(pins).reduce((s, p) => s.add(p), V()).divideScalar(Object.keys(pins).length);
     const off = mid.sub(box.getCenter(V())).divide(box.getSize(V()).multiplyScalar(0.5)), axis = ["x", "y", "z"].sort((a, b) => Math.abs(off[b]) - Math.abs(off[a]))[0];
     return { kind: piece ? "servo" : "part", on: drawn.mesh, body: drawn.body, out: V().setComponent("xyz".indexOf(axis), Math.sign(off[axis])), long: piece ? 0 : 4, pins };
   }
@@ -123,9 +124,13 @@ export class Wires {
   /** Where @wires go into the module: each its .b, in the module's frame. */
   arrives(wires, used) {
     if (this.dot.module === "robotics") {
-      const most = ROBOTICS.map((c) => [wires.filter((w) => c.row.includes(w.to)).length, c]).sort((a, b) => b[0] - a[0])[0][1];
-      for (const w of wires) if (most.row.includes(w.to)) w.b = V(...most.at(most.row.indexOf(w.to))).multiplyScalar(0.001);
-      return { on: this.dot.maker, out: V(...(most.out ?? [0, 1, 0])), long: most.plug ? PLUG : 0, plug: most.plug };
+      // All to the connector that has most of them.
+      const pins = this.library("kode:robotics")?.pins ?? [], groups = [...new Set(pins.map((p) => p.group))];
+      const at = (group, w) => pins.find((p) => p.group === group && p.name === w.to)?.at[0];
+      const most = groups.map((g) => [wires.filter((w) => at(g, w)).length, g]).sort((a, b) => b[0] - a[0])[0]?.[1];
+      for (const w of wires) if (at(most, w)) w.b = V(...at(most, w));
+      const { out = [0, 1, 0], plug = PLUGS[most]?.out ? undefined : "one" } = PLUGS[most] ?? {};
+      return { on: this.dot.maker, out: V(...out), long: plug ? PLUG : 0, plug };
     }
     for (const w of wires) {
       const holes = this.dot.pins[w.to];

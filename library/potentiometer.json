@@ -1,0 +1,15 @@
+{
+  "part": "kode:potentiometer",
+  "name": {"en": "Potentiometer", "es": "Potenciómetro"},
+  "summary": {
+    "en": "A knob: its middle pin gives more or less voltage as it turns.",
+    "es": "Un mando: su pin del medio da más o menos voltaje según gira."
+  },
+  "kind": "input",
+  "provisional": true,
+  "model": null,
+  "acts_as": "potentiometer",
+  "pins": [{"name": "VCC", "type": "supply"}, {"name": "W", "type": "analog"}, {"name": "GND", "type": "ground"}],
+  "options": {},
+  "figures": {}
+}

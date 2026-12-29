@@ -1,0 +1,15 @@
+{
+  "part": "kode:mesh",
+  "name": {"en": "Mesh module", "es": "Módulo Mesh"},
+  "summary": {
+    "en": "Plugs into the Kode Dot and gives it long range radio. Kode Emu only shows it so far.",
+    "es": "Se enchufa al Kode Dot y le da radio de largo alcance. De momento Kode Emu solo lo enseña."
+  },
+  "kind": "module",
+  "provisional": false,
+  "model": "mesh-module.glb",
+  "acts_as": null,
+  "pins": [],
+  "options": {},
+  "figures": {}
+}

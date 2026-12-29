@@ -1,0 +1,13 @@
+{
+  "title": "Dimmer",
+  "summary": "A light with a knob: turn it to dim the light, press the button to turn it off.",
+  "parts": [
+    { "id": "dot", "name": "Kode Dot", "kind": "board", "qty": 1, "owned": true, "model": "kode:dot" },
+    { "id": "maker", "name": "Maker module", "kind": "module", "qty": 1, "model": "kode:maker" },
+    { "id": "light", "name": "Red LED", "kind": "led", "qty": 1 },
+    { "id": "resistor", "name": "330 ohm resistor", "kind": "passive", "qty": 1 },
+    { "id": "knob", "name": "Potentiometer 10k", "kind": "sensor", "qty": 1 },
+    { "id": "switch", "name": "Push button", "kind": "button", "qty": 1 },
+    { "id": "wires", "name": "Jumper wires", "kind": "cable", "qty": 7 }
+  ]
+}

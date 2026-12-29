@@ -1,0 +1,12 @@
+{
+  "part": "kode:button",
+  "name": {"en": "Push button", "es": "Botón"},
+  "summary": {"en": "Joins its two pins while it is held.", "es": "Une sus dos pines mientras se mantiene pulsado."},
+  "kind": "input",
+  "provisional": true,
+  "model": null,
+  "acts_as": "pushbutton",
+  "pins": [{"name": "1", "type": "digital"}, {"name": "2", "type": "ground"}],
+  "options": {},
+  "figures": {}
+}

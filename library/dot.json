@@ -1,0 +1,34 @@
+{
+  "part": "kode:dot",
+  "name": {"en": "Kode Dot", "es": "Kode Dot"},
+  "summary": {
+    "en": "The computer: its screen, its battery and the app that rules the rest.",
+    "es": "El ordenador: la pantalla, la batería y la app que manda en lo demás."
+  },
+  "kind": "board",
+  "provisional": false,
+  "model": "kode-dot.glb",
+  "acts_as": null,
+  "pins": [
+    {"name": "5V", "type": "supply", "group": "power"},
+    {"name": "3V3", "type": "supply", "group": "power"},
+    {"name": "GND", "type": "ground", "group": "power"},
+    {"name": "IO8", "type": "digital", "group": "signals"},
+    {"name": "IO9", "type": "digital", "group": "signals"},
+    {"name": "IO10", "type": "digital", "group": "signals"},
+    {"name": "IO11", "type": "digital", "group": "signals"},
+    {"name": "IO12", "type": "digital", "group": "signals"},
+    {"name": "IO13", "type": "digital", "group": "signals"},
+    {"name": "IO14", "type": "digital", "group": "signals"},
+    {"name": "IO15", "type": "digital", "group": "signals"},
+    {"name": "IO16", "type": "analog", "group": "signals"},
+    {"name": "IO17", "type": "analog", "group": "signals"},
+    {"name": "IO18", "type": "analog", "group": "signals"},
+    {"name": "IO19", "type": "analog", "group": "signals"},
+    {"name": "IO20", "type": "analog", "group": "signals"},
+    {"name": "IO21", "type": "analog", "group": "signals"}
+  ],
+  "options": {},
+  "figures": {"weight": {"value": 85, "unit": "g", "origin": "estimate", "source": "Claude's guess: to be weighed"}},
+  "shapes": [{"type": "box", "pos": [0, -0.01118, -0.00975], "size": [0.0233, 0.03852, 0.00975]}]
+}

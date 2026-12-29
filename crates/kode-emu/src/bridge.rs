@@ -1516,7 +1516,7 @@ impl Bridge {
                 ));
             }
             for p in st.j3.iter().filter(|p| !t.drawn(&p.name)) {
-                let model = if crate::parts::is_servo(p) { "servo" } else { "dc-motor" };
+                let model = if crate::parts::is_servo(p) { "servo" } else { "tt-motor" };
                 wrong.push(format!(
                     "{} is not drawn as it is: put a <site name=\"kode:{model}/{0}\"> on the body that carries it, where its shaft is",
                     p.name

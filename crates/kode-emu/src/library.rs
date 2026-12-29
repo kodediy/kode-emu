@@ -1,0 +1,255 @@
+//! Kode's parts, one file each in `library/`: what a project may ask for with
+//! `"part": "kode:servo"`. Each says what it is called, the pins it has, the
+//! options it is bought with, and its figures with where each comes from. The
+//! reading of a project, the design's weights, the guide of an AI and the page
+//! all go by it, so nothing of a part is said twice.
+
+use std::path::Path;
+use std::sync::OnceLock;
+
+use serde_json::{json, Map, Value};
+
+use crate::parts::{self, Kind};
+
+const PREFIX: &str = "kode:";
+
+/// In the order they are shown.
+const FILES: [(&str, &str); 15] = [
+    ("dot", include_str!("../../../library/dot.json")),
+    ("maker", include_str!("../../../library/maker.json")),
+    ("robotics", include_str!("../../../library/robotics.json")),
+    ("camera", include_str!("../../../library/camera.json")),
+    ("mesh", include_str!("../../../library/mesh.json")),
+    ("fck", include_str!("../../../library/fck.json")),
+    ("servo", include_str!("../../../library/servo.json")),
+    ("tt-motor", include_str!("../../../library/tt-motor.json")),
+    ("tt-wheel", include_str!("../../../library/tt-wheel.json")),
+    ("line-sensor", include_str!("../../../library/line-sensor.json")),
+    ("distance-sensor", include_str!("../../../library/distance-sensor.json")),
+    ("led", include_str!("../../../library/led.json")),
+    ("button", include_str!("../../../library/button.json")),
+    ("potentiometer", include_str!("../../../library/potentiometer.json")),
+    ("resistor", include_str!("../../../library/resistor.json")),
+];
+
+/// One part: its file, read.
+#[derive(Debug)]
+pub struct Part {
+    /// Its name in the library, `servo`: what a project's id begins with.
+    pub short: &'static str,
+    file: Value,
+}
+
+/// Every part.
+pub fn all() -> &'static [Part] {
+    static ALL: OnceLock<Vec<Part>> = OnceLock::new();
+    ALL.get_or_init(|| {
+        let read = |(short, text): &(&'static str, &str)| Part {
+            short,
+            file: serde_json::from_str(text).unwrap_or_else(|e| panic!("library/{short}.json: {e}")),
+        };
+        FILES.iter().map(read).collect()
+    })
+}
+
+/// The part a project calls @part: `kode:servo`. `kode:dc-motor` is what the
+/// motor was called before it had this name.
+pub fn part(part: &str) -> Option<&'static Part> {
+    let short = part.strip_prefix(PREFIX)?;
+    let short = if short == "dc-motor" { "tt-motor" } else { short };
+    all().iter().find(|p| p.short == short)
+}
+
+impl Part {
+    /// `kode:servo`.
+    pub fn name(&self) -> String {
+        format!("{PREFIX}{}", self.short)
+    }
+
+    /// What people call it, in each language.
+    pub fn names(&self) -> &Value {
+        &self.file["name"]
+    }
+
+    pub fn kind(&self) -> &str {
+        self.file["kind"].as_str().unwrap_or("")
+    }
+
+    /// Which of kode-emu's parts it is; None, nothing the app would notice.
+    pub fn acts_as(&self) -> Option<&'static Kind> {
+        self.file["acts_as"].as_str().and_then(parts::kind)
+    }
+
+    /// Its pins, once each.
+    pub fn pins(&self) -> Vec<&str> {
+        let mut pins: Vec<&str> = vec![];
+        for p in self.file["pins"].as_array().into_iter().flatten().filter_map(|p| p["name"].as_str()) {
+            if !pins.contains(&p) {
+                pins.push(p);
+            }
+        }
+        pins
+    }
+
+    pub fn options(&self) -> &Map<String, Value> {
+        self.file["options"].as_object().expect("a part's options")
+    }
+
+    /// What it weighs and touches with, in MuJoCo's words and in the frame of
+    /// the site that says where it is (docs/MAKING.md).
+    pub fn geoms(&self) -> Option<Vec<String>> {
+        let shapes = self.file["shapes"].as_array()?;
+        let mut kg = self.file["figures"]["weight"]["value"].as_f64().unwrap_or(0.0) / 1000.0;
+        let numbers = |v: &Value| {
+            let each: Vec<String> = v.as_array().into_iter().flatten().map(ToString::to_string).collect();
+            each.join(" ")
+        };
+        let geom = |s: &Value| {
+            let mass = std::mem::take(&mut kg);
+            let mut g = format!(
+                r#"<geom type="{}" pos="{}" size="{}" mass="{mass}""#,
+                s["type"].as_str().unwrap_or("box"),
+                numbers(&s["pos"]),
+                numbers(&s["size"])
+            );
+            if s["friction"].is_array() {
+                g += &format!(r#" friction="{}""#, numbers(&s["friction"]));
+            }
+            g += r#" group="3""#;
+            // Inside what holds it: it weighs, and touches nothing.
+            if s["touches"] == json!(false) {
+                g += r#" contype="0" conaffinity="0""#;
+            }
+            g + "/>"
+        };
+        Some(shapes.iter().map(geom).collect())
+    }
+
+    /// Its file, with where each pin is in its 3D model, in metres: @models is
+    /// the folder of the models, which know it for some.
+    fn said(&self, models: &Path) -> Value {
+        let mut said = self.file.clone();
+        if let Some(o) = said.as_object_mut() {
+            o.remove("shapes");
+        }
+        let model = self.file["model"].as_str().unwrap_or("").trim_end_matches(".glb");
+        let text = std::fs::read_to_string(models.join(format!("{model}.pins.json"))).unwrap_or_default();
+        let there: Value = serde_json::from_str(&text).unwrap_or_default();
+        for p in said["pins"].as_array_mut().into_iter().flatten() {
+            let called = p["in_model"].as_str().or(p["name"].as_str()).unwrap_or("").to_string();
+            if p["at"].is_null() {
+                p["at"] = there["pins"].get(&called).cloned().unwrap_or_else(|| json!([]));
+            }
+            if let Some(p) = p.as_object_mut() {
+                p.remove("in_model");
+            }
+        }
+        said
+    }
+}
+
+/// The whole library, for a page: `GET /api/library`.
+pub fn catalogue(models: &Path) -> Value {
+    json!({"parts": all().iter().map(|p| p.said(models)).collect::<Vec<_>>()})
+}
+
+/// The same for the guide, as a table's rows.
+pub fn rows() -> String {
+    let row = |p: &Part| {
+        let options: Vec<String> = p
+            .options()
+            .iter()
+            .map(|(name, o)| {
+                let values: Vec<String> = o["values"].as_array().into_iter().flatten().map(value).collect();
+                format!("`{name}`: {} ({} if not said)", values.join(", "), value(&o["default"]))
+            })
+            .collect();
+        let en = |v: &Value| v["en"].as_str().unwrap_or("").to_string();
+        let stand_in = if p.file["provisional"] == json!(true) { " (provisional)" } else { "" };
+        format!(
+            "| `{}` | {}{stand_in}. {} | {} | {} |\n",
+            p.name(),
+            en(p.names()),
+            en(&p.file["summary"]),
+            p.pins().join(", "),
+            options.join("; ")
+        )
+    };
+    all().iter().map(row).collect()
+}
+
+/// An option's value as a person reads it: red, 330.
+pub fn value(v: &Value) -> String {
+    v.as_str().map_or_else(|| v.to_string(), str::to_string)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_file_is_a_part_and_says_what_it_must() {
+        let folder = crate::files::home().join("library");
+        let mut there: Vec<String> = std::fs::read_dir(folder)
+            .unwrap()
+            .map(|f| f.unwrap().path().file_stem().unwrap().to_string_lossy().into_owned())
+            .collect();
+        there.sort();
+        let mut known: Vec<&str> = all().iter().map(|p| p.short).collect();
+        known.sort_unstable();
+        assert_eq!(there, known);
+        const TYPES: [&str; 8] = ["supply", "ground", "pwm", "digital", "analog", "i2c", "motor", "passive"];
+        for p in all() {
+            let f = &p.file;
+            assert_eq!(part(f["part"].as_str().unwrap()).unwrap().short, p.short);
+            for (what, lang) in [("name", "en"), ("name", "es"), ("summary", "en"), ("summary", "es")] {
+                assert!(f[what][lang].as_str().is_some_and(|t| !t.is_empty()), "{}: {what} {lang}", p.short);
+            }
+            assert!(f["provisional"].is_boolean() && !p.kind().is_empty(), "{}", p.short);
+            for pin in f["pins"].as_array().unwrap() {
+                assert!(TYPES.contains(&pin["type"].as_str().unwrap()), "{}: {pin}", p.short);
+            }
+            for (name, o) in p.options() {
+                assert!(o["values"].as_array().unwrap().contains(&o["default"]), "{}: {name}", p.short);
+            }
+            // No figure without where it comes from.
+            for (name, v) in f["figures"].as_object().unwrap() {
+                let origin = ["measured", "datasheet", "estimate"].contains(&v["origin"].as_str().unwrap());
+                let source = v["source"].as_str().is_some_and(|s| !s.is_empty());
+                assert!(origin && source && v["value"].is_number() && v["unit"].is_string(), "{}: {name}", p.short);
+            }
+            // What the app would notice has the pins its emulated part goes by. A module plugs in whole.
+            if let Some(kind) = p.acts_as().filter(|_| p.kind() != "module") {
+                for (pin, _) in kind.pins {
+                    assert!(kind.pins.len() == 1 || p.pins().contains(pin), "{}: {pin}", p.short);
+                }
+            }
+            assert!(f["acts_as"].is_null() || p.acts_as().is_some(), "{}", p.short);
+        }
+    }
+
+    #[test]
+    fn the_models_are_there_and_say_where_the_pins_are() {
+        let models = crate::files::home().join("web/models");
+        let all = catalogue(&models);
+        for p in all["parts"].as_array().unwrap() {
+            if let Some(m) = p["model"].as_str() {
+                assert!(models.join(m).is_file(), "{m}");
+                let dot = p["part"] == "kode:dot";
+                for pin in p["pins"].as_array().unwrap() {
+                    assert!(dot || !pin["at"].as_array().unwrap().is_empty(), "{}: {pin}", p["part"]);
+                }
+            } else {
+                assert_eq!(p["provisional"], true, "{}: shown with no model", p["part"]);
+            }
+        }
+    }
+
+    #[test]
+    fn the_weight_is_in_its_first_shape() {
+        let servo = part("kode:servo").unwrap().geoms().unwrap();
+        assert!(servo[0].contains(r#"mass="0.0134""#) && servo[1].contains(r#"mass="0""#), "{servo:?}");
+        assert!(part("kode:dc-motor").unwrap().geoms().unwrap()[0].contains("contype"));
+        assert!(part("kode:led").unwrap().geoms().is_none() && part("servo").is_none());
+    }
+}

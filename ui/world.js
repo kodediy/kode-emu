@@ -5,6 +5,7 @@
 import * as THREE from "three";
 import { loader } from "./dot.js";
 import { Smoke } from "./smoke.js";
+import { called } from "./words.js";
 import { RoundedBoxGeometry } from "./vendor/RoundedBoxGeometry.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
@@ -17,7 +18,7 @@ const TRAIL = { most: 2400, ms: 14000, r: 0.0009, step: 0.0007 };
 const SERVO_OUTSIDE = /^(CASE|LABEL|OUTPUT)/;
 
 /** Kode's models, by what a site called kode:… names. */
-const MODELS = { "dc-motor": "kode-dc-motor", servo: "kode-servo", "tt-wheel": "tt-wheel" };
+const MODELS = { "tt-motor": "kode-dc-motor", "dc-motor": "kode-dc-motor", servo: "kode-servo", "tt-wheel": "tt-wheel" };
 
 /** The plain shape of a Kode micro servo (examples/servo-arm/hardware/models/micro-servo.stl): its two corners, in metres. */
 const SERVO_SHAPE = [[-0.0061, -0.01085, 0], [0.0061, 0.02165, 0.0325]];
@@ -116,7 +117,8 @@ async function look(i, mesh, shape) {
 }
 
 export class World {
-  constructor(stage, { scene, project }) {
+  constructor(stage, { scene, project }, library = []) {
+    this.library = library;   // Kode's parts, as GET /api/library gives them
     this.about = scene;
     this.stage = stage;
     this.smoke = new Smoke(stage);
@@ -176,8 +178,9 @@ export class World {
 
   /** The part of parts.json a mesh is printed or drawn from. */
   partOf(mesh) {
-    const file = this.about.meshes[mesh]?.file ?? "";
-    return (p) => [p.model, p.print?.file].some((f) => f && file.endsWith(f.split("/").pop()));
+    // By its name, whatever each is kept as: chassis.stl moves, chassis.3mf is printed.
+    const stem = (f) => f.split("/").pop().replace(/\.[^.]*$/, ""), file = stem(this.about.meshes[mesh]?.file ?? "");
+    return (p) => file !== "" && [p.model, p.print?.file, p.part && p.id, p.part?.replace("kode:", "")].some((f) => f && stem(f) === file);
   }
 
   /** Does anything move body @i: is it loose, or held by a servo? */
@@ -225,7 +228,7 @@ export class World {
     const piece = this.piece(g.body);
     if (part) piece.part = part;
     if (part && servo >= 0) Object.assign(piece, { servo, mesh: m, from: g.mesh });
-    piece.title = piece.part?.name ?? this.about.bodies[g.body].name ?? "";
+    piece.title = called(piece.part) ?? this.about.bodies[g.body].name ?? "";
     piece.meshes.push(m);
     m.userData.piece = piece.id;
   }
@@ -290,7 +293,7 @@ export class World {
    * z up with its cable towards -y. Its output turns with what it moves.
    */
   async kodeServos() {
-    const ours = [...this.pieces.values()].filter((p) => p.servo !== undefined && (/kode.*servo/i.test(p.part.name) || this.isServo(p)));
+    const ours = [...this.pieces.values()].filter((p) => p.servo !== undefined && (p.part.part === "kode:servo" || /kode.*servo/i.test(p.part.name) || this.isServo(p)));
     if (!ours.length) return;
     const [model, { pins }] = await Promise.all([loader.loadAsync("../models/kode-servo.glb"), fetch("../models/kode-servo.pins.json").then((r) => r.json())]);
     for (const p of ours) {

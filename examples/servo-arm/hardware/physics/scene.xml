@@ -1,7 +1,7 @@
-<!-- The arm SolidCraft exported (arm.xml) with a table, lights, three cubes and its servos.
-     Assumed, an MG90S at 4.8 V: 0.1765 N m at most and, by arm.xml's damping, 10.5 rad/s with no load. kp is a guess. -->
+<!-- The arm (design.xml, from ../design) with a table, lights, three cubes and its servos.
+     Assumed, an MG90S at 4.8 V: 0.1765 N m at most and, by its joints' damping, 10.5 rad/s with no load. kp is a guess. -->
 <mujoco model="scene">
-  <include file="arm.xml"/>
+  <include file="design.xml"/>
   <option timestep="0.0005" integrator="implicitfast" cone="elliptic"/>
   <visual>
     <global offwidth="1280" offheight="960"/>
@@ -23,7 +23,7 @@
   </worldbody>
   <!-- A servo is the part of ../parts.json with its name; its pulse, 1000 to 2000 us, goes over ctrlrange. -->
   <actuator>
-    <position name="servo-shoulder" joint="Shoulder" kp="1.2" ctrlrange="-1.5708 1.5708" forcerange="-0.1765 0.1765"/>
-    <position name="servo-elbow" joint="Elbow" kp="1.2" ctrlrange="-1.5708 1.5708" forcerange="-0.1765 0.1765"/>
+    <position name="servo-shoulder" joint="servo-shoulder" kp="1.2" ctrlrange="-1.5708 1.5708" forcerange="-0.1765 0.1765"/>
+    <position name="servo-elbow" joint="servo-elbow" kp="1.2" ctrlrange="-1.5708 1.5708" forcerange="-0.1765 0.1765"/>
   </actuator>
 </mujoco>

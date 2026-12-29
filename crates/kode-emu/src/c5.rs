@@ -4,9 +4,10 @@
 //! link (`--hosted`), so the firmware's real esp-hosted path - the link, the
 //! scans, the joins, the vault, BLE - runs as on the board.
 //!
-//! The image is built from source, once, at the release kode-emu pins: esp-emu
-//! needs its ELF to find the Wi-Fi blob's entry points, which the
-//! c5_slave.bin a KodeOS release carries comes without.
+//! The image comes with kode-emu, built (radio/): esp-emu needs its ELF to
+//! find the Wi-Fi blob's entry points, which the c5_slave.bin a KodeOS release
+//! carries comes without. For a release that is not there it is built from
+//! source, once.
 
 use std::path::{Path, PathBuf};
 
@@ -32,8 +33,8 @@ fn image_in(dir: &Path) -> C5Image {
 }
 
 /// The C5's image: `$KODE_EMU_C5` (a folder with merged-binary.bin and
-/// kode_c5.elf), or kode_slave_c5 at [`C5_VERSION`], built into the tools
-/// folder the first time.
+/// kode_c5.elf), the one kode-emu carries, or kode_slave_c5 at [`C5_VERSION`]
+/// built into the tools folder the first time.
 pub fn ensure() -> Result<C5Image, BuildError> {
     if let Some(dir) = std::env::var_os("KODE_EMU_C5").filter(|p| !p.is_empty()) {
         let img = image_in(Path::new(&dir));
@@ -45,7 +46,12 @@ pub fn ensure() -> Result<C5Image, BuildError> {
         }
         return Ok(img);
     }
-    let dir = crate::emu::tools_dir().join(format!("kode_c5-{C5_VERSION}"));
+    let name = format!("kode_c5-{C5_VERSION}");
+    let carried = image_in(&crate::files::home().join("radio").join(&name));
+    if carried.flash.is_file() && carried.elf.is_file() {
+        return Ok(carried);
+    }
+    let dir = crate::emu::tools_dir().join(name);
     let img = image_in(&dir);
     if img.flash.is_file() && img.elf.is_file() {
         return Ok(img);

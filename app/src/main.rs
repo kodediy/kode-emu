@@ -69,9 +69,8 @@ fn spawn(app: &AppHandle, what: &Path) -> std::io::Result<Child> {
         c.arg("--app");
     }
     c.arg(what)
-        // The C5's firmware is built with ESP-IDF, which whoever opens an app
-        // does not have: no WiFi and no Bluetooth until it comes built.
-        .args(["--port", "0", "--no-open", "--no-wifi", "--until-eof"]);
+        // The phone needs Python, which a Mac does not come with: no Bluetooth.
+        .args(["--port", "0", "--no-open", "--no-phone", "--until-eof"]);
     c.env("KODE_EMU_HOME", home)
         // Its end is how it knows this app has gone, however it went.
         .stdin(Stdio::piped())

@@ -8,5 +8,9 @@
     <key>NSAllowsLocalNetworking</key>
     <true/>
   </dict>
+  <!-- The Kode Dot's WiFi goes out through this Mac: the router it asks for
+       names (DNS), and whatever an app talks to at home. -->
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>The Kode Dot on the table uses this Mac's network: it looks up names on your router, and its app may talk to other devices at home.</string>
 </dict>
 </plist>

@@ -328,8 +328,8 @@ MuJoCo's own format, in metres, kilograms and radians, z up.
   kode-emu says so and draws no wire, rather than one through the wall.
   Wires that share an opening go beside or over each other: when they do not
   all fit, only `look` says it. In what it gives, `wires.crossed` is whose wires
-  go through whose, `inside`, those that go into a piece, and `not_drawn`, those
-  that found no way: all three should be empty. They come with the picture of the
+  go through whose, `inside`, those that go into a piece, and `not_drawn`, the
+  parts with a wire left out and `why`: all three should be empty. They come with the picture of the
   table, with a window or without one.
 - Only if you want one to go by a certain place: a `<site name="wire:servo/1">`
   there, and `/2`, `/3`… for more, for the wires of the part `servo`.
@@ -457,7 +457,7 @@ What is checked. The test ends at the first check that fails:
 | step | what must be so |
 |---|---|
 | `{"expect": {...}, "timeout_s": 10, "for_s": 0}` | it is so before `timeout_s`, and stays so for `for_s` on end |
-| `{"expect_console": "regex", "timeout_s": 10}` | the app has said it, or does before then |
+| `{"expect_console": "regex", "timeout_s": 10}` | the app has said it, or does before then; the emulator's own lines do not count |
 
 - `"body"`: `x_mm`, `y_mm`, `z_mm` (its place), `moved_mm` (how far from where
   it was as the test began), `tilt_deg` (how far it leans from how it stood as
@@ -572,4 +572,7 @@ A servo moves here even when the app has not asked for the 5 V it needs on the
 battery.
 A motor's figures are a data sheet's too, and how a printed foot slides is a
 guess: try more friction than you expect.
-WiFi and Bluetooth need the C5's firmware.
+An app that uses the network is on the WiFi `kode-emu` by itself, and behind it
+is this computer's internet. A ping always comes back, even with no internet:
+to see that the app reaches a server, ask that server for something. The Mac app
+has no phone to try Bluetooth with.

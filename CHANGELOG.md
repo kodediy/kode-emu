@@ -8,6 +8,10 @@ change how kode-emu is used, and says so here.
 
 ### Changed
 
+- **Runs on esp-emu 1.7.0.** With 1.6.0 the link to the C5 could hang when an
+  app started right after it was installed, and the app had no WiFi.
+- **An app that uses the network is on WiFi some 4 s after it starts**, also when
+  it was opened before; it took 12.
 - **The parts look as in Kode's pictures.** The table has the same light as
   them, clear glass only shines, and holes and what is between pins are dark.
 - **The microSD card and what `--save-state` keeps are no longer in the
@@ -22,8 +26,18 @@ change how kode-emu is used, and says so here.
   wires find their way in two thirds of the time, and with a tenth of the
   memory.
 
+- **Wires no longer go through a hollow piece whose walls slope**, nor through
+  one that stands apart from what carries the Kode Dot.
+- **A Robotics that no scene places is drawn as what it is**, not as the Maker,
+  and `look` says why a wire is not drawn.
+- **A test's `expect_console` only hears the Kode Dot**, not the emulator's own
+  lines, and `look` calls each part by its `id`.
+
 ### Added
 
+- **WiFi with nothing to install**: the firmware of the Kode Dot's ESP32-C5
+  comes built with kode-emu (`radio/`), and no longer needs ESP-IDF. The Mac app
+  has WiFi too. `--no-phone` runs without the Bluetooth phone, which needs Python.
 - **The project's code in the window**: "Code" in the bar shows its folder's tree
   and the file that is pressed. It is only seen, not changed.
 - **The 3D bench, the Code tab and the Apps tab.** The window shows the Kode

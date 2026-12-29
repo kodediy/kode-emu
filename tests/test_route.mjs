@@ -40,6 +40,20 @@ test("with no way out there is no way, and not one through the wall", () => {
   assert.deepEqual(run([ribbon([0, 0, 25], [0, 0, 1], [70, 0, 15], [0, 0, 1])], [box([-25, -25, 5], [25, 25, 50])]).paths, [null]);
 });
 
+test("nor through a wall that slopes, whichever way it is turned", () => {
+  for (const tilt of [0.2, 0.6]) for (const turn of [0, 0.3, 0.8]) {
+    const [c, s, C, S] = [Math.cos(turn), Math.sin(turn), Math.cos(tilt), Math.sin(tilt)];
+    const put = ([x, y, z]) => { const h = z - 25, Y = y * C - h * S; return [x * c - Y * s, x * s + Y * c, y * S + h * C + 45]; };
+    const back = ([x, y, z]) => { const Y = -x * s + y * c, h = z - 45; return [x * c + y * s, Y * C + h * S, -Y * S + h * C + 25]; };
+    const shell = box([-25, -25, 0], [25, 25, 50], ["-y"]), pos = Float32Array.from(shell.pos);
+    for (let i = 0; i < pos.length; i += 3) pos.set(put(pos.subarray(i, i + 3)), i);
+    // To behind it, away from its opening.
+    const { paths: [p] } = route({ fixed: [{ ...shell, pos }], moving: [], ribbons: [ribbon(put([0, 0, 25]), [0, 0, 1], put([0, 70, 25]), [0, 0, 1])], front: null, floor: -40 });
+    const out = p.map(back).find((q) => !isIn(q, [-25, -25, 0], [25, 25, 50]));
+    assert.ok(out[1] < -23, `turned ${turn}, sloping ${tilt}, it leaves at ${out}`);
+  }
+});
+
 test("by the points a person gives", () => {
   const by = [0, 35, 30], ask = (via) => run([ribbon([-40, 0, 20], [1, 0, 0], [40, 0, 20], [-1, 0, 0], { via })], []).paths[0];
   assert.ok(least(ask([]), by) > 20);

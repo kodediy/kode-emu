@@ -18,6 +18,7 @@ pub struct Args {
     pub open: bool,
     pub forwards: Vec<(u16, u16)>,
     pub wifi: bool,
+    pub phone: bool,
     /// Nothing out but DNS.
     pub restrict: bool,
     pub sd: PathBuf,
@@ -153,6 +154,7 @@ pub async fn run(a: Args) -> i32 {
             outputs: vec![],
             sensed: Default::default(),
             wifi: a.wifi,
+            phone: a.phone,
         },
         http_port: port,
         sd: Some(a.sd.clone()),
@@ -233,6 +235,7 @@ fn instead(a: &Args, port: u16, next: &crate::open::Opened, window_open: bool) -
         (!a.open || window_open, "--no-open"),
         (window_open, "--window-open"),
         (!a.wifi, "--no-wifi"),
+        (!a.phone, "--no-phone"),
         (a.restrict, "--no-internet"),
         (!a.sd_in, "--no-sd"),
         (a.exit_on_crash, "--exit-on-crash"),

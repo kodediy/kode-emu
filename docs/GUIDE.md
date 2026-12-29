@@ -79,13 +79,12 @@ configures nor solves its dependencies again.
    ```
    The binary uses the page (`web/`) and the parts (`parts/`) of the checkout
    it was built from, so keep the checkout where it is.
-3. `esp-emu` **1.6.0** - installed by kode-emu on its first run, with
-   Espressif's installer, into `~/Library/Caches/kode-emu/esp-emu-1.6.0`
+3. `esp-emu` **1.7.0** - installed by kode-emu on its first run, with
+   Espressif's installer, into `~/Library/Caches/kode-emu/esp-emu-1.7.0`
    (`$KODE_EMU_TOOLS` moves that folder; an `esp-emu` on PATH is left alone;
-   `KODE_EMU_ESP_EMU` names another binary to run instead). Beside it, on the
-   first run too, the C5's firmware: kode_slave_c5, fetched from GitHub and
-   built with your ESP-IDF into `kode_c5-<version>` in the same folder
-   (`$KODE_EMU_C5` names another image instead).
+   `KODE_EMU_ESP_EMU` names another binary to run instead). The C5's
+   firmware, kode_slave_c5, comes built in `radio/` (`$KODE_EMU_C5` names
+   another image instead).
 
 kode-emu is made for the Mac (Apple silicon). Its host suites also run on
 Linux, where the cache is `$XDG_CACHE_HOME/kode-emu` (or
@@ -119,9 +118,8 @@ sudo apt install build-essential rsync mtools
 
 ESP-IDF v6.1 can stay where it is: without `~/.espressif/tools/activate_idf_v6.1.sh`,
 kode-emu sources `$IDF_PATH/export.sh`, so `export IDF_PATH=/path/to/esp-idf` is enough.
-On its first run kode-emu installs the `x86_64-unknown-linux-gnu` release of esp-emu
-and builds the C5's firmware (kode_slave_c5) with that ESP-IDF; this needs no other Debian
-package, only ESP-IDF's tools for both chips: `./install.sh esp32p4,esp32c5`.
+On its first run kode-emu installs the `x86_64-unknown-linux-gnu` release of esp-emu; this needs no other Debian package. To build apps, ESP-IDF needs its
+tools for the P4: `./install.sh esp32p4`.
 
 Without a desktop (a server, a container), `kode-emu run --no-open` serves the page on
 `--port` and opens no window; reach it through an SSH tunnel
@@ -141,6 +139,7 @@ kode-emu install https://github.com/OWNER/REPO[/tree/TAG]   # cloned into the ca
 kode-emu run --exit-on-crash <project> # exit non-zero if the firmware crashes (scripts, CI)
 kode-emu run --forward 25565 <project> # 127.0.0.1:25565 on the Mac reaches the Kode Dot's 25565
 kode-emu run --no-wifi <project>       # a Kode Dot whose C5 never comes up
+kode-emu run --no-phone <project>      # WiFi, and no phone on its Bluetooth
 kode-emu run --no-internet <project>   # a network with no way out but DNS
 kode-emu run --sd my-card.img <project> # another microSD (made if it does not exist)
 kode-emu run --no-sd <project>         # the slot empty at start
@@ -180,16 +179,18 @@ nobody has used it for a while.
 
 The Kode Dot's radio is its ESP32-C5, and kode-emu runs one: a second
 esp-emu with Kode's C5 firmware, kode_slave_c5 at the release kode-emu pins
-(built from source the first time, into kode-emu's cache: esp-emu needs its
-ELF). The P4 reaches it over the SDIO link as on the board, through
+(it comes built, in `radio/`; without that folder it is built from source the
+first time, with your ESP-IDF). The P4 reaches it over the SDIO link as on the board, through
 esp-hosted, so everything above is the board's own: AO_Radio brings the link
 up, kdrv_wifi scans and joins, the vault keeps the networks on the C5, BLE
 advertises through NimBLE on the P4 and the C5's controller.
 
 The C5 sees one network, esp-emu's soft AP: **`kode-emu`**, open (no
 password), on channel 1. The C5's vault starts blank, as a new board's
-does, so the first time the radio comes up with no network kode-emu joins
-it for you, typing `wifi_join ssid="kode-emu"` at the console, and the C5
+does, so kode-emu joins it for you, typing `wifi_join ssid="kode-emu"` at the
+console: a project's app that uses the network (AO_Net) as it starts, whether
+or not it asks for WiFi, and it has an address some 4 s later; kodeOS, or
+another app, when the radio comes up with no network. The C5
 saves it in its vault like any other. An app built without the console
 cannot be joined that way: join it from a kodeOS with `--save-state`, whose
 C5 keeps the network for the runs after. Behind it is esp-emu's user-mode network: DHCP gives
@@ -197,6 +198,14 @@ C5 keeps the network for the runs after. Behind it is esp-emu's user-mode networ
 reach the Mac and the internet. Inbound, only the ports `--forward` opens:
 `--forward 25565` makes `127.0.0.1:25565` on the Mac reach the Kode Dot's
 25565, `--forward 8080:80` the Kode Dot's 80; repeatable.
+
+**With no internet on the Mac** the Kode Dot is still on `kode-emu`, with its
+address, as a board whose router has lost its line: what it asks of a name or of
+a server outside fails, and the Mac itself (192.168.4.1) still answers. A ping is
+no proof of the internet here: esp-emu answers every one itself, in 0 or 1 ms.
+
+`--no-phone` leaves out the phone (below), which is the one part of the radio
+that needs Python; the Mac app runs so.
 
 `--no-wifi` is the board whose C5 never comes up: no C5 runs, the P4's SDIO
 link finds no card, and the radio fails as it does on the board.
@@ -665,7 +674,7 @@ stop talking, not the cable go.
 | The C5's infrared | ✓ what an app sends is decoded, and a remote's keys reach the receiver (below) |
 | The C5's 32 kHz crystal | ✗ |
 | JPEG and PPA | ~ esp-emu's (not decoding to YUV); not yet tried by kode-emu's tests |
-| Light sleep | ~ the P4's is in esp-emu 1.6.0 (woken by the timer or a GPIO), not yet tried by kode-emu's tests; ✗ the C5's |
+| Light sleep | ~ the P4's is in esp-emu (woken by the timer or a GPIO), not yet tried by kode-emu's tests; ✗ the C5's |
 | IMU (QMI8658A), magnetometer (QMC5883P) | ✓ the page poses the board (pitch, roll, heading), shakes it and brings a magnet near; the chips answer in the scales the driver asked for (below) |
 | 125 kHz RFID | ✓ an EM4100 card held to the antenna (below) |
 | NFC | ✓ a Type 2 tag held to the reader (below) |

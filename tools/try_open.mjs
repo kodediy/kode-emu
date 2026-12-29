@@ -31,6 +31,8 @@ async function opens(path, title, bodies) {
   const look = await until("the page followed, and the app is on", async () => { const l = await json("api/look"); return l.ready && Object.keys(l.bodies).length > 0 === bodies && l; }, 90);
   console.log(`${title}: ${((Date.now() - from) / 1000).toFixed(1)} s, pace ${look.pace}`);
   now.took = (Date.now() - from) / 1000;
+  // Where the time went, if it was long: what the journal says, from the start of this run.
+  if (now.took > 12) for (const e of (await json("api/log?is=state,console,slow,hidden,page_error&last=400")).events ?? []) if (e.is !== "console" || /mailbox|, an app|start/.test(e.text)) console.log(`    ${((e.at * 1000 - from) / 1000).toFixed(1)} s ${JSON.stringify({ ...e, at: undefined, n: undefined }).slice(0, 160)}`);
   if (look.errors.length) throw Error(`the page's errors:\n${look.errors.join("\n")}`);
   return now;
 }

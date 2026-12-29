@@ -6,7 +6,7 @@
 import { el } from "./make.js";
 import { said, t } from "./words.js";
 
-const DOES = { open: "{x} is opening a project…", test: "{x} is testing it…", look: "{x} is looking at the table…" };
+const DOES = { design: "{x} is designing the pieces…", open: "{x} is opening a project…", test: "{x} is testing it…", look: "{x} is looking at the table…" };
 
 export class Connect {
   /** @show says how it goes. */

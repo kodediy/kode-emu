@@ -3,12 +3,14 @@
 For whoever makes something with a Kode Dot, a person or an AI: how to put it
 on kode-emu's table, run it and check it, before buying or building anything.
 kode-emu runs the real app in an emulated Kode Dot, and what its servos move
-follows real physics (MuJoCo). It does not compile and it has no CAD: the app
-comes compiled ([how](#compiling-the-app)) and the pieces come designed.
+follows real physics (MuJoCo). The pieces are drawn in it too, in the CAD it
+carries ([how](#the-design)). It does not compile: the app comes compiled
+([how](#compiling-the-app)).
 
 ## The loop
 
-1. Make the project's folder (below), and compile its app outside kode-emu.
+1. Make the project's folder (below), draw its pieces, and compile its app
+   outside kode-emu.
 2. Open it. What is miswired or missing is said: put it right and open it again.
 3. Look at it: a picture shows a piece that is upside down, inside another or
    in the air better than any figure.
@@ -17,10 +19,11 @@ comes compiled ([how](#compiling-the-app)) and the pieces come designed.
    again and play the same test. Do not loosen a check to make it pass.
 6. Say what was tested, what was not, and what is estimated.
 
-With the Model Context Protocol (`kode-emu mcp`) those are the tools `open`,
-`look` and `test`. From a terminal:
+With the Model Context Protocol (`kode-emu mcp`) those are the tools `design`,
+`open`, `look` and `test`. From a terminal:
 
 ```sh
+kode-emu design PROJECT TOOL '{"its": "arguments"}'   # one of the CAD's tools
 kode-emu run PROJECT              # or open it in the app
 kode-emu look --out shots/        # how it is, and two pictures
 kode-emu test test.json           # played in its window
@@ -32,10 +35,11 @@ kode-emu review PROJECT test.json --out result/   # the same with no window
 ```text
 hardware/parts.json          the parts
 hardware/circuit.json        the wires
-hardware/design/*.sc         the design (SolidCraft): the original, the rest comes from it
+hardware/design/<name>.sc    the design: the original, these three come from it
 hardware/models/X.stl        each piece as the physics takes it, in millimetres
 hardware/models/X.glb        the same piece as it is seen, with its colours
-hardware/physics/scene.xml   what moves, and how (only if something moves)
+hardware/physics/design.xml  its weights, its joints and what each piece touches with
+hardware/physics/scene.xml   the table: design.xml, and what is on it besides
 firmware/<app>/              the app: an ESP-IDF project with kode-sdk
 tests/*.json                 what must happen when it works
 .kode/artifacts/firmware/<app>/<app>.bin   the app compiled by `kode build`
@@ -72,10 +76,85 @@ newest of the two runs. `examples/servo-arm` in kode-emu is a whole one.
 |---|---|---|---|
 <!-- PARTS -->
 
+## The design
+
+Everything that is printed, holds or moves something is drawn in the project's
+design, with the CAD that comes in kode-emu (SolidCraft's engine). A person can
+open the same file in SolidCraft. Millimetres, z up, the table at z = 0.
+
+`design` runs one of the CAD's tools and saves what it changes. To begin:
+
+```json
+{ "project": "/path/barrier", "tool": "skill_reference", "args": { "skill": "solidcraft-modeling" } }
+{ "project": "/path/barrier", "tool": "find_commands", "args": { "query": "revolute joint", "detail": true, "limit": 3 } }
+{ "project": "/path/barrier", "tool": "batch", "args": { "commands": [ { "command": "component.create", "params": { "name": "base" } } ] } }
+{ "project": "/path/barrier", "tool": "screenshot", "args": {} }
+```
+
+`solidcraft-mechanisms` is its guide to joints. There is no need to open, save
+or export: `open` makes `models/`, `design.xml` and, if there is none,
+`scene.xml` again when the design has changed. Never write in those two folders
+by hand but in `scene.xml`. A project whose `scene.xml` does not include
+`design.xml` keeps the files it has.
+
+What kode-emu goes by is names:
+
+- **A component is a piece.** Call it as its part's `id` in `parts.json`. It
+  gives its file, its body in the physics and what a test calls it. Each printed
+  piece is a component of its own; those screwed together have a rigid joint.
+- **The first component stays fixed to the table.** For something that moves
+  about, a car or a cube to push, let it go:
+  `occurrence.ground {"occurrence": "robot:1", "grounded": false}`.
+- **A joint called as a servo's `id` is turned by that servo**, and one called
+  as a motor's `id` by that motor. A servo's needs limits: the shortest pulse
+  takes it to the lower and the longest to the upper, `[[-90, 90]]` for a whole
+  turn of the horn. Pieces drawn in their place want `"flip": true` in
+  `joint.create`. If it turns the wrong way, turn both `z` round.
+- **Kode's things are points, not pieces.** A named joint origin with
+  `"export_frame": true` says where one is, and kode-emu draws it and gives it
+  its weight and its shape:
+
+  ```json
+  { "command": "joint.origin", "params": { "name": "kode:servo/lift", "occurrence": "base", "point": [0, 0, 31], "z": [1, 0, 0], "x": [0, -1, 0], "export_frame": true } }
+  ```
+
+  | name | where, and which way |
+  |---|---|
+  | `kode:servo/ID` | the middle of its bottom, z along the shaft, the cable towards -y. Case 12.2 by 22.8 (y from -6 to 16.8), ears to 32.5 at z 16 to 18.5, the horn's face at z = 31.7 |
+  | `kode:dc-motor/ID` | the middle of the gearbox's shaft, whose outer end is at z = 9; the can towards -y |
+  | `kode:tt-wheel/ID` | the wheel's outer face, the motor towards -z; radius 34.5. On the piece that turns, which may be an empty component |
+  | `kode:dot` | the middle of its screen, x to its right, y up it, z out of it. Only if it rides on what you make |
+  | `kode:robotics` | the same for the Robotics module |
+  | `line:OUT1`…, or a sensor's `id` | where it looks from, along z |
+- To see how something of Kode's fits, a component whose name begins with
+  `kode:` may hold a model of it: it is left out of the table and the physics. A
+  detailed one makes each change slower to take.
+- **A piece touches as it is**, hollows too. If a simple shape will do,
+  `body.collision` gives it one, or none.
+- **Weights** come from the volume and the material: assign `PLA`
+  (`material.assign`), or `body.mass` for something weighed. How a piece slides
+  is `material.contact`; with none it is rubber on rubber.
+- **Colours** are `appearance.assign`'s.
+
+A `scene.xml` with a marble besides:
+
+```xml
+<mujoco model="scene">
+  <include file="design.xml"/>
+  <option timestep="0.0005" integrator="implicitfast" cone="elliptic"/>
+  <worldbody>
+    <geom name="table" type="plane" size="6 6 .01"/>
+    <body name="marble" pos="-.01 0 .032">
+      <freejoint/><geom type="sphere" size=".008" density="2500"/>
+    </body>
+  </worldbody>
+</mujoco>
+```
+
 ## What moves
 
-`scene.xml` is MuJoCo's own format, in metres, kilograms and radians, z up.
-SolidCraft exports it.
+What `design.xml` says for you, and `scene.xml` may say by hand. Both are
+MuJoCo's own format, in metres, kilograms and radians, z up.
 
 - Each servo has a `<position>` actuator **called as the part's `id`**, on a
   hinge. Its `ctrlrange` is where the shortest pulse (1000 µs) and the longest
@@ -90,8 +169,9 @@ SolidCraft exports it.
   frictionloss=".0094" damping="1e-5"`.
 - A sensor looks from a `<site>`, along the site's own z: `line:OUT1` to
   `line:OUT3` for the eyes of the part `line`, and one called as the part's
-  `id` for a distance sensor. An eye sees the colour of what is in front of it,
-  so a track is black tape drawn on something white, 0.3 mm thick.
+  `id` for a distance sensor. It does not see what it is fixed to, only what is
+  beyond or moves apart. An eye sees the colour of what is in front of it, so a
+  track is black tape drawn on something white, 0.3 mm thick.
 - What a servo turns is a child of the servo's own body, whose mesh is the
   file its part has as `"model"`. For a Kode micro servo that is
   `examples/servo-arm/hardware/models/micro-servo.stl` of kode-emu: its shaft
@@ -135,7 +215,8 @@ SolidCraft exports it.
 
 ## How the pieces look
 
-Beside each piece's `X.stl` put an `X.glb` taken from the same design: it is
+What is drawn in the project's design has all this done. With files of your own,
+beside each piece's `X.stl` put an `X.glb` taken from the same design: it is
 drawn in its place, with the design's colours and smooth curves. The physics
 goes on with the STL. The scene names only the STL, and with no GLB beside it
 that is what is drawn, in its `rgba`. Call both as the piece's `id`.

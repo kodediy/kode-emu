@@ -136,6 +136,7 @@ pub fn project(dir: &Path, app: Option<PathBuf>) -> Result<Opened, Said> {
     };
     let image = read_app(&app)?;
     notes.extend(notes_of(&image, &app));
+    crate::design::refresh(kode.root(), &kode.turns(), &mut notes);
     if let Some(scene) = kode.scene() {
         let wired = parts::wired(&kode.j3);
         let world = kode_physics::World::open(&scene, &wired)
@@ -362,7 +363,12 @@ mod tests {
     fn all_that_is_said_is_in_spanish_too_with_the_same_holes() {
         let words = include_str!("../../../ui/words.js");
         let mut n = 0;
-        for source in [include_str!("open.rs"), include_str!("kode_project.rs"), include_str!("connect.rs")] {
+        for source in [
+            include_str!("open.rs"),
+            include_str!("kode_project.rs"),
+            include_str!("connect.rs"),
+            include_str!("design.rs"),
+        ] {
             let source = source.split("#[cfg(test)]").next().unwrap();
             for text in source.split("said!(").skip(1).filter_map(|s| s.trim_start().strip_prefix('"')) {
                 let text = text.split('"').next().unwrap();

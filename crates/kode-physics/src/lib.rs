@@ -1072,6 +1072,26 @@ mod tests {
     }
 
     #[test]
+    fn an_eye_sees_the_floor_and_not_the_board_it_is_on() {
+        // Its board, black, is a body of its own fixed to the robot, and the eye is right on its face.
+        let xml = r#"<mujoco><worldbody>
+          <geom type="plane" size="1 1 .1" rgba="1 1 1 1"/>
+          <body name="robot" pos="0 0 .005"><freejoint/>
+            <geom type="box" pos=".1 0 .01" size=".01 .01 .015" mass=".1"/>
+            <geom type="box" pos="-.1 0 .01" size=".01 .01 .015" mass=".1"/>
+            <body name="board"><geom type="box" pos="0 0 .001" size=".02 .02 .001" rgba="0 0 0 1" mass=".001"/></body>
+            <site name="line:OUT1" quat="0 1 0 0"/>
+          </body></worldbody></mujoco>"#;
+        let file = std::env::temp_dir().join(format!("kode-physics-eye-{}.xml", std::process::id()));
+        std::fs::write(&file, xml).unwrap();
+        let eye = Eye { part: "line".into(), pin: "OUT1".into(), gpio: 16 };
+        let w = World::open(&file, &Wired { eyes: vec![eye], ..Wired::default() });
+        let _ = std::fs::remove_file(&file);
+        let seen = w.unwrap().senses().eyes[0].1;
+        assert!(seen < 1000, "white floor: {seen} mV");
+    }
+
+    #[test]
     fn a_scene_that_is_wrong_says_so() {
         let e = World::open(Path::new("/no/such/scene.xml"), &Wired::default()).err().unwrap();
         assert!(e.contains("/no/such/scene.xml"), "{e}");

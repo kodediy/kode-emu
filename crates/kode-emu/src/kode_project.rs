@@ -1,17 +1,20 @@
 //! A Kode project: the folder of one invention, as Kode's cloud, its console
 //! and its `kode` CLI keep it (<https://api.kode.diy/agents/hardware.md> and
-//! `files.md`). kode-emu reads it and never writes in it.
+//! `files.md`). kode-emu reads it, and writes in it only what it takes from
+//! its design ([`crate::design`]).
 //!
 //! ```text
 //! my-project/
 //!   hardware/parts.json         the parts: which one is the Kode Dot, which a servo
 //!   hardware/circuit.json       the wires, pin by pin: what is on J3, and where
+//!   hardware/design/<name>.sc   its pieces, as the CAD has them; kode-emu's proposal too
 //!   hardware/physics/scene.xml  how it moves (MuJoCo's MJCF); kode-emu's proposal
 //!   firmware/<app>/             the app, built outside kode-emu
 //!   tests/*.json                what must happen when it works (kode-emu's too)
 //! ```
 //!
-//! Three things are not in Kode's contract today: `hardware/physics/`, `tests/` and a
+//! Four things are not in Kode's contract today: `hardware/physics/`,
+//! `hardware/design/`, `tests/` and a
 //! part's `"emulate": "sg90"`, which says which of kode-emu's parts it is.
 //! Without `emulate`, a part is taken by its name or its `kind`, and one that
 //! is not recognised is said and left out.
@@ -80,6 +83,15 @@ impl KodeProject {
     pub fn id_of(&self, plugged: &str) -> String {
         let ids = self.parts["parts"].as_array().into_iter().flatten().filter_map(|p| p["id"].as_str());
         ids.into_iter().find(|id| on_j3(id) == plugged).unwrap_or(plugged).to_string()
+    }
+
+    /// What of it turns something, by the id parts.json gives it.
+    pub fn turns(&self) -> crate::design::Turns {
+        let wired = parts::wired(&self.j3);
+        crate::design::Turns {
+            servos: wired.servos.iter().map(|s| self.id_of(s)).collect(),
+            motors: wired.motors.iter().map(|m| self.id_of(&m.part)).collect(),
+        }
     }
 
     /// What a page says of it: its title, its summary, its parts, each

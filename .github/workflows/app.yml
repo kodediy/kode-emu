@@ -18,7 +18,8 @@ permissions:
 jobs:
   mac:
     runs-on: macos-15
-    timeout-minutes: 30
+    # The design engine takes most of it, the first time.
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -30,6 +31,14 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: "22"
+
+      - uses: actions/cache@v5
+        with:
+          path: |
+            target/cad/kode-cad
+            target/cad/licenses
+            target/cad/version
+          key: cad-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('cad/**', 'tools/get_cad.sh') }}
 
       - name: Build
         run: tools/make_app.sh --bundles app

@@ -24,6 +24,11 @@ change how kode-emu is used, and says so here.
   program that speaks the Model Context Protocol opens a project, looks at the
   3D table and plays a test on it, step by step in the window. `kode-emu
   guide`, `look` and `test` do the same from a terminal.
+- **The pieces are drawn in kode-emu** (`design` for an AI, `kode-emu design`
+  from a terminal): it carries SolidCraft's engine, with no window and nothing
+  to install. A project's `hardware/design/<name>.sc` is the original. What is
+  seen, what each piece touches with, its weight and its joints are taken from
+  it as the project opens, when it has changed.
 - **Connect an AI**, a button in the window: it finds the AIs on this computer
   (Claude, Claude Code, ChatGPT and Codex, Google Antigravity, Cursor, VS Code)
   and puts kode-emu in the settings of the one you press, with a copy of them

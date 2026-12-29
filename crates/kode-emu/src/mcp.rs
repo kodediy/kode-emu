@@ -28,7 +28,7 @@ type Work = JoinHandle<Result<Done, String>>;
 /// What a piece of work came to: what to say, and the pictures to show.
 struct Done {
     said: Value,
-    pictures: Vec<PathBuf>,
+    pictures: Vec<(String, Vec<u8>)>,
 }
 
 #[derive(Clone)]
@@ -86,6 +86,16 @@ struct Test {
     forbid: Option<Vec<String>>,
 }
 
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+struct Design {
+    /// Absolute path of the project's folder. Its design is hardware/design/<name>.sc, made with the first change if it has none.
+    project: String,
+    /// The CAD's tool: skill_reference (how the CAD is used: read it first), find_commands, describe_command, call_command, batch, run_script, inspect_design, measure, body_topology, screenshot.
+    tool: String,
+    /// What that tool takes, as skill_reference and describe_command say. For example, for call_command: {"id": "component.list", "params": {}}.
+    args: Option<serde_json::Map<String, Value>>,
+}
+
 #[tool_router]
 impl Server {
     #[tool(
@@ -94,6 +104,19 @@ impl Server {
     )]
     async fn guide(&self) -> CallToolResult {
         CallToolResult::success(vec![ContentBlock::text(agent::guide())])
+    }
+
+    #[tool(
+        description = "Draw the pieces that move or hold things, and the joints between them, in the CAD that comes with Kode Emu. It runs one of the CAD's own tools on the project's design and saves each change; open then puts the pieces on the table and gives their weights and joints to the physics. Read guide first (its part The design says the names and points that Kode Emu looks for), then the CAD's own guide with tool skill_reference.",
+        annotations(title = "Design the pieces", read_only_hint = false, destructive_hint = false)
+    )]
+    async fn design(&self, Parameters(d): Parameters<Design>) -> CallToolResult {
+        self.begin("design", move || {
+            let args = Value::Object(d.args.unwrap_or_default());
+            let a = crate::design::draw(&PathBuf::from(d.project), &d.tool, &args)?;
+            Ok(Done { said: a.said, pictures: a.pictures.into_iter().map(|p| ("design.png".into(), p)).collect() })
+        })
+        .await
     }
 
     #[tool(
@@ -187,14 +210,14 @@ impl Server {
             let said = agent::test(&url, &scenario)?;
             let out = PathBuf::from(said["out"].as_str().unwrap_or(""));
             let shots = said["screenshots"].as_array().into_iter().flatten().filter_map(Value::as_str);
-            let pictures = shots.map(|s| out.join(s)).collect();
+            let pictures = shots.filter_map(|s| Some((s.to_string(), std::fs::read(out.join(s)).ok()?))).collect();
             Ok(Done { said, pictures })
         })
         .await
     }
 
     #[tool(
-        description = "Get the answer of an open or a test that said it was still going on.",
+        description = "Get the answer of an open, a design or a test that said it was still going on.",
         annotations(title = "Wait for it", read_only_hint = true)
     )]
     async fn wait(&self) -> CallToolResult {
@@ -252,12 +275,9 @@ impl Server {
         match ended.unwrap_or_else(|e| Err(e.to_string())) {
             Ok(done) => {
                 let mut all = vec![ContentBlock::text(done.said.to_string())];
-                for p in done.pictures {
-                    let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                for (name, b) in done.pictures {
                     let kind = if name.ends_with(".png") { "image/png" } else { "image/jpeg" };
-                    if let Ok(b) = std::fs::read(&p) {
-                        all.extend([ContentBlock::text(format!("Picture: {name}")), image(&b, kind)]);
-                    }
+                    all.extend([ContentBlock::text(format!("Picture: {name}")), image(&b, kind)]);
                 }
                 CallToolResult::success(all)
             }
@@ -328,6 +348,7 @@ pub async fn serve() -> i32 {
         },
         _ = stop.changed() => 0,
     };
+    crate::design::close();
     // One that is still opening holds the desk; its end is its stdin's, closed as this process goes.
     if let Ok(mut d) = desk.try_lock() {
         d.close();

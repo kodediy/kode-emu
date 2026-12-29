@@ -17,13 +17,60 @@ const ES = {
   "Weight": "Peso", "Light trail": "Estela de luz", "What the physics sees": "Lo que ve la física", "Wires": "Cables",
   "real time": "tiempo real", "frames/s": "imágenes/s", "emulated": "emulado",
   "Servo": "Servo", "sent": "enviado", "is at": "está a", "force": "fuerza", "Show": "Mostrar", "Console": "Consola",
-  "Type to the Kode Dot": "Escríbele al Kode Dot", "Close": "Cerrar", "Drop a .bin to run it": "Suelta un .bin para usarlo",
+  "Type to the Kode Dot": "Escríbele al Kode Dot", "Close": "Cerrar", 
+  "Open…": "Abrir…", "Opening {x}…": "Abriendo {x}…", "{x} cannot be opened": "No se puede abrir {x}", "Open another": "Abrir otra cosa",
+  "It is open, and there is something to know": "Está abierto, y hay algo que saber", "Got it": "Entendido",
+  "Drop a Kode project's folder, or an app's .bin": "Suelta la carpeta de un proyecto de Kode, o el .bin de una app",
+  "A folder is opened from Kode Emu's app, or in a terminal with kode-emu run and the folder.": "Una carpeta se abre desde la app de Kode Emu, o en un terminal con kode-emu run y la carpeta.",
+  "Parts": "Piezas", "Press": "Pulsar", "Position %": "Posición, %", "Temperature °C": "Temperatura, °C", "Humidity %": "Humedad, %",
+  "More CO₂": "Más CO₂", "Less CO₂": "Menos CO₂", "Push button": "pulsador", "Potentiometer": "potenciómetro", "SG90 servo": "servo SG90",
+  "SHT31 temperature and humidity (I2C)": "sensor de temperatura y humedad SHT31", "SSD1306 OLED 128×64 (I2C)": "pantalla OLED SSD1306",
+  "TMP123 thermometer (SPI)": "termómetro TMP123", "MH-Z19B CO₂ (UART)": "sensor de CO₂ MH-Z19B", "KY-040 rotary encoder": "mando giratorio KY-040",
+  "DHT22 temperature and humidity": "sensor de temperatura y humedad DHT22", "WS2812 LED strip": "tira de luces WS2812",
+
+  // What kode-emu says of what is opened (open.rs, kode_project.rs), one a line: a test looks for each.
+  "{0} is not a whole path, from / on": "{0} no es una ruta entera, desde /",
+  "{0} is not there": "{0} no está",
+  "{0} is not something to open: it takes a Kode project's folder, or an app's .bin": "{0} no se puede abrir: vale la carpeta de un proyecto de Kode, o el .bin de una app",
+  "The app in {0} is not built yet, and Kode Emu does not build it: build it and open it again": "La app de {0} está sin compilar, y Kode Emu no compila: compílala y vuelve a abrirla",
+  "{0} is not a Kode project: it has no hardware/parts.json": "{0} no es un proyecto de Kode: no tiene hardware/parts.json",
+  "How it moves cannot be read (hardware/physics/scene.xml): {0}": "No se entiende cómo se mueve (hardware/physics/scene.xml): {0}",
+  "{0} moves nothing: hardware/physics/scene.xml has no motor called like it": "{0} no mueve nada: en hardware/physics/scene.xml no hay ningún motor que se llame así",
+  "{0} does not say it is a Kode Dot app: if its screen stays black, it was made for another board": "{0} no dice que sea una app del Kode Dot: si la pantalla se queda en negro, es que está hecha para otra placa",
+  "{0} cannot be read: {1}": "{0} no se puede leer: {1}",
+  "{0} is empty": "{0} está vacío",
+  "{0} is a whole flash memory, not an app: open the app's own .bin": "{0} es una memoria entera, no una app: abre el .bin de la propia app",
+  "{0} is not an app: a Kode Dot app's .bin starts in another way": "{0} no es una app: el .bin de una app del Kode Dot empieza de otra forma",
+  "{0} is cut short: copy it or build it again": "{0} está incompleto: vuelve a copiarlo o a compilarlo",
+  "{0} is for another chip ({1}): the Kode Dot has an ESP32-P4": "{0} es para otro chip ({1}): el Kode Dot lleva un ESP32-P4",
+  "{0} is damaged: copy it or build it again": "{0} está dañado: vuelve a copiarlo o a compilarlo",
+  "{0} is not an app, but another piece of the firmware, as the bootloader is": "{0} no es una app, sino otra pieza del firmware, como el arranque",
+  "{0} does not fit: {1} MB, and an app has 6 MB": "{0} no cabe: ocupa {1} MB, y una app tiene 6 MB",
+  "{0} has no app: nothing in firmware/": "{0} no tiene ninguna app: no hay nada en firmware/",
+  "The app in firmware/{0} is not built yet, and Kode Emu does not build it: run kode build firmware/{0} in the project": "La app de firmware/{0} está sin compilar, y Kode Emu no compila: ejecuta kode build firmware/{0} en el proyecto",
+  "It has several apps, and this is {0}. To try another, open its .bin: {1}": "Tiene varias apps, y esta es {0}. Para probar otra, abre su .bin: {1}",
+  "{0} is badly written: line {1}, column {2}": "{0} está mal escrito: línea {1}, columna {2}",
+  "{0} asks to be emulated as {1}, which Kode Emu does not have. It has: {2}": "{0} pide emularse como {1}, y Kode Emu no tiene esa pieza. Tiene: {2}",
+  "hardware/parts.json has no list of parts": "hardware/parts.json no tiene la lista de piezas",
+  "A part in hardware/parts.json has no id": "En hardware/parts.json hay una pieza sin id",
+  "Two parts in hardware/parts.json have the same id, {0}": "En hardware/parts.json hay dos piezas con el mismo id, {0}",
+  "A wire goes to {0}, and there is no such part in hardware/parts.json": "Un cable va a {0}, y esa pieza no está en hardware/parts.json",
+  "A wire goes to {0} on {1}, which has no such pin": "Un cable va al pin {0} de {1}, que no lo tiene",
+  "{0} is wired, but Kode Emu does not have that part yet: the app will not notice it": "{0} está conectado, pero Kode Emu aún no tiene esa pieza: la app no la va a notar",
+  "{0} is not plugged in: its {1} pin reaches no pin of the Kode Dot": "{0} se queda sin conectar: su pin {1} no llega a ningún pin del Kode Dot",
+  "{0} is taken for a {1} by its name": "{0}: por su nombre, se ha tomado como {1}",
+  "There are {1} of {0}, but the circuit wires one: one is plugged in": "Hay {1} de {0}, pero el circuito conecta uno: se conecta uno",
+  "{0} needs an analog pin and is on {1}. The analog ones are {2}": "{0} necesita un pin analógico y está en {1}. Los analógicos son {2}",
+  "{0} and {1} are both on {2}: only one can be": "{0} y {1} están los dos en {2}: solo puede ir uno",
+  "The circuit does not fit the Kode Dot: {0}": "El circuito no encaja en el Kode Dot: {0}",
 };
 const es = (navigator.language || "").toLowerCase().startsWith("es");
 document.documentElement.lang = es ? "es" : "en";
 
 /** @text in the window's language, its {x} filled with @x. */
-export const t = (text, x) => ((es && ES[text]) || text).replace("{x}", x);
+export const t = (text, x) => ((es && ES[text]) || text).replace("{x}", () => x);
+/** What kode-emu says as a text and what goes in its {0}, {1}… */
+export const said = ({ text, with: what }) => t(text).replace(/\{(\d)\}/g, (_, i) => t(what[i] ?? ""));
 export const has = (text) => text in ES;   // for the tests
 /** A number as this language writes it. */
 export const num = (v, digits = 0) => v.toLocaleString(es ? "es" : "en", { minimumFractionDigits: digits, maximumFractionDigits: digits });

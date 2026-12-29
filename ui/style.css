@@ -77,6 +77,9 @@ input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 20px;
 .pad.held span { opacity: 0; }
 
 #about.away { opacity: 0; }
+#about.over { left: 14px; top: 14px; max-width: 270px; padding: 13px 18px 14px; border-radius: 22px; background: var(--paper); box-shadow: var(--shade); }
+#about.over h1 { font-size: 20px; }
+#about.over p:empty { display: none; }
 .bar { height: 8px; border-radius: 9px; background: #1919191a; margin-top: 8px; overflow: hidden; }
 .bar i { display: block; height: 100%; border-radius: 9px; background: var(--kode-bold-yellow); }
 .dial { display: block; width: 100%; margin-top: 8px; }
@@ -118,3 +121,28 @@ input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 20px;
 #advanced pre .w { color: #FFC54D; }
 #advanced input[type=text] { font: 13px ui-monospace, Menlo, monospace; color: inherit; background: #ffffff14; border: 0; border-radius: 12px; padding: 10px 13px; margin-top: 10px; }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* What cannot be opened, or what there is to know of what was. */
+#notice {
+  position: absolute; left: 50%; top: 84px; translate: -50% 0; width: min(440px, calc(100vw - 28px)); max-height: calc(100vh - 190px); overflow: auto;
+  padding: 18px 20px; border-radius: 22px; background: var(--paper); box-shadow: var(--shade); animation: pop .22s var(--ease); user-select: text; -webkit-user-select: text;
+}
+#notice header { display: flex; align-items: start; gap: 8px; }
+#notice h2 { margin: 0; flex: 1; font-size: 18px; font-weight: 700; line-height: 1.2; }
+#notice p { margin: 10px 0 0; overflow-wrap: anywhere; }
+#notice .shut { width: 26px; height: 26px; border-radius: 50%; margin: -4px -6px 0 0; color: var(--kode-text-muted); flex: none; }
+#notice .shut:hover { background: #1919190f; }
+#notice .go { margin-top: 15px; background: var(--kode-bold-yellow); font-weight: 700; padding: 8px 15px; border-radius: 99px; }
+#drop {
+  position: absolute; inset: 14px; display: grid; place-content: center; border-radius: 28px; border: 3px dashed var(--kode-bold-yellow);
+  background: #191919b8; color: var(--paper); font-size: 22px; font-weight: 700; text-align: center; pointer-events: none;
+}
+
+/* A part on the Maker module, what it shows and what is done to it. */
+.row.part { margin-top: 15px; font-weight: 600; }
+.row.part .shows { flex: 1; display: flex; align-items: center; gap: 8px; font-weight: 400; color: var(--kode-text-muted); }
+.lamp { width: 15px; height: 15px; border-radius: 50%; --on: 0; background: color-mix(in srgb, #FF4B3E calc(var(--on) * 100%), #1919192b); box-shadow: 0 0 calc(var(--on) * 12px) #FF4B3E; }
+.soft.held { background: var(--kode-bold-yellow); }
+#card .soft.wide { margin-top: 8px; }
+.oled { display: block; width: 100%; margin-top: 8px; border-radius: 10px; image-rendering: pixelated; background: #000; }
+#card { max-height: calc(100vh - 100px); overflow: auto; }

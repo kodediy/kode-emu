@@ -31,6 +31,7 @@ echo "the Kode Dot on after $n s"
 url=$(sed -n 's/.*the Kode Dot is at \([^ ]*\).*/\1/p' "$out/said.log" | head -1)
 tried=0
 node "$(dirname "$0")/try_table.mjs" "$url" "$out" || tried=1
+node "$(dirname "$0")/try_open.mjs" "$url" "$out/open" || tried=1
 shot "$out/window.png" || true
 echo "kept beside the app: $(ls "$looks" | tr '\n' ' ')"
 tail -1 "$looks/looks.jsonl"

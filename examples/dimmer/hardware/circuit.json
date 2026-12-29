@@ -1,0 +1,12 @@
+{
+  "connections": [
+    { "from": "maker.GPIO11", "to": "resistor.1", "function": "pwm" },
+    { "from": "resistor.2", "to": "light.A", "function": "pwm" },
+    { "from": "light.K", "to": "maker.GND", "function": "ground" },
+    { "from": "knob.W", "to": "maker.GPIO21", "function": "analog" },
+    { "from": "knob.VCC", "to": "maker.3V3", "function": "power" },
+    { "from": "knob.GND", "to": "maker.GND", "function": "ground" },
+    { "from": "switch.1", "to": "maker.GPIO14", "function": "digital" },
+    { "from": "switch.2", "to": "maker.GND", "function": "ground" }
+  ]
+}

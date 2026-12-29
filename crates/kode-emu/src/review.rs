@@ -680,6 +680,7 @@ async fn review_in(
         sdk: None,
         j3: vec![],
         table: None,
+        about: None,
         app: None,
     });
     *running.lock().unwrap() = Some(bridge.clone());

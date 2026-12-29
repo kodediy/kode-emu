@@ -19,6 +19,7 @@ mod install;
 mod ir;
 mod kode_project;
 mod kodeos;
+mod open;
 mod panel;
 use kodedot_board::{nfc, proto};
 use kodedot_usb::{usbhost, usblink};
@@ -162,6 +163,9 @@ enum Cmd {
         /// (look.jpg). Nothing is sent anywhere
         #[arg(long, value_name = "DIR")]
         looks: Option<PathBuf>,
+        /// Its window is open already: it was running something else
+        #[arg(long, hide = true)]
+        window_open: bool,
         /// Keep the flash when esp-emu stops, so what was installed is there
         /// next time: written back into MERGED.bin with --firmware; for a
         /// PROJECT, into a flash of its own in the cache (beside its build),
@@ -211,6 +215,7 @@ fn main() -> ExitCode {
             exit_on_crash,
             until_eof,
             looks,
+            window_open,
             save_state,
         } => {
             // Held until kode-emu exits: the saved flash is this run's.
@@ -220,33 +225,44 @@ fn main() -> ExitCode {
             // A Kode project: its circuit is what J3 starts with, and its app
             // is run as it was built, never built here.
             let mut kode = None;
-            if let Some(read) = project.as_deref().and_then(kode_project::KodeProject::open) {
-                let found = read.and_then(|k| {
-                    if sdk.is_some() || save_state {
-                        return Err("--sdk and --save-state are for a project built here, not a Kode project".into());
-                    }
-                    Ok((app.take().map_or_else(|| k.app(), Ok)?, k))
-                });
-                match found {
-                    Ok((bin, k)) => {
-                        k.say(&bin);
-                        app = Some(bin);
-                        kode = Some(k);
-                    }
-                    Err(e) => {
-                        eprintln!("kode-emu: {e}");
-                        return ExitCode::FAILURE;
-                    }
+            let folder = project.as_deref().filter(|p| kode_project::KodeProject::is(p));
+            let read = match (folder, app.take()) {
+                (Some(_), _) if sdk.is_some() || save_state => {
+                    eprintln!("kode-emu: --sdk and --save-state are for a project built here, not a Kode project");
+                    return ExitCode::FAILURE;
                 }
-                project = None;
-            } else if project.is_some() && app.is_some() {
-                eprintln!("kode-emu: --app goes with a Kode project (one with hardware/parts.json), or alone");
-                return ExitCode::FAILURE;
+                (Some(dir), app) => Some(open::project(dir, app)),
+                (None, Some(_)) if project.is_some() => {
+                    eprintln!("kode-emu: --app goes with a Kode project (one with hardware/parts.json), or alone");
+                    return ExitCode::FAILURE;
+                }
+                (None, Some(app)) => Some(open::app(app)),
+                (None, None) => None,
+            };
+            match read {
+                Some(Ok(o)) => {
+                    if let Some(k) = &o.kode {
+                        k.say(&o.app);
+                        project = None;
+                    }
+                    for n in &o.notes {
+                        eprintln!("kode-emu:   {n}");
+                    }
+                    app = Some(o.app.clone());
+                    kode = Some(o);
+                }
+                Some(Err(e)) => {
+                    eprintln!("kode-emu: {e}");
+                    return ExitCode::FAILURE;
+                }
+                None => {}
             }
             // A project (firmware/<app> and a bench.json): its app is what is
             // built, and its bench is what J3 starts with.
             let opened = project.as_deref().and_then(project::Project::open);
-            let table = kode.as_ref().and_then(|k| Some((k.scene()?, k.about())));
+            let about = kode.as_ref().map(open::Opened::about);
+            let kode = kode.and_then(|o| o.kode);
+            let table = kode.as_ref().and_then(kode_project::KodeProject::scene);
             let j3 = match kode.map(|k| Ok(k.j3)).or_else(|| opened.as_ref().map(project::Project::bench)) {
                 Some(Err(e)) => {
                     eprintln!("kode-emu: {e}");
@@ -341,6 +357,8 @@ fn main() -> ExitCode {
                 looks,
                 save_state,
                 table,
+                about,
+                window_open,
                 project: opened,
                 j3,
                 sdk,

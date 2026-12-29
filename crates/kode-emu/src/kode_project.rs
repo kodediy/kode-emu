@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
+use crate::open::{name, said, Said};
 use crate::parts::{self, Kind, Plugged};
 
 const PARTS: &str = "hardware/parts.json";
@@ -33,51 +34,65 @@ pub struct KodeProject {
     pub j3: Vec<Plugged>,
     parts: Value,
     /// What a person should know of the reading: a part left out, one guessed.
-    pub notes: Vec<String>,
+    pub notes: Vec<Said>,
 }
 
 impl KodeProject {
-    /// @dir as a Kode project; None, when it has no `hardware/parts.json`.
-    pub fn open(dir: &Path) -> Option<Result<KodeProject, String>> {
+    /// Whether @dir is one: it has its `hardware/parts.json`.
+    pub fn is(dir: &Path) -> bool {
+        dir.join(PARTS).is_file()
+    }
+
+    /// @dir as a Kode project; None, when it is not one.
+    pub fn open(dir: &Path) -> Option<Result<KodeProject, Said>> {
         let root = dir.canonicalize().ok()?;
-        root.join(PARTS).is_file().then(|| {
-            let parts = read(&root.join(PARTS))?;
-            let circuit = if root.join(CIRCUIT).is_file() { read(&root.join(CIRCUIT))? } else { json!({}) };
+        KodeProject::is(&root).then(|| {
+            let parts = read(&root, PARTS)?;
+            let circuit = if root.join(CIRCUIT).is_file() { read(&root, CIRCUIT)? } else { json!({}) };
             let (j3, notes) = wire(&parts, &circuit)?;
             Ok(KodeProject { root, j3, notes, parts })
         })
     }
 
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
     /// What was read, on the terminal, with @app the build it runs.
     pub fn say(&self, app: &Path) {
-        let name = self.root.file_name().unwrap_or_default().to_string_lossy();
-        eprintln!("kode-emu: the Kode project {name}, with {}", app.display());
+        eprintln!("kode-emu: the Kode project {}, with {}", name(&self.root), app.display());
         for p in &self.j3 {
             let pins: Vec<String> =
                 p.pins.iter().map(|(n, pos)| format!("{n} on IO{}", parts::gpio(*pos).unwrap_or_default())).collect();
             eprintln!("kode-emu:   {}: {}, {}", p.name, p.kind.label, pins.join(", "));
         }
-        for n in &self.notes {
-            eprintln!("kode-emu:   {n}");
-        }
+    }
+
+    pub fn title(&self) -> String {
+        self.parts["title"].as_str().map_or_else(|| name(&self.root), str::to_string)
+    }
+
+    /// The part J3 has as @plugged, as parts.json calls it.
+    pub fn id_of(&self, plugged: &str) -> String {
+        let ids = self.parts["parts"].as_array().into_iter().flatten().filter_map(|p| p["id"].as_str());
+        ids.into_iter().find(|id| on_j3(id) == plugged).unwrap_or(plugged).to_string()
     }
 
     /// What a page says of it: its title, its summary, and its parts, each
     /// with the name J3 has it by.
     pub fn about(&self) -> Value {
-        let folder = self.root.file_name().unwrap_or_default().to_string_lossy();
         let parts: Vec<Value> = self.parts["parts"]
             .as_array()
             .into_iter()
             .flatten()
             .map(|p| {
                 let mut p = p.clone();
-                p["j3"] = json!(p["id"].as_str().unwrap_or("").replace('-', "_"));
+                p["j3"] = json!(on_j3(p["id"].as_str().unwrap_or("")));
                 p
             })
             .collect();
         json!({
-            "title": self.parts["title"].as_str().unwrap_or(&folder),
+            "title": self.title(),
             "summary": self.parts["summary"],
             "parts": parts,
         })
@@ -89,35 +104,51 @@ impl KodeProject {
     }
 
     /// The app, already built: the newest of what `kode build` downloaded and
-    /// what `idf.py build` made. With several apps, the first by name.
-    pub fn app(&self) -> Result<PathBuf, String> {
+    /// what `idf.py build` made. With several apps, the first by name of those
+    /// that are built, and @notes says so.
+    pub fn app(&self, notes: &mut Vec<Said>) -> Result<PathBuf, Said> {
         let mut apps: Vec<PathBuf> = entries(&self.root.join("firmware"));
         apps.retain(|p| p.join("CMakeLists.txt").is_file());
         apps.sort();
-        let app = apps.first().ok_or_else(|| format!("{} has no firmware/<app>", self.root.display()))?;
-        let name = app.file_name().unwrap_or_default();
-        let mut built = entries(&self.root.join(".kode/artifacts/firmware").join(name));
-        built.retain(|p| p.extension().is_some_and(|x| x == "bin"));
-        let build = app.join("build");
-        if let Some(bin) = read(&build.join("project_description.json")).ok().and_then(|d| {
-            let bin = build.join(d["app_bin"].as_str()?);
-            bin.is_file().then_some(bin)
-        }) {
-            built.push(bin);
+        let first = apps.first().ok_or_else(|| said!("{0} has no app: nothing in firmware/", name(&self.root)))?;
+        let built = |app: &PathBuf| {
+            let mut built = entries(&self.root.join(".kode/artifacts/firmware").join(name(app)));
+            built.retain(|p| p.extension().is_some_and(|x| x == "bin"));
+            built.extend(idf_build(app));
+            built.into_iter().max_by_key(|p| p.metadata().and_then(|m| m.modified()).ok())
+        };
+        let (app, bin) = apps.iter().find_map(|a| Some((a, built(a)?))).ok_or_else(|| {
+            said!("The app in firmware/{0} is not built yet, and Kode Emu does not build it: run kode build firmware/{0} in the project", name(first))
+        })?;
+        if apps.len() > 1 {
+            let others: Vec<String> = apps.iter().filter(|a| *a != app).map(|a| name(a)).collect();
+            notes.push(said!(
+                "It has several apps, and this is {0}. To try another, open its .bin: {1}",
+                name(app),
+                others.join(", ")
+            ));
         }
-        built.into_iter().max_by_key(|p| p.metadata().and_then(|m| m.modified()).ok()).ok_or_else(|| {
-            let name = name.to_string_lossy();
-            format!(
-                "firmware/{name} is not built, and kode-emu does not build a Kode project: run \
-                 `kode build firmware/{name}`, or `idf.py build` in its folder, or give its .bin with --app"
-            )
-        })
+        Ok(bin)
     }
 }
 
-fn read(path: &Path) -> Result<Value, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
+/// What `idf.py build` left in @app, an ESP-IDF project's folder.
+pub fn idf_build(app: &Path) -> Option<PathBuf> {
+    let build = app.join("build");
+    let said = std::fs::read_to_string(build.join("project_description.json")).ok()?;
+    let said: Value = serde_json::from_str(&said).ok()?;
+    Some(build.join(said["app_bin"].as_str()?)).filter(|bin| bin.is_file())
+}
+
+/// A part's id as esp-emu takes it: letters, digits and _.
+fn on_j3(id: &str) -> String {
+    id.replace('-', "_")
+}
+
+fn read(root: &Path, file: &str) -> Result<Value, Said> {
+    let text = std::fs::read_to_string(root.join(file)).map_err(|e| said!("{0} cannot be read: {1}", file, e))?;
+    serde_json::from_str(&text)
+        .map_err(|e| said!("{0} is badly written: line {1}, column {2}", file, e.line(), e.column()))
 }
 
 fn entries(dir: &Path) -> Vec<PathBuf> {
@@ -169,32 +200,38 @@ fn strip(pin: &str) -> Option<String> {
 }
 
 /// kode-emu's part for this one, and whether it had to be guessed.
-fn kind_of(part: &Value) -> Result<Option<(&'static Kind, bool)>, String> {
+fn kind_of(part: &Value) -> Result<Option<(&'static Kind, bool)>, Said> {
     if let Some(asked) = part["emulate"].as_str() {
         let kind = parts::kind(asked).ok_or_else(|| {
             let known: Vec<&str> = parts::kinds().map(|k| k.id).collect();
-            format!("{PARTS}: {} emulates {asked:?}, which kode-emu does not have ({})", part["id"], known.join(", "))
+            said!(
+                "{0} asks to be emulated as {1}, which Kode Emu does not have. It has: {2}",
+                part["id"].as_str().unwrap_or(""),
+                asked,
+                known.join(", ")
+            )
         })?;
         return Ok(Some((kind, false)));
     }
     // By its name, letters and digits only: "KY-040" is ky040.
     let name: String = part["name"].as_str().unwrap_or("").chars().filter(char::is_ascii_alphanumeric).collect();
     let name = name.to_ascii_lowercase();
-    const NAMES: [(&str, &str); 11] = [
-        ("sg90", "sg90"),
-        ("mg90", "sg90"),
-        ("microservo", "sg90"),
-        ("sht31", "sht31"),
-        ("ssd1306", "ssd1306"),
-        ("tmp123", "tmp123"),
-        ("mhz19", "mhz19b"),
-        ("ky040", "ky040"),
-        ("dht22", "dht22"),
-        ("ws2812", "ws2812"),
-        ("potentiometer", "potentiometer"),
+    // With whether it is only the nearest that kode-emu has.
+    const NAMES: [(&str, &str, bool); 11] = [
+        ("sg90", "sg90", false),
+        ("mg90", "sg90", true),
+        ("microservo", "sg90", true),
+        ("sht31", "sht31", false),
+        ("ssd1306", "ssd1306", false),
+        ("tmp123", "tmp123", false),
+        ("mhz19", "mhz19b", false),
+        ("ky040", "ky040", false),
+        ("dht22", "dht22", false),
+        ("ws2812", "ws2812", false),
+        ("potentiometer", "potentiometer", false),
     ];
-    if let Some((_, id)) = NAMES.iter().find(|(n, _)| name.contains(n)) {
-        return Ok(parts::kind(id).map(|k| (k, true)));
+    if let Some((_, id, near)) = NAMES.iter().find(|(n, ..)| name.contains(n)) {
+        return Ok(parts::kind(id).map(|k| (k, *near)));
     }
     let id = match part["kind"].as_str() {
         Some("led") => "led",
@@ -204,14 +241,21 @@ fn kind_of(part: &Value) -> Result<Option<(&'static Kind, bool)>, String> {
     Ok(parts::kind(id).map(|k| (k, false)))
 }
 
+/// The header's analog pins, as the board prints them.
+fn analog_pins() -> String {
+    let pins: Vec<String> =
+        (1..=14).filter(|p| parts::analog(*p)).filter_map(parts::gpio).map(|g| format!("IO{g}")).collect();
+    pins.join(", ")
+}
+
 /// What the parts and their wires put on J3, and what there is to say of it.
-fn wire(parts_json: &Value, circuit: &Value) -> Result<(Vec<Plugged>, Vec<String>), String> {
-    let list = parts_json["parts"].as_array().ok_or_else(|| format!("{PARTS}: no list of parts"))?;
+fn wire(parts_json: &Value, circuit: &Value) -> Result<(Vec<Plugged>, Vec<Said>), Said> {
+    let list = parts_json["parts"].as_array().ok_or_else(|| said!("hardware/parts.json has no list of parts"))?;
     let mut by_id: BTreeMap<&str, &Value> = BTreeMap::new();
     for p in list {
-        let id = p["id"].as_str().ok_or_else(|| format!("{PARTS}: a part has no id"))?;
+        let id = p["id"].as_str().ok_or_else(|| said!("A part in hardware/parts.json has no id"))?;
         if by_id.insert(id, p).is_some() {
-            return Err(format!("{PARTS}: two parts called {id}"));
+            return Err(said!("Two parts in hardware/parts.json have the same id, {0}", id));
         }
     }
     // By its model, or by its name: a part need not say a model.
@@ -239,7 +283,9 @@ fn wire(parts_json: &Value, circuit: &Value) -> Result<(Vec<Plugged>, Vec<String
             let (id, pin) = said
                 .split_once('.')
                 .filter(|(id, pin)| by_id.contains_key(id) && !pin.is_empty())
-                .ok_or_else(|| format!("{CIRCUIT}: {end} {said:?} is not a pin of a part in {PARTS}"))?;
+                .ok_or_else(|| {
+                    said!("A wire goes to {0}, and there is no such part in hardware/parts.json", format!("{said:?}"))
+                })?;
             ends.push((id, pin));
         }
         if matches!(c["function"].as_str(), Some("power" | "ground")) || ends.iter().any(|(_, pin)| power(pin)) {
@@ -250,7 +296,7 @@ fn wire(parts_json: &Value, circuit: &Value) -> Result<(Vec<Plugged>, Vec<String
             names.push(match (header(pin), strip(pin)) {
                 (Some(g), _) if board(id) => format!("J3.{g}"),
                 (_, Some(s)) if holes(id) => format!("{id}.{s}"),
-                _ if board(id) => return Err(format!("{CIRCUIT}: {id} has no pin {pin} on its header")),
+                _ if board(id) => return Err(said!("A wire goes to {0} on {1}, which has no such pin", pin, id)),
                 _ => {
                     used.entry(id).or_default().insert(pin);
                     // A resistor on the way: one side is the other.
@@ -265,54 +311,75 @@ fn wire(parts_json: &Value, circuit: &Value) -> Result<(Vec<Plugged>, Vec<String
         nets.join(&names[0], &names[1]);
     }
 
-    let on_j3 = |id: &str, pin: &str| {
+    let reaches = |id: &str, pin: &str| {
         let net = nets.root(&format!("{id}.{pin}"));
         parts::J3.into_iter().find(|g| nets.root(&format!("J3.{g}")) == net)
     };
     let (mut asked, mut notes) = (vec![], vec![]);
+    // What each pin of the header has: the part, its pin and what kind of line it is.
+    let mut taken: BTreeMap<String, (String, &str, parts::Wire)> = BTreeMap::new();
     for (id, pins) in &used {
         let part = by_id[id];
         if passive(id) {
             continue;
         }
         let Some((kind, guessed)) = kind_of(part)? else {
-            notes.push(format!("{id}: wired, but kode-emu has no part for it, so its pins stay silent"));
+            notes.push(said!("{0} is wired, but Kode Emu does not have that part yet: the app will not notice it", id));
             continue;
         };
         let mut at = serde_json::Map::new();
         for (name, _) in kind.pins {
             // A part of one signal: the pin that reaches J3, whatever it is
             // printed as (a servo's SIG, PWM or S; a button's 1).
-            let g =
-                pins.iter().filter(|p| p.eq_ignore_ascii_case(name) || kind.pins.len() == 1).find_map(|p| on_j3(id, p));
+            let g = pins
+                .iter()
+                .filter(|p| p.eq_ignore_ascii_case(name) || kind.pins.len() == 1)
+                .find_map(|p| reaches(id, p));
             if let Some(g) = g {
                 at.insert((*name).to_string(), json!(format!("IO{g}")));
             }
         }
         if let Some((missing, _)) = kind.pins.iter().find(|(n, _)| !at.contains_key(*n)) {
-            notes.push(format!("{id}: its {missing} reaches no pin of the Kode Dot's header, so it is not plugged in"));
+            notes.push(said!("{0} is not plugged in: its {1} pin reaches no pin of the Kode Dot", id, missing));
             continue;
         }
         if guessed {
-            notes.push(format!(
-                "{id}: taken for kode-emu's {} by its name; \"emulate\" in {PARTS} would say it",
-                kind.id
-            ));
+            notes.push(said!("{0} is taken for a {1} by its name", id, kind.label));
         }
         if part["qty"].as_u64().unwrap_or(1) > 1 {
-            notes.push(format!("{id}: {} of them, but the circuit wires one, so one is plugged in", part["qty"]));
+            notes.push(said!("There are {1} of {0}, but the circuit wires one: one is plugged in", id, part["qty"]));
         }
-        // esp-emu names a part with letters, digits and _.
-        asked.push(json!({"name": id.replace('-', "_"), "kind": kind.id, "pins": at}));
+        // Said here by the part's own name, before J3 says it by its positions.
+        for (pin, wire) in kind.pins {
+            let g = at[*pin].as_str().unwrap_or("").to_string();
+            let analog =
+                (1..=14).any(|pos| parts::analog(pos) && parts::gpio(pos).is_some_and(|n| g == format!("IO{n}")));
+            if *wire == parts::Wire::Analog && !analog {
+                return Err(said!(
+                    "{0} needs an analog pin and is on {1}. The analog ones are {2}",
+                    id,
+                    g,
+                    analog_pins()
+                ));
+            }
+            if let Some((other, other_pin, other_wire)) = taken.get(&g) {
+                // Two I2C parts on one bus: the same line on the same pin.
+                if !(*wire == parts::Wire::I2c && *other_wire == *wire && other_pin == pin) {
+                    return Err(said!("{0} and {1} are both on {2}: only one can be", other, id, g));
+                }
+            }
+            taken.insert(g, (id.to_string(), *pin, *wire));
+        }
+        asked.push(json!({"name": on_j3(id), "kind": kind.id, "pins": at}));
     }
-    Ok((parts::plan(&json!(asked)).map_err(|e| format!("{CIRCUIT}: {e}"))?, notes))
+    Ok((parts::plan(&json!(asked)).map_err(|e| said!("The circuit does not fit the Kode Dot: {0}", e))?, notes))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn wired(parts: Value, wires: &[(&str, &str)]) -> Result<(Vec<Plugged>, Vec<String>), String> {
+    fn wired(parts: Value, wires: &[(&str, &str)]) -> Result<(Vec<Plugged>, Vec<Said>), Said> {
         let c: Vec<Value> = wires.iter().map(|(a, b)| json!({"from": a, "to": b, "function": "digital"})).collect();
         wire(&json!({"parts": parts}), &json!({"connections": c}))
     }
@@ -362,13 +429,17 @@ mod tests {
     fn what_it_cannot_emulate_it_says_and_what_is_wrong_it_refuses() {
         let soil = json!({"id": "soil", "name": "Capacitive soil moisture sensor v1.2", "kind": "sensor"});
         let (j3, notes) = wired(dot_and(soil.clone()), &[("soil.AOUT", "maker.GPIO16")]).unwrap();
-        assert!(j3.is_empty() && notes[0].starts_with("soil:"), "{notes:?}");
-        assert!(wired(dot_and(soil.clone()), &[("soil.AOUT", "dot.IO40")]).unwrap_err().contains("IO40"));
-        assert!(wired(dot_and(soil), &[("sail.AOUT", "dot.IO16")]).unwrap_err().contains("sail"));
+        assert!(j3.is_empty() && notes[0].to_string().starts_with("soil "), "{notes:?}");
+        assert!(wired(dot_and(soil.clone()), &[("soil.AOUT", "dot.IO40")]).unwrap_err().to_string().contains("IO40"));
+        assert!(wired(dot_and(soil), &[("sail.AOUT", "dot.IO16")]).unwrap_err().to_string().contains("sail"));
         let knob = json!({"id": "knob", "name": "Potentiometer", "kind": "sensor"});
-        assert!(wired(dot_and(knob), &[("knob.W", "dot.IO8")]).unwrap_err().contains("analog"));
+        assert!(wired(dot_and(knob), &[("knob.W", "dot.IO8")]).unwrap_err().to_string().contains("analog"));
+        let two = json!([{"id": "dot", "name": "Kode Dot", "kind": "board"}, {"id": "a", "name": "LED", "kind": "led"},
+                         {"id": "b", "name": "LED", "kind": "led"}]);
+        let e = wired(two, &[("a.A", "dot.IO11"), ("b.A", "dot.IO11")]).unwrap_err();
+        assert_eq!(e.to_string(), "a and b are both on IO11: only one can be");
         let odd = json!({"id": "x", "name": "x", "kind": "sensor", "emulate": "lidar"});
-        assert!(wired(dot_and(odd), &[("x.TX", "dot.IO8")]).unwrap_err().contains("lidar"));
+        assert!(wired(dot_and(odd), &[("x.TX", "dot.IO8")]).unwrap_err().to_string().contains("lidar"));
     }
 
     #[test]
@@ -385,13 +456,18 @@ mod tests {
         write("firmware/arm/CMakeLists.txt", "project(arm)");
         let p = KodeProject::open(&root).unwrap().unwrap();
         assert!(p.scene().is_none());
-        assert!(p.app().unwrap_err().contains("kode build firmware/arm"));
+        assert!(p.app(&mut vec![]).unwrap_err().to_string().contains("kode build firmware/arm"));
         write(".kode/artifacts/firmware/arm/arm.bin", "cloud");
-        assert!(p.app().unwrap().ends_with(".kode/artifacts/firmware/arm/arm.bin"));
+        assert!(p.app(&mut vec![]).unwrap().ends_with(".kode/artifacts/firmware/arm/arm.bin"));
         std::thread::sleep(std::time::Duration::from_millis(20));
         write("firmware/arm/build/my_app.bin", "local");
         write("firmware/arm/build/project_description.json", r#"{"app_bin": "my_app.bin"}"#);
-        assert!(p.app().unwrap().ends_with("firmware/arm/build/my_app.bin"));
+        assert!(p.app(&mut vec![]).unwrap().ends_with("firmware/arm/build/my_app.bin"));
+        // Two apps: the first that is built, and it is said.
+        write("firmware/aaa/CMakeLists.txt", "project(aaa)");
+        let mut notes = vec![];
+        assert!(p.app(&mut notes).unwrap().ends_with("firmware/arm/build/my_app.bin"));
+        assert_eq!(notes[0].with, ["arm", "aaa"]);
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

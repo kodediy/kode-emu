@@ -15,11 +15,13 @@
   small { color: #615E5B; min-height: 1.4em; }
   pre { max-width: 80vw; max-height: 34vh; overflow: auto; font: 12px/1.5 ui-monospace, monospace; background: #EFEBE6; padding: 14px 16px;
         border-radius: 12px; white-space: pre-wrap; user-select: text; }
+  button { font: inherit; font-weight: 700; border: 0; background: #FFAC00; color: #191919; padding: 9px 18px; border-radius: 99px; cursor: pointer; }
   .failed .dot { animation: none; transform: rotate(82deg); }
   @media (prefers-reduced-motion: reduce) { .dot { animation: none; } }
 </style>
 <div class="dot"><i></i><b></b><b></b></div>
 <p id="what"></p><small id="more"></small><pre id="why" hidden></pre>
+<button id="open" hidden></button>
 <script>
   const es = navigator.language.startsWith("es");
   const $ = (id) => document.getElementById(id);
@@ -36,7 +38,9 @@
   window.failed = (why) => {
     document.body.classList.add("failed");
     show(words("El Kode Dot no se ha encendido", "The Kode Dot did not turn on"),
-         words("Cierra la app y ábrela otra vez. Si sigue igual, esto dice por qué:", "Close the app and open it again. If it stays the same, this says why:"));
+         words("Esto dice por qué. Puedes abrir otra cosa, o cerrar la app y volver a abrirla:", "This says why. You can open something else, or close the app and open it again:"));
     $("why").hidden = false; $("why").textContent = why;
+    $("open").hidden = false; $("open").textContent = words("Abrir…", "Open…");
+    $("open").onclick = () => { location.href = "kode-emu://open"; };
   };
 </script>

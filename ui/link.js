@@ -5,6 +5,8 @@
 const T = { SCREEN: 0x10, PANEL: 0x11, LED: 0x20, HAPTIC: 0x21, SOUND: 0x30, POSES: 0x50, TOUCH: 0x80, BUTTONS: 0x81, BATTERY: 0x83, MOTION: 0x8D };
 const BUTTON = { top: 1, bottom: 2, left: 4, right: 8, up: 16, down: 32 };
 export const SCREEN = { w: 410, h: 502 };
+/** What a "poses" is, in order: seven numbers a body, three a servo, two a motor, and seven for each knock (kode-physics' poses() and knocks()). */
+export const POSE = 7, SERVO = 3, MOTOR = 2, KNOCK = 7;
 /** A press or a touch lasts at least this long, as a finger's does: the firmware samples and debounces. */
 const LEAST_MS = 80;
 

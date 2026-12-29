@@ -44,6 +44,11 @@ change how kode-emu is used, and says so here.
   what touches what and how fast, how near things came, what starts and stops,
   where all is ten times a second, the console, a test's steps, and the pictures
   that came late. One file a run, kept on this computer.
+- **What happens on the 3D table is heard**: each motor and servo as fast as it
+  turns, what hits what as hard as it does, the Kode Dot's buttons and its
+  vibration. All of it is worked out as it goes (`ui/foley.js`), with no
+  recordings. The Sound button turns it off, with the Kode Dot's speaker, and
+  it stays as it was left.
 - A test's step `put` places a loose thing of the table, and `expect` takes
   `between`, how near two things are and came.
 - **docs/ARCHITECTURE.md**: how the pieces fit, on your computer and in a tab.

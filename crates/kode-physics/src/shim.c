@@ -253,6 +253,28 @@ void kp_touch(const mjModel* m, const mjData* d, int i, int geom[2], int body[2]
   }
 }
 
+/*
+ * How fast the two bodies of contact i went at each other as they touched, in
+ * m/s along what they push on, and where. The speeds MuJoCo keeps are those of
+ * before the step, so the knock itself has not slowed them down yet.
+ */
+double kp_knock(const mjModel* m, const mjData* d, int i, double at[3]) {
+  const mjContact* c = d->contact + i;
+  mjtNum closing = 0;
+  mju_copy3(at, c->pos);
+  for (int k = 0; k < 2; k++) {
+    mjtNum v[6], arm[3], spin[3];
+    int body = c->geom[k] >= 0 ? m->geom_bodyid[c->geom[k]] : 0;
+    mj_objectVelocity(m, d, mjOBJ_XBODY, body, v, 0);
+    mju_sub3(arm, c->pos, d->xpos + 3 * body);
+    mju_cross(spin, v, arm);
+    mju_addTo3(spin, v + 3);
+    /* The contact's normal goes from the first to the second. */
+    closing += (k ? -1 : 1) * mju_dot3(spin, c->frame);
+  }
+  return closing;
+}
+
 /* The body fixed to the table, or loose on it, that body i hangs from: itself, if it is one. */
 int kp_root(const mjModel* m, int i) { return m->body_rootid[i]; }
 

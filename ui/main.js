@@ -82,6 +82,7 @@ const from = { dot: new THREE.Vector3(0, 1, 0.42), scene: new THREE.Vector3(-0.1
 if (!world) from.all = from.dot;
 // Riding, it is looked at from in front of its screen, wherever that is now.
 if (rides) Object.defineProperty(from, "dot", { get: () => new THREE.Vector3(0, 1, 0.25).applyQuaternion(dot.group.quaternion) });
+sound.follow(stage, dot, world);
 const look = (what, at_once) => { $("about").classList.toggle("away", what !== "all"); stage.look(boxes[what](), from[what], at_once); };
 {
   // As it all starts, whenever this page came: the mat stays the same while things move.
@@ -123,7 +124,9 @@ const button = (icon, name, act, kind = "") => {
   b.append(el("span", {}, name));
   return b;
 };
-const speaker = button("sound", t("Sound"), () => { sound.on = !sound.on; speaker.setAttribute("aria-pressed", String(!sound.on)); speaker.style.opacity = sound.on ? 1 : 0.55; }, ".quiet.of-table");
+const speaker = button("sound", t("Sound"), () => { sound.on = !sound.on; heard(); }, ".quiet.of-table");
+const heard = () => { speaker.setAttribute("aria-pressed", String(!sound.on)); speaker.style.opacity = sound.on ? 1 : 0.55; };
+heard();
 const more = button("advanced", t("Advanced"), () => advanced.show(advanced.box.hidden), ".quiet.of-table");
 advanced.onshow = (on) => { more.setAttribute("aria-pressed", String(on)); document.body.classList.toggle("wide", on); };
 const brain = button("ai", t("Connect an AI"), () => connect.open(), ".ai");

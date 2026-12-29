@@ -1,10 +1,10 @@
 #!/bin/sh
 # The host suites: kode-emu's Rust (the chips, cosim, the binary's units),
 # the binary from outside against the fake esp-emu, and the page's sim.js
-# and route.js in node (when there is one).
+# and ui/'s modules in node (when there is one).
 set -e
 cd "$(dirname "$0")/.."
 cargo test -q
 cargo build --release -q -p kode-emu
 .venv/bin/pytest -q -m "not emu" tests
-if command -v node >/dev/null; then node --test tests/test_page.mjs tests/test_route.mjs; else echo "no node: tests/test_page.mjs and test_route.mjs not run"; fi
+if command -v node >/dev/null; then node --test tests/test_page.mjs tests/test_route.mjs tests/test_sound.mjs; else echo "no node: the page's tests not run"; fi

@@ -24,6 +24,11 @@ change how kode-emu is used, and says so here.
   program that speaks the Model Context Protocol opens a project, looks at the
   3D table and plays a test on it, step by step in the window. `kode-emu
   guide`, `look` and `test` do the same from a terminal.
+- **Connect an AI**, a button in the window: it finds the AIs on this computer
+  (Claude, Claude Code, ChatGPT and Codex, Google Antigravity, Cursor, VS Code)
+  and puts kode-emu in the settings of the one you press, with a copy of them
+  as they were beside them. The window says which AI is connected and what it
+  is doing.
 - **Tests of what moves**: a scenario's steps move things by hand and expect
   where a thing ends up, what a servo does and how hard it works.
   `kode-emu review` takes a Kode project's folder, and needs no `--kodeos`.

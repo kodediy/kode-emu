@@ -33,7 +33,24 @@ const ES = {
   "TMP123 thermometer (SPI)": "termómetro TMP123", "MH-Z19B CO₂ (UART)": "sensor de CO₂ MH-Z19B", "KY-040 rotary encoder": "mando giratorio KY-040",
   "DHT22 temperature and humidity": "sensor de temperatura y humedad DHT22", "WS2812 LED strip": "tira de luces WS2812",
 
-  // What kode-emu says of what is opened (open.rs, kode_project.rs), one a line: a test looks for each.
+  "Connect an AI": "Conectar una IA", "An AI": "Una IA", "Connect": "Conectar", "Disconnect": "Desconectar", "Connected": "Conectada", "Here now": "Está aquí ahora",
+  "Connected to another Kode Emu": "Conectada a otro Kode Emu", "Disconnected.": "Desconectada.", "Another AI": "Otra IA",
+  "It opens what it makes on this table and tests it, and you see it here.": "Abre en esta mesa lo que hace y lo prueba, y tú lo ves aquí.",
+  "No AI that Kode Emu knows was found on this computer.": "No se ha encontrado en este ordenador ninguna IA que Kode Emu conozca.",
+  "Done. Start a new conversation in it.": "Listo. Empieza en ella una conversación nueva.",
+  "Done. If it is open, quit it and open it again.": "Listo. Si la tienes abierta, sal de ella y vuelve a abrirla.",
+  "Its settings as they were are in {x}": "Sus ajustes de antes están en {x}",
+  "Then ask it, in its own window:": "Y pídeselo, en su propia ventana:",
+  "Read Kode Emu's guide and make me something for the Kode Dot: open it in Kode Emu and test it until it works.": "Lee la guía de Kode Emu y hazme algo para el Kode Dot: ábrelo en Kode Emu y pruébalo hasta que funcione.",
+  "Any that takes a local MCP server: put this in its settings.": "Vale cualquiera que admita un servidor MCP local: pon esto en sus ajustes.",
+  "Copy": "Copiar", "Copied": "Copiado", "Select it and copy it": "Selecciónalo y cópialo",
+  "{x} is opening a project…": "{x} está abriendo un proyecto…", "{x} is testing it…": "{x} lo está probando…", "{x} is looking at the table…": "{x} está mirando la mesa…",
+
+  // What kode-emu says of what is opened and of the AIs (open.rs, kode_project.rs, connect.rs), one a line: a test looks for each.
+  "Kode Emu does not know {0}": "Kode Emu no conoce {0}",
+  "Move Kode Emu to the Applications folder first, and open it from there": "Lleva antes Kode Emu a la carpeta Aplicaciones, y ábrelo desde ahí",
+  "{0} cannot be written: {1}": "{0} no se puede escribir: {1}",
+  "{0} is not as Kode Emu expects, and it leaves it as it is": "{0} no está como Kode Emu espera, y lo deja como está",
   "{0} is not a whole path, from / on": "{0} no es una ruta entera, desde /",
   "{0} is not there": "{0} no está",
   "{0} is not something to open: it takes a Kode project's folder, or an app's .bin": "{0} no se puede abrir: vale la carpeta de un proyecto de Kode, o el .bin de una app",

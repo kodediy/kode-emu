@@ -13,6 +13,7 @@ mod bridge;
 mod build;
 mod c5;
 mod chips;
+mod connect;
 mod emu;
 mod files;
 mod github;

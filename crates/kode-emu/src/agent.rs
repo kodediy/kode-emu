@@ -104,6 +104,18 @@ pub fn test(url: &str, test: &Value) -> Result<Value, String> {
     ask_json(url, "POST", "/api/try", test, TEST)
 }
 
+/// An AI's `kode-emu mcp` says it is there this often, and is taken for gone after this long in silence.
+pub const AI_SAYS: Duration = Duration::from_secs(3);
+pub const AI_GONE: Duration = Duration::from_secs(8);
+
+/// Tell the kode-emu that is running, if any, that @client is connected and what it @does.
+pub fn i_am_here(client: &str, does: Option<&str>) {
+    if let Some(n) = crate::install::running(None) {
+        let said = json!({"from": std::process::id(), "client": client, "does": does});
+        let _ = ask_json(&n.url, "POST", "/api/ai", &said, AI_SAYS);
+    }
+}
+
 // ---- a kode-emu to talk to -------------------------------------------------------
 
 /// What a kode-emu that was started says as it starts.

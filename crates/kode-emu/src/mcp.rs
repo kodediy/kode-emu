@@ -36,6 +36,24 @@ struct Server {
     desk: Arc<std::sync::Mutex<Desk>>,
     /// The one thing under way, and what it is.
     work: Arc<Mutex<Option<(&'static str, Work)>>>,
+    /// What it is doing now, for the window to say.
+    does: Doing,
+}
+
+type Doing = tokio::sync::watch::Sender<Option<&'static str>>;
+
+/// It says that it does something until it is dropped.
+struct Does(Doing);
+impl Does {
+    fn say(to: &Doing, what: &'static str) -> Does {
+        to.send_replace(Some(what));
+        Does(to.clone())
+    }
+}
+impl Drop for Does {
+    fn drop(&mut self) {
+        self.0.send_replace(None);
+    }
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
@@ -109,7 +127,9 @@ impl Server {
     )]
     async fn look(&self, Parameters(l): Parameters<Look>) -> CallToolResult {
         let desk = self.desk.clone();
+        let does = Does::say(&self.does, "look");
         let looked = tokio::task::spawn_blocking(move || {
+            let _does = does;
             let url = free(&desk)?.here()?;
             let mut missing = vec![];
             let mut all = vec![];
@@ -205,6 +225,11 @@ impl Server {
             if let Some((was, _)) = now.as_ref().filter(|(_, w)| !w.is_finished()) {
                 return wrong(&format!("the {was} from before is still going on: call wait for its answer first"));
             }
+            let does = Does::say(&self.does, what);
+            let work = move || {
+                let _does = does;
+                work()
+            };
             *now = Some((what, tokio::task::spawn_blocking(work)));
         }
         self.patiently().await
@@ -271,12 +296,23 @@ impl ServerHandler for Server {
 /// Until the client goes: its exit code.
 pub async fn serve() -> i32 {
     let desk = Arc::new(std::sync::Mutex::new(Desk::default()));
-    let server = Server { desk: desk.clone(), work: Arc::default() };
+    let (does, mut doing) = tokio::sync::watch::channel(None);
+    let server = Server { desk: desk.clone(), work: Arc::default(), does };
     // A client that is quit may only send a signal: the emulator goes too.
     let mut stop = crate::run::stopped();
     let code = tokio::select! {
         ended = async {
             let running = server.serve(rmcp::transport::stdio()).await.map_err(|e| e.to_string())?;
+            let client = running.peer().peer_info().map_or(String::new(), |c| c.client_info.name.clone());
+            tokio::spawn(async move {
+                loop {
+                    let (client, does) = (client.clone(), *doing.borrow_and_update());
+                    let _ = tokio::task::spawn_blocking(move || agent::i_am_here(&client, does)).await;
+                    if let Ok(Err(_)) = tokio::time::timeout(agent::AI_SAYS, doing.changed()).await {
+                        return;
+                    }
+                }
+            });
             running.waiting().await.map_err(|e| e.to_string())
         } => match ended {
             Ok(_) => 0,

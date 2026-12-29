@@ -4,6 +4,7 @@ import { Look } from "./look.js";   // first: it hears what goes wrong in the re
 import * as THREE from "three";
 import { Advanced } from "./advanced.js";
 import { Cards } from "./cards.js";
+import { Connect } from "./connect.js";
 import { Dot } from "./dot.js";
 import { Hands } from "./hands.js";
 import { Link } from "./link.js";
@@ -55,6 +56,7 @@ const dot = new Dot(stage, link, x * 1000, -y * 1000);
 if (world) link.on("poses", (p) => world.hear(p));
 const advanced = new Advanced(stage, link, world, now);
 new Tries(link);
+const connect = new Connect(link, now, () => show(), (name) => ai(name));
 listen();
 Opener.follow(link, now);
 link.connect();
@@ -94,6 +96,7 @@ const hands = new Hands(stage, link, dot, world, { open: (id) => cards.open(id),
 const ICON = {
   all: '<path d="M4 9V5a1 1 0 0 1 1-1h4M20 9V5a1 1 0 0 0-1-1h-4M4 15v4a1 1 0 0 0 1 1h4M20 15v4a1 1 0 0 1-1 1h-4"/>',
   dot: '<rect x="6" y="2.5" width="12" height="19" rx="3"/><rect x="8.7" y="5.3" width="6.6" height="7.6" rx="1.6"/><path d="M9.7 17h.01M14.3 17h.01"/>',
+  ai: '<path d="M10 3.5 12 9l5.5 2-5.5 2-2 5.5L8 13l-5.5-2L8 9z"/><path d="M18.5 3v4M16.5 5h4M18.5 16v4M16.5 18h4"/>',
   scene: '<path d="M4 21h8M8 21v-5M8 16l4-8 6 3"/><circle cx="8" cy="16" r="1.6"/><circle cx="12" cy="8" r="1.6"/><path d="M18 9v4"/>',
   back: '<path d="M4 5v5h5"/><path d="M4.6 10A8 8 0 1 1 4 13.5"/>',
   sound: '<path d="M4 9.5v5h3.5L12 19V5L7.5 9.5z"/><path d="M16 9a4.5 4.5 0 0 1 0 6M18.7 6.5a8 8 0 0 1 0 11"/>',
@@ -110,8 +113,12 @@ const button = (icon, name, act, kind = "") => {
 const speaker = button("sound", t("Sound"), () => { sound.on = !sound.on; speaker.setAttribute("aria-pressed", String(!sound.on)); speaker.style.opacity = sound.on ? 1 : 0.55; }, ".quiet");
 const more = button("advanced", t("Advanced"), () => advanced.show(advanced.box.hidden), ".quiet");
 advanced.onshow = (on) => { more.setAttribute("aria-pressed", String(on)); document.body.classList.toggle("wide", on); };
+const brain = button("ai", t("Connect an AI"), () => connect.open(), ".ai");
+/** Who is here now, on its button. */
+function ai(name) { brain.querySelector("span").textContent = name ?? t("Connect an AI"); brain.classList.toggle("here", !!name); }
 $("dock").append(...[
   button("open", t("Open…"), () => opener.pick(), ".quiet"),
+  brain,
   el("hr"),
   button("all", t("Everything"), () => look("all"), ".view"),
   button("dot", t("Kode Dot"), () => look("dot"), ".view"),
@@ -137,6 +144,7 @@ function show() {
   else if (now.state === "crashed") status(t("The app crashed"), turnOn());
   else if (now.state === "off" && now.known) status(t("The Kode Dot is off"), turnOn());
   else if (!now.ready) status(t(now.putting ? "Putting the app in…" : "Turning the Kode Dot on…"));
+  else if (connect.doing()) status(connect.doing());
   else if (now.pace && now.pace < 0.85) status(t("Slower than a real one: {x}×", num(now.pace, 1)));
   else status(null);
 }
@@ -156,7 +164,8 @@ function listen() {
 let read = [];
 setInterval(async () => {
   try {
-    const at = performance.now(), { sim_ms: ms, version, app_on } = await (await fetch("../api/stats")).json();
+    const at = performance.now(), { sim_ms: ms, version, app_on, ais } = await (await fetch("../api/stats")).json();
+    connect.here(ais ?? []);
     $("version").textContent = now.version = version;
     if (ms < (now.ms ?? 0)) read = [];   // it was reset
     now.ms = ms;

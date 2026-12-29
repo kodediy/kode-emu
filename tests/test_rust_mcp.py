@@ -3,6 +3,8 @@
 import json
 import os
 import subprocess
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
@@ -64,3 +66,33 @@ def test_what_cannot_be_opened_is_said_and_nothing_starts(client, tmp_path):
 def test_it_ends_with_whoever_started_it(client):
     client.p.stdin.close()
     assert client.p.wait(10) == 0
+
+
+def test_the_window_hears_who_is_there(exe, tmp_path):
+    """The kode-emu that is running is told which AI is connected, with no tool called yet."""
+    heard, got = [], threading.Event()
+
+    class Page(BaseHTTPRequestHandler):
+        def do_POST(self):
+            heard.append((self.path, json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"{}")
+            got.set()
+
+        def log_message(self, *a):
+            pass
+
+    page = HTTPServer(("127.0.0.1", 0), Page)
+    threading.Thread(target=page.serve_forever, daemon=True).start()
+    running = tmp_path / "cache" / "running"
+    running.mkdir(parents=True)
+    note = {"pid": os.getpid(), "serial": str(tmp_path), "url": f"http://127.0.0.1:{page.server_port}/"}
+    (running / "one.json").write_text(json.dumps(note))
+    c = Client(exe, tmp_path / "cache")
+    try:
+        assert got.wait(10)
+        assert heard[0] == ("/api/ai", {"from": c.p.pid, "client": "test", "does": None})
+    finally:
+        c.p.kill()
+        page.shutdown()

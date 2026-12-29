@@ -355,7 +355,7 @@ mod tests {
     fn all_that_is_said_is_in_spanish_too_with_the_same_holes() {
         let words = include_str!("../../../ui/words.js");
         let mut n = 0;
-        for source in [include_str!("open.rs"), include_str!("kode_project.rs")] {
+        for source in [include_str!("open.rs"), include_str!("kode_project.rs"), include_str!("connect.rs")] {
             let source = source.split("#[cfg(test)]").next().unwrap();
             for text in source.split("said!(").skip(1).filter_map(|s| s.trim_start().strip_prefix('"')) {
                 let text = text.split('"').next().unwrap();

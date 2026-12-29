@@ -484,9 +484,17 @@ Kode Dot switches itself off (the BQ25896's BATFET opens); the bottom button
 An AI can put an invention on the table, look at it, play a test with it and
 put right what fails, with you watching each step in the window. It speaks the
 [Model Context Protocol](https://modelcontextprotocol.io) over stdio, so any
-program that takes a local MCP server will do. Give it this command, with the
-whole path of your kode-emu (in the Mac app it is
-`/Applications/Kode Emu.app/Contents/MacOS/kode-emu`):
+program that takes a local MCP server will do.
+
+**Connect an AI**, in the window, lists the ones found on your computer and
+puts kode-emu in the settings of the one you press, and only then. The rest of
+its settings stays, and a copy of them as they were is left beside them, ending
+in `.before-kode-emu`. Settings it does not understand (a JSON with comments)
+it leaves alone, and says so. The button then shows the AI that is connected,
+and the window what it is doing.
+
+For any other, give it this command, with the whole path of your kode-emu (in
+the Mac app it is `/Applications/Kode Emu.app/Contents/MacOS/kode-emu`):
 
 ```json
 { "mcpServers": { "kode-emu": { "command": "/path/to/kode-emu", "args": ["mcp"] } } }

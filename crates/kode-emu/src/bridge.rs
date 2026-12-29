@@ -570,6 +570,8 @@ pub struct Bridge {
     put_in: Mutex<Option<Vec<u8>>>,
     /// Who waits for a page to say how it is, by the number it was asked with.
     looks: Mutex<HashMap<u64, tokio::sync::oneshot::Sender<Bytes>>>,
+    /// The AIs that are connected, by their `kode-emu mcp`'s process: when each last said so, and what it said.
+    ais: Mutex<HashMap<u64, (std::time::Instant, Value)>>,
     /// The browser with no window that draws the 3D table when no page does.
     eyes: tokio::sync::Mutex<Option<tokio::process::Child>>,
     /// Set as [`Bridge::close`] begins: a boot under way gives up, and no
@@ -613,6 +615,7 @@ impl Bridge {
         Arc::new(Bridge {
             put_in: Mutex::new(None),
             looks: Mutex::new(HashMap::new()),
+            ais: Mutex::new(HashMap::new()),
             eyes: tokio::sync::Mutex::new(None),
             firmware,
             app,
@@ -1801,6 +1804,21 @@ impl Bridge {
     }
 
     /// A message to every page.
+    /// An AI's `kode-emu mcp` (its process, @from) says that it is there, and what it does.
+    pub fn ai(&self, from: u64, said: Value) {
+        self.ais.lock().unwrap_or_else(PoisonError::into_inner).insert(from, (std::time::Instant::now(), said));
+        self.broadcast(json!({"ais": self.ais()}));
+    }
+
+    /// The AIs that are connected: one that says nothing for a while is gone.
+    pub fn ais(&self) -> Value {
+        let mut ais = self.ais.lock().unwrap_or_else(PoisonError::into_inner);
+        ais.retain(|_, (at, _)| at.elapsed() < crate::agent::AI_GONE);
+        let mut all: Vec<(&u64, &Value)> = ais.iter().map(|(p, (_, said))| (p, said)).collect();
+        all.sort_by_key(|(p, _)| **p);
+        all.into_iter().map(|(_, said)| said.clone()).collect()
+    }
+
     pub fn broadcast(&self, j: Value) {
         self.lock().broadcast_json(j);
     }

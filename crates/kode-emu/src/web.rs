@@ -54,6 +54,8 @@ pub fn app(bridge: Arc<Bridge>) -> Router {
         .route("/api/screen.png", get(screen))
         .route("/api/picture.jpg", get(picture_of_table))
         .route("/api/try", post(try_it))
+        .route("/api/connect", get(connectable).post(connect))
+        .route("/api/ai", post(ai))
         .route("/api/open", get(opened).post(open));
     let web = web_dir();
     if web.exists() {
@@ -151,6 +153,7 @@ async fn stats(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Respons
         "version": env!("CARGO_PKG_VERSION"),
         "serial_dropped": bridge.serial_dropped(),
         "app_on": bridge.app_on(),
+        "ais": bridge.ais(),
         "sim_ms": bridge.sim_time_ns().unwrap_or(0) / 1_000_000,
     }))
     .into_response()
@@ -239,6 +242,55 @@ async fn open(State(bridge): State<Arc<Bridge>>, headers: HeaderMap, Json(asked)
         }
         Err(e) => refuse(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     }
+}
+
+/// The AIs on this computer, and whether each has kode-emu: [`crate::connect`].
+async fn connectable(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Response {
+    if !bridge.origin_ok(origin(&headers)) {
+        return forbidden();
+    }
+    connecting(|| Ok(crate::connect::Here::new()?.json())).await
+}
+
+/// POST `{"ai": "cursor", "on": true}`, as a person presses: kode-emu in that
+/// AI's settings, or out of them. 422 and why if it cannot be, and then they are as they were.
+async fn connect(
+    State(bridge): State<Arc<Bridge>>,
+    headers: HeaderMap,
+    Json(asked): Json<serde_json::Value>,
+) -> Response {
+    if !bridge.origin_ok(origin(&headers)) {
+        return forbidden();
+    }
+    let (Some(ai), Some(on)) = (asked["ai"].as_str().map(str::to_string), asked["on"].as_bool()) else {
+        return refuse(StatusCode::BAD_REQUEST, "connect what?");
+    };
+    connecting(move || crate::connect::Here::new()?.set(&ai, on)).await
+}
+
+async fn connecting(work: impl FnOnce() -> Result<serde_json::Value, crate::open::Said> + Send + 'static) -> Response {
+    match tokio::task::spawn_blocking(work).await {
+        Ok(Ok(j)) => Json(j).into_response(),
+        Ok(Err(e)) => {
+            let said = json!({"ok": false, "error": e.to_string(), "said": e.json()});
+            (StatusCode::UNPROCESSABLE_ENTITY, Json(said)).into_response()
+        }
+        Err(e) => refuse(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    }
+}
+
+/// POST by an AI's `kode-emu mcp`, every few seconds: `{"from", "client",
+/// "does"}`, its process, what its AI calls itself, and the tool it is using.
+async fn ai(State(bridge): State<Arc<Bridge>>, headers: HeaderMap, Json(said): Json<serde_json::Value>) -> Response {
+    if !bridge.origin_ok(origin(&headers)) {
+        return forbidden();
+    }
+    let (Some(from), Some(client)) = (said["from"].as_u64(), said["client"].as_str()) else {
+        return refuse(StatusCode::BAD_REQUEST, "who?");
+    };
+    let (id, name) = crate::connect::who(client);
+    bridge.ai(from, json!({"id": id, "name": name, "does": said["does"].as_str()}));
+    Json(json!({"ok": true})).into_response()
 }
 
 /// One mesh of it: kode_physics::World::mesh's bytes.

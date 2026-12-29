@@ -76,6 +76,12 @@ SolidCraft exports it.
 - A micro servo's figures, from an MG90S's data sheet and not measured:
   `kp="1.2" forcerange="-0.1765 0.1765"`, and on its joint
   `damping="0.01686" armature="5e-5"`. It weighs 13.4 g.
+- What a servo turns is a child of the servo's own body, whose mesh is the
+  file its part has as `"model"`. For a Kode micro servo that is
+  `examples/servo-arm/hardware/models/micro-servo.stl` of kode-emu: its shaft
+  is the z axis, its bottom is at 0 and its cable comes out towards -y. It is
+  drawn then as it really is, with its wires, for which the part also has
+  `"pins": { "SIG": [-2.5, -11, 4], "5V": [0, -11, 4], "GND": [2.5, -11, 4] }`.
 - Give each body its real weight: a `density` of 1240 for solid PLA, less for
   a print with infill.
 - Name every body that a test will talk about.

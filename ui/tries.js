@@ -17,13 +17,13 @@ export function inWords(step) {
   if (step.wait !== undefined) return t("Wait {x} s", num(step.wait, step.wait % 1 ? 1 : 0));
   if (step.expect) { const e = step.expect; return t("Check {x}", e.body ?? e.servo ?? e.part); }
   if (step.expect_console !== undefined) return t("Check what the app says");
-  if (step.picture !== undefined || step.screenshot !== undefined) return t("Take a picture");
   if (step.part) return t("Use {x}", step.part);
   if (step.hand) return t("Move {x} by hand", step.hand);
   if (step.tilt) return t("Tilt the Kode Dot");
   if (step.nfc !== undefined || step.rfid !== undefined) return t("Hold a card to it");
   if (step.ir) return t("Point a remote at it");
-  return t("Type to the Kode Dot");
+  if (step.console !== undefined) return t("Type to the Kode Dot");
+  return t("Take a picture");
 }
 
 export class Tries {
@@ -50,9 +50,11 @@ export class Tries {
   }
 
   row({ step, is, ok }) {
+    if (ok) this.count.textContent = `${step + 1}/${this.of}`;
+    // A picture that says nothing of itself is no news for whoever is looking.
+    if (!is.say && ok !== false && (is.picture ?? is.screenshot) !== undefined) return;
     const r = this.rows[step] ??= this.list.appendChild(el("li", {}, inWords(is)));
     r.className = ok === null ? "now" : ok ? "ok" : "bad";
-    if (ok) this.count.textContent = `${step + 1}/${this.of}`;
     r.scrollIntoView({ block: "nearest" });
   }
 

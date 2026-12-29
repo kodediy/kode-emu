@@ -107,6 +107,11 @@ pub fn now(app: &AppHandle, what: Option<String>) {
     app.exit(0);
 }
 
+/// What waits is not to be put in place: the app is going away.
+pub fn never(app: &AppHandle) {
+    app.state::<Updates>().ready().take();
+}
+
 /// As the app ends, with its Kode Dot already stopped.
 pub fn finish(app: &AppHandle) {
     let updates = app.state::<Updates>();

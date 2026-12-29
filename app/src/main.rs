@@ -8,6 +8,7 @@
 
 mod mac;
 mod place;
+mod uninstall;
 mod update;
 
 use std::io::{BufRead, BufReader};
@@ -242,6 +243,7 @@ fn end(mut child: Child) {
 /// The usual menu, with Open… first in its File.
 fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let menu = Menu::default(app)?;
+    uninstall::item(app, &menu)?;
     let open = MenuItem::with_id(app, "open", "Open…", true, Some("CmdOrCtrl+O"))?;
     for item in menu.items()? {
         if let MenuItemKind::Submenu(file) = item {
@@ -267,6 +269,9 @@ fn main() {
     let app = tauri::Builder::default()
         .menu(menu)
         .on_menu_event(|app, e| {
+            if e.id() == "uninstall" {
+                uninstall::chosen(app);
+            }
             if let (true, Some(w)) = (e.id() == "open", app.get_webview_window("table")) {
                 pick(&w);
             }

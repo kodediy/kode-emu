@@ -41,6 +41,7 @@ mod serial;
 mod table;
 mod touch;
 mod tree;
+mod uninstall;
 mod web;
 mod window;
 
@@ -111,6 +112,17 @@ enum Cmd {
         /// the official kodeOS]
         #[arg(long, env = "KODE_EMU_KODEOS")]
         kodeos: Option<PathBuf>,
+    },
+    /// Take Kode Emu off this Mac: what it has kept, its place in the
+    /// settings of the AIs, and the app. Without --yes it only says what.
+    Uninstall {
+        #[arg(long)]
+        yes: bool,
+        /// Wait for this process to end first: the app's
+        #[arg(long, hide = true)]
+        after: Option<i32>,
+        #[arg(long, value_name = "Kode Emu.app", default_value = "/Applications/Kode Emu.app")]
+        app: PathBuf,
     },
     /// How to make an invention and see that it works, for whoever makes it: a
     /// person or an AI. The project's folder, the parts, the steps of a test.
@@ -251,6 +263,7 @@ fn main() -> ExitCode {
         Cmd::Install { project, sdk, port, mailbox: _, board: _ } => {
             ExitCode::from(install::command(&project, sdk.as_deref(), port) as u8)
         }
+        Cmd::Uninstall { yes, after, app } => ExitCode::from(uninstall::command(yes, after, &app) as u8),
         Cmd::Guide => {
             println!("{}", agent::guide());
             ExitCode::SUCCESS

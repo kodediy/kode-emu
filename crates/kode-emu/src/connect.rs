@@ -212,6 +212,27 @@ impl Here {
         said["copy"] = json!(copy);
         Ok(said)
     }
+
+    /// Out of the settings of every AI that starts this one, or one that is
+    /// no longer there, and with no copy of them left: what could not be.
+    pub fn forget(&self) -> Vec<String> {
+        let mut left = vec![];
+        for ai in &AIS {
+            let at = self.settings(ai);
+            let Ok(s) = read(&at).and_then(|t| Settings::parse(ai.shape, &t, &at)) else { continue };
+            let ours = s.ours();
+            let command = ours.as_ref().and_then(|e| e["command"].as_str()).map(Path::new);
+            if command.is_some_and(|c| c == self.me || !c.exists()) {
+                if let Err(e) = self.set(ai.id, false) {
+                    left.push(e.to_string());
+                    continue; // the copy may be needed
+                }
+            }
+            let at = at.canonicalize().unwrap_or(at);
+            let _ = std::fs::remove_file(at.with_file_name(format!("{}{BEFORE}", name(&at))));
+        }
+        left
+    }
 }
 
 /// The text of settings; empty when there are none yet.
@@ -452,6 +473,21 @@ mod tests {
         mac.put(".cursor/mcp.json", r#"{"mcpServers":{"kode-emu":{"command":"/gone/kode-emu","args":["mcp"]}}}"#);
         assert_eq!(mac.0.json()["ais"][0]["is"], "old");
         assert_eq!(mac.0.set("cursor", true).unwrap()["is"], "on");
+    }
+
+    #[test]
+    fn it_leaves_no_trace_in_any() {
+        let mac = Mac::new("forget");
+        let had = "{\n  \"mcpServers\": {\n    \"other\": {}\n  }\n}\n";
+        mac.put(".cursor/mcp.json", had);
+        mac.0.set("cursor", true).unwrap();
+        // Another kode-emu that is there: a person's own checkout.
+        let own = mac.put("checkout/kode-emu", "");
+        let theirs = json!({"mcpServers": {"kode-emu": {"command": own, "args": ["mcp"]}}}).to_string();
+        mac.put(".claude.json", &theirs);
+        assert!(mac.0.forget().is_empty());
+        assert_eq!((mac.read(".cursor/mcp.json"), mac.read(".claude.json")), (had.into(), theirs));
+        assert_eq!(std::fs::read_dir(mac.0.home.join(".cursor")).unwrap().count(), 1);
     }
 
     #[test]

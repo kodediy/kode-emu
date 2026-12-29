@@ -43,6 +43,8 @@ change how kode-emu is used, and says so here.
 - **The Mac app can update itself**: a newer one is downloaded by itself and put
   in place as the app closes, or with "Restart and update". Only one signed with
   Kode's key is taken.
+- **"Uninstall Kode Emu…"** in the Mac app's menu, and `kode-emu uninstall`:
+  nothing of it is left on the Mac but the person's projects.
 - **An AI makes something and checks that it works** (`kode-emu mcp`): any
   program that speaks the Model Context Protocol opens a project, looks at the
   3D table and plays a test on it, step by step in the window. `kode-emu

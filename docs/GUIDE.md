@@ -105,6 +105,11 @@ your own files:
 The app downloads a newer one, where its build says there may be one, into
 `update/` of that cache, and puts it in place as it closes.
 
+"Uninstall Kode Emu…", in the app's menu, takes all of that away, what the Mac
+keeps for its window, and Kode Emu out of the settings of the AIs connected to
+it. The app and `Application Support/Kode Emu`, with the card, go to the Trash;
+projects are not touched. `kode-emu uninstall` says what it would take.
+
 On Linux: the cache above, `~/.local/share/kode-emu` for the card, and the logs
 in the cache.
 

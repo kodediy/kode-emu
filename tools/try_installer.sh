@@ -64,6 +64,9 @@ rm -rf "$there"
 xattr -w com.apple.quarantine "0083;$(printf %x "$(date +%s)");Safari;" "$out/Kode-Emu.dmg"
 hdiutil attach -quiet "$out/Kode-Emu.dmg"
 open "/Volumes/Kode Emu"; sleep 4; picture installer
+# What it asks a person, only to be seen.
+"/Volumes/Kode Emu/Kode Emu.app/Contents/MacOS/kode-emu-app" > "$out/asks.log" 2>&1 &
+sleep 5; picture asks; kill $! || true; within 20 stopped
 "/Volumes/Kode Emu/Kode Emu.app/Contents/MacOS/kode-emu-app" --to-applications > "$out/moving.log" 2>&1 || bad "from the disk image"
 within 120 on || bad "it did not open from Applications"
 is $old || bad "another version in Applications"
@@ -139,3 +142,44 @@ open "$there"
 within 120 on || bad "with no feed it does not open"
 quit
 ok "with no one to answer, it opens as always"
+
+# ---- Off this Mac ----
+old_one
+mkdir -p ~/.cursor
+printf '{\n  "mcpServers": {\n    "other": {}\n  }\n}\n' > ~/.cursor/mcp.json
+cp ~/.cursor/mcp.json "$out/cursor.json"
+open "$there"
+within 120 on || bad "it did not open"
+curl -fsS -H 'Content-Type: application/json' -d '{"ai": "cursor", "on": true}' "$(page)api/connect"; echo
+grep -q kode-emu ~/.cursor/mcp.json || bad "it was not connected"
+# An AI's own, which outlives the window.
+(sleep 600 | "$there/Contents/MacOS/kode-emu" mcp) > /dev/null 2>&1 &
+sleep 2
+osascript > "$out/menu.log" 2>&1 <<'A' &
+with timeout of 30 seconds
+  tell application "System Events" to tell process "Kode Emu"
+    set frontmost to true
+    click menu item "Uninstall Kode Emu…" of menu 1 of menu bar item 2 of menu bar 1
+  end tell
+end timeout
+A
+sleep 8; picture uninstall
+osascript -e 'with timeout of 20 seconds' -e 'tell application "System Events" to tell process "Kode Emu" to key code 36' -e 'end timeout' || true
+if within 60 test ! -e "$there"; then
+  ok "from its menu"
+else
+  cat "$out/menu.log"
+  echo "NOT TRIED: its menu, which this Mac lets no script press; what it starts, by itself:"
+  pid=$(pgrep -f "^$there/Contents/MacOS/kode-emu-app" | head -1)
+  "$there/Contents/MacOS/kode-emu" uninstall
+  "$there/Contents/MacOS/kode-emu" uninstall --yes --after "$pid" > "$out/uninstall.log" 2>&1 &
+  osascript -e 'with timeout of 20 seconds' -e 'tell application "Kode Emu" to quit' -e 'end timeout' || true
+  within 90 test ! -e "$there" || { cat "$out/uninstall.log"; bad "the app is still there"; }
+fi
+sleep 3
+stopped || { pgrep -fl 'MacOS/kode-emu|esp-emu'; bad "left running"; }
+cmp ~/.cursor/mcp.json "$out/cursor.json" && [ "$(ls -A ~/.cursor)" = mcp.json ] || bad "the AI's settings are not as they were"
+left=$(find ~/Library \( -iname '*kode-emu*' -o -iname '*kode emu*' -o -iname '*diy.kode.emu*' \) -prune 2>/dev/null || true)
+[ -z "$left" ] || { echo "$left"; bad "left behind"; }
+ls ~/.Trash || true
+ok "nothing left of it"

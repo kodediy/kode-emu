@@ -33,6 +33,7 @@ export class Wires {
     this.frame = ride ? world.bodies[ride.body] : world.group;
     this.material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.48 });
     this.black = new THREE.MeshStandardMaterial({ color: "#1b1b1d", roughness: 0.55 });
+    this.boxes = {};   // the plugs, one shape for all those as big
     this.group = new THREE.Group();
     this.group.scale.setScalar(0.001);
     this.frame.add(this.group);
@@ -238,7 +239,7 @@ export class Wires {
     r.mesh = new THREE.Mesh(g, this.material);
     Object.assign(r.mesh, { castShadow: true, receiveShadow: true, frustumCulled: false, raycast: () => {} });
     this.group.add(r.mesh);
-    const box = (w, h) => { const o = new THREE.Mesh(new RoundedBoxGeometry(w, h, 2.5, 2, 0.35), this.black); Object.assign(o, { castShadow: true, receiveShadow: true, raycast: () => {} }); this.group.add(o); return o; };
+    const box = (w, h) => { const o = new THREE.Mesh(this.boxes[`${w} ${h}`] ??= new RoundedBoxGeometry(w, h, 2.5, 2, 0.35), this.black); Object.assign(o, { castShadow: true, receiveShadow: true, raycast: () => {} }); this.group.add(o); return o; };
     r.plugs = r.end.plug === "row" ? [box(PITCH + 2.54 * k - 1.25, PLUG)] : r.end.plug ? r.wires.map(() => box(2.46, PLUG)) : [];
     if (r.start.long) r.head = box(r.wires[0].a.distanceTo(r.wires[k - 1].a) * 1000 + 2.4, r.start.long);
     this.place(r);

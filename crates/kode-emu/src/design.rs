@@ -32,7 +32,7 @@ const DESIGNS: &str = "hardware/design";
 const MODELS: &str = "hardware/models";
 const PHYSICS: &str = "hardware/physics";
 /// Counts up when what is made of a design changes: all of them are made again.
-const MAKER: u32 = 2;
+const MAKER: u32 = 3;
 
 // ---- the CAD, running -------------------------------------------------------
 
@@ -240,10 +240,49 @@ fn from_library(args: &mut Value, library: &Path) {
                 all.insert("path".into(), json!(file));
                 all.entry("name").or_insert(json!(what));
             }
+            if let Some(Value::String(script)) = all.get_mut("source") {
+                *script = in_script(script, library);
+            }
             all.values_mut().for_each(|a| from_library(a, library));
         }
         _ => {}
     }
+}
+
+/// The same in a script: `insert_design({path: "kode:servo"})`.
+fn in_script(script: &str, library: &Path) -> String {
+    static PATH: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let path = PATH.get_or_init(|| {
+        regex::Regex::new(r#"(["']?)path["']?\s*:\s*["'`]kode:([a-z0-9-]+)["'`]"#).expect("a good pattern")
+    });
+    let named = |at: usize, end: usize| {
+        let from = script[..at].rfind('{').unwrap_or(0);
+        let to = script[end..].find('}').map_or(script.len(), |n| end + n);
+        let name = regex::Regex::new(r#"\bname["']?\s*:"#).expect("a good pattern");
+        name.is_match(&script[from..to])
+    };
+    let put = |c: &regex::Captures| {
+        let all = c.get(0).expect("it is all of it");
+        let name = if named(all.start(), all.end()) { String::new() } else { format!(r#", name: "{KODES}{}""#, &c[2]) };
+        format!("path: {}{name}", json!(library.join(format!("{}.sc", &c[2]))))
+    };
+    path.replace_all(script, put).into_owned()
+}
+
+/// Tool @tool of the CAD on Kode's own @part, to look at it and measure it:
+/// nothing is kept, neither there nor in the project.
+fn draw_kodes(part: &str, tool: &str, args: &Value) -> Result<Answer, String> {
+    let short = part.strip_prefix(KODES).unwrap_or(part);
+    let from = library().join(format!("{short}.sc"));
+    if !short.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') || !from.is_file() {
+        return Err(format!("{part} is not drawn in Kode's library"));
+    }
+    let at = Work(std::env::temp_dir().join(format!("kode-emu-part-{}", std::process::id())));
+    std::fs::create_dir_all(&at.0).map_err(|e| e.to_string())?;
+    let root = at.0.canonicalize().map_err(|e| e.to_string())?;
+    let copy = root.join(format!("{short}.sc"));
+    std::fs::copy(&from, &copy).map_err(|e| format!("{}: {e}", from.display()))?;
+    Cad::open(&root, &copy)?.tool(tool, args)
 }
 
 /// Tool @tool of the CAD on the design of the project in @root, and the design
@@ -264,6 +303,11 @@ pub fn draw(root: &Path, tool: &str, args: &Value) -> Result<Answer, String> {
         return Err(format!(
             "{tool} is not needed here: the project's design is the one open, and each change to it is saved"
         ));
+    }
+    if let Some(part) = args["in"].as_str() {
+        let mut args = args.clone();
+        args.as_object_mut().expect("it has a part in it").remove("in");
+        return draw_kodes(part, tool, &args);
     }
     let file = match original(&root)? {
         Some(f) => f,
@@ -356,6 +400,8 @@ pub fn close() {
 pub struct Turns {
     pub servos: Vec<String>,
     pub motors: Vec<String>,
+    /// The printed ones, and the file of each for the slicer, from hardware/.
+    pub prints: Vec<(String, String)>,
 }
 
 /// What is taken from the design of the project in @root, made again if the
@@ -372,10 +418,23 @@ pub fn refresh(root: &Path, turns: &Turns, notes: &mut Vec<Said>) {
         Err(e) => return notes.push(said!("The pieces were not taken from their design: {0}", e)),
     };
     let elsewhere = by_hand.as_deref().map(actuated).unwrap_or_default();
-    let print =
-        hex(format!("{MAKER} {} {:?} {:?} {elsewhere:?}", print_of(&file), turns.servos, turns.motors).as_bytes());
+    let print = hex(format!(
+        "{MAKER} {} {:?} {:?} {:?} {elsewhere:?}",
+        print_of(&file),
+        turns.servos,
+        turns.motors,
+        turns.prints
+    )
+    .as_bytes());
     let made = root.join(PHYSICS).join("design.xml");
-    if std::fs::read_to_string(&made).is_ok_and(|m| m.contains(&print)) {
+    // Nor is one of the design's pieces without its file for the slicer.
+    let whole = |m: &str| {
+        let lost = |(id, file): &&(String, String)| {
+            m.contains(&format!(r#"<mesh name="{id}" "#)) && !root.join("hardware").join(file).is_file()
+        };
+        m.contains(&print) && !turns.prints.iter().any(|p| lost(&p))
+    };
+    if std::fs::read_to_string(&made).is_ok_and(|m| whole(&m)) {
         return;
     }
     eprintln!("kode-emu: taking the pieces from {}", name(&file));
@@ -408,6 +467,17 @@ const SCENE: &str = r#"<!-- What is on the table. The design's pieces are in des
   </worldbody>
 </mujoco>
 "#;
+
+/// Where a servo's shortest and longest pulse take a joint with the limits
+/// @range: from its lower limit, the 180 degrees that a servo has. A joint that
+/// ends before is a stop that the servo pushes on.
+fn pulses(range: &str) -> String {
+    let ends: Vec<f64> = range.split_whitespace().filter_map(|v| v.parse().ok()).collect();
+    match ends[..] {
+        [from, to] if (to - from - std::f64::consts::PI).abs() > 0.01 => nums(&[from, from + std::f64::consts::PI]),
+        _ => range.into(),
+    }
+}
 
 /// The actuators a scene written by hand has: the design's leave them alone.
 fn actuated(scene: &str) -> BTreeSet<String> {
@@ -447,10 +517,23 @@ fn take(
         let glb =
             json!({"path": work.0.join(format!("{to}.glb")), "bodies": bodies, "chord": 0.005, "hierarchy": false});
         cad.run("file.export", glb)?;
+        // Finer than the physics', for the slicer.
+        if turns.prints.iter().any(|p| p.0 == *to && p.1.ends_with(".3mf")) {
+            let print = json!({"path": work.0.join(format!("{to}.3mf")), "bodies": bodies, "chord": 0.01, "flat_faces": "compact", "curved_faces": "chord"});
+            cad.run("file.export", print)?;
+        }
     }
-    for piece in &made.solid {
-        let shapes = crate::touch::shapes(&std::fs::read(work.0.join(format!("{piece}.stl"))).map_err(io)?);
-        made.shapes.insert(piece.clone(), shapes);
+    // Each on its own core: a piece full of holes takes seconds.
+    let stls = made.solid.iter().map(|p| Ok((p.clone(), std::fs::read(work.0.join(format!("{p}.stl"))).map_err(io)?)));
+    let stls = stls.collect::<Result<Vec<_>, String>>()?;
+    let touches: Vec<_> = std::thread::scope(|on| {
+        let all: Vec<_> = stls.iter().map(|(_, stl)| on.spawn(|| crate::touch::shapes(stl))).collect();
+        all.into_iter()
+            .map(|t| t.join().map_err(|_| "a piece could not be cut into convex ones"))
+            .collect::<Result<_, _>>()
+    })?;
+    for ((piece, _), touch) in stls.iter().zip(touches) {
+        made.shapes.insert(piece.clone(), touch);
         // How it slides, if its material says so.
         let body = cad.tool("measure", &json!({"body": made.pieces[piece][0]}))?.said["bodies"][0].take();
         if let Some(m) = body["material"].as_str() {
@@ -467,6 +550,16 @@ fn take(
     for to in made.pieces.keys() {
         for x in ["stl", "glb"] {
             std::fs::rename(work.0.join(format!("{to}.{x}")), models.join(format!("{to}.{x}"))).map_err(io)?;
+        }
+    }
+    for (id, file) in &turns.prints {
+        let from = work.0.join(format!("{id}.3mf"));
+        // Only into the project's own folder for them.
+        let inside = Path::new(file).components().all(|c| matches!(c, std::path::Component::Normal(_)));
+        if from.is_file() && inside {
+            let to = root.join("hardware").join(file);
+            std::fs::create_dir_all(to.parent().expect("it is in hardware/")).map_err(io)?;
+            std::fs::rename(from, to).map_err(io)?;
         }
     }
     for (from, to) in &made.touches {
@@ -709,7 +802,11 @@ impl<'a> Made<'a> {
 
     /// The component a name of the CAD's files is of: the CAD adds _2, _3… to a name taken.
     fn component(&self, written: &str) -> Option<&Component> {
-        found(written, |n| self.components.iter().find(|c| plain(&c.name) == n))
+        // The design itself is called as its file, and a piece in it may be too: that one has the bodies.
+        found(written, |n| {
+            let called = || self.components.iter().filter(|c| plain(&c.name) == n);
+            called().find(|c| !c.bodies.is_empty()).or_else(|| called().next())
+        })
     }
 
     fn design(&mut self, doc: &Document, file: &str, print: &str) -> Result<String, String> {
@@ -747,6 +844,7 @@ impl<'a> Made<'a> {
                     self.notes.push(format!("the joint {p} has no limits, and a servo's say where its shortest and its longest pulse take it"));
                     continue;
                 };
+                let range = pulses(range);
                 let force = effort.unwrap_or("-0.1765 0.1765");
                 let _ = writeln!(
                     moved,
@@ -991,7 +1089,7 @@ mod tests {
             one(4, "leg", json!(["Leg"]), json!([{"id": 14, "name": "leg:1"}, {"id": 15, "name": "leg:2"}])),
         ]});
         let joints = json!({"fixed": [0, 11], "origins": [{"name": "kode:tt-wheel/left"}]});
-        let turns = Turns { servos: names(&["lift-arm"]), motors: names(&["left"]) };
+        let turns = Turns { servos: names(&["lift-arm"]), motors: names(&["left"]), prints: vec![] };
         let elsewhere = names(elsewhere).into_iter().collect();
         let mut made = Made::new(&components, &joints, &turns, &elsewhere);
         let doc = Document::parse(CAR).unwrap();
@@ -1022,9 +1120,20 @@ mod tests {
         has(r#"<joint name="left" type="hinge" axis="0 1 0" armature="1.7e-4""#);
         assert!(!text.contains("<body name=\"dot\""), "{text}");
         has(r#"<motor name="left" joint="left"/>"#);
-        has(r#"<position name="lift-arm" joint="Lift Arm" kp="1.2" ctrlrange="0 1" forcerange="-.1 .1"/>"#);
+        has(r#"<position name="lift-arm" joint="Lift Arm" kp="1.2" ctrlrange="0 3.1415927" forcerange="-.1 .1"/>"#);
         assert!(!car(true, &[]).contains("freejoint"));
         assert!(!car(true, &["left"]).contains("<motor"));
+    }
+
+    #[test]
+    fn a_script_takes_kode_s_things_by_name_too() {
+        let at = |s: &str| in_script(s, Path::new("/lib"));
+        assert_eq!(
+            at(r#"component.insert_design({path: "kode:tt-motor", translate: [0,0,1]})"#),
+            r#"component.insert_design({path: "/lib/tt-motor.sc", name: "kode:tt-motor", translate: [0,0,1]})"#
+        );
+        assert_eq!(at("f({name: 'mine', 'path': 'kode:servo'})"), r#"f({name: 'mine', path: "/lib/servo.sc"})"#);
+        assert_eq!(at(r#"f({name: "kode:servo/x"})"#), r#"f({name: "kode:servo/x"})"#);
     }
 
     #[test]

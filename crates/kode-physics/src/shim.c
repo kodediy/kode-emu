@@ -302,3 +302,37 @@ int kp_put(const mjModel* m, mjData* d, int i, const double pos[3], const double
   mj_forward(m, d);
   return 1;
 }
+
+/*
+ * Everything as it starts, but joint j, a hinge or one that slides, at step k
+ * of n along where it can go; and what is in what then (kp_touches). `at`: how
+ * far it is, rad or m. 0: it is another kind.
+ */
+int kp_try(const mjModel* m, mjData* d, int j, int k, int n, double* at) {
+  mju_copy(d->qpos, m->qpos0, (int)m->nq);
+  if (j >= 0) {
+    if (m->jnt_type[j] != mjJNT_HINGE && m->jnt_type[j] != mjJNT_SLIDE) return 0;
+    if (!m->jnt_limited[j] && m->jnt_type[j] == mjJNT_SLIDE) return 0;
+    double from = m->jnt_limited[j] ? m->jnt_range[2 * j] : 0, to = m->jnt_limited[j] ? m->jnt_range[2 * j + 1] : 2 * mjPI;
+    *at = d->qpos[m->jnt_qposadr[j]] = from + (to - from) * k / n;
+  }
+  mj_kinematics(m, d);
+  mj_comPos(m, d);
+  mj_collision(m, d);
+  return 1;
+}
+
+int kp_joints(const mjModel* m) { return (int)m->njnt; }
+const char* kp_joint_name(const mjModel* m, int j) { return mj_id2name(m, mjOBJ_JOINT, j); }
+
+/* How deep contact i is, and the middle of it. */
+double kp_deep(const mjData* d, int i, double at[3]) {
+  mju_copy3(at, d->contact[i].pos);
+  return -d->contact[i].dist;
+}
+
+/* Where geom i is now, and how it is turned (rows). */
+void kp_now(const mjData* d, int i, double pos[3], double mat[9]) {
+  mju_copy3(pos, d->geom_xpos + 3 * i);
+  mju_copy(mat, d->geom_xmat + 9 * i, 9);
+}

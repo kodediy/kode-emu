@@ -198,9 +198,10 @@ What kode-emu goes by is names:
   about, a car or a cube to push, let it go:
   `occurrence.ground {"occurrence": "robot:1", "grounded": false}`.
 - **A joint called as a servo's `id` is turned by that servo**, and one called
-  as a motor's `id` by that motor. A servo's needs limits: the shortest pulse
-  takes it to the lower and the longest to the upper, `[[-90, 90]]` for a whole
-  turn of the horn. Pieces drawn in their place want `"flip": true` in
+  as a motor's `id` by that motor. A servo's needs limits, and the lower one is where its shortest pulse takes it;
+  the longest is always 180 degrees further. A lid that opens 80 is `[[0, 80]]`:
+  it stops there, and the app has to ask for no more than 80, or the servo pushes
+  against the stop. `[[-90, 90]]` is all that a servo turns. Pieces drawn in their place want `"flip": true` in
   `joint.create`. If it turns the wrong way, turn both `z` round.
 - **Kode's things are points, not pieces.** A named joint origin with
   `"export_frame": true` says where one is, and kode-emu draws it and gives it
@@ -220,17 +221,22 @@ What kode-emu goes by is names:
   | `line-sensor:OUT1`…, or a sensor's `id` | where it looks from, along z |
 - To see how something of Kode's fits, and measure against it, put it in the
   design where its point is: `component.insert_design {"path": "kode:servo",
-  "translate": [0, 0, 31]}`, with `axis` and `angle` to turn it. Any component
+  "translate": [0, 0, 31]}`, with `axis` and `angle` to turn it, in a script too.
+  Insert it after a piece of your own: the first one is fixed to the table. Any component
   whose name begins with `kode:` is left out of the table and the physics. A
   detailed one makes each change slower to take.
-- **A piece touches as it is**, hollows too. If a simple shape will do,
-  `body.collision` gives it one, or none.
+- To measure it alone, with the design as it is, any of the CAD's tools takes
+  `"in": "kode:servo"`: `{"tool": "measure", "args": {"in": "kode:servo"}}`.
+- **A piece touches as it is**, holes and inner corners too, to about 0.06 mm. If
+  a simple shape will do, `body.collision` gives it one, or none. When what two
+  pieces touch with goes further into each other than the pieces do, `open` says
+  which, where and how deep.
 - **Leave room between pieces**, on each side: 0.1 mm for what goes in pressed,
   0.2 for what fits close, 0.3 for what turns or slides. Make them parameters of
   the design, to be changed in one place. They are what is usual for a printer
   with filament; none has been printed here yet.
 - **How a piece is held is yours to design**: a screw, a printed pin, a tab, a
-  shape that grips. Measure Kode's part in its own file below, see that yours
+  shape that grips. Measure Kode's part as said above, see that yours
   goes in, stays and can be printed, and look for pieces inside each other: the
   physics does not say how well a joint holds.
 <!-- DESIGNS -->
@@ -333,7 +339,9 @@ each printed body, from the same pose:
 { "command": "file.export", "params": { "path": "hardware/models/base.glb", "bodies": ["Base"], "chord": 0.005, "hierarchy": false } }
 ```
 
-And for the slicer, with `"print": { "file": "print/base.3mf" }` in parts.json:
+The file for the slicer, `"print": { "file": "print/base.3mf" }` in parts.json, is
+made with those of a design whose scene takes `design.xml`. If you export them by
+hand, so is this one:
 
 ```json
 { "command": "file.export", "params": { "path": "hardware/print/base.3mf", "bodies": ["Base"], "chord": 0.01, "flat_faces": "compact", "curved_faces": "chord" } }

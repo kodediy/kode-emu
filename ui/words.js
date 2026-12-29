@@ -66,6 +66,8 @@ const ES = {
   "{0} is not a Kode project: it has no hardware/parts.json": "{0} no es un proyecto de Kode: no tiene hardware/parts.json",
   "The pieces were not taken from their design: {0}": "No se han podido sacar las piezas de su diseño: {0}",
   "In the design: {0}": "En el diseño: {0}",
+  "What {0} and {1} touch with are {2} mm into each other at {3} mm, and the pieces are not: the physics fills a hollow there": "Para la física, {0} y {1} están {2} mm una dentro de otra en {3} mm, y las piezas no: ahí la física rellena un hueco",
+  "What {0} and {1} touch with go {2} mm into each other at {3} mm with {4} at {5}, and the pieces do not: the physics fills a hollow there": "Para la física, {0} y {1} se meten {2} mm una en otra en {3} mm con {4} a {5}, y las piezas no: ahí la física rellena un hueco",
   "How it moves cannot be read (hardware/physics/scene.xml): {0}": "No se entiende cómo se mueve (hardware/physics/scene.xml): {0}",
   "{0} moves nothing: hardware/physics/scene.xml has no motor called like it": "{0} no mueve nada: en hardware/physics/scene.xml no hay ningún motor que se llame así",
   "{0} sees nothing: hardware/physics/scene.xml has no site called like it": "{0} no ve nada: en hardware/physics/scene.xml no hay ningún site que se llame así",

@@ -7,6 +7,8 @@
 //! site called as it, `line:OUT1`, looking along its own z. Its unit is the
 //! metre and its Z goes up; what looks at it turns that into its own.
 
+mod fits;
+pub use fits::Sunk;
 mod motor;
 mod news;
 
@@ -1273,6 +1275,51 @@ mod tests {
             drawn += usize::from(m["file"].as_str().is_some_and(|f| f.ends_with(".stl")));
         }
         assert_eq!(drawn, 3);
-        assert!(w.mesh(99).is_none());
+        assert!(w.mesh(99_999).is_none());
+    }
+
+    #[test]
+    fn a_hole_that_is_closed_to_touch_is_said() {
+        let dir = std::env::temp_dir().join(format!("kode-physics-sunk-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // A frame of four bars, 10 by 10 with 4 by 4 free, and a post of 2 in it.
+        let bars = [([-5., -5.], [5., -2.]), ([-5., 2.], [5., 5.]), ([-5., -2.], [-2., 2.]), ([2., -2.], [5., 2.])];
+        let boxes = |all: &[([f32; 2], [f32; 2])], z: f32| {
+            let mut stl = vec![0u8; 80];
+            stl.extend((12 * all.len() as u32).to_le_bytes());
+            for (a, b) in all {
+                let at = |k: usize| [[a[0], b[0]][k & 1], [a[1], b[1]][k >> 1 & 1], [0., z][k >> 2]];
+                for [p, q, r, s] in
+                    [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5usize]]
+                {
+                    for t in [[p, q, r], [p, r, s]] {
+                        stl.extend([0; 12]);
+                        t.iter().flat_map(|k| at(*k)).for_each(|v| stl.extend((v * 0.001).to_le_bytes()));
+                        stl.extend([0; 2]);
+                    }
+                }
+            }
+            stl
+        };
+        std::fs::write(dir.join("frame.stl"), boxes(&bars, 3.)).unwrap();
+        std::fs::write(dir.join("post.stl"), boxes(&[([-1., -1.], [1., 1.])], 3.)).unwrap();
+        let sunk = |touches: &str, x: f64| {
+            let xml = format!(
+                r#"<mujoco><asset><mesh name="frame" file="frame.stl"/><mesh name="post" file="post.stl"/></asset>
+                <worldbody><body name="frame"><geom type="mesh" mesh="frame" {touches}/></body>
+                <body name="post" pos="{x} 0 0"><joint name="lift" type="slide" axis="0 0 1" range="0 .02"/><geom type="mesh" mesh="post"/></body>
+                </worldbody></mujoco>"#
+            );
+            std::fs::write(dir.join("s.xml"), xml).unwrap();
+            World::open(&dir.join("s.xml"), &Wired::default()).unwrap().sunk()
+        };
+        // Its hull fills it.
+        let [s] = &sunk("", 0.)[..] else { panic!() };
+        assert_eq!((s.bodies.clone(), s.joint.clone()), (["frame".to_string(), "post".into()], None));
+        assert!(s.deep > 0.0029 && s.at[0].abs() < 0.0011, "{s:?}");
+        // It touches with nothing; and a post that is in the frame's bar in truth is not the shapes' doing.
+        assert_eq!(sunk(r#"contype="0" conaffinity="0""#, 0.), vec![]);
+        assert_eq!(sunk("", 0.0035), vec![]);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

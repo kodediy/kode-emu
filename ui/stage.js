@@ -53,7 +53,12 @@ export class Stage {
     this.fit();
     this.last = 0;
     this.took = 0;   // the last picture, in ms of this page's own work
-    r.setAnimationLoop((now) => {
+    this.sleep(false);
+  }
+
+  /** While something else covers it whole, it draws nothing of its own accord. */
+  sleep(asleep) {
+    this.renderer.setAnimationLoop(asleep ? null : (now) => {
       const from = performance.now();
       this.step(now);
       if (!UNSEEN) this.draw();

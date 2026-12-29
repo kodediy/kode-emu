@@ -82,6 +82,7 @@ const ES = {
   "A wire goes to {0} on {1}, which has no such pin": "Un cable va al pin {0} de {1}, que no lo tiene",
   "{0} is wired, but Kode Emu does not have that part yet: the app will not notice it": "{0} está conectado, pero Kode Emu aún no tiene esa pieza: la app no la va a notar",
   "{0} is not plugged in: its {1} pin reaches no pin of the Kode Dot": "{0} se queda sin conectar: su pin {1} no llega a ningún pin del Kode Dot",
+  "{0} has no power, so it does nothing: wire it to {1}": "A {0} no le llega corriente y no hace nada: falta su cable a {1}",
   "{0} is taken for a {1} by its name": "{0}: por su nombre, se ha tomado como {1}",
   "There are {1} of {0}, but the circuit wires one: one is plugged in": "Hay {1} de {0}, pero el circuito conecta uno: se conecta uno",
   "The parts list has {0} wires and the circuit needs {1}": "La lista de piezas tiene {0} cables y el circuito necesita {1}",

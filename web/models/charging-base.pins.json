@@ -1,0 +1,11 @@
+{
+ "piece": "charging-base",
+ "fingerprint": "c71395d5ad570025",
+ "units": "m",
+ "size_mm": [
+  47.42,
+  46.06,
+  49.51
+ ],
+ "frame": "glTF: Y up; a point (x, y, z) of the .blend is (x, z, -y)"
+}

@@ -14,13 +14,14 @@ use crate::parts::{self, Kind};
 const PREFIX: &str = "kode:";
 
 /// In the order they are shown.
-const FILES: [(&str, &str); 15] = [
+const FILES: [(&str, &str); 16] = [
     ("dot", include_str!("../../../library/dot.json")),
     ("maker", include_str!("../../../library/maker.json")),
     ("robotics", include_str!("../../../library/robotics.json")),
     ("camera", include_str!("../../../library/camera.json")),
     ("mesh", include_str!("../../../library/mesh.json")),
     ("fck", include_str!("../../../library/fck.json")),
+    ("charging-base", include_str!("../../../library/charging-base.json")),
     ("servo", include_str!("../../../library/servo.json")),
     ("tt-motor", include_str!("../../../library/tt-motor.json")),
     ("tt-wheel", include_str!("../../../library/tt-wheel.json")),

@@ -43,11 +43,20 @@ function shaded(m) {
   return m;
 }
 
+/** How far behind its place, in mm, the black inside of a case is taken to be. The depth of a sliver of the
+ *  case is off by more than the millimetre there is between them, and the black came out on it as specks. */
+const BEHIND = 3;
+const inside = (m) => Object.assign(m.clone(), {
+  onBeforeCompile: (s) => { s.fragmentShader = s.fragmentShader.replace("#include <logdepthbuf_fragment>", `gl_FragDepth = log2( vFragDepth + ${BEHIND.toFixed(1)} ) * logDepthBufFC * 0.5;`); },
+  customProgramCacheKey: () => "inside",
+});
+
 /** @model, just read from @file.glb, made ready to be seen. */
 export async function finish(model, file) {
   const is = await shades(model, file).then(() => true, (e) => (console.error(e.message), false)), done = new Map();
   model.traverse((o) => {
     if (!o.isMesh) return;
+    if (o.name === "FILL") { o.material = inside(o.material); return; }
     const from = o.material;
     if (!done.has(from)) {
       const m = from.clone();

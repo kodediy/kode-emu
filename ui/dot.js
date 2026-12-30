@@ -92,7 +92,7 @@ export class Dot {
     const { w: W, h: H } = SCREEN, d = new Uint8Array(W * H * 4);
     for (let i = 3; i < d.length; i += 4) d[i] = 255;
     this.glassMap = new THREE.DataTexture(d, W, H);
-    Object.assign(this.glassMap, { colorSpace: THREE.SRGBColorSpace, magFilter: THREE.LinearFilter, minFilter: THREE.LinearMipmapLinearFilter, generateMipmaps: true, anisotropy: stage.renderer.capabilities.getMaxAnisotropy(), needsUpdate: true });
+    Object.assign(this.glassMap, { colorSpace: THREE.SRGBColorSpace, magFilter: THREE.LinearFilter, minFilter: THREE.LinearFilter, generateMipmaps: false, needsUpdate: true });
     link.on("screen", ({ x, y, w, h, px }) => {
       if (!w || !h || x + w > W || y + h > H || px.length < w * h * 2) return;
       for (let j = 0, i = 0; j < h; j++) for (let k = 0, o = ((H - 1 - y - j) * W + x) * 4; k < w; k++, i += 2, o += 4) {
@@ -102,6 +102,16 @@ export class Dot {
       this.glassMap.needsUpdate = true;
     });
     this.glassMaterial = new THREE.MeshBasicMaterial({ map: this.glassMap, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+    // Seen from far, many of its pixels fall in one: they are read there, 16 times. The usual way, smaller pictures of
+    // each picture, takes 72 MB of the graphics card's for as long as an app draws.
+    this.glassMaterial.onBeforeCompile = (s) => {
+      s.fragmentShader = s.fragmentShader.replace("#include <map_fragment>", `{
+	vec2 across = dFdx( vMapUv ), down = dFdy( vMapUv );
+	vec3 all = vec3( 0.0 );
+	for ( int i = 0; i < 16; i ++ ) all += texture2D( map, vMapUv + across * ( float( i % 4 ) / 4.0 - 0.375 ) + down * ( float( i / 4 ) / 4.0 - 0.375 ) ).rgb;
+	diffuseColor.rgb *= all / 16.0;
+}`);
+    };
     link.on("panel", ({ on, brightness }) => this.glassMaterial.color.setScalar(on ? Math.pow(brightness / 100, 0.6) : 0));
     link.on("led", (rgb) => { this.rgb = rgb; this.light(); });
     link.on("button", (b) => this.press(b));

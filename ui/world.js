@@ -51,7 +51,7 @@ function dim(model, room, cases = []) {
  * @shape, the physics' own, is: exported in another pose, or before a change.
  */
 async function look(i, mesh, shape) {
-  const { scene } = await loader.loadAsync(`../api/scene/look/${i}`), parts = [], materials = [];
+  const scene = await loader.one(`../api/scene/look/${i}`), parts = [], materials = [];
   scene.rotation.x = Math.PI / 2;
   scene.updateMatrixWorld(true);
   const into = new THREE.Matrix4().compose(new THREE.Vector3(...mesh.pos), quat(mesh.quat), new THREE.Vector3(1, 1, 1)).invert();

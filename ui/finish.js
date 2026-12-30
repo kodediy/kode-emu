@@ -21,7 +21,8 @@ async function shades(model, file) {
   let at = 0;
   for (const o of meshes) {
     const n = o.geometry.attributes.position.count;
-    o.geometry.setAttribute("shade", new THREE.BufferAttribute(all.slice(at, at + n), 1, true));
+    // Its shape is of all that model's: the table's and the library's.
+    if (!o.geometry.attributes.shade) o.geometry.setAttribute("shade", new THREE.BufferAttribute(all.slice(at, at + n), 1, true));
     at += n;
   }
 }

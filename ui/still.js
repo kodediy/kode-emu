@@ -18,6 +18,11 @@ export class Still {
     };
     const place = (e) => { for (let i = 0; i < 16; i++) is(e[i], i > 11 ? MOVED : TURNED); };
     const colour = (c) => { is(c.r); is(c.g); is(c.b); };
+    const paint = (m) => {
+      is(m.id); is(m.opacity); is(m.map?.version ?? 0);
+      if (m.color) colour(m.color);
+      if (m.emissive) { colour(m.emissive); is(m.emissiveIntensity); }
+    };
     // What creeps adds up: @was is of the last picture, and not of the last time it was asked.
     const all = () => {
       n = 0;
@@ -33,11 +38,7 @@ export class Still {
         is((position?.data ?? position)?.version ?? 0);
         if (o.isInstancedMesh) { is(o.count); is(o.instanceMatrix.version); }
         // Not a material's version: in clear ones with two sides, drawing them is what raises it.
-        for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
-          is(m.id); is(m.opacity); is(m.map?.version ?? 0);
-          if (m.color) colour(m.color);
-          if (m.emissive) { colour(m.emissive); is(m.emissiveIntensity); }
-        }
+        if (Array.isArray(o.material)) o.material.forEach(paint); else paint(o.material);
       });
     };
     scene.updateMatrixWorld();

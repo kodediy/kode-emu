@@ -54,6 +54,9 @@ const SEEN = { from: 80, to: 66 };
  *  of renders-3d's translucent_black_plastic: 0.75 per mm, (0.17, 0.13, 0.09). */
 const KEPT = [0.17, 0.13, 0.09].map((c) => Math.exp(-0.75 * (1 - c)));
 
+/** Each shape and its flat one: the same for all who smoke it. */
+const flats = new WeakMap();
+
 export class Smoke {
   constructor(stage) {
     this.scene = new THREE.Scene();
@@ -93,8 +96,8 @@ export class Smoke {
 
   /** Its flat walls shine flat: from the file they come leaning towards their corners. */
   flat(g) {
-    if (!this.done.has(g)) this.done.set(g, creased(g, 0.6));
-    return this.done.get(g);
+    if (!flats.has(g)) flats.set(g, creased(g, 0.6));
+    return flats.get(g);
   }
 
   /** Of @from, in the half light inside. */

@@ -8,13 +8,20 @@ import { GLASS, finish } from "./finish.js";
 import { SCREEN } from "./link.js";
 
 /** Reads the models. Those that unpack them are four threads, each with its
- *  memory: they are let go once there is nothing more to read, for now. */
+ *  memory: they are let go once there is nothing more to read, for now. A model
+ *  is read once: each who asks for it gets its own, of the same shapes and pictures.
+ *  one() reads what only one asks for. */
 export const loader = {
   reading: 0,
+  read: new Map(),
   async loadAsync(url) {
+    if (!this.read.has(url)) this.read.set(url, this.one(url).catch((e) => { this.read.delete(url); throw e; }));
+    return { scene: (await this.read.get(url)).clone(true) };
+  },
+  async one(url) {
     this.unpack ??= new DRACOLoader().setDecoderPath("../vendor/three/draco/");
     this.reading++;
-    try { return await new GLTFLoader().setDRACOLoader(this.unpack).loadAsync(url); } finally {
+    try { return (await new GLTFLoader().setDRACOLoader(this.unpack).loadAsync(url)).scene; } finally {
       if (!--this.reading) { this.unpack.dispose(); this.unpack = null; }
     }
   },

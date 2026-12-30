@@ -56,7 +56,8 @@ export class Board {
   /** @way to see it, "schematic", "copper" or "solid", now or once it is open. */
   see(way) {
     if (!["schematic", "copper", "solid"].includes(way) || way === this.at) return;
-    if (this.open && this.can?.[way]) this.go(way); else this.at = way;
+    // While it is being read, that is how it opens.
+    if (this.open && this.is && this.can[way]) this.go(way); else this.at = way;
   }
 
   /** For ui/look.js: how it is seen, once it is there, and what it says if it is not. */
@@ -77,7 +78,8 @@ export class Board {
     this.finds.hidden = true;
     if (on) return this.read();
     this.clear();
-    this.is = null;
+    // What was half made is not for when it is opened again.
+    this.is = this.going = null;
     this.stage?.sleep(true);
   }
 
@@ -306,10 +308,10 @@ export class Board {
 
   async solid(here) {
     const slow = setTimeout(() => here() && this.wait(t("Making its 3D model… The first time it can take a minute.")), 900);
-    let model; steps.length = 0; mark("");
+    let model;
     try {
       const url = URL.createObjectURL(await (await this.ask("board.glb")).blob());
-      model = await loader.one(url).finally(() => URL.revokeObjectURL(url)); mark("load glb");
+      model = await loader.one(url).finally(() => URL.revokeObjectURL(url));
     } finally { clearTimeout(slow); }
     if (!here()) return this.drop(model);
     this.wait(null);
@@ -331,8 +333,10 @@ export class Board {
     const made = [];
     model.traverse((o) => { if (o.userData.synthesized && bare.includes(o.userData.reference)) made.push(o); });
     for (const o of made) { o.removeFromParent(); this.drop(o); }
-    mark("stage"); steps.push("ext " + stage.renderer.getContext().getSupportedExtensions().includes("KHR_parallel_shader_compile")); model.plate = await plate(model, model.parts, this.is.copper, stage.renderer);
-    if (!here()) return this.drop(model);
+    // With no board on it yet, nothing is drawn: the first picture is a long one, unless warm() has been before.
+    if (!this.model) stage.warming = true;
+    try { model.plate = await plate(model, model.parts, this.is.copper, stage.renderer); } catch (e) { stage.warming = false; throw e; }
+    if (!here()) { stage.warming = false; return this.drop(model); }
     const was = this.model;
     if (was) this.drop(was);
     const holder = new THREE.Group().add(model, model.plate.labels), box = new THREE.Box3().setFromObject(model), size = box.getSize(V());
@@ -348,7 +352,8 @@ export class Board {
     this.pose(this.turned ? 1 : 0);
     // Changed while it is looked at, it is seen from where it was.
     if (!was || !stage.byHand) stage.look(box.clone().expandByScalar(-size.x * 0.06).translate(V(0, this.reach.up, 0)), V(-0.22, 0.8, 0.8), true);
-    await stage.warm();
+    await (model.warming = stage.warm());
+    model.warming = stage.warming = null;
     if (here()) host.classList.add("laid");
   }
 
@@ -383,6 +388,8 @@ export class Board {
 
   drop(model) {
     model.holder?.removeFromParent();
+    // While the graphics card is still being given it, it cannot be taken from it.
+    if (model.warming) { model.warming.finally(() => { model.warming = null; this.drop(model); }); return; }
     model.plate?.drop();
     model.traverse((o) => {
       if (!o.isMesh) return;

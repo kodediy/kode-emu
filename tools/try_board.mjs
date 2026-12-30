@@ -34,7 +34,6 @@ for (const way of ["schematic", "copper", "solid"]) {
   writeFileSync(join(out, `${way}.there`), "");
   await until("its picture is taken", () => !existsSync(join(out, `${way}.there`)), 30);
 }
-console.log("steps:", (await json("api/look")).steps?.join(" | "));
 // Each time the window stopped, from when it was first seen: here nothing of it is kept from another time.
 const stops = ((await json("api/log?is=slow&last=400")).events ?? []).filter((e) => e.at * 1000 >= from);
 console.log("the window stopped, in ms (the page's own work):", stops.map((e) => `${e.for_ms} (${e.ours_ms})`).join(", ") || "never");
@@ -46,6 +45,11 @@ writeFileSync(file, `${readFileSync(file, "utf8").trimEnd()}\n\n`);
 await until("it follows its files", async () => { const s = await json("api/stats"); return s.board && s.board !== board; }, 30);
 await wait(3000);
 await until("and is seen again", async () => { const b = (await json("api/look")).board; return b?.there && !b.says; }, 60);
+
+// From one to another before the one before is there, and to the table and back.
+for (const way of ["solid", "schematic", "solid", false, "solid", "copper", "solid", false, "solid"]) await post("api/show", { board: way });
+await until("and changed in a hurry, it is seen", async () => { const b = (await json("api/look")).board; return b?.seen === "solid" && b.there && !b.says; }, 60);
+await wait(3000);
 
 const { errors } = await json("api/look");
 if (errors.length) throw Error(`the page's errors:\n${errors.join("\n")}`);

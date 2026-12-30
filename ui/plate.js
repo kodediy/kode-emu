@@ -30,8 +30,7 @@ const sheet = (width, height) => Object.assign(document.createElement("canvas"),
 const V = (...a) => new THREE.Vector3(...a);
 
 /** The window goes on between a piece of work and the next. Not a requestAnimationFrame: a covered window has none. */
-const breath = async (n = "") => { mark(n); await new Promise((next) => setTimeout(next)); mark("-wait"); };
-globalThis.steps = []; let last = performance.now(); globalThis.mark = (n) => { const now = performance.now(); if (now - last > 15) steps.push(`${n} ${Math.round(now - last)}`); last = now; };
+const breath = () => new Promise((next) => setTimeout(next));
 
 /** One picture, drawn by the graphics card itself from others. */
 async function drawn(renderer, w, h, fragment, uniforms, options) {
@@ -41,10 +40,10 @@ async function drawn(renderer, w, h, fragment, uniforms, options) {
   const whole = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), m), was = renderer.getRenderTarget(), scene = new THREE.Scene().add(whole);
   whole.frustumCulled = false;
   const eye = new THREE.Camera(), draw = (f) => { renderer.setRenderTarget(to); try { return f(scene, eye); } finally { renderer.setRenderTarget(was); } };
-  mark("before"); const cc = draw((...a) => renderer.compileAsync(...a)); mark("compile call"); await cc; mark("-compile wait");
-  for (const t of Object.values(uniforms)) if (t.isTexture && !t.isRenderTargetTexture) { renderer.initTexture(t); await breath("texture " + t.image.width); }
+  await draw((...a) => renderer.compileAsync(...a));
+  for (const t of Object.values(uniforms)) if (t.isTexture && !t.isRenderTargetTexture) { renderer.initTexture(t); await breath(); }
   draw((...a) => renderer.render(...a));
-  await breath("drawn " + w);
+  await breath();
   whole.geometry.dispose(); m.dispose();
   to.texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
   return to;
@@ -172,11 +171,20 @@ function stuff(m, refs) {
 function marked(part, value, made) {
   let body = null;
   part.traverse((o) => { if (o.isMesh && o.material.color.r + o.material.color.g + o.material.color.b < 0.3 && (!body || o.geometry.index?.count > body.geometry.index?.count)) body = o; });
-  // One with so many sides has its own letters already.
+  // One with so many sides has its own letters already, or with so many on its top, of whichever colour.
   if (!body || !value || (body.geometry.index?.count ?? 0) > 3000) return;
   const p = body.geometry.attributes.position, i = body.geometry.index, at = (n) => V().fromBufferAttribute(p, i ? i.getX(n) : n).applyMatrix4(body.matrixWorld);
   const whole = new THREE.Box3().setFromObject(part), side = whole.max.y + whole.min.y > 0 ? 1 : -1, top = side > 0 ? whole.max.y : whole.min.y, flat = new THREE.Box3();
-  let area = 0;
+  let area = 0, letters = 0;
+  part.traverse((o) => {
+    if (!o.isMesh) return;
+    const p = o.geometry.attributes.position, i = o.geometry.index, v = V();
+    for (let n = 0, on = 0, all = i?.count ?? p.count; n < all; n++) {
+      on = (n % 3 ? on : 0) + (Math.abs(v.fromBufferAttribute(p, i ? i.getX(n) : n).applyMatrix4(o.matrixWorld).y - top) < 0.06);
+      if (n % 3 === 2 && on === 3) letters++;
+    }
+  });
+  if (letters > 120) return;
   for (let n = 0, all = i?.count ?? p.count; n < all; n += 3) {
     const [a, b, c] = [at(n), at(n + 1), at(n + 2)];
     if ([a, b, c].some((v) => Math.abs(v.y - top) > 0.01)) continue;
@@ -229,16 +237,16 @@ export async function plate(model, parts, copper, renderer) {
   });
   const board = new THREE.Box3().setFromObject(model.getObjectByName("PCB")), size = board.getSize(V()), made = [];
   const around = new THREE.Box3().setFromObject(model).expandByScalar(1), wide = around.getSize(V());
-  await breath("start plate");
+  await breath();
   const over = heights(renderer, model, parts, around, size.y);
-  await breath("heights");
+  await breath();
   const into = { value: new THREE.Matrix4() }, there = { value: 1 };
   const on = new Set([...refs.values()].flat()), box = copper.outline ?? [0, 0, 0, 0], middle = [box[0] + box[2] / 2, box[1] + box[3] / 2];
   for (const [side, o] of Object.entries(faces).map(([k, v]) => [Number(k), v])) {
     const from = o.material, name = copper.mask[side]?.toLowerCase() ?? "", own = /^#[0-9a-f]{6}/.exec(name)?.[0];
     const paint = own ? [1, 1.18].map((k) => new THREE.Color(own).multiplyScalar(k).toArray()) : PAINT[name] ?? PAINT.green;
     const w = Math.min(FINE, from.map.image.width), h = Math.round(w * size.z / size.x), is = traced(copper, side, w, h, middle, size, on);
-    await breath("traced");
+    await breath();
     for (const t of [from.map, from.metalnessMap]) { t.generateMipmaps = false; t.minFilter = THREE.LinearFilter; }
     const maps = await drawn(renderer, w, h, MAPS, { made: is, colour: from.map, surface: from.metalnessMap });
     // Where its sides end, in the picture of what is on it.
@@ -319,7 +327,6 @@ float over( vec2 p, float r ) { vec2 at = ( p - around.xy ) / around.zw; float f
   }
   const labels = new THREE.Group();
   model.traverse((o) => { if (/^(U|IC)\d/.test(o.userData.reference ?? "")) { const l = marked(o, o.userData.value, made); if (l) labels.add(l); } });
-  mark("end plate");
   return {
     labels,
     turn(matrix) { into.value.copy(matrix).invert(); },

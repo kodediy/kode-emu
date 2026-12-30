@@ -136,8 +136,8 @@ advanced.onshow = (on) => { more.setAttribute("aria-pressed", String(on)); docum
 /** Kode's parts, on their own table; the project's goes on underneath, and is drawn when it is back. */
 const shelf = new Library(library.parts, stage, () => cover(null));
 const parts = button("library", t("Library"), () => cover(shelf));
-/** The project's code; an app opened by itself has none. */
-const code = opened?.kind === "project" ? new Code(() => fetch("../api/files").then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status)))), (path) => fetch(`../api/files/one?path=${encodeURIComponent(path)}`), () => cover(null)) : null;
+/** Its code; a .bin away from what it was built from has none. */
+const code = opened?.code ? new Code(() => fetch("../api/files").then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status)))), (path) => fetch(`../api/files/one?path=${encodeURIComponent(path)}`), () => cover(null)) : null;
 const pages = code && button("code", t("Code"), () => cover(code));
 const table = button("table", t("Table"), () => cover(null));
 /** @what goes over the project's table, which is not drawn meanwhile: the library, the code or nothing. */
@@ -209,8 +209,9 @@ function listen() {
 let read = [];
 setInterval(async () => {
   try {
-    const at = performance.now(), { sim_ms: ms, version, app_on, ais, cloud } = await (await fetch("../api/stats")).json();
+    const at = performance.now(), { sim_ms: ms, version, app_on, ais, cloud, saved } = await (await fetch("../api/stats")).json();
     connect.here(ais ?? []);
+    now.saved = saved;
     if (cloud) account?.follow();
     $("version").textContent = now.version = version;
     if (ms < (now.ms ?? 0)) read = [];   // it was reset
@@ -237,7 +238,7 @@ async function put(file) {
 const opener = new Opener(now, show, put);
 opener.oncode = () => code && cover(code);
 new Project(now, opener);
-account = new Account(now, show, code, opener, () => settings(sound, connect.who(), () => { account.close(); connect.open(); }, placeName(account.is.compiles?.at), () => { account.close(); where.open(); }, (title, why) => opener.notice(title, [why], t("Got it"))));
+account = new Account(now, show, code, opener, () => settings(sound, connect.state(), () => { account.close(); connect.open(); }, placeName(account.is.compiles?.at), () => { account.close(); where.open(); }, (title, why) => opener.notice(title, [why], t("Got it"))));
 account.oncode = async () => { cover(code); await code.shown; };
 new Kodes(now, account);
 const sheet = new Sheet(), where = new Where(sheet, account);

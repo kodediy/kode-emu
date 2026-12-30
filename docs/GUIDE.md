@@ -520,16 +520,17 @@ put right what fails, with you watching each step in the window. It speaks the
 [Model Context Protocol](https://modelcontextprotocol.io) over stdio, so any
 program that takes a local MCP server will do.
 
-**Connect your AI agent**, at the top right of the table until the first one is connected and then
-**AI agents** in your account's menu, lists the ones found on your computer and
-puts kode-emu in the settings of the one you press, and only then. The rest of
-its settings stays, and a copy of them as they were is left beside them, ending
-in `.before-kode-emu`. Settings it does not understand (a JSON with comments)
-it leaves alone, and says so. The menu then shows the AI that is here,
-and the window what it is doing.
+**Connect your AI**, at the top right of the table until the first one is
+connected and then **AI** in your account's menu, lists the ones connected, with
+when each was last used, and the others found on your computer. It puts kode-emu
+in the settings of the one you press, and only then. The rest of its settings
+stays, and a copy of them as they were is left beside them, ending in
+`.before-kode-emu`. Settings it does not understand (a JSON with comments) it
+leaves alone, and says so. The window says what the AI that is here is doing.
 
-For any other, give it this command, with the whole path of your kode-emu (in
-the Mac app it is `/Applications/Kode Emu.app/Contents/MacOS/kode-emu`):
+Any other AI connects itself: **Copy message** gives the text to paste to it. By
+hand, it needs this command, with the whole path of your kode-emu (in the Mac
+app it is `/Applications/Kode Emu.app/Contents/MacOS/kode-emu`):
 
 ```json
 { "mcpServers": { "kode-emu": { "command": "/path/to/kode-emu", "args": ["mcp"] } } }
@@ -701,8 +702,7 @@ With `kode-emu run`, what the project's app saves is kept, as on the board:
 its settings and files (the flash's `nvs` and `storage`), looked at every two
 seconds and as it stops, in `saved/` of kode-emu's data (on a Mac,
 `~/Library/Application Support/Kode Emu`). It goes by the name of the app's
-project, so a new build finds what the one before saved. "Erase what the app
-saved…", under the project's name in the window, or
+project, so a new build finds what the one before saved. "Reset app data…", under the project's name in the window, or
 `POST /api/saved/forget`, takes it back to its first day. `review` always
 starts with nothing saved, and so do an app that is not the project's and
 a firmware of its own.

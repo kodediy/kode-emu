@@ -10,10 +10,17 @@ import pytest
 
 
 class Client:
-    def __init__(self, exe, cache):
-        self.n = 0
+    def __init__(self, exe, cache, hello="initialize"):
+        self.n, self.meta = 0, {}
         self.p = subprocess.Popen([str(exe), "mcp"], env={**os.environ, "KODE_EMU_CACHE": str(cache)},
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        if hello == "server/discover":      # MCP 2026-07-28: no introduction, each request says who asks
+            of = "io.modelcontextprotocol/"
+            self.meta = {"_meta": {of + "protocolVersion": "2026-07-28", of + "clientCapabilities": {},
+                                   of + "clientInfo": {"name": "some-ai", "title": "Some AI", "version": "0"}}}
+            self.hello = self.ask(hello, {})
+            self.ask("tools/list", {})
+            return
         self.hello = self.ask("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
                                              "clientInfo": {"name": "test", "version": "0"}})
         self.send({"method": "notifications/initialized"})
@@ -24,7 +31,7 @@ class Client:
 
     def ask(self, method, params):
         self.n += 1
-        self.send({"id": self.n, "method": method, "params": params})
+        self.send({"id": self.n, "method": method, "params": {**params, **self.meta}})
         while True:
             said = json.loads(self.p.stdout.readline())      # nothing but the protocol goes to stdout
             if said.get("id") == self.n:
@@ -68,7 +75,8 @@ def test_it_ends_with_whoever_started_it(client):
     assert client.p.wait(10) == 0
 
 
-def test_the_window_hears_who_is_there(exe, tmp_path):
+@pytest.mark.parametrize("hello,called", [("initialize", "test"), ("server/discover", "Some AI")])
+def test_the_window_hears_who_is_there(exe, tmp_path, hello, called):
     """The kode-emu that is running is told which AI is connected, with no tool called yet."""
     heard, got = [], threading.Event()
 
@@ -89,10 +97,10 @@ def test_the_window_hears_who_is_there(exe, tmp_path):
     running.mkdir(parents=True)
     note = {"pid": os.getpid(), "serial": str(tmp_path), "url": f"http://127.0.0.1:{page.server_port}/"}
     (running / "one.json").write_text(json.dumps(note))
-    c = Client(exe, tmp_path / "cache")
+    c = Client(exe, tmp_path / "cache", hello)
     try:
         assert got.wait(10)
-        assert heard[0] == ("/api/ai", {"from": c.p.pid, "client": "test", "does": None})
+        assert heard[0] == ("/api/ai", {"from": c.p.pid, "client": called, "does": None})
     finally:
         c.p.kill()
         page.shutdown()

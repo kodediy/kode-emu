@@ -168,6 +168,7 @@ async fn stats(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Respons
         "app_on": bridge.app_on(),
         "ais": bridge.ais(),
         "cloud": bridge.cloud.busy(),
+        "saved": bridge.has_saved.load(std::sync::atomic::Ordering::Relaxed),
         "sim_ms": bridge.sim_time_ns().unwrap_or(0) / 1_000_000,
     }))
     .into_response()
@@ -259,10 +260,9 @@ async fn library(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Respo
     Json(crate::library::catalogue(&web_dir().join("models"))).into_response()
 }
 
-/// The open project's code, its `firmware/`: None, what is open is not a project.
+/// The folder with the code of what is open, if it has it: [`crate::open::Opened::about`].
 fn folder(bridge: &Bridge) -> Option<PathBuf> {
-    let about = bridge.cfg.about.as_ref().filter(|a| a["kind"] == "project")?;
-    Some(PathBuf::from(about["path"].as_str()?).join("firmware"))
+    Some(PathBuf::from(bridge.cfg.about.as_ref()?["code"].as_str()?))
 }
 
 /// The files of the open project's code, as they are now: [`crate::tree`].
@@ -297,7 +297,7 @@ async fn file(State(bridge): State<Arc<Bridge>>, headers: HeaderMap, Query(q): Q
 }
 
 /// What is open: `kind` (a "project", an "app" by itself, or "other"), its
-/// `title` and `path`, the `app` it runs and its `notes`, each a text and what
+/// `title` and `path`, the folder with its `code`, the `app` it runs and its `notes`, each a text and what
 /// goes in its `{0}`; and `run`, this run's number.
 async fn opened(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Response {
     if !bridge.origin_ok(origin(&headers)) {
@@ -410,7 +410,12 @@ async fn connectable(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> R
     if !bridge.origin_ok(origin(&headers)) {
         return forbidden();
     }
-    connecting(|| Ok(crate::connect::Here::new()?.json())).await
+    connecting(|| {
+        let mut is = crate::connect::Here::new()?.json();
+        is["seen"] = crate::remember::agents_seen();
+        Ok(is)
+    })
+    .await
 }
 
 /// POST `{"ai": "cursor", "on": true}`, as a person presses: kode-emu in that
@@ -598,7 +603,12 @@ async fn ai(State(bridge): State<Arc<Bridge>>, headers: HeaderMap, Json(said): J
         return refuse(StatusCode::BAD_REQUEST, "who?");
     };
     let (id, name) = crate::connect::who(client);
-    crate::remember::an_agent_came();
+    let does = said["does"].as_str();
+    if name.is_empty() {
+        crate::remember::an_agent_came();
+    } else {
+        crate::remember::an_agent_is_here(id, &name, does.is_some());
+    }
     bridge.ai(from, json!({"id": id, "name": name, "does": said["does"].as_str()}));
     Json(json!({"ok": true})).into_response()
 }

@@ -12,8 +12,12 @@ use std::time::Duration;
 
 use base64::Engine;
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
-use rmcp::{schemars, tool, tool_handler, tool_router, ServerHandler, ServiceExt};
+use rmcp::model::{
+    CacheScope, CallToolResult, ContentBlock, DiscoverResult, Implementation, ListToolsResult, PaginatedRequestParams,
+    ProtocolVersion, ResultType, ServerCapabilities, ServerConfig,
+};
+use rmcp::service::RequestContext;
+use rmcp::{schemars, tool, tool_handler, tool_router, ErrorData, RoleServer, ServerHandler, ServiceExt};
 use serde_json::{json, Value};
 use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
@@ -38,6 +42,22 @@ struct Server {
     work: Arc<Mutex<Option<(&'static str, Work)>>>,
     /// What it is doing now, for the window to say.
     does: Doing,
+    /// What the AI calls itself. Since MCP 2026-07-28 it need not introduce
+    /// itself first: it says so with each request.
+    client: tokio::sync::watch::Sender<String>,
+}
+
+impl Server {
+    fn met(&self, context: &RequestContext<RoleServer>) {
+        let Some(c) = context.client_info() else { return };
+        let called = c.title.filter(|t| !t.trim().is_empty()).unwrap_or(c.name);
+        self.client.send_if_modified(|was| {
+            !called.is_empty() && *was != called && {
+                *was = called;
+                true
+            }
+        });
+    }
 }
 
 type Doing = tokio::sync::watch::Sender<Option<&'static str>>;
@@ -375,24 +395,52 @@ impl ServerHandler for Server {
                  it works only after a test has passed, and say what the test did not cover.",
             )
     }
+
+    async fn discover(&self, context: RequestContext<RoleServer>) -> Result<DiscoverResult, ErrorData> {
+        self.met(&context);
+        Ok(DiscoverResult::from_server_info(self.supported_protocol_versions().into_owned(), self.get_info()))
+    }
+
+    async fn list_tools(
+        &self,
+        _: Option<PaginatedRequestParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, ErrorData> {
+        self.met(&context);
+        // As tool_handler answers it.
+        let hints = context.protocol_version().is_some_and(|v| v >= ProtocolVersion::V_2026_07_28);
+        Ok(ListToolsResult {
+            result_type: Some(ResultType::COMPLETE),
+            tools: Self::tool_router().list_all(),
+            meta: None,
+            next_cursor: None,
+            ttl_ms: hints.then_some(0),
+            cache_scope: hints.then_some(CacheScope::Public),
+        })
+    }
 }
 
 /// Until the client goes: its exit code.
 pub async fn serve() -> i32 {
     let desk = Arc::new(std::sync::Mutex::new(Desk::default()));
     let (does, mut doing) = tokio::sync::watch::channel(None);
-    let server = Server { desk: desk.clone(), work: Arc::default(), does };
+    let (client, mut called) = tokio::sync::watch::channel(String::new());
+    let server = Server { desk: desk.clone(), work: Arc::default(), does, client };
     // A client that is quit may only send a signal: the emulator goes too.
     let mut stop = crate::run::stopped();
     let code = tokio::select! {
         ended = async {
             let running = server.serve(rmcp::transport::stdio()).await.map_err(|e| e.to_string())?;
-            let client = running.peer().peer_info().map_or(String::new(), |c| c.client_info.name.clone());
+            if let Some(c) = running.peer().peer_info() {
+                let c = c.client_info.clone();
+                running.service().client.send_replace(c.title.unwrap_or(c.name));
+            }
             tokio::spawn(async move {
                 loop {
-                    let (client, does) = (client.clone(), *doing.borrow_and_update());
+                    let (client, does) = (called.borrow_and_update().clone(), *doing.borrow_and_update());
                     let _ = tokio::task::spawn_blocking(move || agent::i_am_here(&client, does)).await;
-                    if let Ok(Err(_)) = tokio::time::timeout(agent::AI_SAYS, doing.changed()).await {
+                    let news = async { tokio::select! { n = doing.changed() => n, n = called.changed() => n } };
+                    if let Ok(Err(_)) = tokio::time::timeout(agent::AI_SAYS, news).await {
                         return;
                     }
                 }

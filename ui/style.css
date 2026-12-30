@@ -259,9 +259,10 @@ body:has(#library.held) #corner { display: none; }
 #ais button:disabled { opacity: .5; }
 #ais .ask { margin-top: 8px; padding: 12px 14px; border-radius: 16px; background: #1919190d; }
 #ais q { display: block; margin: 4px 0 9px; font-weight: 600; }
-#ais details { margin-top: 12px; }
-#ais summary { cursor: pointer; font-weight: 600; }
-#ais pre { margin: 8px 0; padding: 10px 12px; border-radius: 12px; background: #1919190d; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+#ais h3 { margin: 18px 0 0; font-size: 14px; font-weight: 700; }
+#ais h3 + ul { margin-top: 6px; }
+#ais .any { display: flex; align-items: center; gap: 10px; padding: 10px 0 0; border-top: 1px solid #19191914; }
+#ais .any > div { flex: 1; min-width: 0; }
 #drop {
   position: absolute; inset: 14px; display: grid; place-content: center; border-radius: 28px; border: 3px dashed var(--kode-bold-yellow);
   background: #191919b8; color: var(--paper); font-size: 22px; font-weight: 700; text-align: center; pointer-events: none;

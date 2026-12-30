@@ -4,10 +4,10 @@
 import { el, toggle } from "./make.js";
 import { language, languages, t } from "./words.js";
 
-/** @compiles says where an app is compiled, and @where opens the choice; @who are the AIs here now, if any, and @agents opens their list; @wrong is told what could not be changed. */
-export function settings(sound, who, agents, compiles, where, wrong) {
+/** @compiles says where an app is compiled, and @where opens the choice; @ai says which AI is connected, and @agents opens their window; @wrong is told what could not be changed. */
+export function settings(sound, ai, agents, compiles, where, wrong) {
   return el("div.settings", {}, el("h3", {}, t("Settings")),
-    el("button.agents", { onclick: agents }, t("AI agents"), el("span", {}, `${who ?? ""} ›`)),
+    el("button.agents", { onclick: agents }, t("AI"), el("span", {}, `${ai} ›`)),
     el("button.agents", { onclick: where }, t("Compile"), el("span", {}, `${compiles} ›`)),
     toggle(t("Sound"), sound.on, (on) => sound.choose(on)), speaks(wrong));
 }

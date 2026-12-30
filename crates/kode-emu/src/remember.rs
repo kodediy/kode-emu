@@ -29,10 +29,10 @@ fn write(at: &Path, is: &Value) -> std::io::Result<()> {
 
 /// @about, as `GET /api/open` gives it, is what is open now.
 pub fn opened(about: &Value) {
-    let at = kept();
-    if let Err(e) = write(&at, &with(read(&at), about)) {
-        eprintln!("kode-emu: {}: {e}", at.display());
-    }
+    said(change(|is| {
+        *is = with(std::mem::take(is), about);
+        Some(())
+    }));
 }
 
 fn with(mut is: Value, about: &Value) -> Value {
@@ -84,10 +84,10 @@ pub fn compiles() -> Option<String> {
 }
 
 pub fn compile(at: &str) -> std::io::Result<()> {
-    let file = kept();
-    let mut is = read(&file);
-    is["compiles"] = json!(at);
-    write(&file, &is)
+    change(|is| {
+        is["compiles"] = json!(at);
+        Some(())
+    })
 }
 
 fn before(is: &Value, now: Option<&str>) -> Vec<Value> {
@@ -101,10 +101,10 @@ pub fn sounds() -> bool {
 }
 
 pub fn sound(on: bool) -> std::io::Result<()> {
-    let at = kept();
-    let mut is = read(&at);
-    is["sound"] = json!(on);
-    write(&at, &is)
+    change(|is| {
+        is["sound"] = json!(on);
+        Some(())
+    })
 }
 
 /// Whether an AI was ever connected: the window no longer shows how to.
@@ -112,14 +112,55 @@ pub fn agent() -> bool {
     read(&kept())["agent"] == true
 }
 
+/// As many as are remembered: the last ones that came.
+const AGENTS: usize = 8;
+
 pub fn an_agent_came() {
+    said(change(|is| (is["agent"] != true).then(|| is["agent"] = json!(true))));
+}
+
+/// The AI called @name is here, and @works now or only says so.
+pub fn an_agent_is_here(id: Option<&str>, name: &str, works: bool) {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    said(change(|is| here(is, id, name, works.then_some(now))));
+}
+
+/// None, if there is nothing new to write: it is said every few seconds.
+fn here(is: &mut Value, id: Option<&str>, name: &str, used: Option<u64>) -> Option<()> {
+    let mut all = is["agents"].as_array().cloned().unwrap_or_default();
+    let same = |a: &Value| if id.is_some() { a["id"] == json!(id) } else { a["name"] == name };
+    let was = all.iter().position(same).map(|i| all.remove(i));
+    let before = was.as_ref().and_then(|w| w["used"].as_u64());
+    if is["agent"] == true && was.is_some() && used.is_none_or(|now| before.is_some_and(|b| now < b + 60)) {
+        return None;
+    }
+    all.insert(0, json!({"id": id, "name": name, "used": used.or(before)}));
+    all.truncate(AGENTS);
+    is["agent"] = json!(true);
+    is["agents"] = json!(all);
+    Some(())
+}
+
+/// The AIs that ever came, the last first: `id` if it is one of
+/// [`crate::connect`]'s, `name`, and when it was last `used`, in seconds since 1970.
+pub fn agents_seen() -> Value {
+    json!(read(&kept())["agents"].as_array().cloned().unwrap_or_default())
+}
+
+/// What is remembered with @to done to it; written unless that is None.
+fn change(to: impl FnOnce(&mut Value) -> Option<()>) -> std::io::Result<()> {
+    // Several may come at once, and each writes the whole file.
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let at = kept();
     let mut is = read(&at);
-    if is["agent"] != true {
-        is["agent"] = json!(true);
-        if let Err(e) = write(&at, &is) {
-            eprintln!("kode-emu: {}: {e}", at.display());
-        }
+    to(&mut is).map_or(Ok(()), |()| write(&at, &is))
+}
+
+/// For what nobody waits to hear about.
+fn said(went: std::io::Result<()>) {
+    if let Err(e) = went {
+        eprintln!("kode-emu: {}: {e}", kept().display());
     }
 }
 
@@ -143,5 +184,18 @@ mod tests {
             is = with(is, &here(&n.to_string()));
         }
         assert_eq!(is["recent"].as_array().unwrap().len(), KEPT);
+    }
+
+    #[test]
+    fn an_ai_is_remembered_with_when_it_was_last_used() {
+        let mut is = json!({"sound": false});
+        assert!(here(&mut is, None, "Some AI", None).is_some());
+        assert!(here(&mut is, None, "Some AI", None).is_none(), "it is there already");
+        assert!(here(&mut is, Some("cursor"), "Cursor", Some(1000)).is_some());
+        assert!(here(&mut is, Some("cursor"), "Cursor", Some(1030)).is_none(), "not written every time");
+        assert!(here(&mut is, None, "Some AI", Some(2000)).is_some());
+        assert!(here(&mut is, None, "Some AI", None).is_none(), "nor when it only is there");
+        assert_eq!(is["agents"][0], json!({"id": null, "name": "Some AI", "used": 2000}));
+        assert_eq!((&is["agents"][1]["used"], &is["agent"], &is["sound"]), (&json!(1000), &json!(true), &json!(false)));
     }
 }

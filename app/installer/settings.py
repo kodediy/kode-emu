@@ -2,7 +2,8 @@
 app = defines["app"]
 files = [(app, "Kode Emu.app")]
 symlinks = {"Applications": "/Applications"}
-hide_extensions = ["Kode Emu.app"]
+# No hide_extensions: that is written on the app itself, whose signature is then
+# refused by a strict check. A Mac does not show ".app" unless told to.
 icon = "app/icons/icon.icns"
 background = "app/installer/background.png"  # and background@2x.png beside it
 window_rect = ((200, 200), (640, 400))

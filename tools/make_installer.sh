@@ -12,4 +12,12 @@ codesign --verify --deep --strict "$app"
 rm -f "$out"
 $tools/bin/dmgbuild -s app/installer/settings.py -D app="$app" "Kode Emu" "$out"
 hdiutil verify -quiet "$out"
+# The app as it goes in it: what is written beside its files counts too.
+at=$(mktemp -d)
+hdiutil attach -quiet -nobrowse -readonly -mountpoint "$at" "$out"
+whole=0
+codesign --verify --deep --strict "$at/Kode Emu.app" || whole=1
+hdiutil detach -quiet "$at"
+rmdir "$at"
+[ $whole = 0 ] || { echo "make_installer: the app in $out is not as it was signed" >&2; exit 1; }
 du -m "$out"

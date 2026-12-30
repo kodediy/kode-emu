@@ -95,7 +95,9 @@ change how kode-emu is used, and says so here.
   seen, what each piece touches with, its weight and its joints are taken from
   it as the project opens, when it has changed.
 - **The project's circuit board is seen in the window**: "Board", in the bar while
-  the project has one. It is seen as it is once made, and turns over or goes
+  the project has one. It is seen as it is once made, as
+  in Kode's pictures: its copper in relief under the paint, gold on what is bare
+  and tin where parts are soldered, and what each chip is written on it; it turns over or goes
   without its parts; as its copper, by layers, where a track that is pressed
   lights all that it joins; and as its schematic, where a part that is pressed says
   what it is. It says how many errors its checks find, and follows

@@ -52,6 +52,7 @@ const ES = {
   "Code": "Código", "Files": "Archivos", "This project has no code yet.": "Este proyecto aún no tiene código.", "The files cannot be read: {x}": "No se pueden leer los archivos: {x}",
   "It is too big to be seen here.": "Pesa demasiado para verlo aquí.", "It is not text.": "No es texto.", "It is not there any more.": "Ya no está.",
   "Library": "Librería", "Table": "Mesa", "The parts, as big as they are. Press one to pick it up.": "Las piezas, a su tamaño real. Toca una para cogerla.",
+  "Trays": "Bandejas", "Motors": "Motores", "Sensors": "Sensores", "Electronics": "Electrónica", "More parts": "Más piezas",
   "Getting the parts out…": "Sacando las piezas…", "The parts could not be got out: {x}": "No se han podido sacar las piezas: {x}",
   "Put it back": "Dejarla en la mesa", "So far it can only be seen: Kode Emu does not make it work in a project yet.": "Por ahora solo se puede ver: en un proyecto, Kode Emu todavía no la hace funcionar.",
   "Size": "Tamaño", "Top strength": "Fuerza máxima", "Speed": "Velocidad", "Voltage": "Voltaje", "Current": "Corriente", "Current if it is stuck": "Corriente si se bloquea", "Current for each motor": "Corriente por motor",

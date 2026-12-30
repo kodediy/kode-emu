@@ -60,7 +60,7 @@ export function mat({ name, w, d }, anisotropy) {
   draw();
   const logo = new Image();
   logo.src = "../brand/logos/kode-light-grey.svg";
-  Promise.all([logo.decode(), document.fonts.load('700 48px "DM Sans"'), document.fonts.load("700 48px Outfit")]).then(() => draw(logo), () => {});
+  g.drawn = Promise.all([logo.decode(), document.fonts.load('700 48px "DM Sans"'), document.fonts.load("700 48px Outfit")]).then(() => draw(logo), () => {});
   const face = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshPhysicalMaterial({ map, transparent: true, depthWrite: false, ...DULL }));
   face.rotation.x = -Math.PI / 2;
   face.position.y = 0.03;

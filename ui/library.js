@@ -1,5 +1,6 @@
 // The library: Kode's parts on a table of their own, each as big as it is, over
-// the project's while it is open. One that is pressed is taken in the hand: it
+// the project's while it is open. They are in trays, a mat for each kind of
+// part, chosen at the left. One that is pressed is taken in the hand: it
 // comes up off the mat, turns with the pointer, and says what it is. What is
 // said of a part comes from kode-emu (GET /api/library); only how each lies on
 // the mat and is held is written here.
@@ -8,26 +9,74 @@ import * as THREE from "three";
 import { glaze, loader, UNLIT } from "./dot.js";
 import { finish } from "./finish.js";
 import { el, slider, toggle } from "./make.js";
+import { mat, sizeFor } from "./mat.js";
 import { Smoke } from "./smoke.js";
 import { Stage } from "./stage.js";
 import { mine, num, t } from "./words.js";
 import { SERVO_OUTSIDE } from "./world.js";
 
 const V = (...a) => new THREE.Vector3(...a);
-/** Where each lies: the back row is Kode's hardware, the front one what moves. Middle x, middle z, in mm. */
-const LAID = {
-  "kode:dot": [-172, -52], "kode:maker": [-99, -52], "kode:robotics": [-27, -52], "kode:camera": [40, -52],
-  "kode:mesh": [107, -77], "kode:fck": [174, -77],   // their case in line with the row, their aerials beyond it
-  "kode:servo": [-30, 72], "kode:tt-motor": [36, 66], "kode:tt-wheel": [118, 72],
-};
+/** The trays, and the kinds of part that go in each. One with nothing in it is not there. */
+const TRAYS = [
+  { name: "Kode", kinds: ["board", "module", "accessory"] },
+  { name: "Motors", kinds: ["motor", "mechanical"] },
+  { name: "Sensors", kinds: ["sensor"] },
+  { name: "Electronics", kinds: ["input", "light", "passive"] },
+];
+/** What goes in none of them. */
+const REST = { name: "More parts", kinds: [] };
+/** The aerials, in mm: a part lies in line with the others by its case, and they go beyond it. */
+const AERIAL = { "kode:mesh": 50, "kode:fck": 50 };
+/** Between a part and the next, room for its name under it, and what the mat's own logo takes of a corner. */
+const GAP = 24, NAME = 26, LOGO = { w: 128, d: 44 }, EDGE = 14;
 /** How each lies, when not as its file has it: its label up. */
 const Q = Math.PI / 2, LIES = { "kode:servo": [0, -Q, Q], "kode:tt-motor": [0, 0, -Q] };
 /** How each is held out to be seen, when not as a board is. */
 const HELD = { "kode:servo": [0.25, -0.75], "kode:tt-motor": [0.85, 0.45, true], "kode:mesh": [0.85, -0.5, true], "kode:fck": [0.85, -0.5, true], "kode:tt-wheel": [1.0, 0.45] };
-/** The table from above, and the mat's middle on it. */
-const HOME = V(0, 1, 0.62), ALL = new THREE.Box3(V(-215, 0, -112), V(215, 20, 122));
+/** The table from above. */
+const HOME = V(0, 1, 0.62);
+/** What the trays take at the left, in pixels, and how far one goes to leave its place to another, in mm. */
+const SIDE = 176, AWAY = 420;
+/** The size of a tray's picture. */
+const SEEN = { w: 104, h: 74 };
 /** The room the card takes at the side. */
 const CARD = 372;
+
+/** The parts in rows on the smallest mat they fit on, the last row beside the mat's logo. */
+function arrange(pieces) {
+  const deep = (p) => p.as.z - (AERIAL[p.about.part] ?? 0);
+  let best = null;
+  for (let n = 1; n <= pieces.length; n++) {
+    const each = Math.ceil(pieces.length / n), rows = [];
+    for (let i = 0; i < pieces.length; i += each) rows.push(pieces.slice(i, i + each));
+    const sizes = rows.map((row) => ({
+      w: row.reduce((sum, p) => sum + p.as.x, GAP * (row.length - 1)),
+      back: Math.max(...row.map((p) => deep(p) / 2 + (AERIAL[p.about.part] ?? 0))), front: Math.max(...row.map(deep)) / 2,
+    }));
+    if (rows.length > 1) sizes.at(-1).w += LOGO.w;
+    const w = Math.max(...sizes.map((s) => s.w)) + 2 * EDGE;
+    const d = sizes.reduce((sum, s) => sum + s.back + s.front + NAME, 2 * EDGE) + (rows.length > 1 ? 0 : LOGO.d);
+    const box = new THREE.Box3(V(-w / 2, 0, -d / 2), V(w / 2, 40, d / 2)), size = sizeFor(box);
+    if (w <= size.w && d <= size.d && (!best || size.w < best.size.w)) best = { rows, sizes, d, box, size };
+  }
+  const { rows, sizes, d, size } = best, spare = (size.d - d) / rows.length;   // over each row: under the last there is its name
+  let z = -size.d / 2 + EDGE;
+  rows.forEach((row, i) => {
+    const s = sizes[i], beside = i && i === rows.length - 1 ? LOGO.w : 0;
+    // What is left of the row goes between its parts, and at its ends.
+    const room = (size.w - beside - 2 * EDGE - row.reduce((sum, p) => sum + p.as.x, 0)) / row.length;
+    let x = -size.w / 2 + EDGE + beside;
+    z += spare + s.back;
+    for (const p of row) {
+      p.rest.x = x + room / 2 + p.as.x / 2;
+      p.rest.z = z - (AERIAL[p.about.part] ?? 0) / 2;
+      p.group.position.copy(p.rest);
+      x += room + p.as.x;
+    }
+    z += s.front + NAME;
+  });
+  return best;
+}
 
 const small = () => innerWidth <= 760;
 const still = matchMedia("(prefers-reduced-motion: reduce)");
@@ -41,6 +90,8 @@ export class Library {
     this.under = under;
     this.leave = leave;
     this.pieces = [];
+    this.trays = [];
+    this.tray = null;
     this.held = this.over = null;
     // Before the table's own keys, which are the Kode Dot's buttons.
     addEventListener("keydown", (e) => this.key(e), { capture: true });
@@ -60,23 +111,91 @@ export class Library {
   async lay() {
     const host = el("div.table"), say = el("p", {}, t("Getting the parts out…"));
     this.tags = el("div.tags"); this.spots = el("div.spots"); this.sheet = el("aside.sheet", { hidden: true });
-    this.box.append(host, el("header", {}, el("h1", {}, t("Library")), say), this.tags, this.spots, this.sheet);
+    this.list = el("nav.trays", { "aria-label": t("Trays") });
+    this.box.append(host, el("header", {}, el("h1", {}, t("Library")), say), this.tags, this.list, this.spots, this.sheet);
     const stage = this.stage = new Stage(host, this.under);
     this.onlaid?.(stage);
     this.smoke = new Smoke(stage);
-    stage.lay(new THREE.Box3(V(-210, 0, -135), V(210, 40, 135)));
     // Its words are over the mat once it is seen from nearer.
     stage.controls.addEventListener("start", () => this.box.classList.add("moved"));
     stage.moving.push((dt) => this.move(dt));
     stage.before.push(() => this.label());
     this.hands(host);
+    addEventListener("resize", () => { if (this.open && !this.held && !stage.byHand) this.home(true); });
     try {
       this.pieces = await Promise.all(this.parts.map((p) => this.piece(p)));
-      for (const p of this.pieces) { stage.scene.add(p.group); this.tags.append(p.tag); }
+      this.fill();
+      this.home(true);
       await stage.warm();
+      await Promise.all(this.trays.map((tray) => tray.mat.drawn));
+      for (const tray of this.trays) this.picture(tray);
+      this.choose(this.trays[0], true);
+      stage.draw();
       say.textContent = t("The parts, as big as they are. Press one to pick it up.");
     } catch (e) { console.error(e); say.textContent = t("The parts could not be got out: {x}", e.message); }
     host.classList.add("laid");
+  }
+
+  /** Each part to its tray, and each tray with its mat. */
+  fill() {
+    const known = TRAYS.flatMap((x) => x.kinds), { stage } = this;
+    for (const about of [...TRAYS, REST]) {
+      const pieces = this.pieces.filter((p) => (about === REST ? !known.includes(p.about.kind) : about.kinds.includes(p.about.kind)));
+      if (!pieces.length) continue;
+      const { size, box } = arrange(pieces), group = new THREE.Group();
+      const tray = { name: t(about.name), pieces, size, box, group, to: 0 };
+      tray.mat = mat(size, stage.renderer.capabilities.getMaxAnisotropy());
+      group.add(tray.mat, ...pieces.map((p) => p.group));
+      stage.scene.add(group);
+      tray.view = el("canvas", { width: SEEN.w * 2, height: SEEN.h * 2 });
+      tray.button = el("button", { onclick: () => this.choose(tray) }, tray.view, el("span", {}, tray.name));
+      for (const p of pieces) { p.tray = tray; this.tags.append(p.tag); }
+      this.trays.push(tray);
+    }
+    this.list.append(...this.trays.map((x) => x.button));
+    // The light reaches the corners of the biggest.
+    stage.reach(this.trays.reduce((a, b) => (b.size.w > a.size.w ? b : a)).size);
+    this.tray = this.trays[0];
+  }
+
+  /** The tray as it is seen from above, small, for its button. */
+  picture(tray) {
+    const { stage } = this, { camera, size } = stage, was = { at: camera.position.clone(), turned: camera.quaternion.clone(), aspect: camera.aspect };
+    for (const x of this.trays) x.group.visible = x === tray;
+    stage.size = new THREE.Vector2(SEEN.w, SEEN.h);
+    camera.aspect = SEEN.w / SEEN.h;
+    const tan = Math.tan(camera.fov * Math.PI / 360);
+    camera.position.set(0, Math.max(tray.size.d / tan, tray.size.w / tan / camera.aspect) / 2 * 1.06, 0);
+    camera.quaternion.setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));
+    camera.updateProjectionMatrix();
+    stage.draw();
+    tray.view.getContext("2d").drawImage(stage.renderer.domElement, 0, 0, tray.view.width, tray.view.height);
+    stage.size = size;
+    camera.aspect = was.aspect;
+    camera.position.copy(was.at); camera.quaternion.copy(was.turned);
+    camera.updateProjectionMatrix();
+  }
+
+  /** Another tray: it comes from where it is in the list, and the one that was there goes the other way. */
+  choose(tray, now = false) {
+    const from = this.tray, down = this.trays.indexOf(tray) > this.trays.indexOf(from) ? 1 : -1;
+    if (tray === from && !now) return;
+    this.put();
+    this.freed();
+    this.hover(null);
+    for (const x of this.trays) {
+      x.button.setAttribute("aria-pressed", String(x === tray));
+      for (const p of x.pieces) p.tag.hidden = x !== tray;
+      if (x !== tray && x !== from) x.group.visible = false;
+    }
+    this.tray = tray;
+    tray.group.visible = true;
+    if (now) { for (const x of this.trays) { x.group.visible = x === tray; x.group.position.z = x.to = 0; } } else {
+      if (Math.abs(tray.group.position.z) < 1) tray.group.position.z = down * AWAY;
+      tray.to = 0;
+      from.to = -down * AWAY;
+    }
+    this.home(now);
   }
 
   async piece(about) {
@@ -88,9 +207,7 @@ export class Library {
     const lies = new THREE.Quaternion().setFromEuler(new THREE.Euler(...(LIES[about.part] ?? [0, 0, 0]), "YXZ"));
     const as = new THREE.Box3().setFromCenterAndSize(V(), size).applyMatrix4(new THREE.Matrix4().makeRotationFromQuaternion(lies)).getSize(V());
     inner.quaternion.copy(lies);
-    const [x, z] = LAID[about.part];
-    const p = { about, lies, as, model, inner, group, size, middle, to: lies.clone(), rest: V(x, as.y / 2 + 0.3, z) };
-    group.position.copy(p.rest);
+    const p = { about, lies, as, model, inner, group, size, middle, to: lies.clone(), rest: V(0, as.y / 2 + 0.3, 0) };
     const servo = about.part === "kode:servo";
     model.traverse((o) => { if (o.isMesh) { o.castShadow = o.receiveShadow = !servo || SERVO_OUTSIDE.test(o.name); o.userData.piece = p; } });
     if (servo) this.smoke.add(model); else await finish(model, about.model.replace(".glb", ""));
@@ -111,7 +228,14 @@ export class Library {
 
   // ---- Taking one ----
 
-  home(now) { this.box.classList.remove("moved"); this.stage.look(ALL, HOME, now); }
+  home(now) {
+    this.box.classList.remove("moved");
+    if (!this.tray) return;
+    const { w, d } = this.tray.size, all = new THREE.Box3(V(-w / 2, 0, -d / 2), V(w / 2, 20, d / 2));
+    // The trays are at its left: that much of the picture is not for the mat.
+    if (!small()) all.min.x -= w * Math.max(0, SIDE / this.stage.host.clientWidth - 0.08) * 1.3;
+    this.stage.look(all, HOME, now);
+  }
 
   take(p) {
     const { stage } = this;
@@ -153,9 +277,12 @@ export class Library {
   drop() {
     if (!this.held) return;
     this.put();
-    Object.assign(this.stage.controls, { enableRotate: true, enablePan: true, zoomToCursor: true });
+    this.freed();
     this.home(false);
   }
+
+  /** The table is moved by hand again, and not what was held. */
+  freed() { Object.assign(this.stage.controls, { enableRotate: true, enablePan: true, zoomToCursor: true }); }
 
   hover(p) {
     if (this.over === p) return;
@@ -166,7 +293,7 @@ export class Library {
   }
 
   hands(host) {
-    const hit = (e) => this.stage.ray(e).intersectObjects(this.pieces.map((p) => p.group), true)[0]?.object.userData.piece ?? null;
+    const hit = (e) => this.stage.ray(e).intersectObjects((this.tray?.pieces ?? []).map((p) => p.group), true)[0]?.object.userData.piece ?? null;
     let from = null;
     host.addEventListener("pointerdown", (e) => {
       from = { x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY, id: e.pointerId };
@@ -195,12 +322,20 @@ export class Library {
     if (!this.open || !document.getElementById("ais").hidden) return;
     e.stopImmediatePropagation();
     if (e.key === "Escape") { if (this.held) this.drop(); else this.leave(); }
-    const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key], n = this.pieces.length;
-    if (this.held && step && e.target.type !== "range") this.take(this.pieces[(this.pieces.indexOf(this.held) + step + n) % n]);
+    const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key], all = this.tray?.pieces ?? [];
+    if (this.held && step && e.target.type !== "range") this.take(all[(all.indexOf(this.held) + step + all.length) % all.length]);
+    const other = !this.held && this.trays[this.trays.indexOf(this.tray) + ({ ArrowDown: 1, ArrowUp: -1 }[e.key] ?? 0)];
+    if (other) this.choose(other);
   }
 
   move(dt) {
     const by = (rate) => (still.matches ? 1 : 1 - Math.exp(-dt * rate));
+    for (const { group, to } of this.trays) {
+      if (!group.visible) continue;
+      group.position.z += (to - group.position.z) * by(11);
+      if (Math.abs(to - group.position.z) < 0.5) { group.position.z = to; group.visible = !to; }
+      if (!group.visible) group.position.z = 0;
+    }
     for (const p of this.pieces) {
       p.group.position.y += ((p === this.held ? p.lift : p.rest.y) - p.group.position.y) * by(9);
       p.inner.quaternion.slerp(p.to, by(14));
@@ -212,8 +347,8 @@ export class Library {
   /** Names under the pieces, or what the one in the hand has on it. */
   label() {
     if (this.held) return this.follow();
-    for (const p of this.pieces) {
-      const at = this.stage.onPage(V(p.rest.x, 0, p.rest.z + p.as.z / 2 + 5));
+    for (const p of this.tray?.pieces ?? []) {
+      const at = this.stage.onPage(V(p.rest.x, 0, p.rest.z + p.as.z / 2 + 5 + p.tray.group.position.z));
       p.tag.style.transform = `translate(${at.x}px, ${at.y}px) translate(-50%, 0)`;
     }
   }

@@ -117,6 +117,11 @@ export class Stage {
     this.mat = mat(size, this.renderer.capabilities.getMaxAnisotropy());
     this.mat.position.set(c.x, 0, c.z);
     this.scene.add(this.mat);
+    this.reach(size, c);
+  }
+
+  /** The camera and the light, for a mat of @size with its middle at @c. */
+  reach(size, c = new THREE.Vector3()) {
     // A big one is seen from further, and has shadows to its corners.
     this.controls.maxDistance = Math.max(1300, size.w * 3.5);
     const far = Math.max(300, size.w * 0.65), cam = this.sun.shadow.camera;

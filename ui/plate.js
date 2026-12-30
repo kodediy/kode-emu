@@ -32,6 +32,14 @@ const V = (...a) => new THREE.Vector3(...a);
 /** The window goes on between a piece of work and the next. Not a requestAnimationFrame: a covered window has none. */
 const breath = () => new Promise((next) => setTimeout(next));
 
+/** The graphics card is through with all it has been told. */
+async function done(gl) {
+  const s = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+  gl.flush();
+  do await breath(); while (gl.clientWaitSync(s, 0, 0) === gl.TIMEOUT_EXPIRED);
+  gl.deleteSync(s);
+}
+
 /** One picture, drawn by the graphics card itself from others. */
 async function drawn(renderer, w, h, fragment, uniforms, options) {
   const to = new THREE.WebGLRenderTarget(w, h, { depthBuffer: false, minFilter: THREE.LinearMipmapLinearFilter, generateMipmaps: true, ...options });
@@ -42,8 +50,17 @@ async function drawn(renderer, w, h, fragment, uniforms, options) {
   const eye = new THREE.Camera(), draw = (f) => { renderer.setRenderTarget(to); try { return f(scene, eye); } finally { renderer.setRenderTarget(was); } };
   await draw((...a) => renderer.compileAsync(...a));
   for (const t of Object.values(uniforms)) if (t.isTexture && !t.isRenderTargetTexture) { renderer.initTexture(t); await breath(); }
-  draw((...a) => renderer.render(...a));
-  await breath();
+  // A strip at a time, each once the one before is there: the graphics card draws the window too.
+  const strips = 8;
+  to.scissorTest = true;
+  to.texture.generateMipmaps = false;
+  for (let n = 0; n < strips; n++) {
+    const from = Math.floor(h * n / strips);
+    to.scissor.set(0, from, w, Math.floor(h * (n + 1) / strips) - from);
+    to.texture.generateMipmaps = n === strips - 1;
+    draw((...a) => renderer.render(...a));
+    await done(renderer.getContext());
+  }
   whole.geometry.dispose(); m.dispose();
   to.texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
   return to;
@@ -239,7 +256,7 @@ export async function plate(model, parts, copper, renderer) {
   const around = new THREE.Box3().setFromObject(model).expandByScalar(1), wide = around.getSize(V());
   await breath();
   const over = heights(renderer, model, parts, around, size.y);
-  await breath();
+  await done(renderer.getContext());
   const into = { value: new THREE.Matrix4() }, there = { value: 1 };
   const on = new Set([...refs.values()].flat()), box = copper.outline ?? [0, 0, 0, 0], middle = [box[0] + box[2] / 2, box[1] + box[3] / 2];
   for (const [side, o] of Object.entries(faces).map(([k, v]) => [Number(k), v])) {

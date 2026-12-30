@@ -151,7 +151,11 @@ vec3 kept( vec2 uv, float wide ) {
           .replace("v, material.roughness,", `v, log2( max( 1.0, material.roughness * ${BEHIND.toFixed(1)} * transmissionSamplerSize.y * projectionMatrix[ 1 ][ 1 ] * 0.5 / length( cameraPosition - pos ) ) ) / ( log2( transmissionSamplerSize.x ) * clamp( material.ior * 2.0 - 2.0, 0.01, 1.0 ) ),`)
           .replace("material.transmissionAlpha = mix", `vec4 bent = projectionMatrix * viewMatrix * vec4( pos + refract( - v, n, 1.0 / material.ior ) * ${IN.toFixed(1)}, 1.0 );
 	float wide = ${GRAIN.toFixed(2)} * acrossSize.y * projectionMatrix[ 1 ][ 1 ] * 0.5 / length( cameraPosition - pos );
-	transmitted.rgb *= min( kept( gl_FragCoord.xy / acrossSize, wide ), kept( bent.xy / bent.w * 0.5 + 0.5, wide ) );
+	vec3 left = min( kept( gl_FragCoord.xy / acrossSize, wide ), kept( bent.xy / bent.w * 0.5 + 0.5, wide ) );
+	transmitted.rgb *= left;
+	// Behind the table there is only the page, which the browser puts under the picture: as much of it is
+	// kept as of the rest, and in the page's own colours, not in amounts of light.
+	transmitted.a = 1.0 - ( 1.0 - transmitted.a ) * pow( dot( left, vec3( 1.0 / 3.0 ) ), 1.0 / 2.2 );
 	material.transmissionAlpha = mix`));
     };
     m.customProgramCacheKey = () => "smoke";

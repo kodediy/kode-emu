@@ -41,6 +41,7 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 #status { left: 50%; top: 24px; transform: translateX(-50%); padding: 9px 18px; display: flex; gap: 10px; align-items: center; box-shadow: var(--shade); }
 #status::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--kode-bold-yellow); animation: beat .7s ease-in-out infinite alternate; }
 #status.bad { pointer-events: auto; border-radius: 18px; max-width: 460px; }
+#status.asks { pointer-events: auto; }
 #status.bad::before { background: #DA7C7F; animation: none; flex: none; }
 #status button { background: var(--kode-bold-yellow); color: var(--kode-soft-black); font-weight: 700; padding: 5px 12px; border-radius: 99px; white-space: nowrap; }
 @keyframes beat { to { transform: scale(.45); opacity: .5; } }
@@ -153,7 +154,29 @@ input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 20px;
 #notice p { margin: 10px 0 0; overflow-wrap: anywhere; }
 #notice .shut { width: 26px; height: 26px; border-radius: 50%; margin: -4px -6px 0 0; color: var(--kode-text-muted); flex: none; }
 #notice .shut:hover { background: #1919190f; }
-#notice .go { margin-top: 15px; background: var(--kode-bold-yellow); font-weight: 700; padding: 8px 15px; border-radius: 99px; }
+#notice footer { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 15px; }
+#notice footer .off { font-weight: 700; padding: 8px 15px; border-radius: 99px; box-shadow: inset 0 0 0 1px #19191926; }
+#notice .at { font: 12.5px/1.5 ui-monospace, "SF Mono", Menlo, monospace; padding: 10px 12px; border-radius: 12px; background: #1919190d; white-space: pre-wrap; }
+#notice .go { background: var(--kode-bold-yellow); font-weight: 700; padding: 8px 15px; border-radius: 99px; }
+/* The Kode account: at the top right of the table, and under Compile in the code. */
+#me { position: absolute; right: 22px; top: 20px; display: flex; align-items: center; gap: 9px; height: 40px; max-width: 220px; padding: 0 16px; border-radius: 99px; background: var(--paper); box-shadow: var(--shade); font-weight: 600; }
+#me span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#me.in { padding: 0 15px 0 5px; }
+.face { flex: none; display: grid; place-content: center; width: 30px; height: 30px; border-radius: 50%; background: var(--kode-soft-black); color: var(--kode-bold-yellow); font-weight: 800; font-size: 14px; }
+.wide #me, .wide #profile { right: 456px; }
+.over #me { display: none; }
+#profile { position: absolute; right: 22px; top: 70px; width: min(300px, calc(100vw - 28px)); padding: 18px 20px; border-radius: 22px; background: var(--paper); box-shadow: var(--shade); transform-origin: 90% 0; animation: pop .22s var(--ease); }
+.over #profile { right: 24px; top: 66px; }
+#profile h2 { margin: 0; font-size: 18px; font-weight: 700; line-height: 1.2; overflow-wrap: anywhere; }
+#profile p { margin: 6px 0 0; }
+#profile .wrong { color: #A33B3F; }
+#profile small { color: var(--kode-text-muted); font-size: 13px; }
+#profile .who { display: flex; align-items: center; gap: 12px; }
+#profile .who .face { width: 44px; height: 44px; font-size: 20px; }
+#profile .go { margin-top: 14px; width: 100%; padding: 10px; border-radius: 99px; background: var(--kode-bold-yellow); font-weight: 700; }
+#profile nav { margin-top: 14px; padding-top: 6px; border-top: 1px solid #19191914; }
+#profile nav > * { display: block; width: 100%; padding: 8px 0; text-align: left; font-weight: 600; color: inherit; text-decoration: none; }
+#profile nav > :hover { color: var(--kode-link); }
 /* Connecting an AI, over its button. */
 #ais {
   position: absolute; left: 50%; bottom: 84px; translate: -50% 0; width: min(420px, calc(100vw - 28px)); max-height: calc(100vh - 110px); overflow: auto;
@@ -272,6 +295,13 @@ body:not(.over) #dock .back { display: none; }
 #code .tree :focus-visible { outline-offset: -2px; }
 #code article { box-shadow: none; display: flex; flex-direction: column; border-radius: 0 22px 22px 0; overflow: hidden; border-left: 1px solid #19191914; }
 #code article header { padding: 10px 18px; font-size: 13px; color: var(--kode-text-muted); border-bottom: 1px solid #19191914; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+#code article header { display: flex; align-items: center; gap: 12px; min-height: 47px; padding-block: 7px; }
+#code article header span { flex: 1; }
+.make { flex: none; display: flex; align-items: center; gap: 7px; height: 32px; margin-right: -8px; padding: 0 14px; border-radius: 99px; background: var(--kode-bold-yellow); color: var(--kode-soft-black); font-weight: 700; font-size: 13.5px; user-select: none; -webkit-user-select: none; }
+.make svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.make:hover { background: #ffb929; }
+.make:disabled { background: #1919190d; color: var(--kode-text-muted); cursor: default; }
+#code .wrong-line { background: #DA7C7F4d; }
 #code .page { flex: 1; min-height: 0; }
 #code .holder { height: 100%; }
 #code .other { height: 100%; display: grid; place-content: center; padding: 24px; text-align: center; color: var(--kode-text-muted); }

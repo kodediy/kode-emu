@@ -13,6 +13,7 @@ mod bridge;
 mod build;
 mod c5;
 mod chips;
+mod cloud;
 mod connect;
 mod design;
 mod emu;
@@ -112,6 +113,15 @@ enum Cmd {
         /// the official kodeOS]
         #[arg(long, env = "KODE_EMU_KODEOS")]
         kodeos: Option<PathBuf>,
+    },
+    /// Compile a Kode project's app in Kode's cloud, in the Kode account that
+    /// is signed in at Kode Emu's window: for whoever has no ESP-IDF.
+    Compile {
+        /// The project's folder (hardware/parts.json)
+        project: PathBuf,
+        /// Its folder's name in firmware/, when there are several
+        #[arg(long)]
+        app: Option<String>,
     },
     /// Take Kode Emu off this Mac: what it has kept, its place in the
     /// settings of the AIs, and the app. Without --yes it only says what.
@@ -266,6 +276,7 @@ fn main() -> ExitCode {
         Cmd::Install { project, sdk, port, mailbox: _, board: _ } => {
             ExitCode::from(install::command(&project, sdk.as_deref(), port) as u8)
         }
+        Cmd::Compile { project, app } => ExitCode::from(cloud::command(&project, app.as_deref()) as u8),
         Cmd::Uninstall { yes, after, app } => ExitCode::from(uninstall::command(yes, after, &app) as u8),
         Cmd::Guide => {
             println!("{}", agent::guide());

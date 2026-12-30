@@ -29,6 +29,7 @@ parry3d-f64 = "0.31"
 fancy-regex = "0.21"
 flate2 = "1"
 sha1 = "0.11"
+sha2 = "0.11"
 libc = "0.2"
 rmcp = { version = "3.17", default-features = false, features = ["server", "macros", "transport-io"] }
 serde = { version = "1", features = ["derive"] }

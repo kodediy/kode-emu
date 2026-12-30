@@ -4,8 +4,8 @@ For whoever makes something with a Kode Dot, a person or an AI: how to put it
 on kode-emu's table, run it and check it, before buying or building anything.
 kode-emu runs the real app in an emulated Kode Dot, and what its servos move
 follows real physics (MuJoCo). The pieces are drawn in it too, in the CAD it
-carries ([how](#the-design)). It does not compile: the app comes compiled, with
-`idf.py build` ([how](#compiling-the-app)).
+carries ([how](#the-design)). The app is compiled with `idf.py build`, or in
+Kode's cloud where there is no ESP-IDF ([how](#compiling-the-app)).
 
 ## The loop
 
@@ -24,10 +24,11 @@ carries ([how](#the-design)). It does not compile: the app comes compiled, with
 7. Say what was tested, what was not, and what is estimated.
 
 With the Model Context Protocol (`kode-emu mcp`) those are the tools `design`,
-`open`, `look`, `test` and `log`. From a terminal:
+`compile` (in the cloud), `open`, `look`, `test` and `log`. From a terminal:
 
 ```sh
 kode-emu design PROJECT TOOL '{"its": "arguments"}'   # one of the CAD's tools
+kode-emu compile PROJECT          # its app, in Kode's cloud
 kode-emu run PROJECT              # or open it in the app
 kode-emu look --out shots/        # how it is, and two pictures
 kode-emu test test.json           # played in its window
@@ -56,7 +57,7 @@ tests/*.json                 what must happen when it works
 firmware/<app>/build/        the app compiled, as `idf.py build` leaves it
 ```
 
-A project from Kode's cloud may bring its app compiled in `.kode/artifacts/`: the
+An app compiled in Kode's cloud is in `.kode/artifacts/`: the
 newest of the two runs. The example `servo-arm` is a whole project.
 
 Each thing has one original: change that, and take the rest from it again. The
@@ -381,7 +382,8 @@ It is an ESP-IDF project with kode-sdk, for the `esp32p4`, and needs ESP-IDF
    `brew tap espressif/eim && brew install eim && eim install -i v6.1.1`
    ([their guide](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/get-started/macos-setup.html),
    with what else it needs; [Kode's](https://docs.kode.diy/build/setup.md)
-   does it with windows). It downloads over 2 GB: ask the person first.
+   does it with windows). It downloads over 2 GB: ask the person first. If they
+   do not want it, [Kode's cloud](#with-no-esp-idf) compiles it.
 2. Start every new app from [kode-app-template](https://github.com/kodediy/kode-app-template),
    cloned into `firmware/<app>/`, with the app's name in its `CMakeLists.txt`.
    It has two places for the code, and Kode Emu runs either:
@@ -398,10 +400,25 @@ It is an ESP-IDF project with kode-sdk, for the `esp32p4`, and needs ESP-IDF
    `pins.h` gives.
 3. In that folder: `. ~/.espressif/tools/activate_idf_v6.1.1.sh && idf.py build`,
    with the version that step 1 found. The first time takes minutes. Then open
-   the project again. It is the only command to compile with: kode-emu runs what
-   it leaves in `build/`.
+   the project again. It is the only command to compile with here: kode-emu runs
+   what it leaves in `build/`.
 
 How to write it is in <https://docs.kode.diy/agents.md>.
+
+### With no ESP-IDF
+
+Kode's cloud compiles it, in the person's own Kode account: the tool `compile`,
+`kode-emu compile PROJECT`, or the button Compile over the code in the window.
+
+- The person signs in once, with Sign in at the top right of the window: you
+  cannot do it for them. Compiling there is by invitation for now.
+- Each compilation spends some of their plan, also one that fails: read the code
+  again before it. The same code is not paid for twice.
+- The first of an app may take several minutes, and the next ones well under one.
+- Only `firmware/<app>/` and `blueprint.json` go up, to a project of the account
+  made for it. Files of secrets (`.env`) do not.
+- An error comes with its file and its line. What it makes is left in
+  `.kode/artifacts/`: open the project again.
 
 In the app, a servo wants a pulse every 20 ms from ESP-IDF's MCPWM. kode-sdk's
 `kode_pin_write_pwm()` goes in whole percents: 18 degrees or more a step.

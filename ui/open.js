@@ -32,7 +32,9 @@ export class Opener {
     });
     // Only what changes what the person sees; the rest is in the log.
     const plain = [...new Set((now.opened?.notes ?? []).map((n) => said({ text: n.plainly, with: n.with })))];
-    if (plain.length) this.notice(t("It is open, and there is something to know"), plain, t("Got it"));
+    // With its app not compiled, what comes next is in its code.
+    const bare = now.opened?.kind === "project" && !now.opened.app;
+    if (plain.length) this.notice(t("It is open, and there is something to know"), plain, bare ? t("Go to the code") : t("Got it"), () => bare && this.oncode?.());
   }
 
   /** Before the line is opened, as it may be lost while the page is still being laid: with another run at its end, the page starts again. */
@@ -82,13 +84,13 @@ export class Opener {
 
   cannot(name, why) { this.notice(t("{x} cannot be opened", name), [why], t("Open another"), () => this.pick()); }
 
-  /** @lines under @title until the person closes it, and what else they may do. */
-  notice(title, lines, does, act = () => {}) {
+  /** @lines under @title until the person closes it, what else they may do, and @more buttons beside. */
+  notice(title, lines, does, act = () => {}, ...more) {
     const box = $("notice");
     box.replaceChildren(
       el("header", {}, el("h2", {}, title), el("button.shut", { onclick: () => this.close(), "aria-label": t("Close") }, "✕")),
-      ...lines.map((l) => el("p", {}, l)),
-      el("button.go", { onclick: () => { this.close(); act(); } }, does));
+      ...lines.map((l) => (l instanceof Node ? l : el("p", {}, l))),
+      el("footer", {}, el("button.go", { onclick: () => { this.close(); act(); } }, does), ...more));
     box.hidden = false;
   }
   close() { $("notice").hidden = true; }

@@ -25,6 +25,8 @@ fn there(home: &Path, app: &Path) -> There {
     let library = home.join("Library");
     let delete = [
         "Caches/kode-emu".into(),
+        // The Kode account's key.
+        "../.config/kode-emu".into(),
         "Logs/Kode Emu".into(),
         // What the Mac keeps for the app's window.
         format!("Caches/{ID}"),
@@ -71,6 +73,10 @@ pub fn command(yes: bool, after: Option<i32>, app: &Path) -> i32 {
     match crate::connect::Here::new() {
         Ok(here) => left.extend(here.forget()),
         Err(e) => left.push(e.to_string()),
+    }
+    // With no internet it stays in the account's list of keys, where it can be ended.
+    if let Err(e) = crate::cloud::Cloud::new().leave() {
+        eprintln!("kode-emu: {e}");
     }
     stop(&home, app);
     // The Mac's own way: it holds them in memory, and would write them again.

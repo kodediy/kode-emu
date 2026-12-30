@@ -15,9 +15,10 @@ export class Code {
     Object.assign(this, { folder, file, leave, open_dirs: new Set(), docs: new Map(), files: [] });
     this.box = document.getElementById("code");
     this.tree = el("nav.tree", { "aria-label": t("Files") });
-    this.path = el("header");
+    this.path = el("span");
+    this.head = el("header", {}, this.path);
     this.page = el("div.page");
-    this.box.append(this.tree, el("article", {}, this.path, this.page));
+    this.box.append(this.tree, el("article", {}, this.head, this.page));
     // The table's keys are the Kode Dot's buttons: not while it is covered.
     addEventListener("keydown", (e) => {
       if (!this.open || !(document.getElementById("ais")?.hidden ?? true)) return;
@@ -29,7 +30,8 @@ export class Code {
 
   get open() { return !this.box.hidden; }
 
-  async show(on) {
+  show(on) { return (this.shown = this.turn(on)); }
+  async turn(on) {
     if (on === this.open) return;
     this.box.hidden = !on;
     if (!on) return;
@@ -96,6 +98,7 @@ export class Code {
 
   async go(path) {
     this.at = path;
+    this.unmark();
     path.split("/").slice(0, -1).reduce((at, n) => { this.open_dirs.add(`${at}${n}/`); return `${at}${n}/`; }, "");
     // Pressed, it stays where the pointer and the keys have it: the tree is only drawn again for others.
     const row = document.activeElement, pressed = this.tree.contains(row) && row.tagName === "BUTTON";
@@ -121,6 +124,17 @@ export class Code {
     if (this.cm.getDoc() !== doc) this.cm.swapDoc(doc);
     this.cm.refresh();
   }
+
+  /** @line of @path, seen and marked until it is opened again. */
+  async mark(path, line) {
+    if (!this.open || !this.files.includes(path)) return;
+    await this.go(path);
+    const doc = this.docs.get(path);
+    if (!doc || line < 1 || line > doc.lineCount()) return;
+    this.marked = [doc, doc.addLineClass(line - 1, "background", "wrong-line")];
+    this.cm.scrollIntoView({ line: line - 1, ch: 0 }, 160);
+  }
+  unmark() { if (this.marked) this.marked[0].removeLineClass(this.marked[1], "background", "wrong-line"); this.marked = null; }
 
   say(text) { this.page.replaceChildren(el("div.other", {}, el("p", {}, text))); }
 }

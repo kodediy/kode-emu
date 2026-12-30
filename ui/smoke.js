@@ -15,6 +15,7 @@
 // light that crossed the case to get to it, too.
 
 import * as THREE from "three";
+import { GRAIN as RELIEF } from "./finish.js";
 import { creased } from "./crease.js";
 
 const vertexShader = `varying vec3 at;
@@ -127,6 +128,7 @@ export class Smoke {
     m.thickness = 0;   // the picture itself stays where it is
     m.transmission = 1 - FROST.part;
     m.color.set(FROST.color);
+    m.normalScale.multiplyScalar(RELIEF);
     m.specularIntensity = 0.7;   // its grain breaks what it mirrors
     m.side = THREE.FrontSide;   // both sides would cost a second picture of the table
     const lost = { value: new THREE.Vector3(...kept.map((k) => -Math.log(Math.max(k, 1e-4)))) };

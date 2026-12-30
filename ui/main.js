@@ -15,8 +15,10 @@ import { Link } from "./link.js";
 import { el } from "./make.js";
 import { Near } from "./near.js";
 import { Opener } from "./open.js";
+import { Project } from "./project.js";
 import { Sound } from "./sound.js";
 import { Stage } from "./stage.js";
+import { settings } from "./settings.js";
 import { num, said, t } from "./words.js";
 import { Tries } from "./tries.js";
 import { Wires } from "./wires.js";
@@ -56,6 +58,7 @@ const sound = new Sound(link);
 
 const [about, library, opened] = await Promise.all([fetch("../api/scene").then((r) => (r.ok ? r.json() : null)).catch(() => null), fetch("../api/library").then((r) => r.json()).catch(() => ({ parts: [] })), Opener.opened()]);
 now.opened = opened;
+sound.on = opened?.sound ?? true;
 const world = about && new World(stage, about, library.parts);
 const [x, y] = about?.scene.dot ?? [0, 0];
 const dot = new Dot(stage, link, x * 1000, -y * 1000);
@@ -85,7 +88,7 @@ const boxes = {
   scene: () => rides ? world.box() : world.box().union(new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(-20, 80, 0), new THREE.Vector3(120, 160, 60))),
 };
 boxes.all = () => { const b = new THREE.Box3().setFromObject(dot.group); return world ? b.union(boxes.scene()) : b; };
-const from = { dot: new THREE.Vector3(0, 1, 0.42), scene: new THREE.Vector3(-0.12, 0.3, 1), all: new THREE.Vector3(0.06, 0.62, 1) };
+const from = { dot: new THREE.Vector3(0, 1, 0.42), all: new THREE.Vector3(0.06, 0.62, 1) };
 if (!world) from.all = from.dot;
 // Riding, it is looked at from in front of its screen, wherever that is now.
 if (rides) Object.defineProperty(from, "dot", { get: () => new THREE.Vector3(0, 1, 0.25).applyQuaternion(dot.group.quaternion) });
@@ -100,13 +103,6 @@ look("all", true);
 await stage.warm();
 stage.host.classList.add("laid");
 
-if (opened?.title) {
-  $("about").hidden = false;
-  $("about").classList.toggle("over", !world);   // closer, the mat is under it
-  $("about").querySelector("h1").textContent = opened.title;
-  $("about").querySelector("p").textContent = opened.summary ?? "";
-}
-
 // ---- What is over it ----
 
 const cards = new Cards(stage, link, dot, world, now);
@@ -115,64 +111,45 @@ const hands = new Hands(stage, link, dot, world, { open: (id) => cards.open(id),
 const ICON = {
   all: '<path d="M4 9V5a1 1 0 0 1 1-1h4M20 9V5a1 1 0 0 0-1-1h-4M4 15v4a1 1 0 0 0 1 1h4M20 15v4a1 1 0 0 1-1 1h-4"/>',
   dot: '<rect x="6" y="2.5" width="12" height="19" rx="3"/><rect x="8.7" y="5.3" width="6.6" height="7.6" rx="1.6"/><path d="M9.7 17h.01M14.3 17h.01"/>',
-  ai: '<path d="M10 3.5 12 9l5.5 2-5.5 2-2 5.5L8 13l-5.5-2L8 9z"/><path d="M18.5 3v4M16.5 5h4M18.5 16v4M16.5 18h4"/>',
-  scene: '<path d="M4 21h8M8 21v-5M8 16l4-8 6 3"/><circle cx="8" cy="16" r="1.6"/><circle cx="12" cy="8" r="1.6"/><path d="M18 9v4"/>',
   library: '<rect x="3.5" y="3.5" width="7" height="7" rx="1.8"/><circle cx="17" cy="7" r="3.5"/><path d="M7 13.5 10.8 20H3.2z"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.8"/>',
   code: '<path d="M8 6.5 2.8 12 8 17.5M16 6.5l5.2 5.5-5.2 5.5M13.6 4.5l-3.2 15"/>',
   table: '<path d="M6.5 5h11L21 16H3zM5 16v3.5M19 16v3.5"/>',
   back: '<path d="M4 5v5h5"/><path d="M4.6 10A8 8 0 1 1 4 13.5"/>',
-  sound: '<path d="M4 9.5v5h3.5L12 19V5L7.5 9.5z"/><path d="M16 9a4.5 4.5 0 0 1 0 6M18.7 6.5a8 8 0 0 1 0 11"/>',
-  open: '<path d="M3 18V6.5A1.5 1.5 0 0 1 4.5 5h4l2 2.5h7A1.5 1.5 0 0 1 19 9v1.5"/><path d="M3 18.5 5.6 11h15.9L19 18.5z"/>',
-  parts: '<path d="M8 3v5M16 3v5M5.5 8h13v3.5a6.5 6.5 0 0 1-13 0zM12 18v3.5"/>',
   advanced: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
 };
-const button = (icon, name, act, kind = "") => {
-  const b = el(`button${kind}`, { onclick: act, title: name });
+const button = (icon, name, act) => {
+  const b = el("button", { onclick: act, title: name });
   b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[icon]}</svg>`;
   b.append(el("span", {}, name));
   return b;
 };
-const speaker = button("sound", t("Sound"), () => { sound.on = !sound.on; heard(); }, ".quiet.of-table");
-const heard = () => { speaker.setAttribute("aria-pressed", String(!sound.on)); speaker.style.opacity = sound.on ? 1 : 0.55; };
-heard();
-const more = button("advanced", t("Advanced"), () => advanced.show(advanced.box.hidden), ".quiet.of-table");
+const more = button("advanced", t("Advanced"), () => advanced.show(advanced.box.hidden));
 advanced.onshow = (on) => { more.setAttribute("aria-pressed", String(on)); document.body.classList.toggle("wide", on); };
-const brain = button("ai", t("Connect an AI"), () => connect.open(), ".ai");
-/** Who is here now, on its button; perhaps since before there was one. */
-connect.onhere = (name) => { brain.querySelector("span").textContent = name ?? t("Connect an AI"); brain.classList.toggle("here", !!name); };
-connect.onhere(connect.who());
 /** Kode's parts, on their own table; the project's goes on underneath, and is drawn when it is back. */
 const shelf = new Library(library.parts, stage, () => cover(null));
-const parts = button("library", t("Library"), () => cover(shelf.open ? null : shelf), ".quiet");
+const parts = button("library", t("Library"), () => cover(shelf));
 /** The project's code; an app opened by itself has none. */
 const code = opened?.kind === "project" ? new Code(() => fetch("../api/files").then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status)))), (path) => fetch(`../api/files/one?path=${encodeURIComponent(path)}`), () => cover(null)) : null;
-const pages = code && button("code", t("Code"), () => cover(code.open ? null : code), ".quiet");
+const pages = code && button("code", t("Code"), () => cover(code));
+const table = button("table", t("Table"), () => cover(null));
 /** @what goes over the project's table, which is not drawn meanwhile: the library, the code or nothing. */
 function cover(what) {
   if (what) { cards.open(null); hands.hover(null); if (!advanced.box.hidden) advanced.show(false); }
   document.body.classList.toggle("over", !!what);
-  for (const [it, its] of [[shelf, parts], [code, pages]]) {
-    if (!it) continue;
-    its.setAttribute("aria-pressed", String(it === what));
-    if (it !== what) it.show(false);
+  for (const [it, its] of [[null, table], [shelf, parts], [code, pages]]) {
+    its?.setAttribute("aria-pressed", String(it === what));
+    if (it !== what) it?.show(false);
   }
+  // Who is here stays at the top right; the code has a bar of its own there.
+  if (what && what === code) code.head.insertBefore($("corner"), account.make); else document.body.insertBefore($("corner"), $("profile"));
   what?.show(true);
   stage.sleep(!!what);
   seen.counted = null;   // no picture was late while none was asked for
 }
-$("dock").append(...[
-  button("open", t("Open…"), () => opener.pick(), ".quiet"),
-  brain, parts, pages,
-  button("table", t("Table"), () => cover(null), ".back"),
-  el("hr.of-table"),
-  button("all", t("Everything"), () => look("all"), ".view.of-table"),
-  button("dot", t("Kode Dot"), () => look("dot"), ".view.of-table"),
-  world && button("scene", t("Scene"), () => look("scene"), ".view.of-table"),
-  // With no scene to touch, what is plugged in is reached here.
-  !world && now.j3.length > 0 && button("parts", t("Parts"), () => cards.open("maker"), ".view.of-table"),
-  el("hr.of-table"),
-  button("back", t("Start again"), () => { world?.clearTrail(); link.ask({ power: "again" }); }, ".of-table"),
-  speaker, more].filter(Boolean));
+$("dock").append(...[table, pages, parts].filter(Boolean));
+table.setAttribute("aria-pressed", "true");
+// What is of the table and nowhere else.
+$("tools").append(button("dot", t("Kode Dot"), () => look("dot")), button("all", t("Everything"), () => look("all")), el("hr"), button("back", t("Start again"), () => { world?.clearTrail(); link.ask({ power: "again" }); }), more);
 
 // ---- A newer Kode Emu ----
 //
@@ -251,9 +228,9 @@ async function put(file) {
 }
 const opener = new Opener(now, show, put);
 opener.oncode = () => code && cover(code);
-account = new Account(now, show, code, opener);
+new Project(now, opener);
+account = new Account(now, show, code, opener, () => settings(sound, (title, why) => opener.notice(title, [why], t("Got it"))));
 account.oncode = async () => { cover(code); await code.shown; };
-advanced.wrong = (title, why) => opener.notice(title, [why], t("Got it"));
 
 const seen = new Look(link, stage, world, now, () => $("status").hidden ? "" : $("status").textContent, shelf, code);
 link.on("show", (to) => { cover(to.library ? shelf : to.code ? code : null); if (typeof to.library === "string") shelf.bring(to.library); });

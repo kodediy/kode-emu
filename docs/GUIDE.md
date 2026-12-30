@@ -519,7 +519,7 @@ put right what fails, with you watching each step in the window. It speaks the
 [Model Context Protocol](https://modelcontextprotocol.io) over stdio, so any
 program that takes a local MCP server will do.
 
-**Connect an AI**, in the window, lists the ones found on your computer and
+**Connect your AI agent**, at the top right of the table, lists the ones found on your computer and
 puts kode-emu in the settings of the one you press, and only then. The rest of
 its settings stays, and a copy of them as they were is left beside them, ending
 in `.before-kode-emu`. Settings it does not understand (a JSON with comments)

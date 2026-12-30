@@ -1,7 +1,7 @@
 # Kode Emu in another language
 
 Kode Emu opens in American English, whatever the computer is in, and the person
-chooses another language in Advanced. Each language is one
+chooses another language in the settings, under their account at the top right. Each language is one
 file in `ui/languages/`, and nothing else has to change:
 
 1. Copy `ui/languages/es.json`, the one that always has every text, to

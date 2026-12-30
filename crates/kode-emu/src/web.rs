@@ -51,6 +51,8 @@ pub fn app(bridge: Arc<Bridge>) -> Router {
         .route("/api/project", get(project))
         .route("/api/library", get(library))
         .route("/api/language", post(choose_language))
+        .route("/api/sound", post(sound))
+        .route("/api/reveal", post(reveal))
         .route("/api/language.js", get(language))
         .route("/api/files", get(files))
         .route("/api/files/one", get(file))
@@ -302,6 +304,8 @@ async fn opened(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Respon
     let mut said = bridge.cfg.about.clone().unwrap_or_else(|| json!({"kind": "other", "notes": []}));
     said["name"] = said["title"].clone();
     said["run"] = json!(bridge.run);
+    said["recent"] = json!(crate::remember::recent(said["path"].as_str()));
+    said["sound"] = json!(crate::remember::sounds());
     said["carried"] = json!(said["path"].as_str().is_some_and(|p| crate::cloud::carried(p.as_ref())));
     Json(said).into_response()
 }
@@ -328,6 +332,37 @@ async fn open(State(bridge): State<Arc<Bridge>>, headers: HeaderMap, Json(asked)
             let said = json!({"ok": false, "error": e.to_string(), "said": e.json()});
             (StatusCode::UNPROCESSABLE_ENTITY, Json(said)).into_response()
         }
+        Err(e) => refuse(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    }
+}
+
+/// POST `{"on": false}`: whether the window sounds, for this time and the next.
+async fn sound(
+    State(bridge): State<Arc<Bridge>>,
+    headers: HeaderMap,
+    Json(asked): Json<serde_json::Value>,
+) -> Response {
+    if !bridge.origin_ok(origin(&headers)) {
+        return forbidden();
+    }
+    match crate::remember::sound(asked["on"] != false) {
+        Ok(()) => Json(json!({"ok": true})).into_response(),
+        Err(e) => refuse(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    }
+}
+
+/// POST: what is open, in a window of the Finder. Only that: the page names no path.
+async fn reveal(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Response {
+    if !bridge.origin_ok(origin(&headers)) {
+        return forbidden();
+    }
+    let path = bridge.cfg.about.as_ref().and_then(|a| a["path"].as_str());
+    let (true, Some(path)) = (cfg!(target_os = "macos"), path) else {
+        return refuse(StatusCode::NOT_FOUND, "there is nothing to show, or no Finder");
+    };
+    match tokio::process::Command::new("open").arg("-R").arg(path).status().await {
+        Ok(s) if s.success() => Json(json!({"ok": true})).into_response(),
+        Ok(s) => refuse(StatusCode::INTERNAL_SERVER_ERROR, &s.to_string()),
         Err(e) => refuse(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     }
 }

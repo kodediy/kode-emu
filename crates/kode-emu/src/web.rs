@@ -306,6 +306,7 @@ async fn opened(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Respon
     said["run"] = json!(bridge.run);
     said["recent"] = json!(crate::remember::recent(said["path"].as_str()));
     said["sound"] = json!(crate::remember::sounds());
+    said["agent"] = json!(crate::remember::agent() || crate::connect::Here::new().is_ok_and(|h| h.any()));
     said["carried"] = json!(said["path"].as_str().is_some_and(|p| crate::cloud::carried(p.as_ref())));
     Json(said).into_response()
 }
@@ -412,7 +413,14 @@ async fn connect(
     let (Some(ai), Some(on)) = (asked["ai"].as_str().map(str::to_string), asked["on"].as_bool()) else {
         return refuse(StatusCode::BAD_REQUEST, "connect what?");
     };
-    connecting(move || crate::connect::Here::new()?.set(&ai, on)).await
+    connecting(move || {
+        let is = crate::connect::Here::new()?.set(&ai, on)?;
+        if on {
+            crate::remember::an_agent_came();
+        }
+        Ok(is)
+    })
+    .await
 }
 
 async fn connecting(work: impl FnOnce() -> Result<serde_json::Value, crate::open::Said> + Send + 'static) -> Response {
@@ -522,6 +530,7 @@ async fn ai(State(bridge): State<Arc<Bridge>>, headers: HeaderMap, Json(said): J
         return refuse(StatusCode::BAD_REQUEST, "who?");
     };
     let (id, name) = crate::connect::who(client);
+    crate::remember::an_agent_came();
     bridge.ai(from, json!({"id": id, "name": name, "does": said["does"].as_str()}));
     Json(json!({"ok": true})).into_response()
 }

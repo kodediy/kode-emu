@@ -1,12 +1,14 @@
 // What the person chooses once and for all: whether it sounds, and the
-// language. It is in their menu, signed in or not (account.js).
+// language; and the AIs, connected once too. It is in their menu, signed in or not (account.js).
 
 import { el, toggle } from "./make.js";
 import { language, languages, t } from "./words.js";
 
-/** @wrong is told what could not be changed. */
-export function settings(sound, wrong) {
-  return el("div.settings", {}, el("h3", {}, t("Settings")), toggle(t("Sound"), sound.on, (on) => sound.choose(on)), speaks(wrong));
+/** @who are the AIs here now, if any, and @agents opens their list; @wrong is told what could not be changed. */
+export function settings(sound, who, agents, wrong) {
+  return el("div.settings", {}, el("h3", {}, t("Settings")), 
+    el("button.agents", { onclick: agents }, t("AI agents"), el("span", {}, `${who ?? ""} ›`)),
+    toggle(t("Sound"), sound.on, (on) => sound.choose(on)), speaks(wrong));
 }
 
 /** The language to choose. kode-emu keeps it, and tells every page to start again in it (main.js). */

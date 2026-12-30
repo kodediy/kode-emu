@@ -1,5 +1,6 @@
 //! What the window remembers from one time to the next: what was opened, for
-//! its list of recent ones, and whether it sounds. The page cannot keep it by
+//! its list of recent ones, whether it sounds, and whether an AI was ever
+//! connected. The page cannot keep it by
 //! itself: the app serves it at another port each time, which for a browser is
 //! another site.
 
@@ -62,6 +63,22 @@ pub fn sound(on: bool) -> std::io::Result<()> {
     let mut is = read(&at);
     is["sound"] = json!(on);
     write(&at, &is)
+}
+
+/// Whether an AI was ever connected: the window no longer shows how to.
+pub fn agent() -> bool {
+    read(&kept())["agent"] == true
+}
+
+pub fn an_agent_came() {
+    let at = kept();
+    let mut is = read(&at);
+    if is["agent"] != true {
+        is["agent"] = json!(true);
+        if let Err(e) = write(&at, &is) {
+            eprintln!("kode-emu: {}: {e}", at.display());
+        }
+    }
 }
 
 #[cfg(test)]

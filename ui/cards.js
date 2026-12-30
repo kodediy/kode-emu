@@ -56,7 +56,7 @@ export class Cards {
       const x = this.stage.onPage(new THREE.Vector3(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z)).x;
       left = Math.min(left, x); right = Math.max(right, x);
     }
-    const w = this.box.offsetWidth, h = this.box.offsetHeight, W = this.stage.host.clientWidth - 62, H = this.stage.host.clientHeight;
+    const w = this.box.offsetWidth, h = this.box.offsetHeight, W = this.stage.host.clientWidth - this.stage.toAside - 62, H = this.stage.host.clientHeight;
     // On the side that leaves the middle of the table in sight, if it fits there; not over the table's own buttons, at the right.
     const fits = { right: right + 26 + w < W - 14, left: left - 26 - w > 14 }, outer = left + right < W ? "left" : "right";
     const x = fits[outer] ? (outer === "left" ? left - 26 - w : right + 26) : fits.right ? right + 26 : Math.max(14, left - 26 - w), y = this.stage.onPage(c).y - this.tall / 2;

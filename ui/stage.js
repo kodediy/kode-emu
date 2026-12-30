@@ -64,7 +64,12 @@ export class Stage {
     Object.assign(c, { enableDamping: true, dampingFactor: 0.09, maxPolarAngle: Math.PI * 0.495, minDistance: 70, maxDistance: 1300, zoomToCursor: true });
     c.addEventListener("start", () => { this.flight = null; this.byHand = true; });
 
-    new ResizeObserver(() => this.fit()).observe(host);
+    this.aside = this.toAside = 0;   // what a panel covers at the right, in CSS pixels, now and soon
+    new ResizeObserver(() => {
+      this.fit();
+      // Before the browser shows it: until it is drawn at its new size, the last picture is stretched.
+      if (this.drawn && this.shared.front === this && !this.warming && this.resized()) this.draw();
+    }).observe(host);
     this.fit();
     this.last = 0;
     this.took = 0;   // the last picture, in ms of this page's own work
@@ -152,6 +157,11 @@ export class Stage {
   step(now) {
     const dt = Math.min(0.1, Math.max(0, now - this.last) / 1000);
     this.last = now;
+    if (this.aside !== this.toAside) {
+      this.aside += (this.toAside - this.aside) * (1 - Math.exp(-dt * 14));
+      if (Math.abs(this.toAside - this.aside) < 0.5) this.aside = this.toAside;
+      this.fit();
+    }
     this.fly(dt);
     this.controls.update();
     for (const f of this.moving) f(dt);
@@ -161,6 +171,7 @@ export class Stage {
   drawNow() {
     const now = performance.now();
     if (now - this.last > 200) {
+      this.aside = this.toAside;
       if (this.flight) { this.camera.position.copy(this.flight.at); this.controls.target.copy(this.flight.to); this.flight = null; }
       this.fit();
       this.step(now);
@@ -185,8 +196,10 @@ export class Stage {
     const w = this.host.clientWidth || 1, h = this.host.clientHeight || 1;
     this.size = new THREE.Vector2(w, h);   // of its pictures, from the next one on
     this.camera.aspect = w / h;
-    this.camera.updateProjectionMatrix();
-    if (this.looked && !this.byHand) this.look(...this.looked, true);
+    // Its middle, in the middle of what is left.
+    if (this.aside) this.camera.setViewOffset(w, h, this.aside / 2, 0, w, h);
+    else this.camera.clearViewOffset();
+    if (this.looked && !this.byHand) this.look(...this.looked, !this.flight);
   }
 
   /** The camera on @box, from @from (a direction); at once, or flying there. */
@@ -196,11 +209,11 @@ export class Stage {
     const dir = from.clone().normalize(), to = box.getCenter(new THREE.Vector3());
     // As far as it takes for the box's corners to be in the picture.
     const right = new THREE.Vector3(0, 1, 0).cross(dir).normalize(), up = dir.clone().cross(right);
-    const tan = Math.tan(this.camera.fov * Math.PI / 360);
+    const tan = Math.tan(this.camera.fov * Math.PI / 360), aspect = Math.max(1, this.size.x - this.aside) / this.size.y;
     let far = 60;
     for (let i = 0; i < 8; i++) {
       const p = new THREE.Vector3(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z).sub(to);
-      const x = Math.abs(p.dot(right)) / (tan * this.camera.aspect * 0.84), y = Math.abs(p.dot(up)) / (tan * 0.72);
+      const x = Math.abs(p.dot(right)) / (tan * aspect * 0.84), y = Math.abs(p.dot(up)) / (tan * 0.72);
       far = Math.max(far, p.dot(dir) + Math.max(x, y));
     }
     // A little up in the picture: the dock is at the bottom.

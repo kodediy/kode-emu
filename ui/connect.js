@@ -9,23 +9,29 @@ import { said, t } from "./words.js";
 const DOES = { design: "{x} is designing the pieces…", compile: "{x} is compiling the app…", open: "{x} is opening a project…", test: "{x} is testing it…", look: "{x} is looking at the table…" };
 
 export class Connect {
-  /** @show says how it goes. */
-  constructor(link, now, show) {
-    Object.assign(this, { now, show, box: document.getElementById("ais"), told: {} });
+  /** @show says how it goes; @had, whether one was ever connected. */
+  constructor(link, now, show, had) {
+    Object.assign(this, { now, show, had, box: document.getElementById("ais"), told: {} });
     now.ais = [];
     link.on("ais", (ais) => this.here(ais));
     this.button = document.getElementById("agents");
     this.button.onclick = () => this.open();
     addEventListener("keydown", (e) => { if (e.key === "Escape") this.close(); });
     addEventListener("pointerdown", (e) => { if (!this.box.hidden && !this.box.contains(e.target) && !this.button.contains(e.target)) this.close(); }, { capture: true });
-    this.name();
+    this.button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3.5 12 9l5.5 2-5.5 2-2 5.5L8 13l-5.5-2L8 9z"/><path d="M18.5 3v4M16.5 5h4M18.5 16v4M16.5 18h4"/></svg>';
+    this.button.append(el("span", {}, t("Connect your AI agent")));
+    this.button.title = t("Connect your AI agent");
+    this.shy();
   }
+
+  /** Its button is for whoever never connected one, to know that it can be done; after that, it is in the account's menu. */
+  shy() { this.button.hidden = !!this.had && this.box.hidden; }
 
   /** The AIs that are here now, as kode-emu says every little while. */
   here(ais) {
     if (JSON.stringify(ais) === JSON.stringify(this.now.ais)) return;
     this.now.ais = ais;
-    this.name();
+    if (ais.length) { this.had = true; this.shy(); }
     this.show();
     if (!this.box.hidden && this.list) this.draw();
   }
@@ -33,22 +39,13 @@ export class Connect {
   /** Who is here, by name; null, nobody. */
   who() { return [...new Set(this.now.ais.map((a) => a.name || t("An AI")))].join(", ") || null; }
 
-  /** On its button: whether one is here, and which, to whoever points at it. */
-  name() {
-    const who = this.who();
-    this.button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3.5 12 9l5.5 2-5.5 2-2 5.5L8 13l-5.5-2L8 9z"/><path d="M18.5 3v4M16.5 5h4M18.5 16v4M16.5 18h4"/></svg>';
-    this.button.append(el("span", {}, who ? t("Agent connected") : t("Connect your AI agent")));
-    this.button.title = who ?? t("Connect your AI agent");
-    this.button.classList.toggle("here", !!who);
-  }
-
   /** What an AI is doing, in words, if any does anything. */
   doing() {
     const a = this.now.ais.find((a) => DOES[a.does]);
     return a ? t(DOES[a.does], a.name || t("An AI")) : null;
   }
 
-  close() { this.box.hidden = true; this.told = {}; }
+  close() { this.box.hidden = true; this.told = {}; this.shy(); }
   async open() {
     if (!this.box.hidden) { this.close(); return; }
     try { this.list = await this.ask(); } catch (e) { this.list = { ais: [], failed: e.message }; }
@@ -67,6 +64,7 @@ export class Connect {
     try {
       const is = await this.ask({ ai: ai.id, on });
       Object.assign(ai, is);
+      if (on) this.had = true;
       const next = !on ? t("Disconnected.") : t(ai.each_chat ? "Done. Start a new conversation in it." : "Done. If it is open, quit it and open it again.");
       this.told[ai.id] = { next, copy: is.copy };
     } catch (e) { this.told[ai.id] = { wrong: e.message }; }

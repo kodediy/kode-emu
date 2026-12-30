@@ -157,6 +157,11 @@ impl Here {
         json!({"ais": ais, "other": {"mcpServers": {US: self.entry(false)}}})
     }
 
+    /// Is any of them connected?
+    pub fn any(&self) -> bool {
+        AIS.iter().any(|a| self.installed(a) && self.ai(a)["is"] == "on")
+    }
+
     fn ai(&self, ai: &Ai) -> Value {
         let at = self.settings(ai);
         let is = read(&at).and_then(|text| Settings::parse(ai.shape, &text, &at)).map(|s| s.ours());

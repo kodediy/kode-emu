@@ -10,11 +10,13 @@ change how kode-emu is used, and says so here.
 
 - **The bar at the bottom has only the places**: the table, the code and the
   library. The rest is where it belongs: the project's name, at the top left
-  beside Kode's logo, opens another one or a recent one; the AI agent and the account are at the top
-  right, with the sound and the language in the account's menu; and the table's
+  beside Kode's logo, opens another one or a recent one; your Kode Dot and the account are at the
+  top right, with the AI agents, the sound and the language in the account's menu; and the table's
   own, which look at the Kode Dot or at everything, start again and open
   Advanced, are in a column at its side. Where a new button goes is in
   [docs/WINDOW.md](docs/WINDOW.md).
+- **The table slides aside for Advanced**: it was seen stretched for a moment as it
+  opened and closed.
 - **The Mac app remembers whether it sounds**: it forgot it each time it was
   closed.
 - **Runs on esp-emu 1.7.0.** With 1.6.0 the link to the C5 could hang when an

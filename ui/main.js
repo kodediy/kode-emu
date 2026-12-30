@@ -69,7 +69,7 @@ new Tries(link);
 Object.assign(now, { near: new Near(link), ears: new Ears(link) });
 /** The Kode account, and compiling in it: made with the code, at the end. */
 let account = null;
-const connect = new Connect(link, now, () => show());
+const connect = new Connect(link, now, () => show(), opened?.agent);
 listen();
 Opener.follow(link, now);
 link.connect();
@@ -101,6 +101,8 @@ const look = (what, at_once) => { $("about").classList.toggle("away", what !== "
   stage.lay(world ? b.union(world.start()) : b);
 }
 look("all", true);
+// Moved by hand, the table may be under what the project says of itself: it is there again with all in view.
+stage.controls.addEventListener("change", () => { if (stage.byHand) $("about").classList.add("away"); });
 await stage.warm();
 stage.host.classList.add("laid");
 
@@ -124,8 +126,10 @@ const button = (icon, name, act) => {
   b.append(el("span", {}, name));
   return b;
 };
+/** How much of the window Advanced takes, as .wide in style.css. */
+const ADVANCED = 434;
 const more = button("advanced", t("Advanced"), () => advanced.show(advanced.box.hidden));
-advanced.onshow = (on) => { more.setAttribute("aria-pressed", String(on)); document.body.classList.toggle("wide", on); };
+advanced.onshow = (on) => { more.setAttribute("aria-pressed", String(on)); document.body.classList.toggle("wide", on); stage.toAside = on ? ADVANCED : 0; };
 /** Kode's parts, on their own table; the project's goes on underneath, and is drawn when it is back. */
 const shelf = new Library(library.parts, stage, () => cover(null));
 const parts = button("library", t("Library"), () => cover(shelf));
@@ -230,7 +234,7 @@ async function put(file) {
 const opener = new Opener(now, show, put);
 opener.oncode = () => code && cover(code);
 new Project(now, opener);
-account = new Account(now, show, code, opener, () => settings(sound, (title, why) => opener.notice(title, [why], t("Got it"))));
+account = new Account(now, show, code, opener, () => settings(sound, connect.who(), () => { account.close(); connect.open(); }, (title, why) => opener.notice(title, [why], t("Got it"))));
 account.oncode = async () => { cover(code); await code.shown; };
 new Kodes(now, account);
 

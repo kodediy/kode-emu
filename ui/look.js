@@ -47,7 +47,9 @@ export class Look {
   watch(stage) {
     stage.moving.push(() => {
       if (stage !== this.front) return;
-      if (stage !== this.counted) { this.counted = stage; this.at.length = this.drawn.length = 0; this.second = null; }
+      // Asleep under something that is no table, it is only brought to now for a picture that was asked for.
+      if (!stage.awake) return;
+      if (stage !== this.counted || stage.woke !== this.woke) { this.counted = stage; this.woke = stage.woke; this.at.length = this.drawn.length = 0; this.second = null; }
       const at = performance.now();
       this.at.push(at);
       this.drawn.push(stage.drawn);
@@ -75,8 +77,8 @@ export class Look {
   }
 
   figures() {
-    const { now, world, stage, at } = this;
-    const front = this.front, library = this.shelf.open;
+    const { now, world, stage } = this;
+    const front = this.front, at = front.awake ? this.at : [], library = this.shelf.open;
     if (performance.now() - stage.last > 200) stage.step(performance.now());
     const gaps = at.slice(1).map((t, i) => t - at[i]).sort((a, b) => a - b);
     const gl = stage.renderer.getContext(), info = gl.getExtension("WEBGL_debug_renderer_info");

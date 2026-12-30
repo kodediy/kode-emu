@@ -100,6 +100,7 @@ export class Stage {
       return;
     }
     shared.front = this;
+    this.woke = performance.now();   // what went by asleep is nobody's wait
     this.host.append(renderer.domElement);
     this.drawnAt = -AT_LEAST;
     renderer.setAnimationLoop((now) => {
@@ -109,6 +110,8 @@ export class Stage {
       this.took = performance.now() - from;
     });
   }
+
+  get awake() { return this.shared.front === this; }
 
   /** Hands all that is on it to the graphics card a little at a time, before it is seen:
    *  drawn for the first time in one go, it holds the window for some tenths of a second. */

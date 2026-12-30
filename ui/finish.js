@@ -9,7 +9,7 @@ export const GLASS = new THREE.MeshPhysicalMaterial({ color: "#000", transparent
 /** A motor's milky clamp. */
 const MILKY = { transmission: 0, transparent: true, opacity: 0.82, color: new THREE.Color("#a3a29f") };
 /** Kode's plastics are moulded with a fine grain. At their files' depth, a light that comes from one point makes bark of it. */
-const GRAIN = 0.45;
+export const GRAIN = 0.45;
 
 /** How much of the room each vertex of @model sees, as tools/shade_models.mjs left it beside its file. */
 async function shades(model, file) {

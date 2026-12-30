@@ -146,7 +146,7 @@ def test_the_clouds_no_is_said_in_words(exe, inside, project, no, why):
 
 def test_nobody_signed_in_or_a_key_that_was_ended(exe, cloud, project):
     r = compiled(exe, project)
-    assert r.returncode == 1 and "Sign in to your Kode account" in r.stderr and cloud.asked == []
+    assert r.returncode == 1 and "Sign in to your Kode account" in r.stderr and "sending" not in r.stderr and cloud.asked == []
     cloud.kept.parent.mkdir(parents=True)
     cloud.kept.write_text(json.dumps({"key": "ended", "name": "Ada"}))
     r = compiled(exe, project)

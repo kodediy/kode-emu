@@ -418,6 +418,7 @@ impl Cloud {
         }
         let app = which(root, app)?;
         let folder = format!("firmware/{app}");
+        self.account().ok_or_else(signed_out)?;
         step(Step("sending", None));
         let files = files(root, &folder)?;
         let mut ours = Manifest::new();

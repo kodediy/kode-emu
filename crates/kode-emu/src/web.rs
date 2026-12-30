@@ -56,7 +56,6 @@ pub fn app(bridge: Arc<Bridge>) -> Router {
         .route("/api/saved/forget", post(forget_saved))
         .route("/api/language.js", get(language))
         .route("/api/board", get(board))
-        .route("/api/board/open", post(board_open))
         .route("/api/board/{part}", get(board_part))
         .route("/api/files", get(files))
         .route("/api/files/one", get(file))
@@ -344,22 +343,6 @@ async fn board_part(
                 .into_response()
         }
         Ok(Err(e)) => refuse(StatusCode::NOT_FOUND, &e),
-        Err(e) => refuse(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
-    }
-}
-
-/// POST: it opens in KiCad.
-async fn board_open(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Response {
-    if !bridge.origin_ok(origin(&headers)) {
-        return forbidden();
-    }
-    let file = project_folder(&bridge).and_then(|root| crate::board::of(&root));
-    let (true, Some(file)) = (cfg!(target_os = "macos"), file) else {
-        return refuse(StatusCode::NOT_FOUND, "there is no board, or it is not a Mac");
-    };
-    match tokio::process::Command::new("open").arg(file).status().await {
-        Ok(s) if s.success() => Json(json!({"ok": true})).into_response(),
-        Ok(s) => refuse(StatusCode::NOT_FOUND, &s.to_string()),
         Err(e) => refuse(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     }
 }

@@ -98,7 +98,7 @@ change how kode-emu is used, and says so here.
   the project has one. It is seen as it is once made, and turns over or goes
   without its parts; as its copper, by layers, where a track that is pressed
   lights all that it joins; and as its schematic, where a part that is pressed says
-  what it is. It says how many errors its checks find, opens it in KiCad, and follows
+  what it is. It says how many errors its checks find, and follows
   its files as an AI or KiCad changes them.
 - **Circuit boards are made in kode-emu** (`pcb` for an AI, `kode-emu pcb` from
   a terminal): it carries Kelvin, which draws the schematic, places the parts,

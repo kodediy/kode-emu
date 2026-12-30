@@ -11,7 +11,6 @@ import { Stage } from "./stage.js";
 import { t } from "./words.js";
 
 const $ = (id) => document.getElementById(id);
-const MAC = /Mac/.test(navigator.platform);
 const ICON = {
   schematic: '<path d="M2 12h4l1.5-4 3 8 3-8 3 8L18 12h4"/>',
   copper: '<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M6 8.500V13l5 5h4.500M12 4h4l4 4v5"/>',
@@ -84,7 +83,6 @@ export class Board {
     this.say = el("p.wait", { role: "status", hidden: true });
     this.box.append(this.host, this.pages, this.card, this.side, this.say);
     this.finds = el("button.finds", { hidden: true, onclick: () => this.list() });
-    this.kicad = el("button.kicad", { hidden: true, onclick: () => this.edit() }, el("span", {}, t("Open in KiCad")));
     button.hidden = true;
     // The table's keys are the Kode Dot's buttons: not while it is covered.
     addEventListener("keydown", (e) => {
@@ -117,7 +115,7 @@ export class Board {
   show(on) {
     if (on === this.open) return;
     this.box.hidden = !on;
-    for (const b of [this.finds, this.kicad]) b.hidden = true;
+    this.finds.hidden = true;
     if (on) return this.read();
     this.clear();
     this.is = null;
@@ -147,8 +145,7 @@ export class Board {
     this.can = { schematic: is.sheets.length > 0, copper: !!is.copper, solid: !!is.copper };
     // As it is once made is how it is first seen; then, as it was left.
     if (!this.can[this.at]) this.at = ["solid", "schematic"].find((v) => this.can[v]);
-    this.kicad.hidden = !MAC;
-    $("corner").prepend(this.finds, this.kicad);
+    $("corner").prepend(this.finds);
     await this.go(this.at, again);
     this.check(turn);
   }
@@ -175,11 +172,6 @@ export class Board {
     const lines = this.found.slice(0, most).map((f) => el("p", {}, el("b", {}, f.what), el("br"), f.where.join(" · ")));
     if (more > 0) lines.push(t("And {x} more.", more));
     this.opener.notice(t("What its checks find"), lines, t("Got it"));
-  }
-
-  async edit() {
-    const r = await fetch("../api/board/open", { method: "POST" }).catch(() => null);
-    if (!r?.ok) this.opener.notice(t("It can't be opened in KiCad"), [t("KiCad has to be installed on this Mac. It is free, at kicad.org.")], t("Got it"));
   }
 
   // ---- The three ways to see it ----

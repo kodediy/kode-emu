@@ -41,8 +41,6 @@ await until("it follows its files", async () => { const s = await json("api/stat
 await wait(3000);
 await until("and is seen again", async () => { const b = (await json("api/look")).board; return b?.there && !b.says; }, 60);
 
-const kicad = await post("api/board/open", {});
-console.log(`asked to open it in KiCad: ${kicad.status} ${await kicad.text()}`);
 const { errors } = await json("api/look");
 if (errors.length) throw Error(`the page's errors:\n${errors.join("\n")}`);
 await post("api/show", { board: false });

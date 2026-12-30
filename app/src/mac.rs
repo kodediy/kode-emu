@@ -46,6 +46,25 @@ fn speak(code: &str) {
     }
 }
 
+/// The page's garbage, cleaned up now: WebKit leaves it, hundreds of MB, until the Mac needs the room. It has no
+/// other way to ask for it than the one of its own tests; without it, all goes on as it would.
+#[cfg(target_os = "macos")]
+pub fn tidy(w: &tauri::WebviewWindow) {
+    use objc2::{msg_send, runtime::AnyObject, sel};
+    let _ = w.with_webview(|view| unsafe {
+        let view: *mut AnyObject = view.inner().cast();
+        let about: *mut AnyObject = msg_send![view, configuration];
+        let pool: *mut AnyObject = msg_send![about, processPool];
+        let clean = sel!(_garbageCollectJavaScriptObjectsForTesting);
+        let can: bool = msg_send![pool, respondsToSelector: clean];
+        if can {
+            let _: () = msg_send![pool, _garbageCollectJavaScriptObjectsForTesting];
+        }
+    });
+}
+#[cfg(not(target_os = "macos"))]
+pub fn tidy(_: &tauri::WebviewWindow) {}
+
 /// A window with @title and @text that waits for an answer: true for @yes. With no @no there is nothing to choose.
 #[cfg(target_os = "macos")]
 pub fn ask(title: &str, text: &str, yes: &str, no: Option<&str>) -> bool {

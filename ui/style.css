@@ -259,9 +259,10 @@ body:has(#library.held) #corner { display: none; }
 #ais button:disabled { opacity: .5; }
 #ais .ask { margin-top: 8px; padding: 12px 14px; border-radius: 16px; background: #1919190d; }
 #ais q { display: block; margin: 4px 0 9px; font-weight: 600; }
-#ais details { margin-top: 12px; }
-#ais summary { cursor: pointer; font-weight: 600; }
-#ais pre { margin: 8px 0; padding: 10px 12px; border-radius: 12px; background: #1919190d; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+#ais h3 { margin: 18px 0 0; font-size: 14px; font-weight: 700; }
+#ais h3 + ul { margin-top: 6px; }
+#ais .any { display: flex; align-items: center; gap: 10px; padding: 10px 0 0; border-top: 1px solid #19191914; }
+#ais .any > div { flex: 1; min-width: 0; }
 #drop {
   position: absolute; inset: 14px; display: grid; place-content: center; border-radius: 28px; border: 3px dashed var(--kode-bold-yellow);
   background: #191919b8; color: var(--paper); font-size: 22px; font-weight: 700; text-align: center; pointer-events: none;
@@ -287,7 +288,7 @@ body:has(#library.held) #corner { display: none; }
 #library > header p { margin: 4px 0 0; color: var(--kode-text-muted); }
 #library.held > header, #library.moved > header { opacity: 0; }
 /* What is of the project's table goes with it. */
-.over :is(#about, #tries, #card, #name, #tools, #agents) { display: none; }
+.over :is(#view, #about, #tries, #card, #name, #tools, #agents) { display: none; }
 #library .tags, #library .spots { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
 #library .tags button { position: absolute; left: 0; top: 0; padding: 5px 12px; border-radius: 99px; background: var(--kode-soft-black); color: var(--paper); font-size: 13px; font-weight: 600; white-space: nowrap; pointer-events: auto; transition: opacity .2s, background .12s, color .12s; }
 #library .tags button.on { background: var(--kode-bold-yellow); color: var(--kode-soft-black); }
@@ -415,3 +416,49 @@ body:has(#library.held) #corner { display: none; }
 #kodes .help { padding-top: 12px; border-top: 1px solid #19191914; }
 #kodes .go { background: var(--kode-bold-yellow); color: var(--kode-soft-black); font-weight: 700; padding: 8px 16px; border-radius: 99px; text-align: center; text-decoration: none; }
 #kodes > .go { display: block; width: 100%; margin-top: 14px; padding: 10px; }
+
+/* The app's view, over the table. */
+#view { position: absolute; left: 22px; top: 122px; width: 320px; height: min(600px, calc(100vh - 214px)); display: flex; flex-direction: column; border-radius: 22px; background: var(--paper); box-shadow: var(--shade); overflow: hidden; animation: pop .22s var(--ease); z-index: 1; }
+#view.big { width: min(680px, calc(100vw - 120px)); }
+#view > header { display: flex; align-items: center; gap: 2px; padding: 6px 7px 6px 16px; cursor: grab; touch-action: none; user-select: none; }
+#view > header:active { cursor: grabbing; }
+#view > header :is(b, select) { flex: 1; min-width: 0; font-weight: 700; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#view > header select { margin: 0 6px 0 -8px; padding: 4px 8px; border: 0; border-radius: 99px; background: none; font-family: inherit; color: inherit; cursor: pointer; }
+#view > header :is(button, a) { padding: 8px; border-radius: 50%; line-height: 0; color: inherit; }
+#view > header :is(button, a):hover { background: #1919190f; }
+#view > header svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#view iframe { flex: 1; min-height: 0; width: 100%; border: 0; background: #fff; }
+#view > p { margin: 0; padding: 8px 16px 10px; font-size: 13px; color: var(--kode-text-muted); }
+@media (max-width: 700px) { #view, #view.big { width: min(320px, calc(100vw - 90px)); left: 14px; } }
+
+/* What needs more room than a menu, over all of it (sheet.js). */
+#veil { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; padding: 20px; background: #19191926; }
+#sheet { width: min(var(--w), 100%); max-height: calc(100vh - 40px); overflow: auto; padding: 22px 24px 24px; border-radius: 26px; background: var(--paper); box-shadow: var(--shade); animation: pop .22s var(--ease); outline: none; }
+#sheet > header { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+#sheet h2 { margin: 0; flex: 1; font-size: 22px; font-weight: 800; }
+#sheet .shut { width: 32px; height: 32px; border-radius: 50%; color: var(--kode-text-muted); }
+#sheet .shut:hover { background: #1919190f; }
+#sheet p { margin: 0; color: var(--kode-text-muted); }
+#sheet p.wrong { margin-bottom: 14px; color: #A33B3F; }
+#sheet .foot { margin-top: 18px; padding-top: 14px; border-top: 1px solid #19191914; }
+#sheet .pick { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+#sheet .pick button { display: flex; flex-direction: column; gap: 3px; padding: 14px 16px; text-align: left; border-radius: 18px; background: #1919190a; }
+#sheet .pick button:hover { background: #19191912; }
+#sheet .pick button[aria-pressed=true] { background: #fff; box-shadow: inset 0 0 0 2px var(--kode-soft-black); }
+#sheet .pick b { display: flex; align-items: center; gap: 8px; font-size: 16px; }
+#sheet .pick svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#sheet .pick small { font-size: 13px; color: var(--kode-text-muted); }
+#sheet .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px; }
+#sheet .tile { display: flex; flex-direction: column; border-radius: 18px; background: #1919190a; overflow: hidden; }
+#sheet .tile > :is(img, canvas, .none) { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; background: #DED7CD; }
+#sheet .tile canvas { image-rendering: pixelated; }
+#sheet .tile .none { display: grid; place-content: center; font-size: 40px; font-weight: 800; color: #19191940; }
+#sheet .tile .is { flex: 1; display: grid; grid-template-rows: 1fr auto; gap: 8px; padding: 10px 12px 12px; }
+#sheet .tile b { display: block; font-size: 15px; overflow-wrap: anywhere; }
+#sheet .tile small { font-size: 13px; color: var(--kode-text-muted); }
+#sheet .tile :is(button, a) { justify-self: start; padding: 6px 13px; border-radius: 99px; font-size: 13.5px; font-weight: 600; color: inherit; text-decoration: none; }
+#sheet .tile button { background: var(--kode-bold-yellow); font-weight: 700; }
+#sheet .do { display: flex; flex-wrap: wrap; gap: 10px; }
+#sheet .do > * { padding: 9px 16px; border-radius: 99px; font-weight: 600; }
+#sheet a.go { background: var(--kode-bold-yellow); font-weight: 700; color: inherit; text-decoration: none; }
+@media (max-width: 560px) { #sheet .pick { grid-template-columns: 1fr; } }

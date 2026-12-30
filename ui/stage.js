@@ -5,6 +5,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { light } from "./light.js";
 import { mat, sizeFor, THICK } from "./mat.js";
+import { screen } from "./screen.js";
 import { Still } from "./still.js";
 
 // A triangle thinner than a pixel takes its depth from the pixel's middle, that is out of it, where depth is
@@ -20,18 +21,30 @@ const UNSEEN = new URLSearchParams(location.search).has("unseen");
 /** With nothing changed it is drawn this often, in ms, all the same: what still.js does not look at is seen then. */
 const AT_LEAST = 1000;
 
+/** The sun's shadows, in pixels each way. */
+const SHADE = 2048;
+
 const IS = new THREE.Vector2();
 
-/** What draws, with the graphics card's memory for a whole window's pictures: some hundreds of MB. */
+/** What draws, with the graphics card's memory for a whole window's pictures. */
 function graphics() {
-  // Logarithmic depth: the glass, its print and the panel lie hundredths of a millimetre apart.
-  const r = new THREE.WebGLRenderer({ antialias: true, alpha: true, logarithmicDepthBuffer: true, powerPreference: "high-performance" });
+  // Its edges are smoothed by screen.js, with half the memory. Logarithmic depth: the glass, its print and the panel
+  // lie hundredths of a millimetre apart.
+  const r = new THREE.WebGLRenderer({ antialias: false, depth: false, alpha: true, logarithmicDepthBuffer: true, powerPreference: "high-performance" });
   r.setPixelRatio(Math.min(devicePixelRatio, 2));
-  // What is seen through smoked plastic is blurred by its grain: it takes no more than this.
-  r.transmissionResolutionScale = 1 / r.getPixelRatio();
+  // What is seen through smoked plastic is blurred by its grain: on a Mac's screen, half the points of the page are enough.
+  r.transmissionResolutionScale = r.getPixelRatio() < 2 ? 1 : 0.35;
   r.shadowMap.enabled = true;
   r.shadowMap.type = THREE.PCFShadowMap;
-  return r;
+  return { renderer: r, show: screen(r), shade: shade(), front: null, drawn: 0 };
+}
+
+/** Where the sun's shadows are drawn, for all tables: only one is seen. three.js would make one for each, and in
+ *  colours that nobody looks at; it takes this one as its own while it is of the size that is asked for. */
+function shade() {
+  const t = new THREE.WebGLRenderTarget(SHADE, SHADE, { format: THREE.RedFormat });
+  t.depthTexture = Object.assign(new THREE.DepthTexture(SHADE, SHADE, THREE.UnsignedIntType), { compareFunction: THREE.LessEqualCompare, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+  return t;
 }
 
 export class Stage {
@@ -39,7 +52,7 @@ export class Stage {
    *  time, and what draws goes from one to the other. */
   constructor(host, under = null) {
     this.host = host;
-    this.shared = under?.shared ?? { renderer: graphics(), front: null };
+    this.shared = under?.shared ?? graphics();
     this.before = [];   // called right before each picture
     this.moving = [];   // called with the seconds since the last picture
     this.renderer = this.shared.renderer;
@@ -47,7 +60,8 @@ export class Stage {
     const scene = this.scene = new THREE.Scene();
     const sun = this.sun = light(this.shared, scene);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.mapSize.set(SHADE, SHADE);
+    sun.shadow.map = this.shared.shade;
     Object.assign(sun.shadow.camera, { left: -300, right: 300, top: 300, bottom: -300, near: 10, far: 1000 });
     sun.shadow.normalBias = 0.5;
     sun.shadow.radius = 5;
@@ -190,6 +204,8 @@ export class Stage {
     this.drawnAt = performance.now();
     for (const f of this.before) f();
     this.renderer.render(this.scene, this.camera);
+    this.shared.show();
+    this.shared.drawn++;
   }
 
   fit() {

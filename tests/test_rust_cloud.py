@@ -210,3 +210,71 @@ async def test_another_sites_page_cannot_ask_for_it(exe, fake_emu, inside, tmp_p
         assert no.value.code == 403 and inside.kept.exists()
     finally:
         s.stop_clean()
+
+
+# ---- On this computer ----
+
+@pytest.fixture
+def idf(cloud, tmp_path, monkeypatch):
+    """A stand-in for ESP-IDF: it compiles to the same app, or fails as gcc does where a source says BROKEN."""
+    at = tmp_path / "esp-idf"
+    (at / "bin").mkdir(parents=True)
+    (at / "export.sh").write_text(f'export PATH="{at}/bin:$PATH"\n')
+    (at / "bin/idf.py").write_text(f"""#!/usr/bin/env python3
+import json, pathlib, sys
+src, out = (pathlib.Path(sys.argv[sys.argv.index(f) + 1]) for f in ("-C", "-B"))
+for f in sorted(src.rglob("*.c")):
+    for n, line in enumerate(f.read_text().splitlines(), 1):
+        if "BROKEN" in line:
+            print(f"\\x1b[01m\\x1b[K{{f}}:{{n}}:1:\\x1b[m\\x1b[K \\x1b[01;31m\\x1b[Kerror: \\x1b[m\\x1b[Kunknown type name 'BROKEN'")
+            sys.exit("ninja: build stopped")
+out.mkdir(exist_ok=True)
+(out / "app.bin").write_bytes(pathlib.Path({str(APP)!r}).read_bytes())
+(out / "project_description.json").write_text(json.dumps({{"app_bin": "app.bin", "app_elf": "app.elf"}}))
+(out / "flasher_args.json").write_text(json.dumps({{"flash_files": {{"0x2000": "bootloader/bootloader.bin"}}}}))
+""")
+    (at / "bin/idf.py").chmod(0o755)
+    monkeypatch.setenv("IDF_PATH", str(at))
+    monkeypatch.setenv("KODE_EMU_CACHE", str(tmp_path / "cache"))
+    return at
+
+
+def files(project):
+    return {str(f.relative_to(project)) for f in project.rglob("*") if f.is_file()}
+
+
+def test_with_esp_idf_it_is_compiled_here_and_nothing_goes_up(exe, inside, idf, project):
+    before = files(project)
+    r = compiled(exe, project)
+    assert r.returncode == 0, r.stderr
+    app = project / ".kode/artifacts/firmware/dimmer/dimmer.bin"
+    assert Path(r.stdout.strip()) == app.resolve() and app.read_bytes() == APP.read_bytes()
+    assert inside.asked == [] and files(project) == before | {str(app.relative_to(project))}
+
+
+def test_an_error_here_is_said_with_its_file_and_line_too(exe, inside, idf, project):
+    main = next((project / "firmware/dimmer/main").glob("*.c"))
+    main.write_text("BROKEN x;\n" + main.read_text())
+    r = compiled(exe, project)
+    said = json.loads(r.stderr[r.stderr.index("{"):])
+    assert r.returncode == 1 and said["error"] == "The app has an error" and "\x1b" not in said["log"]
+    assert said["errors"] == [{"file": f"firmware/dimmer/main/{main.name}", "line": 1, "message": "unknown type name 'BROKEN'"}]
+    assert not (project / ".kode/artifacts").exists() and inside.asked == []
+
+
+async def test_where_to_compile_is_the_persons_choice(exe, fake_emu, inside, idf, project, tmp_path, monkeypatch):
+    s = await start(exe, tmp_path)
+    try:
+        assert ask(s)[1]["compiles"] == {"at": "here", "idf": "6.1"}
+        assert ask(s, {"do": "where", "at": "moon"})[0] != 200
+        assert ask(s, {"do": "where", "at": "kode"})[0] == 200
+        assert ask(s)[1]["compiles"]["at"] == "kode"
+        assert compiled(exe, project).returncode == 0 and len(inside.builds) == 1
+        # Chosen, and no ESP-IDF: their plan is not spent instead.
+        assert ask(s, {"do": "where", "at": "here"})[0] == 200
+        monkeypatch.delenv("IDF_PATH")
+        (project / "firmware/dimmer/CMakeLists.txt").open("a").write("# more\n")
+        r = compiled(exe, project)
+        assert r.returncode == 1 and "isn't installed on it yet" in r.stderr and len(inside.builds) == 1
+    finally:
+        s.stop_clean()

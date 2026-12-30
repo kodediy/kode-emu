@@ -555,6 +555,10 @@ impl AutoJoin {
         } else if self.asked && line.contains("kaos.radio joined ") {
             self.asked = false;
             self.joined_at = said_at(line);
+        } else if self.asked && line.starts_with(">err ") && line.contains("msg=dropped") {
+            // The app asked for WiFi itself at that moment (kode_net does), and
+            // its round took the join's place: the last one asked for stays.
+            (self.asked, self.owed) = (false, true);
         }
         if line.starts_with(">|ready") {
             self.raw = true;
@@ -562,7 +566,7 @@ impl AutoJoin {
             self.raw = false;
             return self.due();
         }
-        if first_join(line) && !self.asked || self.app && net_began(line) {
+        if first_join(line) && !self.asked_before || self.app && net_began(line) {
             self.owed = true;
         }
         self.due()
@@ -592,6 +596,8 @@ pub struct Bridge {
     /// Who waits for console lines (an install's answers), and for the
     /// phone's events; whether the phone is connected and paired.
     line_watch: Mutex<Vec<mpsc::UnboundedSender<String>>>,
+    /// Where a project's app and its views meet.
+    pub room: std::sync::OnceLock<Arc<crate::room::Room>>,
     ble_watch: Mutex<Vec<mpsc::UnboundedSender<Value>>>,
     phone_link: Mutex<(bool, bool)>,
     /// One change of what the board is built with (the card, J3) at a time:
@@ -620,6 +626,8 @@ pub struct Bridge {
     installing: Arc<tokio::sync::Mutex<()>>,
     /// What was kept last of what the app saves.
     saving: tokio::sync::Mutex<installed::Pieces>,
+    /// The app has something saved, that could be forgotten.
+    pub has_saved: AtomicBool,
     serial: Mutex<Option<Arc<Serial>>>,
     /// What the servos move, laid with the first boot.
     table: std::sync::OnceLock<crate::table::Table>,
@@ -702,11 +710,13 @@ impl Bridge {
             powering: tokio::sync::Mutex::new(()),
             rebuilding: tokio::sync::Mutex::new(()),
             line_watch: Mutex::new(vec![]),
+            room: Default::default(),
             ble_watch: Mutex::new(vec![]),
             phone_link: Mutex::new((false, false)),
             closing: tokio::sync::watch::Sender::new(false),
             installing: Arc::new(tokio::sync::Mutex::new(())),
             saving: Default::default(),
+            has_saved: AtomicBool::new(false),
             serial: Mutex::new(None),
             table: std::sync::OnceLock::new(),
             next: tokio::sync::watch::Sender::new(None),
@@ -1003,7 +1013,10 @@ impl Bridge {
         };
         let (from, to) = (file.clone(), dir.0.join("flash.bin"));
         let why = match tokio::task::spawn_blocking(move || crate::saved::lay(&from, &to)).await {
-            Ok(Ok(true)) => return Some(dir),
+            Ok(Ok(true)) => {
+                self.has_saved.store(true, Ordering::Relaxed);
+                return Some(dir);
+            }
             Ok(Ok(false)) => "this kodeOS keeps it elsewhere".into(),
             Ok(Err(e)) => e.to_string(),
             Err(e) => e.to_string(),
@@ -1056,9 +1069,18 @@ impl Bridge {
             return Ok(());
         }
         let file = self.saved_file().ok_or("the app cannot be read")?;
-        let what = now.clone();
-        let done = tokio::task::spawn_blocking(move || installed::write(&file, &what)).await;
-        done.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+        let (what, kodeos) = (now.clone(), self.firmware.lock().unwrap_or_else(PoisonError::into_inner).0.clone());
+        let done = tokio::task::spawn_blocking(move || {
+            let saved = crate::saved::only_saved(what, &kodeos)?;
+            match (saved.is_empty(), file.exists()) {
+                (true, true) => std::fs::remove_file(&file)?,
+                (true, false) => {}
+                (false, _) => installed::write(&file, &saved)?,
+            }
+            Ok::<_, std::io::Error>(!saved.is_empty())
+        });
+        let has = done.await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+        self.has_saved.store(has, Ordering::Relaxed);
         *last = now;
         Ok(())
     }
@@ -1081,6 +1103,7 @@ impl Bridge {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
                 _ => last.clear(),
             }
+            self.has_saved.store(false, Ordering::Relaxed);
         }
         match running {
             Some(emu) => self.restart(&emu).await,
@@ -2627,6 +2650,15 @@ mod tests {
         j.waiting = false;
         assert!(j.heard("[kode-emu] the app did not install: no"));
         assert!(!j.heard("!I 9000 kode.app x"));
+    }
+
+    #[test]
+    fn a_join_that_the_apps_own_asking_takes_the_place_of_is_asked_for_again() {
+        let mut j = AutoJoin { app: true, ..AutoJoin::default() };
+        assert!(j.heard("!I 621 kaos.net network services up (offline until there is an address)"));
+        assert!(!j.heard(">|wifi=idle ssid=- ip=0.0.0.0 rssi=0 en=1"));
+        assert!(j.heard(">err code=5 msg=dropped"));
+        assert!(!j.heard(">err code=5 msg=dropped"), "once");
     }
 
     #[test]

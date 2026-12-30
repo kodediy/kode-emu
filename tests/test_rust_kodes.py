@@ -4,6 +4,10 @@ app gets to the cloud, how its going is told and why it does not arrive."""
 
 import shutil
 import struct
+import urllib.error
+import urllib.request
+from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 
@@ -102,5 +106,32 @@ async def test_why_it_does_not_arrive_is_said(exe, fake_emu, dots, tmp_path):
         dots.refuse["GET /kodes"] = (403, {"error": "insufficient-scope"})
         status, no = ask(s, {"do": "kodes"})
         assert status == 422 and "sign in again" in no["error"]
+    finally:
+        s.stop_clean()
+
+
+async def test_the_persons_projects_here_and_in_the_account(exe, fake_emu, dots, project, tmp_path):
+    assert compiled(exe, project).returncode == 0
+    dots.projects.append({"id": "prj_web", "slug": "web", "label": "Only there", "role": "owner", "thumbnail": None})
+    s = await start(exe, tmp_path, project=project)
+    try:
+        code, r = ask(s, {"do": "projects"})
+        assert code == 200 and [p["title"] for p in r["account"]] == ["Dimmer", "Only there"]
+        [p] = r["here"]
+        assert (p["title"], p["project"], Path(p["path"])) == ("Dimmer", "prj_0", project.resolve())
+        # The account does not answer: those here are listed all the same.
+        dots.refuse["GET /projects/mine"] = (500, {})
+        r = ask(s, {"do": "projects"})[1]
+        assert len(r["here"]) == 1 and r["account"] == [] and r["wrong"]
+        # How it looks is kept for the list, and only a picture is.
+        at = f"{s.url}api/picture"
+        jpg = b"\xff\xd8 a picture"
+        urllib.request.urlopen(urllib.request.Request(at, jpg))
+        assert urllib.request.urlopen(f"{at}?path={quote(p['path'])}").read() == jpg
+        with pytest.raises(urllib.error.HTTPError):
+            urllib.request.urlopen(urllib.request.Request(at, b"<html>"))
+        # What is no longer there is not listed.
+        shutil.rmtree(project)
+        assert ask(s, {"do": "projects"})[1]["here"] == []
     finally:
         s.stop_clean()

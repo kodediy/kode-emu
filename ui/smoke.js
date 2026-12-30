@@ -46,10 +46,13 @@ const INSIDE = 0.2, METAL = 0.5, SCREW = 0.15, GREEN = 0.06;
 /** What is on the case, or comes out of it: in the full light. */
 const ON_IT = /^(LABEL|OUTPUT|EXIT_WIRE|CONDUCTOR|GROMMET)/;
 
-/** Under this on the screen, in CSS pixels across, nobody sees through it: it
- *  is drawn dark and plain, and the table once and not twice. A little more to
- *  come back, so that it does not flicker between the two. */
-const SEEN = { from: 80, to: 66 };
+/** Under this on the screen, in CSS pixels across, hardly anybody sees through
+ *  it: it is drawn dark and plain, and the table once and not twice, for which
+ *  the graphics card wants 150 MB more. A little more to come back, so that it
+ *  does not flicker between the two. */
+const SEEN = { from: 180, to: 160 };
+/** A layer that nothing is in. */
+const ALONE = 31;
 
 /** Light kept after each millimetre, where the model does not say. The pigment
  *  of renders-3d's translucent_black_plastic: 0.75 per mm, (0.17, 0.13, 0.09). */
@@ -84,7 +87,7 @@ export class Smoke {
       // Drawn after the case: else the blur of what is behind it takes the label's yellow all around.
       else if (o.name.startsWith("LABEL")) { o.material = this.over(o.material); o.renderOrder = o.name === "LABEL" ? 1 : 2; }
       if (SMALL.test(o.name)) return;
-      if (smoked) { const plain = this.plain(o.material); o.material = this.smoked(o.material); cases.push({ o, clear: o.material, plain }); }
+      if (smoked) { const plain = this.plain(o.material); cases.push({ o, clear: this.smoked(o.material), plain }); o.material = plain; }
       const m = new THREE.Mesh(o.geometry, smoked ? clear : solid);
       m.matrixAutoUpdate = false;
       m.matrixWorld = o.matrixWorld;   // the same one: it goes where the part goes
@@ -92,7 +95,7 @@ export class Smoke {
     });
     model.updateWorldMatrix(true, true);
     const ball = new THREE.Box3().setFromObject(model).getBoundingSphere(new THREE.Sphere());
-    this.models.push({ model, near, cases, across: ball.radius * 2, clear: true });
+    this.models.push({ model, near, cases, across: ball.radius * 2, clear: false });
   }
 
   /** Its flat walls shine flat: from the file they come leaning towards their corners. */
@@ -115,7 +118,7 @@ export class Smoke {
   /** As it is seen from far: dark, with a little of what is inside. */
   plain(from) {
     const m = from.clone();
-    return Object.assign(m, { transmission: 0, transparent: true, opacity: 0.88, color: new THREE.Color("#2b2927"), side: THREE.FrontSide });
+    return Object.assign(m, { transmission: 0, transparent: true, opacity: 0.92, color: new THREE.Color("#211e1b"), side: THREE.FrontSide });
   }
 
   smoked(from) {
@@ -168,8 +171,37 @@ vec3 kept( vec2 uv, float wide ) {
     return m;
   }
 
-  measure({ renderer: r, camera, scene }) {
-    if (!this.models.length) return;
+  /** All that is drawn a second time once a case is seen through, handed to the graphics card a little at a time: in
+   *  one go it held the window, and for seconds the first time a new version did it. */
+  async prepare(stage) {
+    this.ready = false;
+    const { renderer: r, camera, scene } = stage, { o: through, clear, plain } = this.models[0].cases[0], lights = [], one = new Map();
+    scene.traverse((o) => {
+      if (o.isLight) lights.push(o);
+      if (o.isMesh && o !== through) for (const m of [o.material].flat()) one.set(`${m.uuid} ${Object.keys(o.geometry.attributes)} ${o.isInstancedMesh} ${o.receiveShadow}`, o);
+    });
+    let from = performance.now();
+    for (const o of one.values()) {
+      if (performance.now() - from > 8) { await new Promise((next) => setTimeout(next)); from = performance.now(); }
+      const seen = [o, through, ...lights], were = seen.map((x) => x.frustumCulled), { mask } = camera.layers;
+      for (const x of seen) { x.layers.enable(ALONE); x.frustumCulled = false; }
+      through.material = clear;
+      camera.layers.set(ALONE);
+      r.shadowMap.autoUpdate = false;
+      r.render(scene, camera);   // on what the next picture clears
+      r.shadowMap.autoUpdate = true;
+      camera.layers.mask = mask;
+      through.material = plain;
+      seen.forEach((x, i) => { x.layers.disable(ALONE); x.frustumCulled = were[i]; });
+    }
+    this.ready = true;
+    stage.drawnAt = 0;   // with nothing moving, the next picture would take a second
+  }
+
+  measure(stage) {
+    const { renderer: r, camera, scene } = stage;
+    // Until all is laid the camera may be anywhere, inside a case too.
+    if (!this.models.length || !stage.host.classList.contains("laid")) return;
     scene.updateMatrixWorld();
     camera.updateMatrixWorld();
     const eye = camera.getWorldPosition(new THREE.Vector3());
@@ -177,12 +209,15 @@ vec3 kept( vec2 uv, float wide ) {
     for (const m of this.models) {
       m.near.value = eye.distanceTo(new THREE.Vector3().setFromMatrixPosition(m.model.matrixWorld));
       const clear = m.across / m.near.value * pixels > (m.clear ? SEEN.to : SEEN.from);
+      if (clear && this.ready === undefined) this.prepare(stage);
+      if (clear && !this.ready) continue;
       if (clear !== m.clear) for (const c of m.cases) c.o.material = clear ? c.clear : c.plain;
       m.clear = clear;
     }
     if (!this.models.some((m) => m.clear)) return;
     r.getDrawingBufferSize(this.size.value);
-    this.target.setSize(this.size.value.x, this.size.value.y);
+    // One for each point of the page: what is read of it is blurred further than that.
+    this.target.setSize(...this.size.value.clone().divideScalar(r.getPixelRatio()).ceil());
     const alpha = r.getClearAlpha();
     r.setClearAlpha(0);
     r.setRenderTarget(this.target);

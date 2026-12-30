@@ -1577,9 +1577,10 @@ dependencies = [
 
 [[package]]
 name = "kode-emu-app"
-version = "1.0.0-alpha.40"
+version = "1.0.0-alpha.43"
 dependencies = [
  "libc",
+ "objc2",
  "rfd",
  "serde_json",
  "tauri",

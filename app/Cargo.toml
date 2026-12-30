@@ -1,6 +1,6 @@
 [package]
 name = "kode-emu-app"
-version = "1.0.0-alpha.40"
+version = "1.0.0-alpha.43"
 description = "kode-emu as an app: a window on the Kode Dot's table"
 edition = "2021"
 license = "GPL-3.0-or-later"
@@ -17,6 +17,7 @@ tauri-plugin-updater = { version = "2.14.1", default-features = false, features 
 
 # Open…: one window to pick a file or a folder; and what the app asks a person.
 [target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
 rfd = { version = "0.18", default-features = false }
 
 [profile.release]

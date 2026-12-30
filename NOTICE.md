@@ -8,6 +8,7 @@ This file says which licence applies to each part of this repository. Read it be
 | `web/kode-dot.png`, the 3D models in `web/models/`, the logos in `web/brand/logos/` and the screenshots in `.github/img/` | Kode | the pictures and shapes of Kode's products, its logos and Kody: see the trademarks below |
 | the yellow gear motor in `web/models/kode-dc-motor.glb` and the wheel in `web/models/tt-wheel.glb` | their author | used with permission; not under the GPL of this repository |
 | `web/vendor/three/`, `ui/vendor/RoundedBoxGeometry.js` | three.js authors | MIT (`web/vendor/three/LICENSE`) |
+| `web/vendor/mqtt/` | the MQTT.js contributors | MIT (`web/vendor/mqtt/LICENSE`) |
 | `web/vendor/codemirror/` | Marijn Haverbeke and others | MIT (`web/vendor/codemirror/LICENSE`) |
 | `radio/kode_c5-*/`, the firmware of the Kode Dot's ESP32-C5, built | Kode and Espressif Systems | Apache-2.0; its text and the notices of what is linked into it are in `radio/licenses/` |
 | `web/brand/web/dm-sans.woff2`, `web/brand/web/outfit.woff2` | the DM Sans and the Outfit project authors | SIL Open Font License 1.1 (`web/brand/OFL-dm-sans.txt`, `web/brand/OFL-outfit.txt`) |

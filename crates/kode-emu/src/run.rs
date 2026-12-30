@@ -175,6 +175,21 @@ pub async fn run(a: Args) -> i32 {
     let (state_tx, mut states) = mpsc::unbounded_channel();
     bridge.on_state(state_tx);
 
+    if let Some(root) = a.about.as_ref().filter(|a| a["kind"] == "project").and_then(|a| a["path"].as_str()) {
+        let weak = Arc::downgrade(&bridge);
+        let wrong = Box::new(move |text: &str| {
+            if let Some(b) = weak.upgrade() {
+                b.note("view_error", serde_json::json!({"text": text}));
+            }
+        });
+        match crate::room::Room::open(root.as_ref(), wrong).await {
+            Ok(room) => {
+                tokio::spawn(crate::room::guide(bridge.clone(), room.clone()));
+                let _ = bridge.room.set(room);
+            }
+            Err(e) => eprintln!("kode-emu: no room for the app and its views: {e}"),
+        }
+    }
     let app = web::app(bridge.clone());
     let server = tokio::spawn(async move { axum::serve(listener, app).await });
     let (eof_tx, mut eof) = watch::channel(false);

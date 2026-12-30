@@ -7,7 +7,7 @@ import { Advanced } from "./advanced.js";
 import { Cards } from "./cards.js";
 import { Code } from "./code.js";
 import { Connect } from "./connect.js";
-import { Dot } from "./dot.js";
+import { Dot, loader } from "./dot.js";
 import { Ears } from "./ears.js";
 import { Hands } from "./hands.js";
 import { Kodes } from "./kodes.js";
@@ -19,9 +19,14 @@ import { Opener } from "./open.js";
 import { Project } from "./project.js";
 import { Sound } from "./sound.js";
 import { Stage } from "./stage.js";
+import { Projects } from "./projects.js";
+import { Sheet } from "./sheet.js";
 import { settings } from "./settings.js";
 import { num, said, t } from "./words.js";
+import { tidy } from "./tidy.js";
 import { Tries } from "./tries.js";
+import { View } from "./view.js";
+import { Where, placeName } from "./where.js";
 import { Wires } from "./wires.js";
 import { World } from "./world.js";
 
@@ -50,6 +55,7 @@ link.on("part_render", ({ name, hex }) => {
 const wired = new Promise((done) => link.on("j3", (list) => { now.j3 = list; done(); }));
 
 const stage = new Stage($("table"));
+loader.packed = stage.renderer.extensions.has("WEBGL_compressed_texture_astc");
 const sound = new Sound(link);
 
 // ---- What is on the table ----
@@ -117,6 +123,7 @@ const ICON = {
   library: '<rect x="3.5" y="3.5" width="7" height="7" rx="1.8"/><circle cx="17" cy="7" r="3.5"/><path d="M7 13.5 10.8 20H3.2z"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.8"/>',
   code: '<path d="M8 6.5 2.8 12 8 17.5M16 6.5l5.2 5.5-5.2 5.5M13.6 4.5l-3.2 15"/>',
   table: '<path d="M6.5 5h11L21 16H3zM5 16v3.5M19 16v3.5"/>',
+  view: '<rect x="3" y="4.5" width="18" height="15" rx="3"/><path d="M3 9.2h18M6.3 6.9h.01M9 6.9h.01"/>',
   back: '<path d="M4 5v5h5"/><path d="M4.6 10A8 8 0 1 1 4 13.5"/>',
   advanced: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
 };
@@ -133,8 +140,8 @@ advanced.onshow = (on) => { more.setAttribute("aria-pressed", String(on)); docum
 /** Kode's parts, on their own table; the project's goes on underneath, and is drawn when it is back. */
 const shelf = new Library(library.parts, stage, () => cover(null));
 const parts = button("library", t("Library"), () => cover(shelf));
-/** The project's code; an app opened by itself has none. */
-const code = opened?.kind === "project" ? new Code(() => fetch("../api/files").then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status)))), (path) => fetch(`../api/files/one?path=${encodeURIComponent(path)}`), () => cover(null)) : null;
+/** Its code; a .bin away from what it was built from has none. */
+const code = opened?.code ? new Code(() => fetch("../api/files").then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status)))), (path) => fetch(`../api/files/one?path=${encodeURIComponent(path)}`), () => cover(null)) : null;
 const pages = code && button("code", t("Code"), () => cover(code));
 const table = button("table", t("Table"), () => cover(null));
 /** @what goes over the project's table, which is not drawn meanwhile: the library, the code or nothing. */
@@ -149,12 +156,17 @@ function cover(what) {
   if (what && what === code) code.head.insertBefore($("corner"), account.make); else document.body.insertBefore($("corner"), $("profile"));
   what?.show(true);
   stage.sleep(!!what);
+  tidy(stage);
   seen.counted = null;   // no picture was late while none was asked for
 }
 $("dock").append(...[table, pages, parts].filter(Boolean));
 table.setAttribute("aria-pressed", "true");
 // What is of the table and nowhere else.
-$("tools").append(button("dot", t("Kode Dot"), () => look("dot")), button("all", t("Everything"), () => look("all")), el("hr"), button("back", t("Start again"), () => { world?.clearTrail(); link.ask({ power: "again" }); }), more);
+const pane = button("view", t("App view"));
+$("tools").append(pane, button("dot", t("Kode Dot"), () => look("dot")), button("all", t("Everything"), () => look("all")), el("hr"), button("back", t("Start again"), () => { world?.clearTrail(); link.ask({ power: "again" }); }), more);
+
+/** The app's view floats at the left, by itself where it leaves the Kode Dot in sight. */
+const view = new View(pane, () => innerWidth >= 1000);
 
 // ---- A newer Kode Emu ----
 //
@@ -206,8 +218,10 @@ function listen() {
 let read = [];
 setInterval(async () => {
   try {
-    const at = performance.now(), { sim_ms: ms, version, app_on, ais, cloud } = await (await fetch("../api/stats")).json();
+    const at = performance.now(), { sim_ms: ms, version, app_on, ais, cloud, saved, room } = await (await fetch("../api/stats")).json();
     connect.here(ais ?? []);
+    now.saved = saved;
+    view.hear(room);
     if (cloud) account?.follow();
     $("version").textContent = now.version = version;
     if (ms < (now.ms ?? 0)) read = [];   // it was reset
@@ -234,13 +248,31 @@ async function put(file) {
 const opener = new Opener(now, show, put);
 opener.oncode = () => code && cover(code);
 new Project(now, opener);
-account = new Account(now, show, code, opener, () => settings(sound, connect.who(), () => { account.close(); connect.open(); }, (title, why) => opener.notice(title, [why], t("Got it"))));
+account = new Account(now, show, code, opener, () => settings(sound, connect.state(), () => { account.close(); connect.open(); }, placeName(account.is.compiles?.at), () => { account.close(); where.open(); }, (title, why) => opener.notice(title, [why], t("Got it"))));
 account.oncode = async () => { cover(code); await code.shown; };
 new Kodes(now, account);
+const sheet = new Sheet(), where = new Where(sheet, account);
+account.askWhere = () => where.ask();
+const projects = new Projects(sheet, account, opener, now);
+account.onprojects = () => projects.open();
 
 const seen = new Look(link, stage, world, now, () => $("status").hidden ? "" : $("status").textContent, shelf, code);
+// For the person's list: as it stands when it has settled, with all of it in view.
+if (opened?.kind === "project" && !opened.carried && !new URLSearchParams(location.search).has("unseen")) {
+  let on = 0;
+  const wait = setInterval(async () => {
+    // The app on for a while, not kodeOS as it starts.
+    if ((on = now.ready ? on + 1 : 0) < 3) return;
+    clearInterval(wait);
+    if (stage.byHand || shelf.open || code?.open || document.hidden) return;
+    const jpg = await seen.small();
+    if (jpg) fetch("../api/picture", { method: "POST", body: jpg }).catch(() => {});
+  }, 2500);
+}
 link.on("show", (to) => { cover(to.library ? shelf : to.code ? code : null); if (typeof to.library === "string") shelf.bring(to.library); });
 // In the app its menus change too, so it is the app that starts the page again (app/src/main.rs).
 link.on("language", () => { if (window.inApp) location.href = "kode-emu://language"; else location.reload(); });
+
+tidy(stage);
 
 window.kode = { stage, dot, world, link, now, cards, look, shelf, code };   // for the console, and the tests

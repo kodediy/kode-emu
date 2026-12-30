@@ -50,6 +50,7 @@ does, until it is stopped).
 
 import asyncio
 import os
+import re
 import struct
 import sys
 import zlib
@@ -116,6 +117,8 @@ async def main() -> int:
                 return off
         return None
 
+    nvs, busy = {}, [1]
+
     async def boot():
         # kodeOS, as it boots, adopts an app it finds in the mailbox.
         box = mailbox()
@@ -125,6 +128,8 @@ async def main() -> int:
             print(f"!N 4431 kaos.appmgr dev app '{app_name}' v1 adopted from the mailbox", flush=True)
             mode[0] = app_name
         print(f"I (629) app_init: Project name:     {mode[0]}", flush=True)
+        if mode[0] != "kodeos":
+            print("I (700) kcli console up", flush=True)
         if chips["writer"] is None:
             return
         to_chips(ld(9, b""))                                   # ChipReset
@@ -505,6 +510,18 @@ async def main() -> int:
                     flood_screen()
                     await chips["writer"].drain()
                 print("flooded", flush=True)
+            elif line.startswith("nvs_get ") and busy:       # one thing at a time, and it was at another
+                busy.pop()
+                print(">err code=4 msg=busy", flush=True)
+            elif m := re.fullmatch(r'nvs_get key="(\w+)"', line):    # what the app keeps, as kode-sdk's console says it
+                print(f'>|key="{m[1]}" ' + (f'value="{nvs[m[1]]}"' if m[1] in nvs else "state=unset"), flush=True)
+                print(">ok", flush=True)
+            elif m := re.fullmatch(r'nvs_set key="(\w+)" value="(.*)"', line):
+                nvs[m[1]] = m[2]
+                print(">ok", flush=True)
+            elif line == "restart":
+                print("fake: restart", flush=True)
+                await boot()
             elif line == "ping":
                 print("kode> ping", flush=True)
                 print(">|pong", flush=True)

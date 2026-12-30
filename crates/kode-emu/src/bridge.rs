@@ -267,6 +267,11 @@ const PART_POLL: Duration = Duration::from_millis(200);
 /// How long esp-emu has to answer a `part` command.
 const PART_WAIT: Duration = Duration::from_secs(2);
 
+/// A 125 kHz card's ID, as people write it.
+fn card_hex(id: [u8; 5]) -> String {
+    id.iter().map(|b| format!("{b:02X}")).collect()
+}
+
 fn j3_json(parts: &[crate::parts::Plugged]) -> Value {
     Value::Array(parts.iter().map(crate::parts::Plugged::json).collect())
 }
@@ -1337,6 +1342,8 @@ impl Bridge {
         page.put(Msg::Text(json!({"sd": st.sd_in}).to_string()));
         page.put(Msg::Text(json!({"j3_catalogue": crate::parts::catalogue()}).to_string()));
         page.put(Msg::Text(json!({"j3": j3_json(&st.j3)}).to_string()));
+        page.put(Msg::Text(json!({"nfc": st.nfc.as_ref().map(|(_, said)| said)}).to_string()));
+        page.put(Msg::Text(json!({"rfid": {"em4100": st.rfid.map(card_hex)}}).to_string()));
         if !st.part_state.is_empty() {
             page.put(Msg::Text(json!({"part_state": st.part_state}).to_string()));
         }
@@ -1690,8 +1697,7 @@ impl Bridge {
         if let Some(emu) = &st.emu {
             emu.input(Input::Rfid(card));
         }
-        let id = card.map(|c| c.iter().map(|b| format!("{b:02X}")).collect::<String>());
-        st.broadcast_json(json!({"rfid": {"em4100": id}}));
+        st.broadcast_json(json!({"rfid": {"em4100": card.map(card_hex)}}));
     }
 
     /// An NFC tag held to the antenna, or taken away: every page is told.

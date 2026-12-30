@@ -35,6 +35,7 @@ export class Cards {
       el("header", {}, el("div", { style: "flex:1" }, el("h2", {}, this.title(id)), note && el("p.note", {}, note)),
         el("button.shut", { onclick: () => this.open(null), "aria-label": t("Close") }, "✕")), ...inside);
     this.box.style.animation = "none"; void this.box.offsetWidth; this.box.style.animation = "";
+    this.tall = this.box.offsetHeight;   // its top stays where it is when something in it opens
     this.follow();
   }
 
@@ -58,7 +59,7 @@ export class Cards {
     const w = this.box.offsetWidth, h = this.box.offsetHeight, W = this.stage.host.clientWidth, H = this.stage.host.clientHeight;
     // On the side that leaves the middle of the table in sight, if it fits there.
     const fits = { right: right + 26 + w < W - 14, left: left - 26 - w > 14 }, outer = left + right < W ? "left" : "right";
-    const x = fits[outer] ? (outer === "left" ? left - 26 - w : right + 26) : fits.right ? right + 26 : Math.max(14, left - 26 - w), y = this.stage.onPage(c).y - h / 2;
+    const x = fits[outer] ? (outer === "left" ? left - 26 - w : right + 26) : fits.right ? right + 26 : Math.max(14, left - 26 - w), y = this.stage.onPage(c).y - this.tall / 2;
     this.box.style.translate = `${Math.round(x)}px ${Math.round(Math.min(Math.max(14, y), Math.max(14, H - h - 86)))}px`;
   }
 
@@ -88,9 +89,13 @@ export class Cards {
       };
       go();
     };
+    const hears = toggle(t("It can hear you"), now.ears.on, (on) => { now.ears.ask(on); why.textContent = ""; }), why = el("p.note");
+    now.ears.onchange = () => { hears.querySelector("button").setAttribute("aria-checked", String(now.ears.on)); why.textContent = now.ears.wrong ? t(now.ears.wrong) : ""; };
     const battery = () => link.battery(now.battery.percent, now.battery.usb);
     return [t("Touch its screen, press its buttons."), pad,
       el("button.soft.wide", { onclick: shake }, t("Shake it")),
+      now.near.box(),
+      hears, why,
       slider(t("Battery"), 0, 100, now.battery.percent, percent, (v) => { now.battery.percent = v; battery(); }),
       toggle(t("USB cable"), now.battery.usb, (on) => { now.battery.usb = on; battery(); }),
       toggle(t("microSD card inserted"), now.sd, (on) => link.ask({ sd: on })),

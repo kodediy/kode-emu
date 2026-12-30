@@ -17,8 +17,9 @@ cd "$(dirname "$0")/.."
 cad="$app/Contents/MacOS/solidcraft-cli"
 
 sign() {
-  if [ "$who" = - ]; then codesign --force --options runtime --sign - "$1"
-  else codesign --force --options runtime --timestamp --sign "$who" "$1"; fi
+  local it=$1; shift
+  if [ "$who" = - ]; then codesign --force --options runtime "$@" --sign - "$it"
+  else codesign --force --options runtime --timestamp "$@" --sign "$who" "$it"; fi
 }
 # Every program and library in it, wherever it is: Apple refuses the whole for one.
 programs() {
@@ -47,7 +48,7 @@ programs | while IFS= read -r f; do
   case "$f" in "$cad" | "$app/Contents/MacOS/kode-emu-app") continue ;; esac
   sign "$f"
 done
-sign "$app"
+sign "$app" --entitlements app/entitlements.plist
 codesign --verify --deep --strict "$app"
 programs | while IFS= read -r f; do
   how=$(codesign -dvv "$f" 2>&1)

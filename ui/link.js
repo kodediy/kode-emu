@@ -2,7 +2,7 @@
 // window asks of it. Frames are 'K' 'D', a type, a u32 length and the payload
 // (crates/kodedot-board/src/proto.rs); JSON carries the rest.
 
-const T = { SCREEN: 0x10, PANEL: 0x11, LED: 0x20, HAPTIC: 0x21, SOUND: 0x30, POSES: 0x50, TOUCH: 0x80, BUTTONS: 0x81, BATTERY: 0x83, MOTION: 0x8D };
+const T = { SCREEN: 0x10, PANEL: 0x11, LED: 0x20, HAPTIC: 0x21, SOUND: 0x30, MIC_ON: 0x31, MIC_OFF: 0x32, POSES: 0x50, TOUCH: 0x80, BUTTONS: 0x81, HEARS: 0x82, BATTERY: 0x83, MOTION: 0x8D };
 const BUTTON = { top: 1, bottom: 2, left: 4, right: 8, up: 16, down: 32 };
 export const SCREEN = { w: 410, h: 502 };
 /** What a "poses" is, in order: seven numbers a body, three a servo, two a motor, and seven for each knock (kode-physics' poses() and knocks()). */
@@ -31,7 +31,7 @@ export class Link extends EventTarget {
 
   json(j) {
     if ("state" in j) this.say("state", { state: j.state, detail: j.detail });
-    for (const k of ["console", "battery", "sd", "j3", "j3_catalogue", "part_state", "part_render", "look", "show", "language", "try", "ais"]) if (k in j) this.say(k, j[k]);
+    for (const k of ["console", "battery", "sd", "j3", "j3_catalogue", "part_state", "part_render", "look", "show", "language", "try", "ais", "nfc", "rfid", "ir"]) if (k in j) this.say(k, j[k]);
   }
 
   frames(buf) {
@@ -45,6 +45,8 @@ export class Link extends EventTarget {
       else if (type === T.LED) this.say("led", [v.getUint8(at), v.getUint8(at + 1), v.getUint8(at + 2)]);
       else if (type === T.HAPTIC) this.say("haptic", { strength: v.getUint8(at), ms: v.getUint16(at + 1, true) });
       else if (type === T.SOUND) this.say("sound", { rate: v.getUint32(at, true), ch: v.getUint8(at + 4), s: new Int16Array(buf.slice(at + 5, at + len)) });
+      else if (type === T.MIC_ON) this.say("mic", { on: true, rate: v.getUint32(at, true) });
+      else if (type === T.MIC_OFF) this.say("mic", { on: false });
       else if (type === T.POSES) this.say("poses", { ms: v.getFloat64(at, true), v: new Float32Array(buf.slice(at + 8, at + len)) });
     }
   }
@@ -90,6 +92,8 @@ export class Link extends EventTarget {
     this.frame(T.BUTTONS, new Uint8Array([next]));
   }
 
+  /** What the computer's microphone hears, at the rate it was asked for. */
+  hears(pcm) { this.frame(T.HEARS, pcm); }
   battery(percent, usb) { this.frame(T.BATTERY, new Uint8Array([percent, usb ? 1 : 0])); }
 
   /**

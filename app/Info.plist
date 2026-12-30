@@ -12,5 +12,8 @@
        names (DNS), and whatever an app talks to at home. -->
   <key>NSLocalNetworkUsageDescription</key>
   <string>The Kode Dot on the table uses this Mac's network: it looks up names on your router, and its app may talk to other devices at home.</string>
+  <!-- Asked for by macOS only once the person lets the Kode Dot hear, on its card. -->
+  <key>NSMicrophoneUsageDescription</key>
+  <string>The Kode Dot on the table hears through this Mac's microphone while you let it, on its card.</string>
 </dict>
 </plist>

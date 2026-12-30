@@ -292,6 +292,10 @@ The window's **125 kHz card** holds one: type its 10-hex-digit ID and
 **Hold**, **Take away** to remove it. kode-sdk's `rfid_read` example reads it
 with TOP. Writing a T5577 and playing an ID as a tag are not modelled.
 
+On the new table (`/ui/`) the tag, the card and the remote are on the Kode
+Dot's own card, and so is **It can hear you**, which gives it the computer's
+microphone; it is off until you turn it on.
+
 ## An NFC tag
 
 The Kode Dot's NFC reader is an ST25R3916B on SPI, which kode-sdk drives

@@ -5,8 +5,11 @@ name: app
 
 on:
   workflow_dispatch:
+  # Once for each version, which is when its number changes: GitHub's Macs are few,
+  # and each run that waits too long for one ends as a failure and an email.
   push:
-    branches: ["claude/project-thread-modqqp", "claude/project-thread-0bwce9", "claude/project-thread-40gcu6", "claude/project-thread-qeovt6"]
+    branches: ["claude/project-thread-modqqp"]
+    paths: ["app/Cargo.toml"]
 
 concurrency:
   group: app-${{ github.ref }}

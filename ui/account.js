@@ -10,9 +10,9 @@ const HOME = "https://app.kode.diy";
 const CLOUD = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18.5a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 11a3.8 3.8 0 0 1-.5 7.5z"/><path d="m9.7 13.6 2.3-2.3 2.3 2.3M12 11.5v5"/></svg>';
 
 export class Account {
-  /** @show says how it goes; @code is the open project's, if one is; @opener has the notices. */
-  constructor(now, show, code, opener) {
-    Object.assign(this, { now, show, code, opener, is: {}, me: $("me"), box: $("profile") });
+  /** @show says how it goes; @code is the open project's, if one is; @opener has the notices; @settings makes what goes under all of it. */
+  constructor(now, show, code, opener, settings) {
+    Object.assign(this, { now, show, code, opener, settings, is: {}, me: $("me"), box: $("profile") });
     this.me.onclick = () => (this.box.hidden ? this.open() : this.close());
     if (code) {
       this.make = el("button.make", { onclick: () => this.compile() });
@@ -92,7 +92,7 @@ export class Account {
       el("p", {}, t("Compile your apps without installing anything.")),
       wrong ? el("p.wrong", { role: "alert" }, wrong) : "",
       el("button.go", { onclick: () => this.enter() }, t("Sign in with the browser")),
-    ]));
+    ]), this.settings());
     this.box.hidden = false;
     this.box.querySelector(".go, nav > *").focus({ focusVisible: false });
   }

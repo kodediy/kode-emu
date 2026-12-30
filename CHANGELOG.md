@@ -8,6 +8,15 @@ change how kode-emu is used, and says so here.
 
 ### Changed
 
+- **The bar at the bottom has only the places**: the table, the code and the
+  library. The rest is where it belongs: the project's name, at the top left,
+  opens another one or a recent one; the AI agent and the account are at the top
+  right, with the sound and the language in the account's menu; and the table's
+  own, which look at the Kode Dot or at everything, start again and open
+  Advanced, are in a column at its side. Where a new button goes is in
+  [docs/WINDOW.md](docs/WINDOW.md).
+- **The Mac app remembers whether it sounds**: it forgot it each time it was
+  closed.
 - **Runs on esp-emu 1.7.0.** With 1.6.0 the link to the C5 could hang when an
   app started right after it was installed, and the app had no WiFi.
 - **An app that uses the network is on WiFi some 4 s after it starts**, also when
@@ -83,7 +92,7 @@ change how kode-emu is used, and says so here.
   to install. A project's `hardware/design/<name>.sc` is the original. What is
   seen, what each piece touches with, its weight and its joints are taken from
   it as the project opens, when it has changed.
-- **Connect an AI**, a button in the window: it finds the AIs on this computer
+- **Connect your AI agent**, a button in the window: it finds the AIs on this computer
   (Claude, Claude Code, ChatGPT and Codex, Google Antigravity, Cursor, VS Code)
   and puts kode-emu in the settings of the one you press, with a copy of them
   as they were beside them. The window says which AI is connected and what it

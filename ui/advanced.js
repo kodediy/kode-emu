@@ -1,9 +1,8 @@
 // What is under the bonnet, out of the way until it is asked for: the pace,
-// the servos' numbers, what the physics sees, the Kode Dot's console, and the
-// window's language.
+// the servos' numbers, what the physics sees and the Kode Dot's console.
 
 import { el, toggle } from "./make.js";
-import { idOf, language, languages, num, t } from "./words.js";
+import { idOf, num, t } from "./words.js";
 
 const KEPT = 1500;
 
@@ -20,7 +19,6 @@ export class Advanced {
     const cells = servos.map((s) => { const c = [0, 1, 2].map(() => el("td")); rows.append(el("tr", {}, el("td", {}, idOf(now, s.part)), ...c)); return c; });
     box.append(...[
       el("h2", {}, t("Advanced"), el("button", { onclick: () => this.show(false), "aria-label": t("Close") }, "✕")),
-      this.languages(),
       el("div.facts", {}, paceBox, fpsBox, clockBox),
       servos.length ? el("table", {}, el("thead", {}, el("tr", {}, ...["Servo", "target", "now", "force"].map((h) => el("th", {}, t(h))))), rows) : null,
       world ? el("div", {}, el("h3", {}, t("Show")),
@@ -45,22 +43,6 @@ export class Advanced {
         c[0].textContent = `${num(to * 180 / Math.PI, 1)}°`; c[1].textContent = `${num(is * 180 / Math.PI, 1)}°`; c[2].textContent = `${num(force * 1000)} mN·m`;
       });
     });
-  }
-
-  /** The language to choose. kode-emu keeps it, and tells every page to start again in it (main.js). */
-  languages() {
-    const pick = el("select", { "aria-label": t("Language") }, ...Object.entries(languages).map(([code, name]) => el("option", { value: code, lang: code }, name)));
-    pick.value = language;
-    pick.onchange = async () => {
-      try {
-        const r = await fetch("../api/language", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ language: pick.value }) });
-        if (!r.ok) throw new Error((await r.json()).error);
-      } catch (e) {
-        pick.value = language;
-        this.wrong?.(t("Language"), t("The language could not be changed: {x}", e.message));
-      }
-    };
-    return el("div.row.language", {}, el("span", {}, t("Language")), pick);
   }
 
   show(on) { this.box.hidden = !on; this.onshow?.(on); if (on) this.log.scrollTop = this.log.scrollHeight; }

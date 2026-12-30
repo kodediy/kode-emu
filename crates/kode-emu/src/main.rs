@@ -36,6 +36,7 @@ use kodedot_usb::{usbhost, usblink};
 mod parts;
 mod pins;
 mod project;
+mod remember;
 mod review;
 mod run;
 mod sdcard;

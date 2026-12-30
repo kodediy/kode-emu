@@ -9,7 +9,6 @@ const BEHIND_S = 0.034;
 const JUMP = 25;
 /** Opened by kode-emu for its pictures alone: nobody is there to hear it. */
 const UNSEEN = globalThis.location && new URLSearchParams(location.search).has("unseen");
-const KEPT = "kode-emu.sound";
 
 /** Makes, of where everything is, what foley.js needs: how fast each motor turns, and what hit what. */
 export class Ear {
@@ -51,7 +50,6 @@ export class Sound {
   constructor(link) {
     this.link = link;
     this.is = true;
-    try { this.is = localStorage.getItem(KEPT) !== "off"; } catch { /* a page may have none */ }
     if (UNSEEN) return;
     link.on("sound", ({ rate, ch, s }) => { if (this.on) this.speaker?.port.postMessage({ rate, ch, s }, [s.buffer]); });
     // Most browsers let a page make no sound before the person has touched it.
@@ -82,7 +80,11 @@ export class Sound {
   set on(on) {
     this.is = on;
     this.tell({ on });
-    try { localStorage.setItem(KEPT, on ? "on" : "off"); } catch { /* as above */ }
+  }
+  /** As the person chooses: kode-emu keeps it for the next time. */
+  choose(on) {
+    this.on = on;
+    fetch("../api/sound", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ on }) }).catch(() => { /* it is so this time */ });
   }
 
   async start() {

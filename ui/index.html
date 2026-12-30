@@ -15,20 +15,23 @@
 <section id="library" hidden></section>
 <section id="code" hidden></section>
 
-<header id="about" hidden><h1></h1><p></p></header>
+<header id="about" hidden><h1><button id="project" aria-haspopup="dialog"></button></h1><p></p></header>
+<section id="projects" role="dialog" hidden></section>
 <div id="status" role="status" hidden></div>
 <div id="name" hidden></div>
 <section id="card" hidden></section>
 
 <section id="tries" role="status" hidden></section>
 
-<button id="mine" aria-expanded="false" aria-controls="kodes" hidden></button>
+<!-- Who and what is connected. -->
+<div id="corner"><button id="mine" aria-expanded="false" aria-controls="kodes" hidden></button><button id="agents"></button><button id="me" hidden></button></div>
 <section id="kodes" role="dialog" aria-label="Kodes" hidden></section>
-<button id="me" hidden></button>
 <section id="profile" role="dialog" aria-label="Kode" hidden></section>
 <small id="version"></small>
 <button id="restart-update" hidden></button>
+<!-- The bar has the places, and nothing else: docs/WINDOW.md says where the rest goes. -->
 <nav id="dock"></nav>
+<nav id="tools"></nav>
 <section id="notice" role="alert" hidden></section>
 <section id="ais" role="dialog" aria-label="AI" hidden></section>
 <div id="drop" hidden></div>

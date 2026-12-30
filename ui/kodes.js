@@ -73,17 +73,17 @@ export class Kodes {
   draw() {
     const { does, pct } = this.going, [svg, name, lamp] = this.me.children;
     svg.setAttribute("aria-hidden", "true");
-    name.textContent = does ? this.doing(this.going) : t("My Kode Dot");
+    name.textContent = does && pct != null ? percent(pct) : t("My Kode Dot");
     const there = this.all?.some((k) => k.online);
     lamp.className = `there${does ? " busy" : there ? " on" : ""}`;
-    this.me.title = does ? "" : there ? t("Online") : t("Offline");
+    this.me.title = does ? this.doing(this.going) : `${t("My Kode Dot")}: ${(there ? t("Online") : t("Offline")).toLowerCase()}`;
     if (this.box.hidden) return;
     // What is pressed stays pressed: the list is only made again when it says something else.
     const says = JSON.stringify([this.who, this.all, this.wrong, this.going, this.now.opened?.app, this.now.opened?.title]);
     if (says === this.says && this.box.childElementCount) return;
     this.says = says;
     const held = this.box.contains(document.activeElement) && document.activeElement.dataset.of;
-    this.box.replaceChildren(...this.inside(does, pct));
+    this.box.replaceChildren(...this.inside());
     if (held) this.box.querySelector(`[data-of="${CSS.escape(held)}"]`)?.focus({ focusVisible: false });
   }
 

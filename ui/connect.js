@@ -14,20 +14,33 @@ export class Connect {
     Object.assign(this, { now, show, box: document.getElementById("ais"), told: {} });
     now.ais = [];
     link.on("ais", (ais) => this.here(ais));
+    this.button = document.getElementById("agents");
+    this.button.onclick = () => this.open();
     addEventListener("keydown", (e) => { if (e.key === "Escape") this.close(); });
+    addEventListener("pointerdown", (e) => { if (!this.box.hidden && !this.box.contains(e.target) && !this.button.contains(e.target)) this.close(); }, { capture: true });
+    this.name();
   }
 
   /** The AIs that are here now, as kode-emu says every little while. */
   here(ais) {
     if (JSON.stringify(ais) === JSON.stringify(this.now.ais)) return;
     this.now.ais = ais;
-    this.onhere?.(this.who());
+    this.name();
     this.show();
     if (!this.box.hidden && this.list) this.draw();
   }
 
   /** Who is here, by name; null, nobody. */
   who() { return [...new Set(this.now.ais.map((a) => a.name || t("An AI")))].join(", ") || null; }
+
+  /** On its button: whether one is here, and which, to whoever points at it. */
+  name() {
+    const who = this.who();
+    this.button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3.5 12 9l5.5 2-5.5 2-2 5.5L8 13l-5.5-2L8 9z"/><path d="M18.5 3v4M16.5 5h4M18.5 16v4M16.5 18h4"/></svg>';
+    this.button.append(el("span", {}, who ? t("Agent connected") : t("Connect your AI agent")));
+    this.button.title = who ?? t("Connect your AI agent");
+    this.button.classList.toggle("here", !!who);
+  }
 
   /** What an AI is doing, in words, if any does anything. */
   doing() {
@@ -82,7 +95,7 @@ export class Connect {
     const say = t("Read Kode Emu's guide and make me something for the Kode Dot: open it in Kode Emu and test it until it works.");
     const config = other && JSON.stringify(other, null, 2);
     this.box.replaceChildren(...[
-      el("header", {}, el("h2", {}, t("Connect an AI")), el("button.shut", { onclick: () => this.close(), "aria-label": t("Close") }, "✕")),
+      el("header", {}, el("h2", {}, t("Connect your AI agent")), el("button.shut", { onclick: () => this.close(), "aria-label": t("Close") }, "✕")),
       el("p", {}, t("It opens what it makes on this table and tests it, and you see it here.")),
       failed ? el("p.wrong", {}, failed) : ais.length ? el("ul", {}, ...ais.map((a) => this.row(a))) : el("p", {}, t("Kode Emu found no AI that it knows on this computer.")),
       ais.some((a) => a.is === "on") ? el("div.ask", {}, el("small", {}, t("Then ask it, in its own window:")), el("q", {}, say), this.copied(say, t("Copy"))) : null,

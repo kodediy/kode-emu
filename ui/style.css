@@ -27,15 +27,25 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 /* With Advanced open, all the rest makes room for it. */
 .wide #table { right: 434px; }
 .wide #dock, .wide #status { left: calc(50% - 217px); }
-.wide #dock span { display: none; }
-@media (max-width: 1300px) { .wide #about { opacity: 0; } }
+.wide :is(#corner, #tools) { right: 456px; }
+@media (max-width: 1300px) { .wide #about p { opacity: 0; } }
 
 #version { position: absolute; left: 14px; bottom: 12px; font-size: 11px; color: var(--kode-text-muted); opacity: .8; }
 /* A newer Kode Emu is here, and waits for the person or for the app to close. */
 #restart-update { position: absolute; left: 14px; bottom: 32px; padding: 7px 14px; border-radius: 99px; background: var(--kode-bold-yellow); color: var(--kode-soft-black); font-size: 13px; font-weight: 700; box-shadow: var(--shade); animation: pop .22s var(--ease); }
-#about { transition: opacity .25s; position: absolute; left: 28px; top: 24px; max-width: 300px; pointer-events: none; }
-#about h1 { margin: 0; font-size: 26px; font-weight: 800; letter-spacing: -.01em; }
-#about p { margin: 4px 0 0; color: var(--kode-text-muted); }
+/* What sits at a corner of the table: the project, what is connected, the table's own. */
+#project, #corner > button { height: 40px; border-radius: 99px; background: var(--paper); box-shadow: var(--shade); font-weight: 600; white-space: nowrap; }
+:is(#project, #corner, #tools) svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+#about { position: absolute; left: 22px; top: 20px; pointer-events: none; }
+#about h1 { margin: 0; font-size: 16px; }
+#about p { max-width: 280px; margin: 9px 0 0 8px; color: var(--kode-text-muted); transition: opacity .25s; }
+#project { display: flex; align-items: center; gap: 6px; max-width: 300px; padding: 0 12px 0 18px; font-weight: 700; overflow: hidden; pointer-events: auto; }
+#projects { position: absolute; left: 22px; top: 70px; width: 270px; max-height: calc(100vh - 170px); overflow: auto; padding: 10px 18px; border-radius: 22px; background: var(--paper); box-shadow: var(--shade); transform-origin: 10% 0; animation: pop .22s var(--ease); z-index: 1; }
+#projects button { display: flex; justify-content: space-between; gap: 12px; width: 100%; padding: 8px 0; font-weight: 600; text-align: left; overflow-wrap: anywhere; }
+#projects button:hover { color: var(--kode-link); }
+#projects kbd { font: inherit; font-weight: 400; color: var(--kode-text-muted); }
+#projects div { margin-top: 6px; padding-top: 6px; border-top: 1px solid #19191914; }
+:is(#projects, #profile) h3 { margin: 4px 0 2px; font-size: 12.5px; font-weight: 600; color: var(--kode-text-muted); }
 
 #status, #name { position: absolute; background: var(--kode-soft-black); color: var(--paper); border-radius: 99px; pointer-events: none; }
 #status { left: 50%; top: 24px; transform: translateX(-50%); padding: 9px 18px; display: flex; gap: 10px; align-items: center; box-shadow: var(--shade); }
@@ -119,10 +129,7 @@ input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 20px;
 .pad.held { cursor: grabbing; }
 .pad.held span { opacity: 0; }
 
-#about.away { opacity: 0; }
-#about.over { left: 14px; top: 14px; max-width: 270px; padding: 13px 18px 14px; border-radius: 22px; background: var(--paper); box-shadow: var(--shade); }
-#about.over h1 { font-size: 20px; }
-#about.over p:empty { display: none; }
+#about.away p { opacity: 0; }
 .bar { height: 8px; border-radius: 9px; background: #1919191a; margin-top: 8px; overflow: hidden; }
 .bar i { display: block; height: 100%; border-radius: 9px; background: var(--kode-bold-yellow); }
 .dial { display: block; width: 100%; margin-top: 8px; }
@@ -138,19 +145,19 @@ input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 20px;
 #dock button:active { scale: .95; }
 #dock button[aria-pressed=true] { background: var(--kode-soft-black); color: var(--paper); }
 #dock svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
-#dock hr { width: 1px; border: 0; margin: 7px 5px; background: #19191922; }
-@media (max-width: 1240px) { #dock button.view span, #dock button.quiet span, #dock .ai span { display: none; } }
-.over #dock button span { display: inline !important; }
+/* The table's own, in a column at its side: what they are is said to whoever points at them. */
+#tools { position: absolute; right: 22px; top: 50%; translate: 0 -50%; display: flex; flex-direction: column; gap: 2px; padding: 5px; border-radius: 24px; background: var(--paper); box-shadow: var(--shade); }
+#tools hr { width: 20px; height: 1px; border: 0; margin: 4px auto; background: #19191922; }
+#tools button { padding: 11px; border-radius: 50%; line-height: 0; transition: background .12s, scale .12s; }
+#tools button:hover { background: #1919190f; }
+#tools button:active { scale: .95; }
+#tools button[aria-pressed=true] { background: var(--kode-soft-black); color: var(--paper); }
+#tools span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
 #advanced {
   position: absolute; right: 14px; top: 14px; bottom: 14px; width: min(420px, calc(100vw - 28px)); display: flex; flex-direction: column; gap: 16px;
   padding: 20px; border-radius: 24px; background: var(--kode-soft-black); color: var(--kode-light-grey); animation: slide .22s ease-out;
 }
-#advanced .language { margin: 0; }
-#advanced select { appearance: none; -webkit-appearance: none; border: 0; padding: 7px 34px 7px 16px; border-radius: 99px; font: inherit; font-weight: 600; color: inherit; cursor: pointer;
-  background: #F7F4EF1a no-repeat right 14px center / 10px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23DED7CD' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
-#advanced select:hover { background-color: #F7F4EF2b; }
-#advanced option { color: var(--kode-soft-black); }
 @keyframes slide { from { transform: translateX(40px); opacity: 0; } }
 #advanced h2 { margin: 0; font-size: 18px; display: flex; justify-content: space-between; }
 #advanced h3 { margin: 0 0 6px; font-size: 12px; font-weight: 600; color: #8E8A84; }
@@ -186,14 +193,24 @@ input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 20px;
 #notice .at { font: 12.5px/1.5 ui-monospace, "SF Mono", Menlo, monospace; padding: 10px 12px; border-radius: 12px; background: #1919190d; white-space: pre-wrap; }
 #notice .go { background: var(--kode-bold-yellow); font-weight: 700; padding: 8px 15px; border-radius: 99px; }
 /* The Kode account: at the top right of the table, and under Compile in the code. */
-#me { position: absolute; right: 22px; top: 20px; display: flex; align-items: center; gap: 9px; height: 40px; max-width: 220px; padding: 0 16px; border-radius: 99px; background: var(--paper); box-shadow: var(--shade); font-weight: 600; }
-#me span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#me.in { padding: 0 15px 0 5px; }
+#corner { position: absolute; right: 22px; top: 20px; display: flex; gap: 8px; }
+#corner > button { display: flex; align-items: center; gap: 8px; max-width: 220px; padding: 0 16px; }
+#agents.here svg { fill: var(--kode-bold-yellow); }
+#agents.here::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #3FA66B; }
+@media (max-width: 1060px) { #agents span { display: none; } }
+@media (max-width: 1500px) { .wide #agents span { display: none; } }
+@media (max-width: 1000px) { .wide #corner { display: none; } .wide #status { top: 74px; } }
+/* In the code it is part of the bar over the file, and with a part in the hand its sheet is there. */
+#code #corner { position: static; gap: 0; margin-block: -4px; color: var(--kode-text); user-select: none; -webkit-user-select: none; }
+#code #corner > button { background: none; box-shadow: none; }
+#code #corner #me { padding-right: 6px; }
+body:has(#library.held) #corner { display: none; }
+#corner span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#corner > #me.in { padding: 0 15px 0 5px; }
 .face { flex: none; display: grid; place-content: center; width: 30px; height: 30px; border-radius: 50%; background: var(--kode-soft-black); color: var(--kode-bold-yellow); font-weight: 800; font-size: 14px; }
-.wide #me, .wide #profile { right: 456px; }
-.over #me { display: none; }
-#profile { position: absolute; right: 22px; top: 70px; width: min(300px, calc(100vw - 28px)); padding: 18px 20px; border-radius: 22px; background: var(--paper); box-shadow: var(--shade); transform-origin: 90% 0; animation: pop .22s var(--ease); }
-.over #profile { right: 24px; top: 66px; }
+.wide :is(#profile, #ais) { right: 456px; }
+#profile { z-index: 1; position: absolute; right: 22px; top: 70px; width: min(300px, calc(100vw - 28px)); padding: 18px 20px; border-radius: 22px; background: var(--paper); box-shadow: var(--shade); transform-origin: 90% 0; animation: pop .22s var(--ease); }
+.over :is(#profile, #ais) { right: 24px; top: 66px; }
 #profile h2 { margin: 0; font-size: 18px; font-weight: 700; line-height: 1.2; overflow-wrap: anywhere; }
 #profile p { margin: 6px 0 0; }
 #profile .wrong { color: #A33B3F; }
@@ -204,10 +221,15 @@ input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 20px;
 #profile nav { margin-top: 14px; padding-top: 6px; border-top: 1px solid #19191914; }
 #profile nav > * { display: block; width: 100%; padding: 8px 0; text-align: left; font-weight: 600; color: inherit; text-decoration: none; }
 #profile nav > :hover { color: var(--kode-link); }
-/* Connecting an AI, over its button. */
+#profile .settings { margin-top: 12px; padding-top: 8px; border-top: 1px solid #19191914; }
+#profile .row { margin: 0; padding: 6px 0; font-weight: 600; }
+#profile select { appearance: none; -webkit-appearance: none; border: 0; padding: 6px 30px 6px 14px; border-radius: 99px; font: inherit; color: inherit; cursor: pointer;
+  background: #1919190d no-repeat right 13px center / 10px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23191919' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
+#profile select:hover { background-color: #19191917; }
+/* Connecting an AI, under its button. */
 #ais {
-  position: absolute; left: 50%; bottom: 84px; translate: -50% 0; width: min(420px, calc(100vw - 28px)); max-height: calc(100vh - 110px); overflow: auto;
-  padding: 18px 20px; border-radius: 22px; background: var(--paper); box-shadow: var(--shade); transform-origin: 50% 100%; animation: pop .22s var(--ease); user-select: text; -webkit-user-select: text;
+  position: absolute; right: 22px; top: 70px; width: min(420px, calc(100vw - 28px)); max-height: calc(100vh - 90px); overflow: auto;
+  padding: 18px 20px; border-radius: 22px; background: var(--paper); box-shadow: var(--shade); transform-origin: 70% 0; animation: pop .22s var(--ease); z-index: 1; user-select: text; -webkit-user-select: text;
 }
 #ais header { display: flex; align-items: start; gap: 8px; }
 #ais h2 { margin: 0; flex: 1; font-size: 18px; font-weight: 700; line-height: 1.2; }
@@ -231,8 +253,6 @@ input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 20px;
 #ais details { margin-top: 12px; }
 #ais summary { cursor: pointer; font-weight: 600; }
 #ais pre { margin: 8px 0; padding: 10px 12px; border-radius: 12px; background: #1919190d; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
-#dock .ai.here svg { fill: var(--kode-bold-yellow); }
-#dock .ai span { max-width: 190px; overflow: hidden; text-overflow: ellipsis; }
 #drop {
   position: absolute; inset: 14px; display: grid; place-content: center; border-radius: 28px; border: 3px dashed var(--kode-bold-yellow);
   background: #191919b8; color: var(--paper); font-size: 22px; font-weight: 700; text-align: center; pointer-events: none;
@@ -258,8 +278,7 @@ input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 20px;
 #library > header p { margin: 4px 0 0; color: var(--kode-text-muted); }
 #library.held > header, #library.moved > header { opacity: 0; }
 /* What is of the project's table goes with it. */
-.over :is(#about, #tries, #card, #name, #dock .of-table) { display: none; }
-body:not(.over) #dock .back { display: none; }
+.over :is(#about, #tries, #card, #name, #tools, #agents) { display: none; }
 #library .tags, #library .spots { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
 #library .tags button { position: absolute; left: 0; top: 0; padding: 5px 12px; border-radius: 99px; background: var(--kode-soft-black); color: var(--paper); font-size: 13px; font-weight: 600; white-space: nowrap; pointer-events: auto; transition: opacity .2s, background .12s, color .12s; }
 #library .tags button.on { background: var(--kode-bold-yellow); color: var(--kode-soft-black); }
@@ -362,13 +381,16 @@ body:not(.over) #dock .back { display: none; }
 }
 
 /* The person's own Kodes: its button in the row at the top right, and the list under it. */
-#mine { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 16px; border-radius: 99px; background: var(--paper); box-shadow: var(--shade); font-weight: 600; white-space: nowrap; }
-#mine svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
-#mine[aria-expanded=true] { background: var(--kode-soft-black); color: var(--paper); }
+@media (max-width: 1060px) { #mine span { display: none; } }
+@media (max-width: 1500px) { .wide #mine span { display: none; } }
+
+:is(#corner, #code #corner) > #mine[aria-expanded=true] { background: var(--kode-soft-black); color: var(--paper); }
+#code #corner > #mine { height: 32px; margin: 4px 6px 4px 0; }
 .there { width: 9px; height: 9px; border-radius: 50%; background: #B9B1A8; flex: none; }
 .there.on { background: #35A15A; }
 .there.busy { background: var(--kode-bold-yellow); animation: beat .7s ease-in-out infinite alternate; }
-#kodes { position: absolute; right: 22px; top: 70px; width: min(350px, calc(100vw - 28px)); max-height: calc(100vh - 170px); overflow: auto; padding: 18px 20px; border-radius: 22px; background: var(--paper); box-shadow: var(--shade); transform-origin: 40% 0; animation: pop .22s var(--ease); }
+#kodes { z-index: 1; position: absolute; right: 22px; top: 70px; width: min(350px, calc(100vw - 28px)); max-height: calc(100vh - 170px); overflow: auto; padding: 18px 20px; border-radius: 22px; background: var(--paper); box-shadow: var(--shade); transform-origin: 40% 0; animation: pop .22s var(--ease); }
+.over #kodes { right: 24px; top: 66px; }
 .wide #kodes { right: 456px; }
 #kodes h2 { margin: 0; font-size: 18px; font-weight: 700; line-height: 1.25; overflow-wrap: anywhere; }
 #kodes p { margin: 6px 0 0; }

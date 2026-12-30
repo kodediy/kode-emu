@@ -163,7 +163,7 @@ pub async fn run(a: Args) -> i32 {
         sdk: a.sdk.clone(),
         j3: a.j3.clone(),
         table: a.table.clone(),
-        about: a.about.clone(),
+        about: a.about.clone().inspect(crate::remember::opened),
         app: a.app.clone(),
         journal: Arc::new(crate::journal::Journal::begin()),
     });

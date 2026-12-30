@@ -33,6 +33,7 @@ for (const way of ["schematic", "copper", "solid"]) {
   writeFileSync(join(out, `${way}.there`), "");
   await until("its picture is taken", () => !existsSync(join(out, `${way}.there`)), 30);
 }
+console.log("a picture of it takes, in ms:", (await json("api/look")).draw_ms);
 writeFileSync(join(out, "board-look.jpg"), Buffer.from(await (await fetch(`${url}api/look.jpg`)).arrayBuffer()));
 
 const file = join(folder, readdirSync(folder).find((f) => f.endsWith(".kicad_pcb")));

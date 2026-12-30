@@ -1,10 +1,7 @@
 {
   "part": "kode:resistor",
-  "name": {"en": "Resistor", "es": "Resistencia"},
-  "summary": {
-    "en": "Lets less current through, such as the one a LED can take.",
-    "es": "Deja pasar menos corriente, como la que aguanta un LED."
-  },
+  "name": "Resistor",
+  "summary": "Lets less current through, such as the one a LED can take.",
   "kind": "passive",
   "provisional": true,
   "model": null,

@@ -2,6 +2,7 @@
 
 import { Look } from "./look.js";   // first: it hears what goes wrong in the rest
 import * as THREE from "three";
+import { Account } from "./account.js";
 import { Advanced } from "./advanced.js";
 import { Cards } from "./cards.js";
 import { Code } from "./code.js";
@@ -59,6 +60,8 @@ const dot = new Dot(stage, link, x * 1000, -y * 1000);
 if (world) link.on("poses", (p) => world.hear(p));
 const advanced = new Advanced(stage, link, world, now);
 new Tries(link);
+/** The Kode account, and compiling in it: made with the code, at the end. */
+let account = null;
 const connect = new Connect(link, now, () => show());
 listen();
 Opener.follow(link, now);
@@ -70,7 +73,7 @@ if (rides) (dot.seat = (group) => world.place(rides, group))(dot.group);
 // With no pose heard yet, the bodies are where the scene starts: the first pose comes with the clock.
 if (world) {
   stage.scene.updateMatrixWorld(true);
-  world.wires = new Wires(world, dot, (lines) => opener.notice(t("There is something to know about the wires"), lines.map(([text, ...x]) => said({ text, with: x })), t("Got it")));
+  world.wires = new Wires(world, dot, (lines) => opener.notice(t("There's something you should know about the wires"), lines.map(([text, ...x]) => said({ text, with: x })), t("Got it")));
   stage.moving.push(() => world.wires.follow());
 }
 
@@ -176,7 +179,7 @@ $("dock").append(...[
 window.onnewer = () => {
   const b = $("restart-update");
   b.textContent = t("Restart and update");
-  b.title = t("Kode Emu {x} is here. If you do not press, it is put in place when you close the app.", window.newer);
+  b.title = t("Kode Emu {x} is ready. If you don't click, it installs when you close the app.", window.newer);
   b.onclick = () => { b.disabled = true; location.href = `kode-emu://update?open=${encodeURIComponent(now.opened?.path ?? "")}`; };
   b.hidden = false;
 };
@@ -184,19 +187,20 @@ if (window.newer) window.onnewer();
 
 // ---- How it goes ----
 
-function status(text, act) {
+function status(text, act, kind = act ? "bad" : "") {
   const s = $("status");
   s.hidden = !text;
-  s.className = act ? "bad" : "";
+  s.className = kind;
   s.replaceChildren(text ?? "", ...(act ? [act] : []));
 }
 function turnOn() { return el("button", { onclick: () => link.ask({ power: "on" }) }, t("Turn on")); }   // a state can come before this line runs
 function show() {
   if (now.opening) status(t("Opening {x}…", now.opening));
-  else if (now.state === "lost") status(t("Lost the emulator; looking for it…"));
+  else if (now.state === "lost") status(t("Lost the emulator. Reconnecting…"));
+  else if (account?.doing()) status(account.doing(), account.stops(), "asks");
   else if (now.state === "crashed") status(t("The app crashed"), turnOn());
   else if (now.state === "off" && now.known) status(t("The Kode Dot is off"), turnOn());
-  else if (!now.ready) status(t(now.putting ? "Putting the app in…" : "Turning the Kode Dot on…"));
+  else if (!now.ready) status(t(now.putting ? "Installing the app…" : "Turning the Kode Dot on…"));
   else if (connect.doing()) status(connect.doing());
   else if (now.pace && now.pace < 0.85) status(t("Slower than a real one: {x}×", num(now.pace, 1)));
   else status(null);
@@ -217,8 +221,9 @@ function listen() {
 let read = [];
 setInterval(async () => {
   try {
-    const at = performance.now(), { sim_ms: ms, version, app_on, ais } = await (await fetch("../api/stats")).json();
+    const at = performance.now(), { sim_ms: ms, version, app_on, ais, cloud } = await (await fetch("../api/stats")).json();
     connect.here(ais ?? []);
+    if (cloud) account?.follow();
     $("version").textContent = now.version = version;
     if (ms < (now.ms ?? 0)) read = [];   // it was reset
     now.ms = ms;
@@ -242,6 +247,10 @@ async function put(file) {
   return (await r.json()).error;
 }
 const opener = new Opener(now, show, put);
+opener.oncode = () => code && cover(code);
+account = new Account(now, show, code, opener);
+account.oncode = async () => { cover(code); await code.shown; };
+advanced.wrong = (title, why) => opener.notice(title, [why], t("Got it"));
 
 const seen = new Look(link, stage, world, now, () => $("status").hidden ? "" : $("status").textContent, shelf, code);
 link.on("show", (to) => cover(to.library ? shelf : to.code ? code : null));

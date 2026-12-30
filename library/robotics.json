@@ -1,10 +1,7 @@
 {
   "part": "kode:robotics",
-  "name": {"en": "Robotics module", "es": "Módulo Robotics"},
-  "summary": {
-    "en": "Plugs into the Kode Dot and moves two TT motors and a servo, with room for sensors.",
-    "es": "Se enchufa al Kode Dot y mueve dos motores TT y un servo, con sitio para sensores."
-  },
+  "name": "Robotics module",
+  "summary": "Plugs into the Kode Dot and moves two TT motors and a servo, with room for sensors.",
   "kind": "module",
   "provisional": false,
   "model": "robotics-module.glb",
@@ -31,8 +28,8 @@
   ],
   "options": {},
   "figures": {
-    "weight": {"value": 20, "unit": "g", "origin": "estimate", "source": {"en": "Not weighed yet", "es": "Sin pesar todavía"}},
-    "motor_current": {"value": 0.4, "unit": "A", "origin": "datasheet", "source": {"en": "Kode's schematic", "es": "Esquema de Kode"}}
+    "weight": {"value": 20, "unit": "g", "origin": "estimate", "source": "Not weighed yet"},
+    "motor_current": {"value": 0.4, "unit": "A", "origin": "datasheet", "source": "Kode's schematic"}
   },
   "shapes": [{"type": "box", "pos": [0, 0, 0.00293], "size": [0.0235, 0.0226, 0.006]}]
 }

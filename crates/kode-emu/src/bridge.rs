@@ -616,6 +616,8 @@ pub struct Bridge {
     table: std::sync::OnceLock<crate::table::Table>,
     /// Something else to run instead, for whoever runs this.
     next: tokio::sync::watch::Sender<Option<Arc<crate::open::Opened>>>,
+    /// Compiling in Kode's cloud, and the account it is done in.
+    pub cloud: Arc<crate::cloud::Desk>,
     /// This run's own number: a page that finds another one starts again.
     pub run: u64,
     /// The computer at the other end of the USB cable, started with the first boot.
@@ -698,6 +700,7 @@ impl Bridge {
             serial: Mutex::new(None),
             table: std::sync::OnceLock::new(),
             next: tokio::sync::watch::Sender::new(None),
+            cloud: Arc::default(),
             run: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_micros() as u64),
             usb: std::sync::OnceLock::new(),
             usb_link: Mutex::new(crate::usblink::Link::new()),

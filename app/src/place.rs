@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::mac::{another, ask, bundle, words};
+use crate::mac::{another, ask, bundle, t};
 
 /// The person's answer, before there is a window. True: another one opens, and this one ends.
 pub fn moved() -> bool {
@@ -15,13 +15,10 @@ pub fn moved() -> bool {
     let asked = std::env::args().any(|a| a == "--to-applications");
     if !asked
         && !ask(
-            words("Put Kode Emu in Applications?", "¿Pasar Kode Emu a Aplicaciones?"),
-            words(
-                "It is still in the file you downloaded. In Applications it stays on this Mac.",
-                "Todavía está en el archivo que has descargado. En Aplicaciones se queda en este Mac.",
-            ),
-            words("Move it and open it", "Pasarla y abrirla"),
-            Some(words("Not now", "Ahora no")),
+            &t("Move Kode Emu to Applications?"),
+            &t("It is still inside the file you downloaded. In Applications, it stays on this Mac."),
+            &t("Move and open"),
+            Some(&t("Not now")),
         )
     {
         return false;
@@ -31,8 +28,8 @@ pub fn moved() -> bool {
         Err(why) => {
             eprintln!("kode-emu-app: it cannot go to Applications: {why}");
             if !asked {
-                let title = words("Kode Emu could not be moved", "No se ha podido pasar Kode Emu");
-                ask(title, &why, words("Go on from here", "Seguir desde aquí"), None);
+                let title = t("Kode Emu could not be moved");
+                ask(&title, &why, &t("Continue from here"), None);
             }
             false
         }
@@ -62,11 +59,7 @@ fn go(app: &Path) -> Result<PathBuf, String> {
     }
     let at = all.join(app.file_name().unwrap_or_default());
     if another(&at) {
-        return Err(words(
-            "There is another Kode Emu open. Quit it and try again.",
-            "Hay otro Kode Emu abierto. Ciérralo y prueba otra vez.",
-        )
-        .into());
+        return Err(t("There is another Kode Emu open. Quit it and try again."));
     }
     put(app, &at)?;
     Ok(at)

@@ -73,9 +73,14 @@ pub fn open(url: &str) -> Option<tokio::process::Child> {
             Err(e) => eprintln!("kode-emu: could not start {}: {e}; opening the page as a tab", b.display()),
         }
     }
+    browse(url);
+    None
+}
+
+/// @url in the person's own browser.
+pub fn browse(url: &str) {
     let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
     let _ = std::process::Command::new(opener).arg(url).spawn();
-    None
 }
 
 /// A browser with no window, drawing the page at @url for its pictures.

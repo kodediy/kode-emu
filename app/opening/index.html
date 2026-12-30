@@ -23,24 +23,31 @@
 <p id="what"></p><small id="more"></small><pre id="why" hidden></pre>
 <button id="open" hidden></button>
 <script>
-  const es = navigator.language.startsWith("es");
   const $ = (id) => document.getElementById(id);
-  const words = (a, b) => (es ? a : b);
-  const show = (what, more = "") => { $("what").textContent = what; $("more").textContent = more; };
-  show(words("Encendiendo el Kode Dot…", "Turning the Kode Dot on…"));
-  const once = words("Solo la primera vez", "Only the first time");
-  window.said = (line) => {
-    if (/fetching the official kodeOS/.test(line)) show(words("Descargando kodeOS…", "Downloading kodeOS…"), once);
-    else if (/esp-emu/.test(line)) show(words("Descargando el emulador del chip…", "Downloading the chip's emulator…"), once);
-    else if (/making a card/.test(line)) show(words("Preparando la microSD…", "Making the microSD…"), once);
-    else if (/the official kodeOS/.test(line)) show(words("Encendiendo el Kode Dot…", "Turning the Kode Dot on…"));
-  };
-  window.failed = (why) => {
-    document.body.classList.add("failed");
-    show(words("El Kode Dot no se ha encendido", "The Kode Dot did not turn on"),
-         words("Esto dice por qué. Puedes abrir otra cosa, o cerrar la app y volver a abrirla:", "This says why. You can open something else, or close the app and open it again:"));
+  let words = window.words ?? {};   // ui/languages/, from the app (app/src/main.rs)
+  const t = (text) => words[text] || text;
+  /** What it says, in English, to say it again in another language. */
+  let now, why = null;
+  const draw = () => {
+    $("what").textContent = t(now[0]); $("more").textContent = t(now[1]);
+    if (why === null) return;
     $("why").hidden = false; $("why").textContent = why;
-    $("open").hidden = false; $("open").textContent = words("Abrir…", "Open…");
-    $("open").onclick = () => { location.href = "kode-emu://open"; };
+    $("open").hidden = false; $("open").textContent = t("Open…");
+  };
+  const show = (what, more = "") => { now = [what, more]; draw(); };
+  $("open").onclick = () => { location.href = "kode-emu://open"; };
+  window.speak = (all) => { words = all; draw(); };
+  const said = [
+    [/fetching the official kodeOS/, "Downloading kodeOS…", "Only the first time"],
+    [/esp-emu/, "Downloading the chip's emulator…", "Only the first time"],
+    [/making a card/, "Making the microSD…", "Only the first time"],
+    [/the official kodeOS/, "Turning the Kode Dot on…"],
+  ];
+  show("Turning the Kode Dot on…");
+  window.said = (line) => { const of = said.find(([is]) => is.test(line)); if (of) show(...of.slice(1)); };
+  window.failed = (text) => {
+    document.body.classList.add("failed");
+    why = text;
+    show("The Kode Dot did not turn on", "This says why. You can open something else, or close the app and open it again:");
   };
 </script>

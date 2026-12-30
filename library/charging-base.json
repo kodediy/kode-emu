@@ -1,10 +1,7 @@
 {
   "part": "kode:charging-base",
-  "name": {"en": "Charging base", "es": "Base de carga"},
-  "summary": {
-    "en": "Holds the Kode Dot with magnets, charges it and connects it to the computer to put apps on it.",
-    "es": "Sujeta el Kode Dot con imanes, lo carga y lo conecta al ordenador para meterle apps."
-  },
+  "name": "Charging base",
+  "summary": "Holds the Kode Dot with magnets, charges it and connects it to the computer to put apps on it.",
   "kind": "accessory",
   "provisional": false,
   "model": "charging-base.glb",
@@ -12,7 +9,7 @@
   "pins": [],
   "options": {},
   "figures": {
-    "weight": {"value": 62, "unit": "g", "origin": "estimate", "source": {"en": "From the volume of its 3D model, not weighed yet", "es": "Por el volumen de su modelo 3D, sin pesar todavía"}}
+    "weight": {"value": 62, "unit": "g", "origin": "estimate", "source": "From the volume of its 3D model, not weighed yet"}
   },
   "shown_only": true
 }

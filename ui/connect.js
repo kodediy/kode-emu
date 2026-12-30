@@ -6,7 +6,7 @@
 import { el } from "./make.js";
 import { said, t } from "./words.js";
 
-const DOES = { design: "{x} is designing the pieces…", open: "{x} is opening a project…", test: "{x} is testing it…", look: "{x} is looking at the table…" };
+const DOES = { design: "{x} is designing the pieces…", compile: "{x} is compiling the app…", open: "{x} is opening a project…", test: "{x} is testing it…", look: "{x} is looking at the table…" };
 
 export class Connect {
   /** @show says how it goes. */
@@ -68,7 +68,7 @@ export class Connect {
     return el(`li${here ? ".here" : on ? ".on" : ""}`, {},
       el("div.who", {}, el("b", {}, ai.name), state && el("small", {}, state)),
       ai.is === "unknown" ? null : on ? act(t("Disconnect"), false, "off") : act(t("Connect"), true, "go"),
-      told && el(`p${told.wrong ? ".wrong" : ""}`, {}, told.wrong ?? told.next, told.copy ? el("small", {}, t("Its settings as they were are in {x}", told.copy.replace(/^\/(Users|home)\/[^/]+/, "~"))) : null));
+      told && el(`p${told.wrong ? ".wrong" : ""}`, {}, told.wrong ?? told.next, told.copy ? el("small", {}, t("Its previous settings are saved in {x}", told.copy.replace(/^\/(Users|home)\/[^/]+/, "~"))) : null));
   }
 
   copied(text, name) {
@@ -84,9 +84,9 @@ export class Connect {
     this.box.replaceChildren(...[
       el("header", {}, el("h2", {}, t("Connect an AI")), el("button.shut", { onclick: () => this.close(), "aria-label": t("Close") }, "✕")),
       el("p", {}, t("It opens what it makes on this table and tests it, and you see it here.")),
-      failed ? el("p.wrong", {}, failed) : ais.length ? el("ul", {}, ...ais.map((a) => this.row(a))) : el("p", {}, t("No AI that Kode Emu knows was found on this computer.")),
+      failed ? el("p.wrong", {}, failed) : ais.length ? el("ul", {}, ...ais.map((a) => this.row(a))) : el("p", {}, t("Kode Emu found no AI that it knows on this computer.")),
       ais.some((a) => a.is === "on") ? el("div.ask", {}, el("small", {}, t("Then ask it, in its own window:")), el("q", {}, say), this.copied(say, t("Copy"))) : null,
-      config ? el("details", { open: kept }, el("summary", {}, t("Another AI")), el("p", {}, t("Any that takes a local MCP server: put this in its settings.")), el("pre", {}, config), this.copied(config, t("Copy"))) : null,
+      config ? el("details", { open: kept }, el("summary", {}, t("Another AI")), el("p", {}, t("Any AI that supports local MCP servers works. Add this to its settings.")), el("pre", {}, config), this.copied(config, t("Copy"))) : null,
     ].filter(Boolean));
   }
 }

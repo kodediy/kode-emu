@@ -1,10 +1,7 @@
 {
   "part": "kode:distance-sensor",
-  "name": {"en": "Distance sensor", "es": "Sensor de distancia"},
-  "summary": {
-    "en": "A small laser that says how far what is in front is. A stand-in until the real one is chosen.",
-    "es": "Un láser pequeño que dice a qué distancia está lo que tiene delante. Provisional hasta elegir el de verdad."
-  },
+  "name": "Distance sensor",
+  "summary": "A small laser that says how far what is in front is. A stand-in until the real one is chosen.",
   "kind": "sensor",
   "provisional": true,
   "model": null,
@@ -17,6 +14,6 @@
   ],
   "options": {},
   "figures": {
-    "voltage": {"value": 3.3, "unit": "V", "origin": "estimate", "source": {"en": "Not chosen yet", "es": "Sin elegir todavía"}}
+    "voltage": {"value": 3.3, "unit": "V", "origin": "estimate", "source": "Not chosen yet"}
   }
 }

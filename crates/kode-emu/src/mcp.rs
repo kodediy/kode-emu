@@ -65,6 +65,14 @@ struct Open {
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
+struct Compile {
+    /// Absolute path of the project's folder (the one with hardware/parts.json).
+    project: String,
+    /// The app's folder name in firmware/, when it has several.
+    app: Option<String>,
+}
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
 struct Look {
     /// Include a picture of the 3D table (default true).
     table: Option<bool>,
@@ -130,7 +138,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Put a project on the emulator's table and turn the Kode Dot on with its compiled app. Call it again after any change to the project's files or to the app. It does not compile: with no app yet the table opens all the same, to look at. If something is miswired or missing, it says what. `tests` are the files of the project's own tests: play their steps with `test` after a change.",
+        description = "Put a project on the emulator's table and turn the Kode Dot on with its compiled app. Call it again after any change to the project's files or to the app. It does not compile (idf.py build does, or the tool compile): with no app yet the table opens all the same, to look at. If something is miswired or missing, it says what. `tests` are the files of the project's own tests: play their steps with `test` after a change.",
         annotations(title = "Open a project", read_only_hint = false, destructive_hint = false)
     )]
     async fn open(&self, Parameters(o): Parameters<Open>) -> CallToolResult {
@@ -159,6 +167,18 @@ impl Server {
                 said: json!({"ok": ok, "notes": opened["notes"], "tests": tests.unwrap_or_default(), "how": how}),
                 pictures: vec![],
             })
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Compile the project's app in Kode's cloud, in the person's own Kode account, when this computer has no ESP-IDF. Where there is ESP-IDF use idf.py build instead: each compilation here spends some of the person's Kode plan, so find the mistakes you can before it. If it answers that nobody is signed in, ask the person to press Sign in at the top right of Kode Emu's window. If the app has errors it gives the file and the line of each. After it, open the project again.",
+        annotations(title = "Compile the app", read_only_hint = false, destructive_hint = false)
+    )]
+    async fn compile(&self, Parameters(c): Parameters<Compile>) -> CallToolResult {
+        self.begin("compile", move || {
+            let said = crate::cloud::compile(&PathBuf::from(c.project), c.app.as_deref(), |_| {})?;
+            Ok(Done { said, pictures: vec![] })
         })
         .await
     }
@@ -256,7 +276,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Get the answer of an open, a design or a test that said it was still going on.",
+        description = "Get the answer of an open, a design, a compile or a test that said it was still going on.",
         annotations(title = "Wait for it", read_only_hint = true)
     )]
     async fn wait(&self) -> CallToolResult {

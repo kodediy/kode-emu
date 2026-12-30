@@ -1,12 +1,13 @@
 [package]
 name = "kode-emu-app"
-version = "1.0.0-alpha.28"
+version = "1.0.0-alpha.30"
 description = "kode-emu as an app: a window on the Kode Dot's table"
 edition = "2021"
 license = "GPL-3.0-or-later"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+serde_json = "1"
 
 [dependencies]
 tauri = { version = "2", features = [] }

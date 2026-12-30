@@ -3,7 +3,7 @@
 
 import * as THREE from "three";
 import { el, slider, toggle } from "./make.js";
-import { idOf, num, weight, t } from "./words.js";
+import { idOf, num, percent, weight, t } from "./words.js";
 
 const deg = (r) => r * 180 / Math.PI;
 /** A LED's light, by its option in the library. */
@@ -64,7 +64,7 @@ export class Cards {
 
   ofDot() {
     const { link, dot, now } = this;
-    const pad = el("div.pad", {}, el("i"), el("span", {}, t("Hold to tilt it")));
+    const pad = el("div.pad", {}, el("i"), el("span", {}, t("Drag to tilt it")));
     const lean = (pitch, roll) => {
       Object.assign(dot.asked, { pitch, roll, up: pitch || roll ? 34 : 0 });
       pad.firstChild.style.transform = `translate(${roll * 1.7}px, ${pitch * 0.8}px)`;
@@ -91,9 +91,9 @@ export class Cards {
     const battery = () => link.battery(now.battery.percent, now.battery.usb);
     return [t("Touch its screen, press its buttons."), pad,
       el("button.soft.wide", { onclick: shake }, t("Shake it")),
-      slider(t("Battery"), 0, 100, now.battery.percent, (v) => `${v} %`, (v) => { now.battery.percent = v; battery(); }),
+      slider(t("Battery"), 0, 100, now.battery.percent, percent, (v) => { now.battery.percent = v; battery(); }),
       toggle(t("USB cable"), now.battery.usb, (on) => { now.battery.usb = on; battery(); }),
-      toggle(t("microSD in"), now.sd, (on) => link.ask({ sd: on })),
+      toggle(t("microSD card inserted"), now.sd, (on) => link.ask({ sd: on })),
       el("button.soft.wide", { onclick: () => link.ask({ power: "reset" }) }, t("Restart"))];
   }
 
@@ -105,7 +105,7 @@ export class Cards {
       return [el("div.row.part", {}, el("span", {}, name), shows, el("span.num", {}, Object.values(p.pins).map(this.now.gpio).join(" "))), ...controls];
     });
     if (live.length) this.live = () => live.forEach((f) => f());
-    return [rows.length ? t("Its sockets, wired to:") : null, ...rows];
+    return [rows.length ? t("Connected to it:") : null, ...rows];
   }
 
   /** What a part on J3 shows, and what a person does to it; @live, called at every picture. */
@@ -117,7 +117,7 @@ export class Cards {
       const colour = LAMPS[now.opened?.parts?.find((q) => q.j3 === p.name)?.options?.color];
       if (colour) lamp.style.setProperty("--colour", colour);
       shows.append(lamp, at);
-      live.push(() => { const b = Number(state().brightness ?? 0); lamp.style.setProperty("--on", b); at.textContent = `${num(b * 100)} %`; });
+      live.push(() => { const b = Number(state().brightness ?? 0); lamp.style.setProperty("--on", b); at.textContent = percent(b * 100); });
     } else if (state().angle !== undefined || p.kind === "sg90") {
       live.push(() => { const a = state().angle; shows.textContent = a === undefined ? "" : `${num(Number(a))}°`; });
     }
@@ -171,7 +171,7 @@ export class Cards {
     const w = this.world, holdsTip = w.marks?.body === p.body, all = w.massOfAll(p.body);
     return [p.loose ? t("Loose: drag it wherever you like.") : p.movable ? t("Drag it: it gives as far as its servos let it.") : t("Fixed to the table."),
       p.mass > 0 && el("div.row", {}, el("span", {}, t("Weight")), el("span.num", {}, weight(p.mass))),
-      all > p.mass && el("div.row", {}, el("span", {}, t("All of it")), el("span.num", {}, weight(all))),
+      all > p.mass && el("div.row", {}, el("span", {}, t("Total")), el("span.num", {}, weight(all))),
       holdsTip ? toggle(t("Light trail"), w.trailOn, (on) => { w.trailOn = on; w.clearTrail(); }) : null].filter(Boolean);
   }
 }

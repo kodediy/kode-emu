@@ -1,10 +1,7 @@
 {
   "part": "kode:led",
-  "name": {"en": "LED", "es": "LED"},
-  "summary": {
-    "en": "A small light. It needs a resistor on its way.",
-    "es": "Una luz pequeña. Necesita una resistencia en su camino."
-  },
+  "name": "LED",
+  "summary": "A small light. It needs a resistor on its way.",
   "kind": "light",
   "provisional": true,
   "model": null,

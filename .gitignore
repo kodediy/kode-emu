@@ -16,3 +16,5 @@ target/
 # The app a project shows, built outside: the example runs with no compiler.
 !examples/*/.kode/
 MUJOCO_LOG.TXT
+# Made by app/build.rs from ui/languages/.
+app/lproj/

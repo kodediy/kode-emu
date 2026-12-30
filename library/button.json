@@ -1,7 +1,7 @@
 {
   "part": "kode:button",
-  "name": {"en": "Push button", "es": "Botón"},
-  "summary": {"en": "Joins its two pins while it is held.", "es": "Une sus dos pines mientras se mantiene pulsado."},
+  "name": "Push button",
+  "summary": "Joins its two pins while it is held.",
   "kind": "input",
   "provisional": true,
   "model": null,

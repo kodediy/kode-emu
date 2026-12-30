@@ -50,6 +50,8 @@ pub fn app(bridge: Arc<Bridge>) -> Router {
         .route("/api/scene/look/{i}", get(scene_look))
         .route("/api/project", get(project))
         .route("/api/library", get(library))
+        .route("/api/language", post(choose_language))
+        .route("/api/language.js", get(language))
         .route("/api/files", get(files))
         .route("/api/files/one", get(file))
         .route("/api/project/file", get(project_read).put(project_write))
@@ -62,6 +64,7 @@ pub fn app(bridge: Arc<Bridge>) -> Router {
         .route("/api/try", post(try_it))
         .route("/api/connect", get(connectable).post(connect))
         .route("/api/ai", post(ai))
+        .route("/api/cloud", get(cloud).post(clouded))
         .route("/api/open", get(opened).post(open));
     let web = web_dir();
     if web.exists() {
@@ -160,6 +163,7 @@ async fn stats(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Respons
         "serial_dropped": bridge.serial_dropped(),
         "app_on": bridge.app_on(),
         "ais": bridge.ais(),
+        "cloud": bridge.cloud.busy(),
         "sim_ms": bridge.sim_time_ns().unwrap_or(0) / 1_000_000,
     }))
     .into_response()
@@ -294,6 +298,7 @@ async fn opened(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Respon
     let mut said = bridge.cfg.about.clone().unwrap_or_else(|| json!({"kind": "other", "notes": []}));
     said["name"] = said["title"].clone();
     said["run"] = json!(bridge.run);
+    said["carried"] = json!(said["path"].as_str().is_some_and(|p| crate::cloud::carried(p.as_ref())));
     Json(said).into_response()
 }
 
@@ -320,6 +325,27 @@ async fn open(State(bridge): State<Arc<Bridge>>, headers: HeaderMap, Json(asked)
             (StatusCode::UNPROCESSABLE_ENTITY, Json(said)).into_response()
         }
         Err(e) => refuse(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    }
+}
+
+/// The language of the page and its texts, as a module: [`crate::language`].
+async fn language() -> Response {
+    let no_store = [("content-type", "text/javascript; charset=utf-8"), ("cache-control", "no-store")];
+    (no_store, crate::language::module()).into_response()
+}
+
+/// POST `{"language": "es"}`, as a person chooses: the page then starts again in it.
+async fn choose_language(
+    State(bridge): State<Arc<Bridge>>,
+    headers: HeaderMap,
+    Json(asked): Json<serde_json::Value>,
+) -> Response {
+    if !bridge.origin_ok(origin(&headers)) {
+        return forbidden();
+    }
+    match crate::language::choose(asked["language"].as_str().unwrap_or_default()) {
+        Ok(()) => Json(json!({"ok": true})).into_response(),
+        Err(e) => refuse(StatusCode::UNPROCESSABLE_ENTITY, &e),
     }
 }
 
@@ -355,6 +381,75 @@ async fn connecting(work: impl FnOnce() -> Result<serde_json::Value, crate::open
             (StatusCode::UNPROCESSABLE_ENTITY, Json(said)).into_response()
         }
         Err(e) => refuse(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    }
+}
+
+/// Kode's cloud: the `account` signed in, the browser's address while it is
+/// being signed in (`entering`), what the `build` does, and how the last thing `failed`.
+async fn cloud(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Response {
+    if !bridge.origin_ok(origin(&headers)) {
+        return forbidden();
+    }
+    Json(bridge.cloud.json()).into_response()
+}
+
+/// POST `{"do": "enter" | "cancel" | "leave" | "build" | "copy" | "heard"}`, as a person presses.
+/// `copy` leaves the open project's folder in the one it is told, `to`: to open there.
+/// `build` compiles the open project's app and opens it again with it.
+async fn clouded(
+    State(bridge): State<Arc<Bridge>>,
+    headers: HeaderMap,
+    Json(asked): Json<serde_json::Value>,
+) -> Response {
+    if !bridge.origin_ok(origin(&headers)) {
+        return forbidden();
+    }
+    match asked["do"].as_str().unwrap_or("") {
+        "enter" => {
+            let desk = bridge.cloud.clone();
+            connecting(move || {
+                let url = desk.enter()?;
+                // The person's own browser, where they are signed in: never the window of the page.
+                crate::window::browse(&url);
+                Ok(json!({"ok": true, "url": url}))
+            })
+            .await
+        }
+        "cancel" => {
+            bridge.cloud.cancel();
+            Json(json!({"ok": true})).into_response()
+        }
+        "heard" => {
+            bridge.cloud.heard();
+            Json(json!({"ok": true})).into_response()
+        }
+        "leave" => connecting(|| crate::cloud::Cloud::new().leave().map(|()| json!({"ok": true}))).await,
+        "copy" => {
+            let Some(root) = folder(&bridge).and_then(|f| f.parent().map(PathBuf::from)) else {
+                return refuse(StatusCode::NOT_FOUND, "no project is open");
+            };
+            let to = PathBuf::from(asked["to"].as_str().unwrap_or(""));
+            connecting(move || crate::cloud::copy(&root, &to).map(|at| json!({"ok": true, "path": at}))).await
+        }
+        "build" => {
+            let Some(root) = folder(&bridge).and_then(|f| f.parent().map(PathBuf::from)) else {
+                return refuse(StatusCode::NOT_FOUND, "no project is open");
+            };
+            // With several apps, the one whose code is seen, or the one that is on.
+            let seen = asked["app"].as_str().map(str::to_string);
+            let on = seen.or_else(|| crate::kode_project::app_of(&root, bridge.cfg.app.as_deref()?));
+            let me = bridge.clone();
+            let began = bridge.cloud.build(root.clone(), on, move |bin| match crate::open::project(&root, Some(bin)) {
+                Ok(o) => me.open(o),
+                Err(e) => me.cloud.failed(e),
+            });
+            if began {
+                Json(json!({"ok": true})).into_response()
+            } else {
+                refuse(StatusCode::CONFLICT, "it is being compiled already")
+            }
+        }
+        _ => refuse(StatusCode::BAD_REQUEST, "it takes enter, cancel, leave, build, copy or heard"),
     }
 }
 

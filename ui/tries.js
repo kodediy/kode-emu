@@ -59,7 +59,7 @@ export class Tries {
   }
 
   end(ok) {
-    this.title.textContent = t(ok ? "It works" : "Something fails");
+    this.title.textContent = t(ok ? "It works" : "Something failed");
     this.box.className = ok ? "ok" : "bad";
     if (ok) this.over = setTimeout(() => { this.box.hidden = true; }, STAYS_MS);
   }

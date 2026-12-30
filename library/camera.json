@@ -1,7 +1,7 @@
 {
   "part": "kode:camera",
-  "name": {"en": "Camera module", "es": "Módulo Camera"},
-  "summary": {"en": "Plugs into the Kode Dot and gives it a camera.", "es": "Se enchufa al Kode Dot y le pone una cámara."},
+  "name": "Camera module",
+  "summary": "Plugs into the Kode Dot and gives it a camera.",
   "kind": "module",
   "provisional": false,
   "model": "camera-module.glb",

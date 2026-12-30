@@ -227,6 +227,13 @@ impl KodeProject {
     }
 }
 
+/// The app of the project in @root that @bin is, by its folder's name in `firmware/`.
+pub fn app_of(root: &Path, bin: &Path) -> Option<String> {
+    let inside = bin.strip_prefix(root).ok()?;
+    let inside = inside.strip_prefix(".kode/artifacts").unwrap_or(inside).strip_prefix("firmware").ok()?;
+    Some(inside.components().next()?.as_os_str().to_string_lossy().into_owned())
+}
+
 /// What `idf.py build` left in @app, an ESP-IDF project's folder.
 pub fn idf_build(app: &Path) -> Option<PathBuf> {
     let build = app.join("build");

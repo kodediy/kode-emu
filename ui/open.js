@@ -32,7 +32,9 @@ export class Opener {
     });
     // Only what changes what the person sees; the rest is in the log.
     const plain = [...new Set((now.opened?.notes ?? []).map((n) => said({ text: n.plainly, with: n.with })))];
-    if (plain.length) this.notice(t("It is open, and there is something to know"), plain, t("Got it"));
+    // With its app not compiled, what comes next is in its code.
+    const bare = now.opened?.kind === "project" && !now.opened.app;
+    if (plain.length) this.notice(t("It's open, but there's something you should know"), plain, bare ? t("Go to the code") : t("Got it"), () => bare && this.oncode?.());
   }
 
   /** Before the line is opened, as it may be lost while the page is still being laid: with another run at its end, the page starts again. */
@@ -60,9 +62,10 @@ export class Opener {
   async file(file) {
     this.close();
     const why = await this.put(file);
-    if (why) this.cannot(file.name, why);
+    if (why) this.cannot(file.name, t(why));
   }
 
+  /** Whether it is being opened. */
   async open(path) {
     this.close();
     const name = path.replace(/\/+$/, "").split("/").pop();
@@ -71,24 +74,25 @@ export class Opener {
     let why;
     try {
       const r = await fetch("../api/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) });
-      if (r.ok) return;   // it starts again, and the line lost brings the page along
+      if (r.ok) return true;   // it starts again, and the line lost brings the page along
       const j = await r.json();
       why = j.said ? said(j.said) : j.error;
     } catch (e) { why = e.message; }
     this.now.opening = null;
     this.show();
     this.cannot(name, why);
+    return false;
   }
 
   cannot(name, why) { this.notice(t("{x} cannot be opened", name), [why], t("Open another"), () => this.pick()); }
 
-  /** @lines under @title until the person closes it, and what else they may do. */
-  notice(title, lines, does, act = () => {}) {
+  /** @lines under @title until the person closes it, what else they may do, and @more buttons beside. */
+  notice(title, lines, does, act = () => {}, ...more) {
     const box = $("notice");
     box.replaceChildren(
       el("header", {}, el("h2", {}, title), el("button.shut", { onclick: () => this.close(), "aria-label": t("Close") }, "✕")),
-      ...lines.map((l) => el("p", {}, l)),
-      el("button.go", { onclick: () => { this.close(); act(); } }, does));
+      ...lines.map((l) => (l instanceof Node ? l : el("p", {}, l))),
+      el("footer", {}, el("button.go", { onclick: () => { this.close(); act(); } }, does), ...more));
     box.hidden = false;
   }
   close() { $("notice").hidden = true; }

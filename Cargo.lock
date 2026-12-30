@@ -306,7 +306,7 @@ checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
 
 [[package]]
 name = "cosim"
-version = "1.0.0-alpha.28"
+version = "1.0.0-alpha.30"
 
 [[package]]
 name = "cpufeatures"
@@ -873,7 +873,7 @@ dependencies = [
 
 [[package]]
 name = "kode-emu"
-version = "1.0.0-alpha.28"
+version = "1.0.0-alpha.30"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -896,6 +896,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha1 0.11.0",
+ "sha2",
  "tokio",
  "toml_edit",
  "tower-http",
@@ -903,7 +904,7 @@ dependencies = [
 
 [[package]]
 name = "kode-physics"
-version = "1.0.0-alpha.28"
+version = "1.0.0-alpha.30"
 dependencies = [
  "cc",
  "serde_json",
@@ -911,7 +912,7 @@ dependencies = [
 
 [[package]]
 name = "kodedot-board"
-version = "1.0.0-alpha.28"
+version = "1.0.0-alpha.30"
 dependencies = [
  "cosim",
  "kodedot-chips",
@@ -919,11 +920,11 @@ dependencies = [
 
 [[package]]
 name = "kodedot-chips"
-version = "1.0.0-alpha.28"
+version = "1.0.0-alpha.30"
 
 [[package]]
 name = "kodedot-usb"
-version = "1.0.0-alpha.28"
+version = "1.0.0-alpha.30"
 dependencies = [
  "base64 0.23.1",
  "cosim",
@@ -934,7 +935,7 @@ dependencies = [
 
 [[package]]
 name = "kodedot-web"
-version = "1.0.0-alpha.28"
+version = "1.0.0-alpha.30"
 dependencies = [
  "cosim",
  "kodedot-board",
@@ -1435,6 +1436,17 @@ name = "sha1"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aacc4cc499359472b4abe1bf11d0b12e688af9a805fa5e3016f9a386dc2d0214"
+dependencies = [
+ "cfg-if",
+ "cpufeatures 0.3.1",
+ "digest 0.11.3",
+]
+
+[[package]]
+name = "sha2"
+version = "0.11.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
 dependencies = [
  "cfg-if",
  "cpufeatures 0.3.1",

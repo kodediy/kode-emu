@@ -555,6 +555,10 @@ impl AutoJoin {
         } else if self.asked && line.contains("kaos.radio joined ") {
             self.asked = false;
             self.joined_at = said_at(line);
+        } else if self.asked && line.starts_with(">err ") && line.contains("msg=dropped") {
+            // The app asked for WiFi itself at that moment (kode_net does), and
+            // its round took the join's place: the last one asked for stays.
+            (self.asked, self.owed) = (false, true);
         }
         if line.starts_with(">|ready") {
             self.raw = true;
@@ -562,7 +566,7 @@ impl AutoJoin {
             self.raw = false;
             return self.due();
         }
-        if first_join(line) && !self.asked || self.app && net_began(line) {
+        if first_join(line) && !self.asked_before || self.app && net_began(line) {
             self.owed = true;
         }
         self.due()
@@ -592,6 +596,8 @@ pub struct Bridge {
     /// Who waits for console lines (an install's answers), and for the
     /// phone's events; whether the phone is connected and paired.
     line_watch: Mutex<Vec<mpsc::UnboundedSender<String>>>,
+    /// Where a project's app and its views meet.
+    pub room: std::sync::OnceLock<Arc<crate::room::Room>>,
     ble_watch: Mutex<Vec<mpsc::UnboundedSender<Value>>>,
     phone_link: Mutex<(bool, bool)>,
     /// One change of what the board is built with (the card, J3) at a time:
@@ -704,6 +710,7 @@ impl Bridge {
             powering: tokio::sync::Mutex::new(()),
             rebuilding: tokio::sync::Mutex::new(()),
             line_watch: Mutex::new(vec![]),
+            room: Default::default(),
             ble_watch: Mutex::new(vec![]),
             phone_link: Mutex::new((false, false)),
             closing: tokio::sync::watch::Sender::new(false),
@@ -2643,6 +2650,15 @@ mod tests {
         j.waiting = false;
         assert!(j.heard("[kode-emu] the app did not install: no"));
         assert!(!j.heard("!I 9000 kode.app x"));
+    }
+
+    #[test]
+    fn a_join_that_the_apps_own_asking_takes_the_place_of_is_asked_for_again() {
+        let mut j = AutoJoin { app: true, ..AutoJoin::default() };
+        assert!(j.heard("!I 621 kaos.net network services up (offline until there is an address)"));
+        assert!(!j.heard(">|wifi=idle ssid=- ip=0.0.0.0 rssi=0 en=1"));
+        assert!(j.heard(">err code=5 msg=dropped"));
+        assert!(!j.heard(">err code=5 msg=dropped"), "once");
     }
 
     #[test]

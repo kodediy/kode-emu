@@ -288,7 +288,7 @@ body:has(#library.held) #corner { display: none; }
 #library > header p { margin: 4px 0 0; color: var(--kode-text-muted); }
 #library.held > header, #library.moved > header { opacity: 0; }
 /* What is of the project's table goes with it. */
-.over :is(#about, #tries, #card, #name, #tools, #agents) { display: none; }
+.over :is(#view, #about, #tries, #card, #name, #tools, #agents) { display: none; }
 #library .tags, #library .spots { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
 #library .tags button { position: absolute; left: 0; top: 0; padding: 5px 12px; border-radius: 99px; background: var(--kode-soft-black); color: var(--paper); font-size: 13px; font-weight: 600; white-space: nowrap; pointer-events: auto; transition: opacity .2s, background .12s, color .12s; }
 #library .tags button.on { background: var(--kode-bold-yellow); color: var(--kode-soft-black); }
@@ -416,6 +416,20 @@ body:has(#library.held) #corner { display: none; }
 #kodes .help { padding-top: 12px; border-top: 1px solid #19191914; }
 #kodes .go { background: var(--kode-bold-yellow); color: var(--kode-soft-black); font-weight: 700; padding: 8px 16px; border-radius: 99px; text-align: center; text-decoration: none; }
 #kodes > .go { display: block; width: 100%; margin-top: 14px; padding: 10px; }
+
+/* The app's view, over the table. */
+#view { position: absolute; left: 22px; top: 122px; width: 320px; height: min(600px, calc(100vh - 214px)); display: flex; flex-direction: column; border-radius: 22px; background: var(--paper); box-shadow: var(--shade); overflow: hidden; animation: pop .22s var(--ease); z-index: 1; }
+#view.big { width: min(680px, calc(100vw - 120px)); }
+#view > header { display: flex; align-items: center; gap: 2px; padding: 6px 7px 6px 16px; cursor: grab; touch-action: none; user-select: none; }
+#view > header:active { cursor: grabbing; }
+#view > header :is(b, select) { flex: 1; min-width: 0; font-weight: 700; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#view > header select { margin: 0 6px 0 -8px; padding: 4px 8px; border: 0; border-radius: 99px; background: none; font-family: inherit; color: inherit; cursor: pointer; }
+#view > header :is(button, a) { padding: 8px; border-radius: 50%; line-height: 0; color: inherit; }
+#view > header :is(button, a):hover { background: #1919190f; }
+#view > header svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#view iframe { flex: 1; min-height: 0; width: 100%; border: 0; background: #fff; }
+#view > p { margin: 0; padding: 8px 16px 10px; font-size: 13px; color: var(--kode-text-muted); }
+@media (max-width: 700px) { #view, #view.big { width: min(320px, calc(100vw - 90px)); left: 14px; } }
 
 /* What needs more room than a menu, over all of it (sheet.js). */
 #veil { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; padding: 20px; background: #19191926; }

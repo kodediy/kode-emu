@@ -301,9 +301,11 @@ fn language_changed(w: &WebviewWindow) {
 
 /// Whether the window may go to @url. With the table there, nowhere else: a
 /// "back" from the keyboard or the mouse went to the page that waits, which
-/// then waited for ever.
+/// then waited for ever. An app's view is a page inside it, at another port of
+/// this computer's (crates/kode-emu/src/room.rs), and is asked for here too.
 fn may_go(served: Option<&tauri::Url>, url: &tauri::Url) -> bool {
-    served.is_none_or(|table| table.origin() == url.origin())
+    let view = url.scheme() == "http" && url.host_str() == Some("127.0.0.1") && url.path().starts_with("/v/");
+    view || served.is_none_or(|table| table.origin() == url.origin())
 }
 
 fn main() {
@@ -414,6 +416,8 @@ mod tests {
         assert!(may_go(Some(&table), &table));
         assert!(!may_go(Some(&table), &url("tauri://localhost/index.html")));
         assert!(!may_go(Some(&table), &url("http://127.0.0.1:4000/ui/")), "the table of one that has gone");
+        assert!(may_go(Some(&table), &url("http://127.0.0.1:41000/v/panel?1")), "an app's view");
+        assert!(!may_go(Some(&table), &url("https://example.com/v/panel")));
         assert!(may_go(None, &url("tauri://localhost/index.html")));
         assert!(may_go(None, &table));
     }

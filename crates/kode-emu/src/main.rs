@@ -38,6 +38,7 @@ mod pins;
 mod project;
 mod remember;
 mod review;
+mod room;
 mod run;
 mod saved;
 mod sdcard;

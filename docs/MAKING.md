@@ -54,6 +54,7 @@ hardware/physics/design.xml  its weights, its joints and what each piece touches
 hardware/physics/scene.xml   the table: design.xml, and what is on it besides
 firmware/<app>/              the app: an ESP-IDF project with kode-sdk
 tests/*.json                 what must happen when it works
+views/*.html                 pages that talk with the app (`views` in blueprint.json)
 firmware/<app>/build/        the app compiled, as `idf.py build` leaves it
 ```
 
@@ -437,6 +438,35 @@ anything, and go on if it says false. With the cable in it always does, as on
 a real one, and as it starts it takes a second and a half. The emulated Kode
 Dot has the cable in, until the person takes it out on its card.
 
+## A view
+
+A view is a page that talks with the app: a panel for the phone, a score. It is
+one HTML file, listed in the project's `blueprint.json` as Kode asks for it:
+
+```json
+"views": [ { "file": "views/panel.html", "label": "Lamp panel" } ]
+```
+
+It opens in a window over the table, and in any browser of this computer. With
+nobody's account: Kode Emu has a room of its own for the project, the app joins it
+with kode-cloud-sdk's `kode_net` as it would join Kode's, and Kode Emu gives the
+Kode Dot the address and the key. In the page, `window.KODE_NET` is Kode's:
+
+```html
+<script>
+KODE_NET.onMessage = (topic, text) => { /* what the app publishes */ };
+KODE_NET.publish("set", "40");
+</script>
+```
+
+- `data.seed` of the blueprint is there from the start, under `$data/`.
+- The page cannot load anything from outside its own file, as in Kode.
+- What fails in it is in the log, as `view_error`.
+- Functions, collections, a component's actions and files run only in Kode's
+  cloud: here they answer `no_api`. Nor is a view that has to be built first
+  (`entry`) shown.
+- The app's own HTTPS calls to Kode do not come here.
+
 ## A test
 
 A list of steps. By default all starts again before the first one, so the same
@@ -565,6 +595,7 @@ the computer's clock.
 | `step` | a test's step began or ended |
 | `note` | what was seen to be wrong, missing or odd as the project opened. The window says only what changes what the person sees |
 | `slow` | a picture of the window came late: after `for_ms`, of which its own work was `ours_ms` |
+| `view_error` | something failed in the app's view |
 | `page_error`, `hidden` | something failed in the window; it was covered (it draws nothing then), or seen again |
 
 Two more are figures, and are only given when they are asked for:

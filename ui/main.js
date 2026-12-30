@@ -25,6 +25,7 @@ import { settings } from "./settings.js";
 import { num, said, t } from "./words.js";
 import { tidy } from "./tidy.js";
 import { Tries } from "./tries.js";
+import { View } from "./view.js";
 import { Where, placeName } from "./where.js";
 import { Wires } from "./wires.js";
 import { World } from "./world.js";
@@ -122,6 +123,7 @@ const ICON = {
   library: '<rect x="3.5" y="3.5" width="7" height="7" rx="1.8"/><circle cx="17" cy="7" r="3.5"/><path d="M7 13.5 10.8 20H3.2z"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.8"/>',
   code: '<path d="M8 6.5 2.8 12 8 17.5M16 6.5l5.2 5.5-5.2 5.5M13.6 4.5l-3.2 15"/>',
   table: '<path d="M6.5 5h11L21 16H3zM5 16v3.5M19 16v3.5"/>',
+  view: '<rect x="3" y="4.5" width="18" height="15" rx="3"/><path d="M3 9.2h18M6.3 6.9h.01M9 6.9h.01"/>',
   back: '<path d="M4 5v5h5"/><path d="M4.6 10A8 8 0 1 1 4 13.5"/>',
   advanced: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
 };
@@ -160,7 +162,11 @@ function cover(what) {
 $("dock").append(...[table, pages, parts].filter(Boolean));
 table.setAttribute("aria-pressed", "true");
 // What is of the table and nowhere else.
-$("tools").append(button("dot", t("Kode Dot"), () => look("dot")), button("all", t("Everything"), () => look("all")), el("hr"), button("back", t("Start again"), () => { world?.clearTrail(); link.ask({ power: "again" }); }), more);
+const pane = button("view", t("App view"));
+$("tools").append(pane, button("dot", t("Kode Dot"), () => look("dot")), button("all", t("Everything"), () => look("all")), el("hr"), button("back", t("Start again"), () => { world?.clearTrail(); link.ask({ power: "again" }); }), more);
+
+/** The app's view floats at the left, by itself where it leaves the Kode Dot in sight. */
+const view = new View(pane, () => innerWidth >= 1000);
 
 // ---- A newer Kode Emu ----
 //
@@ -212,9 +218,10 @@ function listen() {
 let read = [];
 setInterval(async () => {
   try {
-    const at = performance.now(), { sim_ms: ms, version, app_on, ais, cloud, saved } = await (await fetch("../api/stats")).json();
+    const at = performance.now(), { sim_ms: ms, version, app_on, ais, cloud, saved, room } = await (await fetch("../api/stats")).json();
     connect.here(ais ?? []);
     now.saved = saved;
+    view.hear(room);
     if (cloud) account?.follow();
     $("version").textContent = now.version = version;
     if (ms < (now.ms ?? 0)) read = [];   // it was reset

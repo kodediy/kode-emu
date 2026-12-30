@@ -168,6 +168,7 @@ async fn stats(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Respons
         "app_on": bridge.app_on(),
         "ais": bridge.ais(),
         "cloud": bridge.cloud.busy(),
+        "room": bridge.room.get().map(|r| r.json()),
         "saved": bridge.has_saved.load(std::sync::atomic::Ordering::Relaxed),
         "sim_ms": bridge.sim_time_ns().unwrap_or(0) / 1_000_000,
     }))

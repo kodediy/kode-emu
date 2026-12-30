@@ -24,6 +24,7 @@ use sha2::{Digest, Sha256};
 
 use crate::open::{name, said, Said};
 
+pub mod here;
 mod kodes;
 
 /// How long the browser is waited for.
@@ -452,10 +453,7 @@ impl Cloud {
     pub fn build(&self, root: &Path, app: Option<&str>, step: impl Fn(Step)) -> Result<PathBuf, Failed> {
         // The examples inside the app: a file more in it, and the Mac does not open it again.
         if carried(root) {
-            return Err(said!(
-                "This project is inside Kode Emu. Copy its folder somewhere of yours and open that copy"
-            )
-            .into());
+            return Err(inside().into());
         }
         let app = which(root, app)?;
         let folder = format!("firmware/{app}");
@@ -505,15 +503,18 @@ impl Cloud {
         if b["artifact"]["sha256"].as_str() != Some(&hex(&Sha256::digest(&bin))) {
             return Err(said!("The compiled app arrived incomplete. Compile it again").into());
         }
-        let to = root.join(".kode/artifacts").join(&folder).join(format!("{app}.bin"));
-        let write = || {
-            std::fs::create_dir_all(to.parent()?).ok()?;
-            let new = to.with_extension("new");
-            std::fs::write(&new, &bin).ok()?;
-            std::fs::rename(new, &to).ok()
-        };
-        write().ok_or_else(|| said!("The compiled app couldn't be saved in {0}", name(root)))?;
-        Ok(to)
+        keep(root, &app, &bin)
+    }
+
+    /// The projects the account has, for the person's list: never what is in them.
+    pub fn projects(&self) -> Result<Vec<Value>, Failed> {
+        let all = self.call_or(("GET", "/projects/mine", None), |status, body| match body["error"].as_str() {
+            Some("cloud_beta") => said!("Kode's cloud is invite-only, and your account isn't on the list yet").into(),
+            _ if status == 401 => signed_out(),
+            _ => said!("Kode can't say which projects your account has right now. Try again later").into(),
+        })?;
+        let of = |p: &Value| json!({"id": p["id"], "title": p["label"].as_str().or(p["slug"].as_str()), "thumbnail": p["thumbnail"]});
+        Ok(all.json()["projects"].as_array().into_iter().flatten().map(of).collect())
     }
 
     /// The project's own in the account, and whether it was made now.
@@ -653,6 +654,42 @@ impl Cloud {
     }
 }
 
+/// @bin, the project's @app compiled, where kode-emu finds it.
+fn keep(root: &Path, app: &str, bin: &[u8]) -> Result<PathBuf, Failed> {
+    let to = root.join(".kode/artifacts/firmware").join(app).join(format!("{app}.bin"));
+    let write = || {
+        std::fs::create_dir_all(to.parent()?).ok()?;
+        let new = to.with_extension("new");
+        std::fs::write(&new, bin).ok()?;
+        std::fs::rename(new, &to).ok()
+    };
+    write().ok_or_else(|| said!("The compiled app couldn't be saved in {0}", name(root)))?;
+    Ok(to)
+}
+
+/// Compiled where the person chose.
+fn build(root: &Path, app: Option<&str>, step: impl Fn(Step)) -> Result<PathBuf, Failed> {
+    match here::place() {
+        Some(here::Place::Here) => here::build(root, app, step),
+        None if crate::remember::compiles().is_some() => {
+            Err(said!("You chose to compile on this computer, and ESP-IDF 6.1 isn't installed on it yet").into())
+        }
+        _ => Cloud::new().build(root, app, step),
+    }
+}
+
+/// The person's projects on this computer, the last opened first: `path`,
+/// `title`, and the `project` of the account that it is, if it is one.
+pub fn here_are() -> Vec<Value> {
+    let mut all = crate::remember::all();
+    all.retain(|r| r["path"].as_str().is_some_and(|p| Path::new(p).is_dir() && !carried(p.as_ref())));
+    for r in &mut all {
+        let head = json_of(&Path::new(r["path"].as_str().unwrap_or("")).join(".kode/head"));
+        r["project"] = head["projectId"].clone();
+    }
+    all
+}
+
 fn link(root: &Path, project: &str, revision: Option<&str>) {
     let file = root.join(".kode/head");
     let _ = std::fs::create_dir_all(root.join(".kode"));
@@ -743,6 +780,10 @@ fn files(root: &Path, folder: &str) -> Result<Files, Said> {
 
 // ---- The examples ----
 
+fn inside() -> Said {
+    said!("This project is inside Kode Emu. Copy its folder somewhere of yours and open that copy")
+}
+
 /// Whether @root came inside Kode Emu's app, where nothing may be written.
 pub fn carried(root: &Path) -> bool {
     root.ancestors().any(|p| p.extension().is_some_and(|x| x == "app"))
@@ -785,7 +826,7 @@ pub fn copy(root: &Path, to: &Path) -> Result<PathBuf, Said> {
 /// @project's app compiled, for an AI or a terminal: what to do next, or why not, in one text.
 pub fn compile(project: &Path, app: Option<&str>, step: impl Fn(Step)) -> Result<Value, String> {
     let project = project.canonicalize().map_err(|e| format!("{}: {e}", project.display()))?;
-    match Cloud::new().build(&project, app, step) {
+    match build(&project, app, step) {
         Ok(bin) => Ok(json!({"ok": true, "app": bin, "next": "open the project again: it runs this one"})),
         Err(f) if f.errors.is_empty() && f.log.is_empty() => Err(f.why.to_string()),
         Err(f) => {
@@ -862,10 +903,10 @@ impl Desk {
     }
 
     pub fn json(&self) -> Value {
-        let who = Cloud::new().who();
+        let (who, compiles) = (Cloud::new().who(), here::json());
         let n = self.now();
         let step = n.step.as_ref().map(|(s, at)| json!({"does": s.0, "place": s.1, "seconds": at.elapsed().as_secs()}));
-        json!({"account": who, "entering": n.entering, "build": step, "failed": n.failed, "kode": n.kode})
+        json!({"account": who, "entering": n.entering, "build": step, "failed": n.failed, "kode": n.kode, "compiles": compiles})
     }
 
     /// Start signing in: the address for the browser.
@@ -935,11 +976,12 @@ impl Desk {
                 return false;
             }
             n.failed = None;
-            n.step = Some((Step("sending", None), Instant::now()));
+            let first = if here::place() == Some(here::Place::Here) { "compiling" } else { "sending" };
+            n.step = Some((Step(first, None), Instant::now()));
         }
         let me = self.clone();
         std::thread::spawn(move || {
-            let went = Cloud::new().build(&root, app.as_deref(), |s| {
+            let went = build(&root, app.as_deref(), |s| {
                 let mut n = me.now();
                 // Its seconds are of what it does now.
                 match &mut n.step {

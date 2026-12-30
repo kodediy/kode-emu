@@ -67,6 +67,7 @@ pub fn app(bridge: Arc<Bridge>) -> Router {
         .route("/api/try", post(try_it))
         .route("/api/connect", get(connectable).post(connect))
         .route("/api/ai", post(ai))
+        .route("/api/picture", get(picture).post(pictured))
         .route("/api/cloud", get(cloud).post(clouded))
         .route("/api/open", get(opened).post(open));
     let web = web_dir();
@@ -451,9 +452,42 @@ async fn connecting(work: impl FnOnce() -> Result<serde_json::Value, crate::open
     }
 }
 
+/// `?path=/whole/path`: how that project of the person's looked the last time.
+async fn picture(
+    State(bridge): State<Arc<Bridge>>,
+    headers: HeaderMap,
+    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> Response {
+    if !bridge.origin_ok(origin(&headers)) {
+        return forbidden();
+    }
+    match q.get("path").and_then(|p| crate::remember::picture(p)) {
+        Some(jpg) => ([(axum::http::header::CONTENT_TYPE, "image/jpeg")], jpg).into_response(),
+        None => refuse(StatusCode::NOT_FOUND, "there is no picture of it"),
+    }
+}
+
+/// POST by the page: a small picture of the open project, a JPEG.
+async fn pictured(State(bridge): State<Arc<Bridge>>, headers: HeaderMap, jpg: axum::body::Bytes) -> Response {
+    if !bridge.origin_ok(origin(&headers)) {
+        return forbidden();
+    }
+    let Some(path) = bridge.cfg.about.as_ref().and_then(|a| a["path"].as_str()) else {
+        return refuse(StatusCode::NOT_FOUND, "no project is open");
+    };
+    if jpg.len() > 1 << 20 || !jpg.starts_with(&[0xff, 0xd8]) {
+        return refuse(StatusCode::BAD_REQUEST, "it takes a small JPEG");
+    }
+    match crate::remember::pictured(path, &jpg) {
+        Ok(()) => Json(json!({"ok": true})).into_response(),
+        Err(e) => refuse(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    }
+}
+
 /// Kode's cloud: the `account` signed in, the browser's address while it is
 /// being signed in (`entering`), what the `build` does, how the last thing
-/// `failed`, and the app that goes into a real `kode`, or the last that went.
+/// `failed`, the app that goes into a real `kode`, or the last that went, and
+/// where an app `compiles`: `at` "here", "kode" or, to be asked, null.
 async fn cloud(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Response {
     if !bridge.origin_ok(origin(&headers)) {
         return forbidden();
@@ -461,9 +495,10 @@ async fn cloud(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Respons
     Json(bridge.cloud.json()).into_response()
 }
 
-/// POST `{"do": "enter" | "cancel" | "leave" | "build" | "copy" | "heard" | "kodes" | "send"}`, as a person presses.
+/// POST `{"do": "enter" | "cancel" | "leave" | "build" | "copy" | "heard" | "kodes" | "send" | "where" | "projects"}`, as a person presses.
 /// `kodes` says which the account has. `send` puts the open app in the one of that `serial`.
 /// `copy` leaves the open project's folder in the one it is told, `to`: to open there.
+/// `where` is the person's choice of where to compile, `at`; `projects`, theirs here and in the account.
 /// `build` compiles the open project's app and opens it again with it.
 async fn clouded(
     State(bridge): State<Arc<Bridge>>,
@@ -518,6 +553,24 @@ async fn clouded(
                 refuse(StatusCode::CONFLICT, "it is being compiled already")
             }
         }
+        "where" => {
+            let at = asked["at"].as_str().unwrap_or("").to_string();
+            connecting(move || crate::cloud::here::choose(&at).map(|()| json!({"ok": true}))).await
+        }
+        "projects" => {
+            connecting(|| {
+                let cloud = crate::cloud::Cloud::new();
+                let mut said = json!({"ok": true, "here": crate::cloud::here_are(), "account": []});
+                // Those here are listed all the same.
+                match cloud.who().map(|_| cloud.projects()) {
+                    Some(Ok(all)) => said["account"] = json!(all),
+                    Some(Err(e)) => said["wrong"] = e.why.json(),
+                    None => {}
+                }
+                Ok(said)
+            })
+            .await
+        }
         "kodes" => {
             let all = || crate::cloud::Cloud::new().kodes().map(|k| json!({"ok": true, "kodes": k})).map_err(|e| e.why);
             connecting(all).await
@@ -533,7 +586,10 @@ async fn clouded(
                 refuse(StatusCode::CONFLICT, "an app is going into a Kode already")
             }
         }
-        _ => refuse(StatusCode::BAD_REQUEST, "it takes enter, cancel, leave, build, copy, heard, kodes or send"),
+        _ => refuse(
+            StatusCode::BAD_REQUEST,
+            "it takes enter, cancel, leave, build, copy, heard, kodes, send, where or projects",
+        ),
     }
 }
 

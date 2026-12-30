@@ -1,13 +1,14 @@
 // What the person chooses once and for all: whether it sounds, and the
-// language; and the AIs, connected once too. It is in their menu, signed in or not (account.js).
+// language; the AIs, connected once too, and where an app is compiled. It is in their menu, signed in or not (account.js).
 
 import { el, toggle } from "./make.js";
 import { language, languages, t } from "./words.js";
 
-/** @ai says which AI is connected, and @agents opens their window; @wrong is told what could not be changed. */
-export function settings(sound, ai, agents, wrong) {
-  return el("div.settings", {}, el("h3", {}, t("Settings")), 
+/** @compiles says where an app is compiled, and @where opens the choice; @ai says which AI is connected, and @agents opens their window; @wrong is told what could not be changed. */
+export function settings(sound, ai, agents, compiles, where, wrong) {
+  return el("div.settings", {}, el("h3", {}, t("Settings")),
     el("button.agents", { onclick: agents }, t("AI"), el("span", {}, `${ai} ›`)),
+    el("button.agents", { onclick: where }, t("Compile"), el("span", {}, `${compiles} ›`)),
     toggle(t("Sound"), sound.on, (on) => sound.choose(on)), speaks(wrong));
 }
 

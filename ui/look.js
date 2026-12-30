@@ -136,4 +136,16 @@ export class Look {
     g.fillRect(0, 0, to.width, to.height);
     return new Promise((done) => to.toBlob(done, "image/jpeg", 0.85));
   }
+
+  /** The middle of it, 480 x 300. */
+  async small() {
+    const all = await this.picture();
+    if (!all) return null;
+    const from = await createImageBitmap(all), to = document.createElement("canvas");
+    to.width = 480; to.height = 300;
+    const w = Math.min(from.width, from.height * 1.6) * 0.8, h = w / 1.6;
+    to.getContext("2d").drawImage(from, (from.width - w) / 2, (from.height - h) / 2, w, h, 0, 0, 480, 300);
+    from.close();
+    return new Promise((done) => to.toBlob(done, "image/jpeg", 0.85));
+  }
 }

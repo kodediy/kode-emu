@@ -1,5 +1,5 @@
-// The person's Kode account, and compiling their app in it (crates/kode-emu/src/cloud.rs):
-// for whoever has no ESP-IDF. Signing in goes through the person's own browser;
+// The person's Kode account, and compiling their app in it or on this computer
+// (crates/kode-emu/src/cloud.rs): where.js has the choice. Signing in goes through the person's own browser;
 // Compile is over the code, and the app it leaves goes into the Kode Dot by itself.
 
 import { el } from "./make.js";
@@ -88,7 +88,7 @@ export class Account {
     this.box.replaceChildren(...(who ? [
       el("div.who", {}, face(who), el("div", {}, el("h2", {}, who.name), el("small", {}, t("Kode account")))),
       wrong ? el("p.wrong", { role: "alert" }, wrong) : "",
-      el("nav", {}, go(t("My projects"), "/projects"), go(t("My plan and usage"), "/usage"), el("button", { onclick: () => this.leave() }, t("Sign out"))),
+      el("nav", {}, el("button", { onclick: () => { this.close(); this.onprojects(); } }, t("My projects")), go(t("My plan and usage"), "/usage"), el("button", { onclick: () => this.leave() }, t("Sign out"))),
     ] : [
       el("h2", {}, t("Sign in to Kode")),
       el("p", {}, t("Compile your apps without installing anything.")),
@@ -123,7 +123,9 @@ export class Account {
     if (this.busy) return;
     this.opener.close();
     this.code.unmark();
-    if (!this.is.account) { this.then = true; this.open(); return; }
+    const at = this.is.compiles?.at;
+    if (!at) { this.close(); this.askWhere(); return; }
+    if (at === "kode" && !this.is.account) { this.then = true; this.open(); return; }
     this.close();
     if (this.now.opened?.carried && window.inApp) {
       this.opener.notice(t("This example comes with Kode Emu"), [t("Save your own copy to change it and compile it.")], t("Choose where to save it"), () => { location.href = "kode-emu://copy"; });
@@ -131,7 +133,7 @@ export class Account {
     }
     try {
       await this.ask({ do: "build", app: this.app() });
-      this.is = { ...this.is, build: { does: "sending" } };
+      this.is = { ...this.is, build: at === "here" ? { does: "compiling", seconds: 0 } : { does: "sending" } };
       this.draw(); this.show(); this.follow();
     } catch (e) { this.opener.notice(t("Can't compile it"), [e.message], t("Got it")); }
   }

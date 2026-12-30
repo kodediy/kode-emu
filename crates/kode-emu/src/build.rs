@@ -204,6 +204,11 @@ pub fn work_dir(cache: &Path, project: &Path) -> PathBuf {
     cache.join(format!("{name}-{tag}"))
 }
 
+/// What the last build of @project said, in full.
+pub fn log_of(project: &Path) -> PathBuf {
+    work_dir(&crate::emu::cache_dir(), project).join("build.log")
+}
+
 /// The work dir's lock, if no other build holds it: one build at a time
 /// in a work dir, as two (two terminals, two checkouts of kode-emu on one
 /// project) would each sync, configure and link over the other's.
@@ -352,7 +357,17 @@ pub(crate) fn idf(script: &Path, args: &[String], log: &Path, append: bool) -> R
 # expand: then ESP-IDF's own tools/idf.py, with the environment's python.
 if command -v idf.py >/dev/null; then idf.py "${args[@]}"; else python "$IDF_PATH/tools/idf.py" "${args[@]}"; fi"#;
     let activate_log = log.with_extension("activate.log");
-    let status = std::process::Command::new("bash")
+    let mut bash = std::process::Command::new("bash");
+    // An app opened from the Finder has neither what Homebrew installs in its PATH nor a language:
+    // ESP-IDF may take cmake and ninja from the one, and refuses to start without the other.
+    if cfg!(target_os = "macos") {
+        let path = std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin:/usr/sbin:/sbin".into());
+        bash.env("PATH", format!("{path}:/opt/homebrew/bin:/usr/local/bin"));
+        if ["LC_ALL", "LC_CTYPE", "LANG"].iter().all(|v| std::env::var_os(v).is_none()) {
+            bash.env("LC_ALL", "en_US.UTF-8");
+        }
+    }
+    let status = bash
         .args(["-c", SH, "bash"])
         .arg(script)
         .arg(&activate_log)

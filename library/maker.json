@@ -1,10 +1,7 @@
 {
   "part": "kode:maker",
-  "name": {"en": "Maker module", "es": "Módulo Maker"},
-  "summary": {
-    "en": "Plugs into the Kode Dot and brings its pins out to sockets and a small breadboard.",
-    "es": "Se enchufa al Kode Dot y saca sus pines a conectores y a una placa de pruebas pequeña."
-  },
+  "name": "Maker module",
+  "summary": "Plugs into the Kode Dot and brings its pins out to sockets and a small breadboard.",
   "kind": "module",
   "provisional": false,
   "model": "maker-module.glb",

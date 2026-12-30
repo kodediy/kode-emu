@@ -66,9 +66,9 @@ impl Part {
         format!("{PREFIX}{}", self.short)
     }
 
-    /// What people call it, in each language.
-    pub fn names(&self) -> &Value {
-        &self.file["name"]
+    /// What people call it.
+    pub fn title(&self) -> &str {
+        self.file["name"].as_str().unwrap_or("")
     }
 
     pub fn kind(&self) -> &str {
@@ -164,14 +164,13 @@ pub fn rows() -> String {
                 format!("`{name}`: {} ({} if not said)", values.join(", "), value(&o["default"]))
             })
             .collect();
-        let en = |v: &Value| v["en"].as_str().unwrap_or("").to_string();
         let shown = if p.file["shown_only"] == json!(true) { " Only shown so far, not simulated." } else { "" };
         let stand_in = if p.file["provisional"] == json!(true) { " (provisional)" } else { "" };
         format!(
             "| `{}` | {}{stand_in}. {}{shown} | {} | {} |\n",
             p.name(),
-            en(p.names()),
-            en(&p.file["summary"]),
+            p.title(),
+            p.file["summary"].as_str().unwrap_or(""),
             p.pins().join(", "),
             options.join("; ")
         )
@@ -212,8 +211,8 @@ mod tests {
         for p in all() {
             let f = &p.file;
             assert_eq!(part(f["part"].as_str().unwrap()).unwrap().short, p.short);
-            for (what, lang) in [("name", "en"), ("name", "es"), ("summary", "en"), ("summary", "es")] {
-                assert!(f[what][lang].as_str().is_some_and(|t| !t.is_empty()), "{}: {what} {lang}", p.short);
+            for what in ["name", "summary"] {
+                assert!(f[what].as_str().is_some_and(|t| !t.is_empty()), "{}: {what}", p.short);
             }
             assert!(f["provisional"].is_boolean() && !p.kind().is_empty(), "{}", p.short);
             for pin in f["pins"].as_array().unwrap() {
@@ -225,7 +224,7 @@ mod tests {
             // No figure without where it comes from.
             for (name, v) in f["figures"].as_object().unwrap() {
                 let origin = ["measured", "datasheet", "estimate"].contains(&v["origin"].as_str().unwrap());
-                let source = ["en", "es"].iter().all(|l| v["source"][l].as_str().is_some_and(|s| !s.is_empty()));
+                let source = v["source"].as_str().is_some_and(|s| !s.is_empty());
                 assert!(origin && source && v["value"].is_number() && v["unit"].is_string(), "{}: {name}", p.short);
             }
             // What the app would notice has the pins its emulated part goes by. A module plugs in whole.

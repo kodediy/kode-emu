@@ -17,6 +17,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use mac::t;
 use tauri::menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem, Submenu};
 use tauri::{
     AppHandle, DragDropEvent, Manager, RunEvent, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
@@ -239,22 +240,45 @@ fn end(mut child: Child) {
     unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
 }
 
-/// The usual menu, with Open… first in its File.
+/// The usual menu, with Open… first in its File, in the person's language.
 fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let menu = Menu::default(app)?;
-    uninstall::item(app, &menu)?;
-    let open = MenuItem::with_id(app, "open", "Open…", true, Some("CmdOrCtrl+O"))?;
+    let open = MenuItem::with_id(app, "open", t("Open…"), true, Some("CmdOrCtrl+O"))?;
+    let mut has_file = false;
     for item in menu.items()? {
-        if let MenuItemKind::Submenu(file) = item {
-            if file.text()? == "File" {
-                file.prepend(&PredefinedMenuItem::separator(app)?)?;
-                file.prepend(&open)?;
-                return Ok(menu);
+        let MenuItemKind::Submenu(sub) = item else { continue };
+        let file = sub.text()? == "File";
+        for item in sub.items()? {
+            if let MenuItemKind::Predefined(item) = item {
+                let name = item.text()?.replace('&', "");
+                if !name.is_empty() {
+                    item.set_text(t(&name))?;
+                }
             }
         }
+        sub.set_text(t(&sub.text()?.replace('&', "")))?;
+        if file {
+            sub.prepend(&PredefinedMenuItem::separator(app)?)?;
+            sub.prepend(&open)?;
+            has_file = true;
+        }
     }
-    menu.prepend(&Submenu::with_items(app, "File", true, &[&open])?)?;
+    if !has_file {
+        menu.prepend(&Submenu::with_items(app, t("File"), true, &[&open])?)?;
+    }
+    uninstall::item(app, &menu)?;
     Ok(menu)
+}
+
+/// The person chose another language in the page, and kode-emu has kept it:
+/// the menus in it too, and the page again.
+fn language_changed(w: &WebviewWindow) {
+    mac::language_changed();
+    let app = w.app_handle();
+    if let Err(e) = menu(app).and_then(|m| app.set_menu(m)) {
+        eprintln!("kode-emu-app: the menus stay as they were: {e}");
+    }
+    let _ = w.eval("location.reload()");
 }
 
 /// Whether the window may go to @url. With the table there, nowhere else: a
@@ -286,7 +310,7 @@ fn main() {
                 .min_inner_size(760.0, 520.0)
                 .background_color(tauri::window::Color(0xDE, 0xD7, 0xCD, 0xFF))
                 // A page's button to open something: a link of its own, that goes nowhere.
-                .initialization_script("window.inApp = true;")
+                .initialization_script(format!("window.inApp = true; window.words = {};", mac::words()))
                 .on_navigation(move |url| {
                     if url.scheme() != "kode-emu" {
                         // The window asks once before there is a state.
@@ -295,6 +319,11 @@ fn main() {
                     }
                     match (url.host_str(), h.get_webview_window("table")) {
                         (Some("open"), Some(w)) => pick(&w),
+                        // Not in here: the page has not been told yet that it goes nowhere.
+                        (Some("language"), Some(w)) => {
+                            let app = h.clone();
+                            let _ = app.run_on_main_thread(move || language_changed(&w));
+                        }
                         // The page says what is open, to open it again.
                         (Some("update"), _) => {
                             update::now(
@@ -311,6 +340,8 @@ fn main() {
                 })
                 // A page that comes when one is already waiting is told too.
                 .on_page_load(|w, _| {
+                    // What it had as the window was made may be of another language.
+                    tell(&w, "speak", mac::words());
                     if let Some(version) = w.try_state::<update::Updates>().and_then(|u| u.version()) {
                         tell_update(&w, &version);
                     }

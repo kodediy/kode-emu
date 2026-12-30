@@ -153,6 +153,7 @@ kode-emu mcp                                           # for an AI: it opens, lo
 | `parts/` | what plugs into J3: Espressif's virtual parts and Kode's modules (Camera, Robotics) |
 | `web/` | the window: the page, the 3D bench and its models, the audio |
 | `ui/`, `app/` | the new 3D table and the Mac app that opens it, in the making |
+| `ui/languages/` | what they say in each language; [how to add one](docs/TRANSLATING.md) |
 | `web-tab/` | the Kode Dot in a browser tab, with no server |
 | `tests/` | the host suites and the emulator suite |
 | `docs/` | [the guide](docs/GUIDE.md), [the roadmap](docs/ROADMAP.md), [how a release is made](docs/RELEASING.md) |

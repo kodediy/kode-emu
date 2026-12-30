@@ -83,7 +83,7 @@ export class Account {
       el("nav", {}, go(t("My projects"), "/projects"), go(t("My plan and usage"), "/usage"), el("button", { onclick: () => this.leave() }, t("Sign out"))),
     ] : [
       el("h2", {}, t("Sign in to Kode")),
-      el("p", {}, t("To compile your apps without installing anything.")),
+      el("p", {}, t("Compile your apps without installing anything.")),
       wrong ? el("p.wrong", { role: "alert" }, wrong) : "",
       el("button.go", { onclick: () => this.enter() }, t("Sign in with the browser")),
     ]));
@@ -121,32 +121,32 @@ export class Account {
       await this.ask({ do: "build", app: this.app() });
       this.is = { ...this.is, build: { does: "sending" } };
       this.draw(); this.show(); this.follow();
-    } catch (e) { this.opener.notice(t("It is not compiled"), [e.message], t("Got it")); }
+    } catch (e) { this.opener.notice(t("The app didn't compile"), [e.message], t("Got it")); }
   }
 
   /** What goes on, in words. */
   doing() {
     const b = this.is.build;
-    if (this.is.entering) return t("Approve it in the browser…");
+    if (this.is.entering) return t("Waiting for your approval in the browser…");
     if (!b) return null;
-    if (b.does === "sending") return t("Sending the app…");
-    if (b.does === "queued") return b.place > 0 ? t("Waiting for its turn: {x} before it", b.place) : t("Waiting for its turn…");
-    return b.does === "compiling" ? t("Compiling… {x}", `${Math.floor(b.seconds / 60)}:${String(b.seconds % 60).padStart(2, "0")}`) : t("Putting the app in…");
+    if (b.does === "sending") return t("Uploading the app…");
+    if (b.does === "queued") return b.place > 0 ? t("Waiting in line: {x} ahead", b.place) : t("Waiting in line…");
+    return b.does === "compiling" ? t("Compiling… {x}", `${Math.floor(b.seconds / 60)}:${String(b.seconds % 60).padStart(2, "0")}`) : t("Installing the app…");
   }
   /** What stops it, for beside those words: a browser that was closed never answers. */
   stops() { return this.is.entering ? el("button", { onclick: async () => { this.then = false; await this.ask({ do: "cancel" }).catch(() => {}); } }, t("Cancel")) : null; }
 
   failed({ of, said: why, errors, log }) {
-    if (of === "account") { this.opener.notice(t("You are not signed in"), [said(why)], t("Got it")); return; }
+    if (of === "account") { this.opener.notice(t("You're not signed in"), [said(why)], t("Got it")); return; }
     const [first, ...rest] = errors ?? [];
-    if (!first && !log) { this.opener.notice(t("It is not compiled"), [said(why)], t("Got it")); return; }
+    if (!first && !log) { this.opener.notice(t("The app didn't compile"), [said(why)], t("Got it")); return; }
     const path = first?.file.replace(/^firmware\//, ""), seen = !!this.code?.files.includes(path);
     const where = (e) => `${e.file.split("/").pop()}${e.line ? `, ${t("line {x}", e.line)}` : ""}\n${e.message}`;
     const all = [said(why), ...(errors ?? []).map((e) => `${e.file}:${e.line}: ${e.message}`), errors?.length ? "" : log].join("\n").trim();
     const copy = el("button.off", {}, t("Copy for your AI"));
     copy.onclick = async () => { try { await navigator.clipboard.writeText(all); copy.textContent = t("Copied"); } catch { copy.textContent = t("Select it and copy it"); } };
     this.opener.notice(said(why), [el("p.at", {}, first ? where(first) : log.split("\n").slice(-8).join("\n")), ...(rest.length ? [t("And {x} more", rest.length)] : [])],
-      seen && first.line ? t("See it in the code") : t("Got it"), () => { if (seen && first.line) this.see(path, first.line); }, copy);
+      seen && first.line ? t("Show in code") : t("Got it"), () => { if (seen && first.line) this.see(path, first.line); }, copy);
   }
 
   async see(path, line) {

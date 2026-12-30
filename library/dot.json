@@ -1,10 +1,7 @@
 {
   "part": "kode:dot",
-  "name": {"en": "Kode Dot", "es": "Kode Dot"},
-  "summary": {
-    "en": "The computer: its screen, its battery and the app that rules the rest.",
-    "es": "El ordenador: la pantalla, la batería y la app que manda en lo demás."
-  },
+  "name": "Kode Dot",
+  "summary": "The computer: its screen, its battery and the app that rules the rest.",
   "kind": "board",
   "provisional": false,
   "model": "kode-dot.glb",
@@ -30,7 +27,7 @@
   ],
   "options": {},
   "figures": {
-    "weight": {"value": 85, "unit": "g", "origin": "estimate", "source": {"en": "Not weighed yet", "es": "Sin pesar todavía"}}
+    "weight": {"value": 85, "unit": "g", "origin": "estimate", "source": "Not weighed yet"}
   },
   "shapes": [{"type": "box", "pos": [0, -0.01118, -0.00975], "size": [0.0233, 0.03852, 0.00975]}]
 }

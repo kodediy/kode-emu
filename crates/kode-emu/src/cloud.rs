@@ -122,12 +122,12 @@ impl Cloud {
             let Answer(status, _) = self.ask(Some(&key), ("DELETE", "/auth/key", None))?;
             // 401: it had ended already.
             if status != 204 && status != 401 {
-                return Err(said!("Kode did not sign you out ({0}): try again in a while", status));
+                return Err(said!("Kode couldn't sign you out ({0}). Try again later", status));
             }
         }
         match std::fs::remove_file(&self.kept) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                Err(said!("{0} cannot be deleted: {1}", self.kept.display(), e))
+                Err(said!("{0} can't be deleted: {1}", self.kept.display(), e))
             }
             _ => Ok(()),
         }
@@ -190,7 +190,7 @@ impl Cloud {
         let said = String::from_utf8_lossy(&out);
         match said.split_whitespace().filter_map(|s| s.parse::<u16>().ok()).find(|s| *s >= 300 || *s == 0) {
             // A file was written again as it went.
-            Some(400) => Err(said!("The app changed while it was being sent: compile it again").into()),
+            Some(400) => Err(said!("The app changed while it was uploading. Compile it again").into()),
             Some(0) => Err(unreachable().into()),
             Some(status) => Err(refused(status, &Value::Null)),
             None => Ok(()),
@@ -217,11 +217,11 @@ fn curl(settings: &str) -> Result<Vec<u8>, Said> {
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|e| said!("curl did not start: {0}", e))?;
+        .map_err(|e| said!("curl didn't start: {0}", e))?;
     if let Some(mut to) = c.stdin.take() {
         let _ = to.write_all(settings.as_bytes());
     }
-    let out = c.wait_with_output().map_err(|e| said!("curl did not start: {0}", e))?;
+    let out = c.wait_with_output().map_err(|e| said!("curl didn't start: {0}", e))?;
     if out.status.success() {
         Ok(out.stdout)
     } else {
@@ -230,7 +230,7 @@ fn curl(settings: &str) -> Result<Vec<u8>, Said> {
 }
 
 fn unreachable() -> Said {
-    said!("Kode's cloud does not answer. Are you connected to the internet?")
+    said!("Can't reach Kode's cloud. Are you connected to the internet?")
 }
 
 fn signed_out() -> Failed {
@@ -243,23 +243,24 @@ fn refused(status: u16, body: &Value) -> Failed {
     match (status, code) {
         (401, _) => signed_out(),
         (_, "cloud_beta") => {
-            said!("Compiling in the cloud is by invitation, and your account is not on the list yet").into()
+            said!("Compiling in the cloud is invite-only, and your account isn't on the list yet").into()
         }
-        (_, "build_no_koins") => said!("Your Kode plan has nothing left to compile with").into(),
-        (_, "build_in_flight") => said!("This app is already being compiled: wait for a minute").into(),
-        (_, "builder_busy") | (429, _) => said!("Kode's cloud is very busy: try again in a minute").into(),
+        (_, "build_no_koins") => said!("Your Kode plan has no usage left to compile with").into(),
+        (_, "build_in_flight") => said!("This app is already compiling. Wait a minute").into(),
+        (_, "builder_busy") | (429, _) => said!("Kode's cloud is busy. Try again in a minute").into(),
         (_, "project_limit_reached") => {
-            said!("Your Kode account has as many projects as it can have: delete one that you do not use").into()
+            said!("Your Kode account has reached its project limit. Delete one you don't use").into()
         }
         (_, "firmware_invalid") => {
             let reasons = body["reasons"].as_array().into_iter().flatten().map(|r| {
                 let (at, code) = (r["path"].as_str().unwrap_or(""), r["code"].as_str().unwrap_or(""));
                 json!({"file": at, "line": 0, "message": r["detail"].as_str().map_or(code.into(), |d| format!("{code}: {d}"))})
             });
-            Failed { errors: reasons.collect(), ..said!("Kode's cloud does not take this app as it is").into() }
+            Failed { errors: reasons.collect(), ..said!("Kode's cloud can't accept this app as it is").into() }
         }
-        (500.., _) => said!("Kode's cloud is not compiling now: try again in a while").into(),
-        _ => said!("Kode's cloud said no ({0})", if code.is_empty() { status.to_string() } else { code.into() }).into(),
+        (500.., _) => said!("Kode's cloud can't compile right now. Try again later").into(),
+        _ => said!("Kode's cloud refused it ({0})", if code.is_empty() { status.to_string() } else { code.into() })
+            .into(),
     }
 }
 
@@ -269,7 +270,7 @@ fn refused(status: u16, body: &Value) -> Failed {
 fn secret() -> Result<String, Said> {
     let mut bytes = [0; 32];
     let read = std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut bytes));
-    read.map_err(|e| said!("No secret can be made here: {0}", e))?;
+    read.map_err(|e| said!("Couldn't create a secret for signing in: {0}", e))?;
     Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes))
 }
 
@@ -298,8 +299,8 @@ impl Cloud {
     pub fn enter(&self) -> Result<Entering, Said> {
         // Only this computer reaches it.
         let listener = TcpListener::bind("127.0.0.1:0").and_then(|l| l.set_nonblocking(true).map(|()| l));
-        let listener = listener.map_err(|e| said!("The browser has nowhere to come back to: {0}", e))?;
-        let port = listener.local_addr().map_err(|e| said!("The browser has nowhere to come back to: {0}", e))?.port();
+        let listener = listener.map_err(|e| said!("The browser can't get back to Kode Emu: {0}", e))?;
+        let port = listener.local_addr().map_err(|e| said!("The browser can't get back to Kode Emu: {0}", e))?.port();
         let (verifier, state, client) = (secret()?, secret()?, this_computer());
         let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(&verifier));
         let back = format!("http://127.0.0.1:{port}/callback");
@@ -320,12 +321,12 @@ impl Cloud {
                 return Ok(None);
             }
             if Instant::now() > until {
-                return Err(said!("Nobody approved it in the browser"));
+                return Err(said!("It was never approved in the browser"));
             }
             match e.listener.accept() {
                 Ok((mut s, _)) => match callback(&mut s, &e.state) {
                     Some(Ok(code)) => break code,
-                    Some(Err(())) => return Err(said!("It was not approved in the browser")),
+                    Some(Err(())) => return Err(said!("It wasn't approved in the browser")),
                     None => {}
                 },
                 Err(_) => std::thread::sleep(Duration::from_millis(100)),
@@ -335,13 +336,13 @@ impl Cloud {
         let a = self.ask(None, ("POST", "/auth/cli/exchange", Some(body)))?;
         let given = a.json();
         let Some(key) = given["key"].as_str().filter(|_| a.0 == 200) else {
-            return Err(said!("The approval came too late: sign in again"));
+            return Err(said!("The approval came too late. Sign in again"));
         };
         let user = self.ask(Some(key), ("GET", "/auth/key", None))?.json()["user"].clone();
         let called = user["displayName"].as_str().or(user["username"].as_str()).unwrap_or("Kode");
         let before = self.account();
         self.keep(&json!({"key": key, "name": called, "username": user["username"], "client": e.client}))
-            .map_err(|e| said!("The sign-in cannot be kept: {0}", e))?;
+            .map_err(|e| said!("Your sign-in couldn't be saved: {0}", e))?;
         // This computer's own one of before, if it had one.
         if let Some(old) = before.as_ref().and_then(|b| b["key"].as_str()) {
             let _ = self.ask(Some(old), ("DELETE", "/auth/key", None));
@@ -372,16 +373,11 @@ fn callback(s: &mut TcpStream, state: &str) -> Option<Result<String, ()>> {
     }
     // The api's codes are letters, digits, - and _.
     let code = has("code").filter(|c| c.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'));
-    let spanish = head.lines().any(|l| {
-        let l = l.to_ascii_lowercase();
-        l.strip_prefix("accept-language:").is_some_and(|v| v.trim().starts_with("es"))
+    let says = crate::language::t(if code.is_some() {
+        "You're in. Go back to Kode Emu."
+    } else {
+        "You're not signed in. You can close this page."
     });
-    let says = match (code.is_some(), spanish) {
-        (true, true) => "Ya está. Vuelve a Kode Emu.",
-        (true, false) => "Done. Go back to Kode Emu.",
-        (false, true) => "No has entrado. Puedes cerrar esta página.",
-        (false, false) => "You are not signed in. You can close this page.",
-    };
     let page = format!(
         "<!doctype html><meta charset=utf-8><title>Kode Emu</title><body style=\"font:600 22px system-ui;background:#DED7CD;\
          color:#191919;display:grid;place-items:center;height:100vh;margin:0\"><p>{says}</p>"
@@ -415,7 +411,10 @@ impl Cloud {
     pub fn build(&self, root: &Path, app: Option<&str>, step: impl Fn(Step)) -> Result<PathBuf, Failed> {
         // The examples inside the app: a file more in it, and the Mac does not open it again.
         if root.ancestors().any(|p| p.extension().is_some_and(|x| x == "app")) {
-            return Err(said!("This project is inside Kode Emu: copy its folder to yours, and open that one").into());
+            return Err(said!(
+                "This project is inside Kode Emu. Copy its folder somewhere of yours and open that copy"
+            )
+            .into());
         }
         let app = which(root, app)?;
         let folder = format!("firmware/{app}");
@@ -450,7 +449,7 @@ impl Cloud {
                 _ => step(Step("compiling", None)),
             }
             if from.elapsed() > LONGEST {
-                return Err(said!("Kode's cloud is taking too long: try again in a while").into());
+                return Err(said!("Kode's cloud is taking too long. Try again later").into());
             }
             std::thread::sleep(Duration::from_secs(if from.elapsed() < Duration::from_secs(60) { 1 } else { 4 }));
             // It is paid for: a line that is lost for a moment does not lose it.
@@ -462,7 +461,7 @@ impl Cloud {
         }
         let bin = self.call(("GET", &format!("/projects/{project}/builds/{id}/artifact"), None))?.1;
         if b["artifact"]["sha256"].as_str() != Some(&hex(&Sha256::digest(&bin))) {
-            return Err(said!("The compiled app did not arrive whole: compile it again").into());
+            return Err(said!("The compiled app arrived incomplete. Compile it again").into());
         }
         let to = root.join(".kode/artifacts").join(&folder).join(format!("{app}.bin"));
         let write = || {
@@ -471,7 +470,7 @@ impl Cloud {
             std::fs::write(&new, &bin).ok()?;
             std::fs::rename(new, &to).ok()
         };
-        write().ok_or_else(|| said!("The compiled app cannot be written in {0}", name(root)))?;
+        write().ok_or_else(|| said!("The compiled app couldn't be saved in {0}", name(root)))?;
         Ok(to)
     }
 
@@ -541,7 +540,7 @@ impl Cloud {
             let base = here.map(&revision).transpose()?.flatten().map(|b| app(&of(&b["sources"])));
             if base.as_ref() != Some(&theirs) {
                 return Err(said!(
-                    "The app in your Kode account has changes that this folder does not: bring them here first"
+                    "The app in your Kode account has changes this folder doesn't have. Bring them here first"
                 )
                 .into());
             }
@@ -595,11 +594,11 @@ impl Cloud {
         };
         let why = match b["error"].as_str().unwrap_or("") {
             "compile_error" => said!("The app has an error"),
-            "app_too_large" => said!("The app does not fit in the Kode Dot: it can be up to 4 MB"),
+            "app_too_large" => said!("The app doesn't fit in the Kode Dot. It can be up to 4 MB"),
             "build_timeout" => said!("The app takes too long to compile"),
             "build_no_koins" => return refused(402, &b),
-            e if e.starts_with("dependency_") => said!("A library that the app asks for did not arrive ({0})", e),
-            e => said!("The app could not be compiled ({0})", e),
+            e if e.starts_with("dependency_") => said!("A library the app needs couldn't be downloaded ({0})", e),
+            e => said!("The app couldn't be compiled ({0})", e),
         };
         let own = files(root, folder).unwrap_or_default();
         let errors = b["errors"].as_array().into_iter().flatten().map(|e| {
@@ -657,7 +656,7 @@ fn which(root: &Path, app: Option<&str>) -> Result<String, Said> {
         Some(app) if all.iter().any(|a| a == app) => Ok(app.into()),
         None if all.len() == 1 => Ok(all.remove(0)),
         _ if all.is_empty() => Err(said!("{0} has no app: nothing in firmware/", name(root))),
-        _ => Err(said!("It has several apps, and it has to be said which: {0}", all.join(", "))),
+        _ => Err(said!("It has several apps. Say which one: {0}", all.join(", "))),
     }
 }
 
@@ -688,7 +687,7 @@ fn files(root: &Path, folder: &str) -> Result<Files, Said> {
                 continue;
             }
             if e.metadata().is_ok_and(|m| m.len() > MAX_FILE) {
-                return Err(said!("{0} is over 10 MB, and Kode's cloud does not take it", path));
+                return Err(said!("{0} is over 10 MB, too big for Kode's cloud", path));
             }
             out.insert(path, e.path());
         }

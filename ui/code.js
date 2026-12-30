@@ -3,7 +3,7 @@
 // Each is read again as it is opened, as an AI may be writing it meanwhile.
 
 import { el } from "./make.js";
-import { t } from "./words.js";
+import { language, t } from "./words.js";
 
 const last = (path) => path.slice(path.lastIndexOf("/") + 1);
 /** CodeMirror, as the old page has it, got the first time that code is opened. */
@@ -67,7 +67,7 @@ export class Code {
       for (const n of path.split("/").slice(0, -1)) { if (!d.dirs.has(n)) d.dirs.set(n, { dirs: new Map(), files: [] }); d = d.dirs.get(n); }
       d.files.push(path);
     }
-    const by = new Intl.Collator(undefined, { numeric: true }).compare;
+    const by = new Intl.Collator(language, { numeric: true }).compare;
     const rows = (d, at, deep) => [
       ...[...d.dirs].sort(([a], [b]) => by(a, b)).map(([name, inside]) => {
         const here = `${at}${name}/`, on = this.open_dirs.has(here);
@@ -107,7 +107,7 @@ export class Code {
     this.path.textContent = path.split("/").join(" / ");
     const r = await this.file(path);
     if (this.at !== path) return;   // another was pressed meanwhile
-    if (!r.ok) return this.say(r.status === 413 ? t("It is too big to be seen here.") : r.status === 415 ? t("It is not text.") : t("It is not there any more."));
+    if (!r.ok) return this.say(r.status === 413 ? t("It's too big to show here.") : r.status === 415 ? t("It's not text.") : t("It's no longer there."));
     if (r.headers.get("content-type").startsWith("image/")) {
       const src = URL.createObjectURL(await r.blob()), img = el("img", { src, alt: last(path) });
       img.onload = img.onerror = () => URL.revokeObjectURL(src);

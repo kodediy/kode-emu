@@ -109,7 +109,7 @@ def test_what_the_project_has_in_the_account_stays(exe, inside, project):
     r = inside.revisions[-1]
     inside.revisions.append({**r, "id": "rev_b", "parent": r["id"], "sources": {**r["sources"], "firmware/dimmer/CMakeLists.txt": other}})
     no = compiled(exe, project)
-    assert no.returncode == 1 and "has changes that this folder does not" in no.stderr
+    assert no.returncode == 1 and "has changes this folder doesn't have" in no.stderr
     assert inside.revisions[-1]["id"] == "rev_b"
 
 
@@ -133,9 +133,9 @@ def test_its_errors_are_said_with_their_file_and_line(exe, inside, project):
 
 
 @pytest.mark.parametrize("no, why", [
-    ((403, {"error": "cloud_beta"}), "by invitation"),
-    ((402, {"error": "build_no_koins"}), "nothing left to compile with"),
-    ((503, {"error": "builder_busy"}), "very busy"),
+    ((403, {"error": "cloud_beta"}), "invite-only"),
+    ((402, {"error": "build_no_koins"}), "no usage left"),
+    ((503, {"error": "builder_busy"}), "is busy"),
     ((422, {"error": "firmware_invalid", "reasons": [{"code": "no_icon", "path": "firmware/dimmer/appdata"}]}), "no_icon"),
 ])
 def test_the_clouds_no_is_said_in_words(exe, inside, project, no, why):
@@ -182,7 +182,7 @@ async def test_a_no_in_the_browser_and_a_change_of_mind(exe, fake_emu, cloud, tm
         back = cloud.approve(url)
         urllib.request.urlopen(back.split("?")[0] + "?error=access_denied&state=" + back.split("&state=")[1]).read()
         failed = until(lambda: ask(s)[1]["failed"])
-        assert failed["of"] == "account" and "not approved" in failed["error"]
+        assert failed["of"] == "account" and "approved in" in failed["error"]
         ask(s, {"do": "heard"})
         assert ask(s)[1]["failed"] is None
         ask(s, {"do": "enter"})

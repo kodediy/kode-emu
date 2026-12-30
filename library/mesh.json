@@ -1,10 +1,7 @@
 {
   "part": "kode:mesh",
-  "name": {"en": "Mesh module", "es": "Módulo Mesh"},
-  "summary": {
-    "en": "Plugs into the Kode Dot and gives it long range radio.",
-    "es": "Se enchufa al Kode Dot y le da radio de largo alcance."
-  },
+  "name": "Mesh module",
+  "summary": "Plugs into the Kode Dot and gives it long range radio.",
   "kind": "module",
   "provisional": false,
   "model": "mesh-module.glb",

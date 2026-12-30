@@ -34,7 +34,7 @@ export class Opener {
     const plain = [...new Set((now.opened?.notes ?? []).map((n) => said({ text: n.plainly, with: n.with })))];
     // With its app not compiled, what comes next is in its code.
     const bare = now.opened?.kind === "project" && !now.opened.app;
-    if (plain.length) this.notice(t("It is open, and there is something to know"), plain, bare ? t("Go to the code") : t("Got it"), () => bare && this.oncode?.());
+    if (plain.length) this.notice(t("It's open, but there's something you should know"), plain, bare ? t("Go to the code") : t("Got it"), () => bare && this.oncode?.());
   }
 
   /** Before the line is opened, as it may be lost while the page is still being laid: with another run at its end, the page starts again. */
@@ -62,7 +62,7 @@ export class Opener {
   async file(file) {
     this.close();
     const why = await this.put(file);
-    if (why) this.cannot(file.name, why);
+    if (why) this.cannot(file.name, t(why));
   }
 
   async open(path) {

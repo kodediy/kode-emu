@@ -124,6 +124,11 @@ input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 20px;
   position: absolute; right: 14px; top: 14px; bottom: 14px; width: min(420px, calc(100vw - 28px)); display: flex; flex-direction: column; gap: 16px;
   padding: 20px; border-radius: 24px; background: var(--kode-soft-black); color: var(--kode-light-grey); animation: slide .22s ease-out;
 }
+#advanced .language { margin: 0; }
+#advanced select { appearance: none; -webkit-appearance: none; border: 0; padding: 7px 34px 7px 16px; border-radius: 99px; font: inherit; font-weight: 600; color: inherit; cursor: pointer;
+  background: #F7F4EF1a no-repeat right 14px center / 10px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23DED7CD' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
+#advanced select:hover { background-color: #F7F4EF2b; }
+#advanced option { color: var(--kode-soft-black); }
 @keyframes slide { from { transform: translateX(40px); opacity: 0; } }
 #advanced h2 { margin: 0; font-size: 18px; display: flex; justify-content: space-between; }
 #advanced h3 { margin: 0 0 6px; font-size: 12px; font-weight: 600; color: #8E8A84; }

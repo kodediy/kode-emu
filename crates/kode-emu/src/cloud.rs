@@ -28,6 +28,8 @@ use crate::open::{name, said, Said};
 const APPROVAL: Duration = Duration::from_secs(10 * 60);
 /// A build that is not over by then is given up here; the cloud's own limit is 15 minutes of compiling.
 const LONGEST: Duration = Duration::from_secs(30 * 60);
+/// How long the cloud may go without answering how a build goes.
+const SILENCE: Duration = Duration::from_secs(5 * 60);
 /// What the cloud takes of one file.
 const MAX_FILE: u64 = 10 << 20;
 /// The hashes one question may have.
@@ -141,7 +143,8 @@ impl Cloud {
             "url = {}\nrequest = {method}\nwrite-out = \"\\n%{{http_code}}\"\n",
             quoted(&format!("{}{path}", self.api))
         );
-        c += &head(key);
+        // A question that a network going to sleep leaves with no answer is asked again: it is not held for long.
+        c += &head(key, if method == "GET" && !path.ends_with("/artifact") { 20 } else { 300 });
         if let Some(body) = body {
             c += &format!("header = \"content-type: application/json\"\ndata-raw = {}\n", quoted(&body.to_string()));
         }
@@ -182,7 +185,7 @@ impl Cloud {
             format!(
                 "url = {}\nrequest = PUT\noutput = /dev/null\nwrite-out = \"%{{http_code}}\\n\"\n{}header = \"content-type: application/octet-stream\"\ndata-binary = {}\n",
                 quoted(&format!("{}/projects/{project}/blobs/{sha}", self.api)),
-                head(Some(&key)),
+                head(Some(&key), 300),
                 quoted(&format!("@{}", path.display())),
             )
         });
@@ -198,9 +201,10 @@ impl Cloud {
     }
 }
 
-fn head(key: Option<&str>) -> String {
+/// @most seconds for all of it.
+fn head(key: Option<&str>, most: u32) -> String {
     let key = key.map(|k| format!("header = {}\n", quoted(&format!("authorization: Bearer {k}"))));
-    format!("silent\nconnect-timeout = 15\nmax-time = 300\n{}", key.unwrap_or_default())
+    format!("silent\nconnect-timeout = 15\nmax-time = {most}\n{}", key.unwrap_or_default())
 }
 
 /// @s as curl's settings take it.
@@ -235,6 +239,23 @@ fn unreachable() -> Said {
 
 fn signed_out() -> Failed {
     said!("Sign in to your Kode account to compile").into()
+}
+
+/// Whether it may be otherwise in a moment: no line, or a cloud that is busy or down.
+fn passing(e: &Failed) -> bool {
+    [unreachable(), refused(429, &Value::Null).why, refused(500, &Value::Null).why].contains(&e.why)
+}
+
+/// @file, as the compiler said it, among the app's @own in @folder. The
+/// cloud's path ends as the app's does; what is before may be cut anywhere
+/// (`../..main/x.c`).
+fn own_file<'a>(own: &'a Files, folder: &str, file: &str) -> Option<&'a str> {
+    let file = file.trim_start_matches(['.', '/']);
+    let is = |k: &&String| {
+        let k = k.strip_prefix(folder).and_then(|k| k.strip_prefix('/')).unwrap_or(k);
+        file.strip_suffix(k).is_some_and(|before| before.is_empty() || before.ends_with('/'))
+    };
+    own.keys().filter(is).max_by_key(|k| k.len()).map(String::as_str)
 }
 
 /// What the cloud says no with, in words.
@@ -441,7 +462,7 @@ impl Cloud {
             }
         };
         let id = b["id"].as_str().ok_or_else(unreachable)?.to_string();
-        let (from, mut missed) = (Instant::now(), 0);
+        let (from, mut heard) = (Instant::now(), Instant::now());
         loop {
             match b["status"].as_str().unwrap_or("") {
                 "succeeded" => break,
@@ -455,9 +476,9 @@ impl Cloud {
             std::thread::sleep(Duration::from_secs(if from.elapsed() < Duration::from_secs(60) { 1 } else { 4 }));
             // It is paid for: a line that is lost for a moment does not lose it.
             match self.get(&format!("/projects/{project}/builds/{id}")) {
-                Ok(is) => (b, missed) = (is["build"].clone(), 0),
-                Err(e) if missed >= 10 || self.who().is_none() => return Err(e),
-                Err(_) => missed += 1,
+                Ok(is) => (b, heard) = (is["build"].clone(), Instant::now()),
+                Err(e) if heard.elapsed() < SILENCE && passing(&e) => {}
+                Err(e) => return Err(e),
             }
         }
         let bin = self.call(("GET", &format!("/projects/{project}/builds/{id}/artifact"), None))?.1;
@@ -604,11 +625,7 @@ impl Cloud {
         let own = files(root, folder).unwrap_or_default();
         let errors = b["errors"].as_array().into_iter().flatten().map(|e| {
             let file = e["file"].as_str().unwrap_or("");
-            // The cloud's path, which ends as the app's own does.
-            let inside = |k: &&String| {
-                k.strip_prefix(folder).is_some_and(|k| file.ends_with(k) || k.strip_prefix('/') == Some(file))
-            };
-            json!({"file": own.keys().find(inside).map_or(file, |k| k), "line": e["line"], "message": e["message"]})
+            json!({"file": own_file(&own, folder, file).unwrap_or(file), "line": e["line"], "message": e["message"]})
         });
         let log = b["log"].as_str().unwrap_or("");
         let lines: Vec<&str> = log.trim_end().lines().collect();
@@ -934,6 +951,21 @@ mod tests {
         assert_eq!(which(&root, None).unwrap(), "lamp");
         assert!(which(&root, Some("other")).is_err());
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn an_errors_file_is_found_however_its_path_was_cut() {
+        let own = ["main/arm.c", "main/more/arm.c", "main/farm.c", "CMakeLists.txt"];
+        let own: Files = own.iter().map(|f| (format!("firmware/arm/{f}"), PathBuf::new())).collect();
+        for (said, is) in [
+            ("../..main/arm.c", "main/arm.c"),
+            ("../../app/main/arm.c", "main/arm.c"),
+            ("/work/src/firmware/arm/main/more/arm.c", "main/more/arm.c"),
+            ("main/farm.c", "main/farm.c"),
+        ] {
+            assert_eq!(own_file(&own, "firmware/arm", said), Some(format!("firmware/arm/{is}").as_str()), "{said}");
+        }
+        assert_eq!(own_file(&own, "firmware/arm", "/opt/esp-idf/components/x/arm.c"), None);
     }
 
     #[test]

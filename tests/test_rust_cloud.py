@@ -123,7 +123,7 @@ def test_another_project_of_the_same_name_is_left_alone(exe, inside, project):
 def test_its_errors_are_said_with_their_file_and_line(exe, inside, project):
     main = next((project / "firmware/dimmer/main").glob("*.c")).name
     inside.fails = {"error": "compile_error", "log": "ninja: build stopped", "errors": [
-        {"file": f"/work/src/firmware/dimmer/main/{main}", "line": 12, "col": 3, "message": "expected ';'"}]}
+        {"file": f"../..main/{main}", "line": 12, "col": 3, "message": "expected ';'"}]}
     r = compiled(exe, project)
     assert r.returncode == 1
     said = json.loads(r.stderr[r.stderr.index("{"):])
@@ -142,6 +142,15 @@ def test_the_clouds_no_is_said_in_words(exe, inside, project, no, why):
     inside.refuse["POST /builds"] = no
     r = compiled(exe, project)
     assert r.returncode == 1 and why in r.stderr
+
+
+def test_an_answer_that_never_comes_is_asked_for_again(exe, inside, project):
+    """As when the network goes to sleep: the build is paid for, and is not lost nor waited for minutes."""
+    inside.hangs = 1
+    began = time.time()
+    r = compiled(exe, project)
+    assert r.returncode == 0, r.stderr
+    assert inside.hangs == 0 and 15 < time.time() - began < 40
 
 
 def test_nobody_signed_in_or_a_key_that_was_ended(exe, cloud, project):

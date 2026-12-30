@@ -23,6 +23,8 @@ class Cloud:
         self.refuse = {}                 # "METHOD /path/end" -> (status, body)
         self.fails = None                # how the next builds end, if not well
         self.steps = ["queued", "compiling"]
+        self.hangs = 0                   # so many questions of how a build goes get no answer
+        self.closing = threading.Event()
         cloud = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -33,6 +35,10 @@ class Cloud:
                 body = self.rfile.read(int(self.headers.get("content-length") or 0))
                 path = urlsplit(self.path).path
                 cloud.asked.append(f"{self.command} {path}")
+                if self.command == "GET" and "/builds/" in path and cloud.hangs:
+                    cloud.hangs -= 1
+                    cloud.closing.wait()
+                    return
                 status, said = cloud.answer(self.command, path, self.headers, body)
                 raw = said if isinstance(said, bytes) else b"" if said is None else json.dumps(said).encode()
                 self.send_response(status)
@@ -47,6 +53,7 @@ class Cloud:
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
     def close(self):
+        self.closing.set()
         self.server.shutdown()
         self.server.server_close()
 

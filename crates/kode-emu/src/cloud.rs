@@ -410,7 +410,7 @@ impl Cloud {
     /// @app is its folder's name in `firmware/`; with none, its only one.
     pub fn build(&self, root: &Path, app: Option<&str>, step: impl Fn(Step)) -> Result<PathBuf, Failed> {
         // The examples inside the app: a file more in it, and the Mac does not open it again.
-        if root.ancestors().any(|p| p.extension().is_some_and(|x| x == "app")) {
+        if carried(root) {
             return Err(said!(
                 "This project is inside Kode Emu. Copy its folder somewhere of yours and open that copy"
             )
@@ -704,6 +704,45 @@ fn files(root: &Path, folder: &str) -> Result<Files, Said> {
     Ok(out)
 }
 
+// ---- The examples ----
+
+/// Whether @root came inside Kode Emu's app, where nothing may be written.
+pub fn carried(root: &Path) -> bool {
+    root.ancestors().any(|p| p.extension().is_some_and(|x| x == "app"))
+}
+
+/// The person's own copy of the project in @root, in the folder @to that they
+/// chose: a folder of its name, or -2… if there is one already.
+pub fn copy(root: &Path, to: &Path) -> Result<PathBuf, Said> {
+    fn all(from: &Path, to: &Path) -> std::io::Result<()> {
+        std::fs::create_dir(to)?;
+        for e in std::fs::read_dir(from)? {
+            let (e, kind) = e.and_then(|e| e.file_type().map(|k| (e, k)))?;
+            let at = to.join(e.file_name());
+            if kind.is_dir() {
+                all(&e.path(), &at)?;
+            } else if kind.is_file() {
+                std::fs::copy(e.path(), at)?;
+            }
+        }
+        Ok(())
+    }
+    if !to.is_absolute() || !to.is_dir() || carried(to) || to.starts_with(root) {
+        return Err(said!("The copy can't be saved in {0}. Choose another folder", to.display()));
+    }
+    let name = name(root);
+    let mut names = (1..).map(|n| to.join(if n == 1 { name.clone() } else { format!("{name}-{n}") }));
+    let at = names.find(|p| p.symlink_metadata().is_err()).unwrap_or_else(|| to.join(&name));
+    all(root, &at).map_err(|e| {
+        // It was made just now, by this.
+        let _ = std::fs::remove_dir_all(&at);
+        said!("{0} cannot be written: {1}", at.display(), e)
+    })?;
+    // It is another project, whatever the first was linked to.
+    let _ = std::fs::remove_file(at.join(".kode/head"));
+    Ok(at)
+}
+
 // ---- For whoever is not at the window ----
 
 /// @project's app compiled, for an AI or a terminal: what to do next, or why not, in one text.
@@ -895,6 +934,25 @@ mod tests {
         assert_eq!(which(&root, None).unwrap(), "lamp");
         assert!(which(&root, Some("other")).is_err());
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn an_example_is_copied_whole_and_over_nothing() {
+        let at = std::env::temp_dir().join(format!("kode-emu-copy-{}", std::process::id()));
+        let (root, mine) = (at.join("Kode Emu.app/examples/lamp"), at.join("mine"));
+        for f in ["firmware/lamp/main/lamp.c", ".kode/artifacts/lamp.bin", ".kode/head"] {
+            std::fs::create_dir_all(root.join(f).parent().unwrap()).unwrap();
+            std::fs::write(root.join(f), "x").unwrap();
+        }
+        std::fs::create_dir_all(mine.join("lamp")).unwrap();
+        assert!(carried(&root) && !carried(&mine));
+        let made = copy(&root, &mine).unwrap();
+        assert_eq!(made, mine.join("lamp-2"));
+        assert!(made.join("firmware/lamp/main/lamp.c").is_file() && made.join(".kode/artifacts/lamp.bin").is_file());
+        assert!(!made.join(".kode/head").exists());
+        assert_eq!(std::fs::read_dir(mine.join("lamp")).unwrap().count(), 0);
+        assert!(copy(&root, &root).is_err() && copy(&root, Path::new("mine")).is_err());
+        std::fs::remove_dir_all(&at).unwrap();
     }
 
     #[test]

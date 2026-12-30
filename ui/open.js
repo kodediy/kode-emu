@@ -65,6 +65,7 @@ export class Opener {
     if (why) this.cannot(file.name, t(why));
   }
 
+  /** Whether it is being opened. */
   async open(path) {
     this.close();
     const name = path.replace(/\/+$/, "").split("/").pop();
@@ -73,13 +74,14 @@ export class Opener {
     let why;
     try {
       const r = await fetch("../api/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) });
-      if (r.ok) return;   // it starts again, and the line lost brings the page along
+      if (r.ok) return true;   // it starts again, and the line lost brings the page along
       const j = await r.json();
       why = j.said ? said(j.said) : j.error;
     } catch (e) { why = e.message; }
     this.now.opening = null;
     this.show();
     this.cannot(name, why);
+    return false;
   }
 
   cannot(name, why) { this.notice(t("{x} cannot be opened", name), [why], t("Open another"), () => this.pick()); }

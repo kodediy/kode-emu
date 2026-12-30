@@ -23,7 +23,12 @@ export class Account {
     // Before the code's own Escape, which goes back to the table.
     addEventListener("keydown", (e) => { if (e.key === "Escape" && !this.box.hidden) { e.stopImmediatePropagation(); this.close(); } }, { capture: true });
     addEventListener("pointerdown", (e) => { if (!this.box.hidden && !this.box.contains(e.target) && !this.me.contains(e.target) && !this.make?.contains(e.target)) this.close(); }, { capture: true });
-    this.follow();
+    // The app's own call: where the person wants their copy.
+    window.copyTo = (folder) => this.copy(folder);
+    // The copy of an example, open now: compiling it was what was wanted.
+    const next = sessionStorage.getItem("compile");
+    sessionStorage.removeItem("compile");
+    this.follow().then(() => { if (next && next === now.opened?.path) this.compile(); });
   }
 
   async ask(what) {
@@ -117,11 +122,24 @@ export class Account {
     this.code.unmark();
     if (!this.is.account) { this.then = true; this.open(); return; }
     this.close();
+    if (this.now.opened?.carried && window.inApp) {
+      this.opener.notice(t("This example comes with Kode Emu"), [t("Save your own copy to change it and compile it.")], t("Choose where to save it"), () => { location.href = "kode-emu://copy"; });
+      return;
+    }
     try {
       await this.ask({ do: "build", app: this.app() });
       this.is = { ...this.is, build: { does: "sending" } };
       this.draw(); this.show(); this.follow();
-    } catch (e) { this.opener.notice(t("The app didn't compile"), [e.message], t("Got it")); }
+    } catch (e) { this.opener.notice(t("Can't compile it"), [e.message], t("Got it")); }
+  }
+
+  /** The example that is open, copied into @folder, opened there and compiled. */
+  async copy(folder) {
+    try {
+      const { path } = await this.ask({ do: "copy", to: folder });
+      sessionStorage.setItem("compile", path);
+      if (!(await this.opener.open(path))) sessionStorage.removeItem("compile");
+    } catch (e) { this.opener.notice(t("The copy wasn't saved"), [e.message], t("Got it")); }
   }
 
   /** What goes on, in words. */
@@ -139,7 +157,7 @@ export class Account {
   failed({ of, said: why, errors, log }) {
     if (of === "account") { this.opener.notice(t("You're not signed in"), [said(why)], t("Got it")); return; }
     const [first, ...rest] = errors ?? [];
-    if (!first && !log) { this.opener.notice(t("The app didn't compile"), [said(why)], t("Got it")); return; }
+    if (!first && !log) { this.opener.notice(t("Can't compile it"), [said(why)], t("Got it")); return; }
     const path = first?.file.replace(/^firmware\//, ""), seen = !!this.code?.files.includes(path);
     const where = (e) => `${e.file.split("/").pop()}${e.line ? `, ${t("line {x}", e.line)}` : ""}\n${e.message}`;
     const all = [said(why), ...(errors ?? []).map((e) => `${e.file}:${e.line}: ${e.message}`), errors?.length ? "" : log].join("\n").trim();

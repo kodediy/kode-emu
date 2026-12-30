@@ -298,6 +298,7 @@ async fn opened(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Respon
     let mut said = bridge.cfg.about.clone().unwrap_or_else(|| json!({"kind": "other", "notes": []}));
     said["name"] = said["title"].clone();
     said["run"] = json!(bridge.run);
+    said["carried"] = json!(said["path"].as_str().is_some_and(|p| crate::cloud::carried(p.as_ref())));
     Json(said).into_response()
 }
 
@@ -392,7 +393,8 @@ async fn cloud(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Respons
     Json(bridge.cloud.json()).into_response()
 }
 
-/// POST `{"do": "enter" | "cancel" | "leave" | "build" | "heard"}`, as a person presses.
+/// POST `{"do": "enter" | "cancel" | "leave" | "build" | "copy" | "heard"}`, as a person presses.
+/// `copy` leaves the open project's folder in the one it is told, `to`: to open there.
 /// `build` compiles the open project's app and opens it again with it.
 async fn clouded(
     State(bridge): State<Arc<Bridge>>,
@@ -422,6 +424,13 @@ async fn clouded(
             Json(json!({"ok": true})).into_response()
         }
         "leave" => connecting(|| crate::cloud::Cloud::new().leave().map(|()| json!({"ok": true}))).await,
+        "copy" => {
+            let Some(root) = folder(&bridge).and_then(|f| f.parent().map(PathBuf::from)) else {
+                return refuse(StatusCode::NOT_FOUND, "no project is open");
+            };
+            let to = PathBuf::from(asked["to"].as_str().unwrap_or(""));
+            connecting(move || crate::cloud::copy(&root, &to).map(|at| json!({"ok": true, "path": at}))).await
+        }
         "build" => {
             let Some(root) = folder(&bridge).and_then(|f| f.parent().map(PathBuf::from)) else {
                 return refuse(StatusCode::NOT_FOUND, "no project is open");
@@ -440,7 +449,7 @@ async fn clouded(
                 refuse(StatusCode::CONFLICT, "it is being compiled already")
             }
         }
-        _ => refuse(StatusCode::BAD_REQUEST, "it takes enter, cancel, leave, build or heard"),
+        _ => refuse(StatusCode::BAD_REQUEST, "it takes enter, cancel, leave, build, copy or heard"),
     }
 }
 

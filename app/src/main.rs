@@ -216,6 +216,24 @@ fn pick(w: &WebviewWindow) {
     eprintln!("no window to pick from but on a Mac, for {}", w.label());
 }
 
+/// Where the person wants their copy of an example: the page asks kode-emu for it.
+fn pick_place(w: &WebviewWindow) {
+    #[cfg(target_os = "macos")]
+    {
+        let (w, app) = (w.clone(), w.app_handle().clone());
+        let _ = app.run_on_main_thread(move || {
+            let picked = rfd::AsyncFileDialog::new().set_can_create_directories(true).set_parent(&w).pick_folder();
+            tauri::async_runtime::spawn(async move {
+                if let Some(p) = picked.await {
+                    tell(&w, "copyTo", p.path().to_string_lossy());
+                }
+            });
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    eprintln!("no window to pick from but on a Mac, for {}", w.label());
+}
+
 fn stop(app: &AppHandle) {
     let child = {
         let mut e = engine_of(app);
@@ -319,6 +337,7 @@ fn main() {
                     }
                     match (url.host_str(), h.get_webview_window("table")) {
                         (Some("open"), Some(w)) => pick(&w),
+                        (Some("copy"), Some(w)) => pick_place(&w),
                         // Not in here: the page has not been told yet that it goes nowhere.
                         (Some("language"), Some(w)) => {
                             let app = h.clone();

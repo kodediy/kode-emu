@@ -309,7 +309,6 @@
   "Waiting in line…": "Esperando su turno…",
   "Waiting in line: {x} ahead": "Esperando su turno: {x} por delante",
   "Compiling… {x}": "Compilando… {x}",
-  "The app didn't compile": "No se ha compilado",
   "line {x}": "línea {x}",
   "And {x} more": "Y {x} más",
   "Show in code": "Verlo en el código",
@@ -349,5 +348,11 @@
   "It has several apps. Say which one: {0}": "Tiene varias apps, y hay que decir cuál: {0}",
   "{0} is over 10 MB, too big for Kode's cloud": "{0} pesa más de 10 MB, y la nube de Kode no lo acepta",
   "You're in. Go back to Kode Emu.": "Ya está. Vuelve a Kode Emu.",
-  "You're not signed in. You can close this page.": "No has entrado. Puedes cerrar esta página."
+  "You're not signed in. You can close this page.": "No has entrado. Puedes cerrar esta página.",
+  "Can't compile it": "No se puede compilar",
+  "This example comes with Kode Emu": "Este ejemplo viene con Kode Emu",
+  "Save your own copy to change it and compile it.": "Guarda tu copia para cambiarlo y compilarlo.",
+  "Choose where to save it": "Elegir dónde guardarla",
+  "The copy wasn't saved": "No se ha guardado la copia",
+  "The copy can't be saved in {0}. Choose another folder": "La copia no se puede guardar en {0}. Elige otra carpeta"
 }

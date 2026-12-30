@@ -1,10 +1,7 @@
 {
   "part": "kode:line-sensor",
-  "name": {"en": "Line sensor", "es": "Sensor de línea"},
-  "summary": {
-    "en": "Three eyes 8 mm apart that look down and tell black from white. A stand-in until the real one is chosen.",
-    "es": "Tres ojos a 8 mm que miran al suelo y distinguen el negro del blanco. Provisional hasta elegir el de verdad."
-  },
+  "name": "Line sensor",
+  "summary": "Three eyes 8 mm apart that look down and tell black from white. A stand-in until the real one is chosen.",
   "kind": "sensor",
   "provisional": true,
   "model": null,
@@ -18,6 +15,6 @@
   ],
   "options": {},
   "figures": {
-    "voltage": {"value": 3.3, "unit": "V", "origin": "estimate", "source": {"en": "Not chosen yet", "es": "Sin elegir todavía"}}
+    "voltage": {"value": 3.3, "unit": "V", "origin": "estimate", "source": "Not chosen yet"}
   }
 }

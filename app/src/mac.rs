@@ -3,20 +3,46 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Mutex;
+
+use serde_json::json;
 
 /// What @c says; nothing, if it cannot.
 pub fn said(c: &mut Command) -> String {
     c.output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default()
 }
 
-/// @en, or @es where the person's first language is Spanish.
-pub fn words(en: &'static str, es: &'static str) -> &'static str {
-    let first = said(Command::new("defaults").args(["read", "-g", "AppleLanguages"]));
-    let first = first.split('"').nth(1).unwrap_or_default();
-    if first.starts_with("es") {
-        es
-    } else {
-        en
+/// kode-emu's answer to `kode-emu language`: which one, and its words.
+fn language() -> std::sync::MutexGuard<'static, serde_json::Value> {
+    static KEPT: Mutex<serde_json::Value> = Mutex::new(serde_json::Value::Null);
+    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    if kept.is_null() {
+        *kept = serde_json::from_str(&said(Command::new(crate::engine()).arg("language"))).unwrap_or(json!({}));
+        speak(kept["language"].as_str().unwrap_or("en-US"));
+    }
+    kept
+}
+
+/// Ask kode-emu again: the person has chosen another.
+pub fn language_changed() {
+    *language() = serde_json::Value::Null;
+}
+
+/// @text in the language the person chose (ui/languages/); as it is, if it is not there.
+pub fn t(text: &str) -> String {
+    language()["words"][text].as_str().unwrap_or(text).to_string()
+}
+
+/// All the texts, for the page that waits.
+pub fn words() -> serde_json::Value {
+    language()["words"].clone()
+}
+
+/// What the Mac itself writes for this app, such as the window to pick a file,
+/// in @code too. The Mac reads it as the app opens, so there it is the next time.
+fn speak(code: &str) {
+    if bundle().is_some() {
+        let _ = Command::new("defaults").args(["write", "diy.kode.emu", "AppleLanguages", "-array", code]).status();
     }
 }
 

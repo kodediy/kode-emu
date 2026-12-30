@@ -37,6 +37,10 @@ change how kode-emu is used, and says so here.
 
 ### Added
 
+- **In American English or in Spanish**, as the person chooses in the 3D window's
+  Advanced, and in English until then whatever the computer is in. The Mac app's
+  menus and questions follow. Another language is one file in
+  `ui/languages/` ([how](docs/TRANSLATING.md)).
 - **The Kode Dot, its Robotics and Maker modules and the two sensors in the
   CAD**: an AI measures them and puts them in a design, as it does the servo.
 - **WiFi with nothing to install**: the firmware of the Kode Dot's ESP32-C5

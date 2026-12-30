@@ -32,7 +32,7 @@ export class Opener {
     });
     // Only what changes what the person sees; the rest is in the log.
     const plain = [...new Set((now.opened?.notes ?? []).map((n) => said({ text: n.plainly, with: n.with })))];
-    if (plain.length) this.notice(t("It is open, and there is something to know"), plain, t("Got it"));
+    if (plain.length) this.notice(t("It's open, but there's something you should know"), plain, t("Got it"));
   }
 
   /** Before the line is opened, as it may be lost while the page is still being laid: with another run at its end, the page starts again. */
@@ -60,7 +60,7 @@ export class Opener {
   async file(file) {
     this.close();
     const why = await this.put(file);
-    if (why) this.cannot(file.name, why);
+    if (why) this.cannot(file.name, t(why));
   }
 
   async open(path) {

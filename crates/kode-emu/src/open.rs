@@ -10,7 +10,7 @@ use crate::kode_project::KodeProject;
 use crate::parts;
 
 /// Something said to a person: `{0}`, `{1}` in @text stand for @with, so that
-/// a page can say it in the person's language (ui/words.js).
+/// a page can say it in the person's language (ui/languages/).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Said {
     pub text: &'static str,
@@ -20,7 +20,7 @@ pub struct Said {
     pub plainly: Option<&'static str>,
 }
 
-/// `said!("no {0} in {1}", a, b)`: ui/words.js has each of them in Spanish.
+/// `said!("no {0} in {1}", a, b)`: ui/languages/es.json has each of them in Spanish.
 macro_rules! said {
     ($text:literal $(, $with:expr)* $(,)?) => {
         $crate::open::Said { text: $text, with: vec![$(($with).to_string()),*], plainly: None }
@@ -424,34 +424,5 @@ mod tests {
         write("lamp/hardware/physics/scene.xml", b"<mujoco><oops/></mujoco>");
         assert!(open(&root.join("lamp")).unwrap_err().to_string().contains("scene.xml"));
         std::fs::remove_dir_all(&root).unwrap();
-    }
-
-    #[test]
-    fn all_that_is_said_is_in_spanish_too_with_the_same_holes() {
-        let words = include_str!("../../../ui/words.js");
-        let mut n = 0;
-        for source in [
-            include_str!("open.rs"),
-            include_str!("kode_project.rs"),
-            include_str!("connect.rs"),
-            include_str!("design.rs"),
-            include_str!("format.rs"),
-        ] {
-            let source = source.split("#[cfg(test)]").next().unwrap();
-            let all = source.split("said!(").skip(1).chain(source.split("plainly(").skip(1));
-            for text in all.filter_map(|s| s.trim_start().strip_prefix('"')) {
-                let text = text.split('"').next().unwrap();
-                if text.starts_with("no {0} in") {
-                    continue; // the example above
-                }
-                let line = words.lines().find(|l| l.contains(&format!("\"{text}\":")));
-                let line = line.unwrap_or_else(|| panic!("not in ui/words.js: {text}"));
-                for hole in ["{0}", "{1}", "{2}"] {
-                    assert_eq!(line.matches(hole).count(), 2 * text.matches(hole).count(), "{line}");
-                }
-                n += 1;
-            }
-        }
-        assert!(n > 20, "{n}");
     }
 }

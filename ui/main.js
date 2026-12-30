@@ -70,7 +70,7 @@ if (rides) (dot.seat = (group) => world.place(rides, group))(dot.group);
 // With no pose heard yet, the bodies are where the scene starts: the first pose comes with the clock.
 if (world) {
   stage.scene.updateMatrixWorld(true);
-  world.wires = new Wires(world, dot, (lines) => opener.notice(t("There is something to know about the wires"), lines.map(([text, ...x]) => said({ text, with: x })), t("Got it")));
+  world.wires = new Wires(world, dot, (lines) => opener.notice(t("There's something you should know about the wires"), lines.map(([text, ...x]) => said({ text, with: x })), t("Got it")));
   stage.moving.push(() => world.wires.follow());
 }
 
@@ -176,7 +176,7 @@ $("dock").append(...[
 window.onnewer = () => {
   const b = $("restart-update");
   b.textContent = t("Restart and update");
-  b.title = t("Kode Emu {x} is here. If you do not press, it is put in place when you close the app.", window.newer);
+  b.title = t("Kode Emu {x} is ready. If you don't click, it installs when you close the app.", window.newer);
   b.onclick = () => { b.disabled = true; location.href = `kode-emu://update?open=${encodeURIComponent(now.opened?.path ?? "")}`; };
   b.hidden = false;
 };
@@ -193,10 +193,10 @@ function status(text, act) {
 function turnOn() { return el("button", { onclick: () => link.ask({ power: "on" }) }, t("Turn on")); }   // a state can come before this line runs
 function show() {
   if (now.opening) status(t("Opening {x}…", now.opening));
-  else if (now.state === "lost") status(t("Lost the emulator; looking for it…"));
+  else if (now.state === "lost") status(t("Lost the emulator. Reconnecting…"));
   else if (now.state === "crashed") status(t("The app crashed"), turnOn());
   else if (now.state === "off" && now.known) status(t("The Kode Dot is off"), turnOn());
-  else if (!now.ready) status(t(now.putting ? "Putting the app in…" : "Turning the Kode Dot on…"));
+  else if (!now.ready) status(t(now.putting ? "Installing the app…" : "Turning the Kode Dot on…"));
   else if (connect.doing()) status(connect.doing());
   else if (now.pace && now.pace < 0.85) status(t("Slower than a real one: {x}×", num(now.pace, 1)));
   else status(null);
@@ -242,6 +242,7 @@ async function put(file) {
   return (await r.json()).error;
 }
 const opener = new Opener(now, show, put);
+advanced.wrong = (title, why) => opener.notice(title, [why], t("Got it"));
 
 const seen = new Look(link, stage, world, now, () => $("status").hidden ? "" : $("status").textContent, shelf, code);
 link.on("show", (to) => cover(to.library ? shelf : to.code ? code : null));

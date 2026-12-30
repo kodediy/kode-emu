@@ -50,6 +50,8 @@ pub fn app(bridge: Arc<Bridge>) -> Router {
         .route("/api/scene/look/{i}", get(scene_look))
         .route("/api/project", get(project))
         .route("/api/library", get(library))
+        .route("/api/language", post(choose_language))
+        .route("/api/language.js", get(language))
         .route("/api/files", get(files))
         .route("/api/files/one", get(file))
         .route("/api/project/file", get(project_read).put(project_write))
@@ -320,6 +322,27 @@ async fn open(State(bridge): State<Arc<Bridge>>, headers: HeaderMap, Json(asked)
             (StatusCode::UNPROCESSABLE_ENTITY, Json(said)).into_response()
         }
         Err(e) => refuse(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    }
+}
+
+/// The language of the page and its texts, as a module: [`crate::language`].
+async fn language() -> Response {
+    let no_store = [("content-type", "text/javascript; charset=utf-8"), ("cache-control", "no-store")];
+    (no_store, crate::language::module()).into_response()
+}
+
+/// POST `{"language": "es"}`, as a person chooses: the page then starts again in it.
+async fn choose_language(
+    State(bridge): State<Arc<Bridge>>,
+    headers: HeaderMap,
+    Json(asked): Json<serde_json::Value>,
+) -> Response {
+    if !bridge.origin_ok(origin(&headers)) {
+        return forbidden();
+    }
+    match crate::language::choose(asked["language"].as_str().unwrap_or_default()) {
+        Ok(()) => Json(json!({"ok": true})).into_response(),
+        Err(e) => refuse(StatusCode::UNPROCESSABLE_ENTITY, &e),
     }
 }
 

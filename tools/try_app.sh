@@ -47,4 +47,20 @@ while pgrep -f 'MacOS/kode-emu|esp-emu' >/dev/null; do
   sleep 1
 done
 echo "nothing left running"
+
+# In English until a language is chosen, whatever this Mac is in; then in Spanish, its menus too.
+emu="$app/Contents/MacOS/kode-emu"
+spoken() { defaults read diy.kode.emu AppleLanguages | tr -d '() \n"'; }
+[ "$(spoken)" = en-US ] || { echo "the Mac speaks to it in $(spoken), not en-US"; tried=1; }
+"$emu" language es > /dev/null
+"$app/Contents/MacOS/kode-emu-app" > "$out/said-es.log" 2>&1 &
+pid=$!
+sleep 15
+shot "$out/window-es.png" || true
+[ "$(spoken)" = es ] || { echo "the Mac speaks to it in $(spoken), not es"; tried=1; }
+menus=$(osascript -e 'with timeout of 10 seconds' -e 'tell application "System Events" to get name of menu bar items of menu bar 1 of process "kode-emu-app"' -e 'end timeout' 2>&1) || true
+echo "its menus: $menus"
+kill $pid
+"$emu" language en-US > /dev/null
+echo "in Spanish it was tried too"
 exit $tried

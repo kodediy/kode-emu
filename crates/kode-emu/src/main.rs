@@ -25,6 +25,7 @@ mod ir;
 mod journal;
 mod kode_project;
 mod kodeos;
+mod language;
 mod library;
 mod mcp;
 mod open;
@@ -124,6 +125,9 @@ enum Cmd {
         #[arg(long, value_name = "Kode Emu.app", default_value = "/Applications/Kode Emu.app")]
         app: PathBuf,
     },
+    /// The language of the window, and its texts; with a CODE, such as es or
+    /// en-US, that one from now on.
+    Language { code: Option<String> },
     /// How to make an invention and see that it works, for whoever makes it: a
     /// person or an AI. The project's folder, the parts, the steps of a test.
     Guide,
@@ -267,6 +271,7 @@ fn main() -> ExitCode {
             ExitCode::from(install::command(&project, sdk.as_deref(), port) as u8)
         }
         Cmd::Uninstall { yes, after, app } => ExitCode::from(uninstall::command(yes, after, &app) as u8),
+        Cmd::Language { code } => language::command(code.as_deref()),
         Cmd::Guide => {
             println!("{}", agent::guide());
             ExitCode::SUCCESS

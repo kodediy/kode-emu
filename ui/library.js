@@ -10,7 +10,7 @@ import { finish } from "./finish.js";
 import { el, slider, toggle } from "./make.js";
 import { Smoke } from "./smoke.js";
 import { Stage } from "./stage.js";
-import { mine, num, t } from "./words.js";
+import { num, t } from "./words.js";
 import { SERVO_OUTSIDE } from "./world.js";
 
 const V = (...a) => new THREE.Vector3(...a);
@@ -58,7 +58,7 @@ export class Library {
 
   /** The table, the first time it is opened. */
   async lay() {
-    const host = el("div.table"), say = el("p", {}, t("Getting the parts out…"));
+    const host = el("div.table"), say = el("p", {}, t("Loading the parts…"));
     this.tags = el("div.tags"); this.spots = el("div.spots"); this.sheet = el("aside.sheet", { hidden: true });
     this.box.append(host, el("header", {}, el("h1", {}, t("Library")), say), this.tags, this.spots, this.sheet);
     const stage = this.stage = new Stage(host, this.under);
@@ -74,8 +74,8 @@ export class Library {
       this.pieces = await Promise.all(this.parts.map((p) => this.piece(p)));
       for (const p of this.pieces) { stage.scene.add(p.group); this.tags.append(p.tag); }
       await stage.warm();
-      say.textContent = t("The parts, as big as they are. Press one to pick it up.");
-    } catch (e) { console.error(e); say.textContent = t("The parts could not be got out: {x}", e.message); }
+      say.textContent = t("The parts, at their real size. Click one to pick it up.");
+    } catch (e) { console.error(e); say.textContent = t("The parts could not be loaded: {x}", e.message); }
     host.classList.add("laid");
   }
 
@@ -95,7 +95,7 @@ export class Library {
     model.traverse((o) => { if (o.isMesh) { o.castShadow = o.receiveShadow = !servo || SERVO_OUTSIDE.test(o.name); o.userData.piece = p; } });
     if (servo) this.smoke.add(model); else await finish(model, about.model.replace(".glb", ""));
     if (about.part === "kode:dot") this.off(model);
-    p.tag = el("button", { onclick: () => this.take(p) }, mine(about.name));
+    p.tag = el("button", { onclick: () => this.take(p) }, t(about.name));
     p.tag.onpointerenter = () => this.hover(p); p.tag.onpointerleave = () => this.hover(null);
     return p;
   }
@@ -237,12 +237,12 @@ export class Library {
       to(90);
       play = slider(t("Move it"), 0, 180, 90, (v) => `${v}°`, to);
     }
-    if (a.part === "kode:tt-motor") { p.turns = p.model.getObjectByName("SHAFT"); play = toggle(t("Make it turn"), false, (on) => { p.spin = on; }); }
+    if (a.part === "kode:tt-motor") { p.turns = p.model.getObjectByName("SHAFT"); play = toggle(t("Spin it"), false, (on) => { p.spin = on; }); }
     this.sheet.replaceChildren(...[
-      el("header", {}, el("h2", {}, mine(a.name)), el("button.shut", { onclick: () => this.drop(), "aria-label": t("Put it back") }, "✕")),
-      el("p", {}, mine(a.summary)),
-      a.shown_only && el("div.aside", {}, t("So far it can only be seen: Kode Emu does not make it work in a project yet.")),
-      play, el("dl", {}, row(t("Size"), `${size} mm`)), ...figures(a), a.note && el("div.aside", {}, mine(a.note)),
+      el("header", {}, el("h2", {}, t(a.name)), el("button.shut", { onclick: () => this.drop(), "aria-label": t("Put it back") }, "✕")),
+      el("p", {}, t(a.summary)),
+      a.shown_only && el("div.aside", {}, t("For now you can only look at it: Kode Emu can't run it in a project yet.")),
+      play, el("dl", {}, row(t("Size"), `${size} mm`)), ...figures(a), a.note && el("div.aside", {}, t(a.note)),
       ...(a.pins.length ? [el("h3", {}, t("Pins")), el("div.pins", {}, ...[...groups].flatMap(([g, all]) => [g && el("b", {}, title(g)), ...all.map(pin)].filter(Boolean)))] : []),
       el("h3", {}, t("Its name in a project")), el("div.code", {}, el("span", {}, a.part), copy)].filter(Boolean));
     this.sheet.hidden = false;
@@ -291,7 +291,7 @@ export class Library {
   }
 }
 
-const FIGURES = { weight: "Weight", torque: "Top strength", speed: "Speed", voltage: "Voltage", current: "Current", stall_current: "Current if it is stuck", motor_current: "Current for each motor" };
+const FIGURES = { weight: "Weight", torque: "Maximum strength", speed: "Speed", voltage: "Voltage", current: "Current", stall_current: "Current when stuck", motor_current: "Current per motor" };
 const GROUPS = { power: "Power", signals: "Signals", sensors: "Sensors" };
 const title = (g) => (GROUPS[g] ? t(GROUPS[g]) : g[0].toUpperCase() + g.slice(1));
 /** Where a pin is, in a word. Its power rails are apart, each at its side. */
@@ -301,7 +301,7 @@ const row = (name, value) => el("div", {}, el("dt", {}, name), el("dd", {}, valu
 function figure(name, f, a) {
   // Whoever buys a servo reads kg·cm, and how long it takes to turn 60°: 1 N·m is 10.2 kg·cm.
   const [v, unit] = f.unit === "N m" ? [num(f.value * 10.197, 1, 0), "kg·cm"]
-    : a.part === "kode:servo" && f.unit === "rpm" ? [num(10 / f.value, 2, 0), t("s for 60°")] : [num(f.value, 2, 0), f.unit];
+    : a.part === "kode:servo" && f.unit === "rpm" ? [num(10 / f.value, 2, 0), t("s per 60°")] : [num(f.value, 2, 0), f.unit];
   return row(t(FIGURES[name]), `${f.origin === "estimate" ? "≈ " : ""}${v} ${unit}`);
 }
 
@@ -311,7 +311,7 @@ function figures(a) {
   for (const n of Object.keys(FIGURES)) {
     const f = a.figures[n];
     if (!f) continue;
-    const from = mine(f.source);
+    const from = t(f.source);
     by.set(from, [...(by.get(from) ?? []), [n, f]]);
   }
   return [...by].map(([from, all]) => el(all[0][1].origin === "estimate" ? "dl.guess" : "dl", {}, el("small", {}, from), ...all.map(([n, f]) => figure(n, f, a))));

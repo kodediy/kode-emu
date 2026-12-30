@@ -100,8 +100,7 @@ fn fill(p: &mut Value, id: &str, of: &Part, notes: &mut Vec<Said>) {
     p["options"] = options;
     p["part"] = json!(of.name());
     p["model"] = json!(of.name());
-    p["name"] = of.names()["en"].clone();
-    p["names"] = of.names().clone();
+    p["name"] = json!(of.title());
     p["kind"] = json!(of.kind());
     p["emulate"] = json!(of.acts_as().map(|k| k.id));
 }
@@ -148,7 +147,7 @@ mod tests {
         let (read, notes) = read(asked, &json!({})).unwrap();
         assert!(notes.is_empty(), "{notes:?}");
         let p = &read["parts"];
-        assert_eq!((&p[0]["emulate"], &p[0]["names"]["es"]), (&json!("sg90"), &json!("Micro servo")));
+        assert_eq!((&p[0]["emulate"], &p[0]["name"]), (&json!("sg90"), &json!("Micro servo")));
         assert_eq!((&p[1]["options"]["color"], &p[2]["options"]["ohms"]), (&json!("green"), &json!(330)));
         assert_eq!((&p[2]["emulate"], &p[2]["kind"]), (&Value::Null, &json!("passive")));
         assert_eq!(p[3]["name"], "Lift arm");

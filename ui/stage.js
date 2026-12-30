@@ -32,8 +32,8 @@ function graphics() {
   // lie hundredths of a millimetre apart.
   const r = new THREE.WebGLRenderer({ antialias: false, depth: false, alpha: true, logarithmicDepthBuffer: true, powerPreference: "high-performance" });
   r.setPixelRatio(Math.min(devicePixelRatio, 2));
-  // What is seen through smoked plastic is blurred by its grain: half the points of the page are enough.
-  r.transmissionResolutionScale = 0.7 / r.getPixelRatio();
+  // What is seen through smoked plastic is blurred by its grain: on a Mac's screen, half the points of the page are enough.
+  r.transmissionResolutionScale = r.getPixelRatio() < 2 ? 1 : 0.35;
   r.shadowMap.enabled = true;
   r.shadowMap.type = THREE.PCFShadowMap;
   return { renderer: r, show: screen(r), shade: shade(), front: null, drawn: 0 };

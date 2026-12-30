@@ -116,10 +116,12 @@ pub fn never(app: &AppHandle) {
 pub fn finish(app: &AppHandle) {
     let updates = app.state::<Updates>();
     let pressed = updates.pressed.load(Ordering::Relaxed);
-    let (Some(ready), Some(me)) = (updates.ready().take(), bundle()) else { return };
+    let Some(me) = bundle() else { return };
+    let ready = updates.ready().take();
     // Another window has its page in this same app: the last one to close does
     // it. And no password is asked for but to whoever pressed.
-    if pressed || (!another(&me) && writable(&me) && me.parent().is_some_and(writable)) {
+    let may = pressed || (!another(&me) && writable(&me) && me.parent().is_some_and(writable));
+    if let Some(ready) = ready.filter(|_| may) {
         let put = std::fs::read(&ready.package).map_err(Into::into).and_then(|b| ready.update.install(b));
         match put {
             Ok(()) => {

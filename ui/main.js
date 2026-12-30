@@ -170,9 +170,11 @@ $("dock").append(...[
 
 // ---- A newer Kode Emu ----
 //
-// The app says it (app/src/update.rs), before this page is made or after.
+// The app says it (app/src/update.rs), before this page is made or after. The
+// button is not called "newer": an element's id is a name of the window's too,
+// and window.newer was then always there.
 window.onnewer = () => {
-  const b = $("newer");
+  const b = $("restart-update");
   b.textContent = t("Restart and update");
   b.title = t("Kode Emu {x} is here. If you do not press, it is put in place when you close the app.", window.newer);
   b.onclick = () => { b.disabled = true; location.href = `kode-emu://update?open=${encodeURIComponent(now.opened?.path ?? "")}`; };

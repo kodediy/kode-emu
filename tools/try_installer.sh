@@ -105,6 +105,7 @@ killall UserNotificationCenter || true # its question stays on the screen withou
 "/Volumes/Kode Emu/Kode Emu.app/Contents/MacOS/kode-emu-app" --to-applications > "$out/moving.log" 2>&1 || bad "from the disk image"
 within 120 on || bad "it did not open from Applications"
 is $old || bad "another version in Applications"
+sleep 5; picture nothing-newer # and no button for one
 pgrep -fl "^$there" >/dev/null || bad "what runs is not the one in Applications"
 if xattr -r "$there" | grep -q quarantine; then bad "it is still marked as a download"; fi
 codesign --verify --deep --strict "$there"
@@ -138,7 +139,7 @@ stage itself
 button() {
 old_one
 # Who presses it; and sealed again, as a Mac may end a program whose seal is broken.
-echo 'setInterval(() => { const b = document.getElementById("newer"); if (!b.hidden && !b.disabled) b.click(); }, 3000);' >> "$there/Contents/Resources/ui/main.js"
+echo 'setInterval(() => { const b = document.getElementById("restart-update"); if (!b.hidden && !b.disabled) b.click(); }, 3000);' >> "$there/Contents/Resources/ui/main.js"
 codesign --force --sign - "$there"
 open "$there" --args "$there/Contents/Resources/examples/dimmer"
 within 150 is $new || bad "the button did nothing"

@@ -32,7 +32,7 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 
 #version { position: absolute; left: 14px; bottom: 12px; font-size: 11px; color: var(--kode-text-muted); opacity: .8; }
 /* A newer Kode Emu is here, and waits for the person or for the app to close. */
-#newer { position: absolute; left: 14px; bottom: 32px; padding: 7px 14px; border-radius: 99px; background: var(--kode-bold-yellow); color: var(--kode-soft-black); font-size: 13px; font-weight: 700; box-shadow: var(--shade); animation: pop .22s var(--ease); }
+#restart-update { position: absolute; left: 14px; bottom: 32px; padding: 7px 14px; border-radius: 99px; background: var(--kode-bold-yellow); color: var(--kode-soft-black); font-size: 13px; font-weight: 700; box-shadow: var(--shade); animation: pop .22s var(--ease); }
 #about { transition: opacity .25s; position: absolute; left: 28px; top: 24px; max-width: 300px; pointer-events: none; }
 #about h1 { margin: 0; font-size: 26px; font-weight: 800; letter-spacing: -.01em; }
 #about p { margin: 4px 0 0; color: var(--kode-text-muted); }

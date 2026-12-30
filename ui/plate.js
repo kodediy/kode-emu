@@ -41,7 +41,7 @@ async function done(gl) {
 }
 
 /** One picture, drawn by the graphics card itself from others. */
-async function drawn(renderer, w, h, fragment, uniforms, options) {
+async function drawn(renderer, w, h, fragment, uniforms, wanted, options) {
   const to = new THREE.WebGLRenderTarget(w, h, { depthBuffer: false, minFilter: THREE.LinearMipmapLinearFilter, generateMipmaps: true, ...options });
   const m = new THREE.ShaderMaterial({ uniforms: Object.fromEntries(Object.entries(uniforms).map(([k, value]) => [k, { value }])), depthTest: false, depthWrite: false, toneMapped: false,
     vertexShader: "varying vec2 at; void main() { at = uv; gl_Position = vec4( position.xy, 0.0, 1.0 ); }", fragmentShader: `varying vec2 at;\n${fragment}` });
@@ -54,7 +54,7 @@ async function drawn(renderer, w, h, fragment, uniforms, options) {
   const strips = 8;
   to.scissorTest = true;
   to.texture.generateMipmaps = false;
-  for (let n = 0; n < strips; n++) {
+  for (let n = 0; n < strips && wanted(); n++) {
     const from = Math.floor(h * n / strips);
     to.scissor.set(0, from, w, Math.floor(h * (n + 1) / strips) - from);
     to.texture.generateMipmaps = n === strips - 1;
@@ -235,8 +235,9 @@ function marked(part, value, made) {
 
 /** @model, as Kelvin makes it, looking as it will be made; @copper is what /api/board says of it. What is given back
  *  has `turn(matrix)`, for where the board is each time it moves, `bare(is)`, for when it is seen without its parts,
- *  and `drop()`. It is made a little at a time, so that the window does not stop. */
-export async function plate(model, parts, copper, renderer) {
+ *  and `drop()`. It is made a little at a time, so that the window does not stop, and
+ *  left, giving nothing back, once it is not @wanted. */
+export async function plate(model, parts, copper, renderer, wanted) {
   model.updateMatrixWorld(true);
   const faces = {}, others = new Set(), refs = new Map();
   model.traverse((o) => {
@@ -257,6 +258,7 @@ export async function plate(model, parts, copper, renderer) {
   await breath();
   const over = heights(renderer, model, parts, around, size.y);
   await done(renderer.getContext());
+  const drop = () => { for (const t of [...made, ...over]) t.dispose(); };
   const into = { value: new THREE.Matrix4() }, there = { value: 1 };
   const on = new Set([...refs.values()].flat()), box = copper.outline ?? [0, 0, 0, 0], middle = [box[0] + box[2] / 2, box[1] + box[3] / 2];
   for (const [side, o] of Object.entries(faces).map(([k, v]) => [Number(k), v])) {
@@ -265,13 +267,14 @@ export async function plate(model, parts, copper, renderer) {
     const w = Math.min(FINE, from.map.image.width), h = Math.round(w * size.z / size.x), is = traced(copper, side, w, h, middle, size, on);
     await breath();
     for (const t of [from.map, from.metalnessMap]) { t.generateMipmaps = false; t.minFilter = THREE.LinearFilter; }
-    const maps = await drawn(renderer, w, h, MAPS, { made: is, colour: from.map, surface: from.metalnessMap });
+    const maps = await drawn(renderer, w, h, MAPS, { made: is, colour: from.map, surface: from.metalnessMap }, wanted);
     // Where its sides end, in the picture of what is on it.
     const at = new THREE.Vector4((board.min.x - around.min.x) / wide.x, (board.min.z - around.min.z) / wide.z, size.x / wide.x, size.z / wide.z);
-    const sees = await drawn(renderer, 640, 640, SEES, { heights: over[side].texture, size: new THREE.Vector2(wide.x, wide.z) }, { format: THREE.RedFormat });
+    const sees = await drawn(renderer, 640, 640, SEES, { heights: over[side].texture, size: new THREE.Vector2(wide.x, wide.z) }, wanted, { format: THREE.RedFormat });
     is.dispose();
     for (const t of new Set([from.map, from.metalnessMap, from.normalMap, from.clearcoatMap])) if (t) { t.dispose(); t.image?.close?.(); }
     made.push(maps, sees);
+    if (!wanted()) { drop(); return null; }
     const m = o.material = new THREE.MeshStandardMaterial({ name: from.name, roughness: 1, metalness: 1 });
     from.dispose();
     const its = { maps: { value: maps.texture }, sees: { value: sees.texture }, there, where: { value: at }, dots: { value: new THREE.Vector2(w, h) }, dot: { value: size.x / w } };
@@ -348,6 +351,6 @@ float over( vec2 p, float r ) { vec2 at = ( p - around.xy ) / around.zw; float f
     labels,
     turn(matrix) { into.value.copy(matrix).invert(); },
     bare(is) { there.value = is ? 0 : 1; labels.visible = !is; },
-    drop() { for (const t of [...made, ...over]) t.dispose(); },
+    drop,
   };
 }

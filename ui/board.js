@@ -335,7 +335,7 @@ export class Board {
     for (const o of made) { o.removeFromParent(); this.drop(o); }
     // With no board on it yet, nothing is drawn: the first picture is a long one, unless warm() has been before.
     if (!this.model) stage.warming = true;
-    try { model.plate = await plate(model, model.parts, this.is.copper, stage.renderer); } catch (e) { stage.warming = false; throw e; }
+    try { model.plate = await plate(model, model.parts, this.is.copper, stage.renderer, here); } catch (e) { stage.warming = false; throw e; }
     if (!here()) { stage.warming = false; return this.drop(model); }
     const was = this.model;
     if (was) this.drop(was);

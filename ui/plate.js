@@ -225,7 +225,7 @@ export function plate(model, parts, copper, renderer) {
   const around = new THREE.Box3().setFromObject(model).expandByScalar(1), wide = around.getSize(V());
   const over = heights(renderer, model, parts, around, size.y);
   const into = { value: new THREE.Matrix4() }, there = { value: 1 };
-  const on = new Set([...refs.values()].flat()), middle = copper.middle;
+  const on = new Set([...refs.values()].flat()), box = copper.outline ?? [0, 0, 0, 0], middle = [box[0] + box[2] / 2, box[1] + box[3] / 2];
   for (const [side, o] of Object.entries(faces).map(([k, v]) => [Number(k), v])) {
     const from = o.material, name = copper.mask[side]?.toLowerCase() ?? "", own = /^#[0-9a-f]{6}/.exec(name)?.[0];
     const paint = own ? [1, 1.18].map((k) => new THREE.Color(own).multiplyScalar(k).toArray()) : PAINT[name] ?? PAINT.green;

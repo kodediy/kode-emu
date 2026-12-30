@@ -224,11 +224,11 @@ fn copper(board: &Is) -> Value {
         })
         .map(|f| f.property("Reference"))
         .collect();
-    json!({"middle": middle(board), "mask": [paint("F.Mask"), paint("B.Mask")], "bare": bare, "layers": layers, "nets": nets, "tracks": tracks, "vias": vias, "pads": pads, "zones": zones})
+    json!({"outline": outline(board), "mask": [paint("F.Mask"), paint("B.Mask")], "bare": bare, "layers": layers, "nets": nets, "tracks": tracks, "vias": vias, "pads": pads, "zones": zones})
 }
 
-/// The middle of the board's outline, where the origin of its 3D model is.
-fn middle(board: &Is) -> [f64; 2] {
+/// The box around the board's outline, [x, y, w, h]; nothing, if it has none.
+fn outline(board: &Is) -> Option<[f64; 4]> {
     let (mut least, mut most) = ([f64::MAX; 2], [f64::MIN; 2]);
     let mut take = |p: [f64; 2]| {
         for i in 0..2 {
@@ -264,11 +264,7 @@ fn middle(board: &Is) -> [f64; 2] {
         };
         f.list().iter().filter(|x| x.at(0).starts_with("fp_")).for_each(|x| line(x, &its));
     }
-    if least[0] > most[0] {
-        [0.0; 2]
-    } else {
-        [0, 1].map(|i| short((least[i] + most[i]) / 2.0))
-    }
+    (least[0] <= most[0]).then(|| [least[0], least[1], most[0] - least[0], most[1] - least[1]].map(short))
 }
 
 /// The ends of an arc through three points, and what of its circle's four sides is on it.
@@ -656,12 +652,13 @@ mod tests {
     }
 
     #[test]
-    fn a_boards_middle_is_that_of_its_outline() {
+    fn a_boards_box_is_that_of_its_outline() {
         // 20 x 10, with its right end round, and something on another layer that does not count.
         let is = read(
             "(kicad_pcb (gr_line (start 10 10) (end 25 10) (layer \"Edge.Cuts\")) (gr_arc (start 25 10) (mid 30 15) (end 25 20) (layer \"Edge.Cuts\")) (gr_line (start 25 20) (end 10 20) (layer \"Edge.Cuts\")) (gr_line (start 0 0) (end 90 90) (layer \"F.SilkS\")))",
         );
-        assert_eq!(middle(&is.unwrap()), [20.0, 15.0]);
+        assert_eq!(outline(&is.unwrap()), Some([10.0, 10.0, 20.0, 10.0]));
+        assert_eq!(outline(&read("(kicad_pcb)").unwrap()), None);
     }
 
     #[test]

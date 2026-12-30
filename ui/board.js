@@ -239,7 +239,7 @@ export class Board {
   // ---- Its copper ----
 
   async copper(here) {
-    const { layers, nets, tracks, vias, pads, zones } = this.is.copper, last = layers.length - 1;
+    const { layers, nets, tracks, vias, pads, zones, outline } = this.is.copper, last = layers.length - 1;
     const [front, back, edge] = await Promise.all(["front.svg", "back.svg", "edge.svg"].map((p) => this.drawing(p).then((d) => d.image, () => svg("g"))));
     if (!here()) return;
     const colour = (i) => (i === 0 ? FRONT : i === last ? BACK : INSIDE[(i - 1) % INSIDE.length]);
@@ -267,8 +267,8 @@ export class Board {
     });
     this.drawnOn = { on, front, back };
     pane.all.append(back, ...on.toReversed(), through, holes, front, edge);
-    // Its edge is on a page: how big it is, by what is on it, and by its own line once it is there.
-    const box = around([...zones.flatMap((z) => z.pts), ...tracks.flatMap((x) => x.pts), ...pads.flatMap((p) => { const r = Math.hypot(...p.size) / 2; return [[p.at[0] - r, p.at[1] - r], [p.at[0] + r, p.at[1] + r]]; })]);
+    // With no outline yet, by what is on it.
+    const box = outline ?? around([...zones.flatMap((z) => z.pts), ...tracks.flatMap((x) => x.pts), ...pads.flatMap((p) => { const r = Math.hypot(...p.size) / 2; return [[p.at[0] - r, p.at[1] - r], [p.at[0] + r, p.at[1] + r]]; })]);
     pane.fit(box ?? [0, 0, 297, 210]);
     this.shown();
     this.nets = nets;

@@ -182,7 +182,8 @@ vec3 kept( vec2 uv, float wide ) {
     }
     if (!this.models.some((m) => m.clear)) return;
     r.getDrawingBufferSize(this.size.value);
-    this.target.setSize(this.size.value.x, this.size.value.y);
+    // One for each point of the page: what is read of it is blurred further than that.
+    this.target.setSize(...this.size.value.clone().divideScalar(r.getPixelRatio()).ceil());
     const alpha = r.getClearAlpha();
     r.setClearAlpha(0);
     r.setRenderTarget(this.target);

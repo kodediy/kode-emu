@@ -343,6 +343,8 @@ fn main() {
                             let app = h.clone();
                             let _ = app.run_on_main_thread(move || language_changed(&w));
                         }
+                        // All is laid and nothing moves: what that left behind can go.
+                        (Some("tidy"), Some(w)) => mac::tidy(&w),
                         // The page says what is open, to open it again.
                         (Some("update"), _) => {
                             update::now(

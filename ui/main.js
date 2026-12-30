@@ -7,7 +7,7 @@ import { Advanced } from "./advanced.js";
 import { Cards } from "./cards.js";
 import { Code } from "./code.js";
 import { Connect } from "./connect.js";
-import { Dot } from "./dot.js";
+import { Dot, loader } from "./dot.js";
 import { Ears } from "./ears.js";
 import { Hands } from "./hands.js";
 import { Kodes } from "./kodes.js";
@@ -21,6 +21,7 @@ import { Sound } from "./sound.js";
 import { Stage } from "./stage.js";
 import { settings } from "./settings.js";
 import { num, said, t } from "./words.js";
+import { tidy } from "./tidy.js";
 import { Tries } from "./tries.js";
 import { Wires } from "./wires.js";
 import { World } from "./world.js";
@@ -50,6 +51,7 @@ link.on("part_render", ({ name, hex }) => {
 const wired = new Promise((done) => link.on("j3", (list) => { now.j3 = list; done(); }));
 
 const stage = new Stage($("table"));
+loader.packed = stage.renderer.extensions.has("WEBGL_compressed_texture_astc");
 const sound = new Sound(link);
 
 // ---- What is on the table ----
@@ -149,6 +151,7 @@ function cover(what) {
   if (what && what === code) code.head.insertBefore($("corner"), account.make); else document.body.insertBefore($("corner"), $("profile"));
   what?.show(true);
   stage.sleep(!!what);
+  tidy(stage);
   seen.counted = null;   // no picture was late while none was asked for
 }
 $("dock").append(...[table, pages, parts].filter(Boolean));
@@ -243,5 +246,7 @@ const seen = new Look(link, stage, world, now, () => $("status").hidden ? "" : $
 link.on("show", (to) => { cover(to.library ? shelf : to.code ? code : null); if (typeof to.library === "string") shelf.bring(to.library); });
 // In the app its menus change too, so it is the app that starts the page again (app/src/main.rs).
 link.on("language", () => { if (window.inApp) location.href = "kode-emu://language"; else location.reload(); });
+
+tidy(stage);
 
 window.kode = { stage, dot, world, link, now, cards, look, shelf, code };   // for the console, and the tests

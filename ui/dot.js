@@ -12,6 +12,8 @@ import { SCREEN } from "./link.js";
  *  is read once: each who asks for it gets its own, of the same shapes and pictures.
  *  one() reads what only one asks for. */
 export const loader = {
+  /** Does the graphics card read ASTC? main.js knows. */
+  packed: false,
   reading: 0,
   read: new Map(),
   async loadAsync(url) {
@@ -21,11 +23,37 @@ export const loader = {
   async one(url) {
     this.unpack ??= new DRACOLoader().setDecoderPath("../vendor/three/draco/");
     this.reading++;
-    try { return (await new GLTFLoader().setDRACOLoader(this.unpack).loadAsync(url)).scene; } finally {
+    const from = new GLTFLoader().setDRACOLoader(this.unpack).register((parser) => ({ name: "KODE_pictures", loadTexture: (i) => this.picture(parser, i, url) }));
+    try { return (await from.loadAsync(url)).scene; } finally {
       if (!--this.reading) { this.unpack.dispose(); this.unpack = null; }
     }
   },
+  /** Those of @url's pictures that are not read as they are there: nothing for the rest. */
+  picture(parser, i, url) {
+    const { source } = parser.json.textures[i], name = parser.json.images[source].name ?? "";
+    // The clock on the Kode Dot's screen: nobody sees it, for there is the real screen, or it is off.
+    if (name.startsWith("clock")) return Promise.resolve(new THREE.DataTexture(new Uint8Array(4), 1, 1));
+    return this.packed && name.startsWith("BOARD_SUBSTRATE") ? packed(url.replace(".glb", `.${source}.astc.gz`)) : null;
+  },
 };
+/** A board's picture as tools/pack_boards.py leaves it: a quarter of the memory, and nothing to unpack. */
+async function packed(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`${url}: ${r.status}`);
+  const all = new Uint8Array(await new Response(r.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer()), sizes = [];
+  let at = 0;
+  for (let w = 2048; w >= 1; w /= 2) {
+    const long = Math.ceil(w / 4) ** 2 * 16;
+    sizes.push({ data: all.subarray(at, at += long), width: w, height: w });
+  }
+  if (at !== all.length) throw new Error(`${url} is not a picture of 2048 × 2048`);
+  const t = new THREE.CompressedTexture(sizes, 2048, 2048, THREE.RGBA_ASTC_4x4_Format);
+  Object.assign(t, { wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, needsUpdate: true });
+  // Once the graphics card has it, it is of no more use here.
+  t.onUpdate = () => { for (const s of sizes) s.data = null; };
+  return t;
+}
+
 /** Each module's middle from the middle of the screen, as Kode's CAD mounts it, in metres. */
 const MODULES = { maker: [-0.000015, -0.01273, -0.058301], robotics: [-0.000015, -0.01273, -0.050161] };
 /** The table is this far under the front of the glass. */

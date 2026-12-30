@@ -12,6 +12,7 @@ import { el, slider, toggle } from "./make.js";
 import { mat, sizeFor } from "./mat.js";
 import { Smoke } from "./smoke.js";
 import { Stage } from "./stage.js";
+import { tidy } from "./tidy.js";
 import { num, t } from "./words.js";
 import { SERVO_OUTSIDE } from "./world.js";
 
@@ -134,6 +135,7 @@ export class Library {
       say.textContent = t("The parts, at their real size. Click one to pick it up.");
     } catch (e) { console.error(e); say.textContent = t("The parts could not be loaded: {x}", e.message); }
     host.classList.add("laid");
+    tidy(stage);
   }
 
   /** Each part to its tray, and each tray with its mat. */

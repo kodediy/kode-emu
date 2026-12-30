@@ -5,9 +5,14 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { light } from "./light.js";
 import { mat, sizeFor, THICK } from "./mat.js";
+import { Still } from "./still.js";
 
 /** Opened by kode-emu for its pictures alone (window.rs): drawn when one is asked for, and not all the time. */
 const UNSEEN = new URLSearchParams(location.search).has("unseen");
+/** With nothing changed it is drawn this often, in ms, all the same: what still.js does not look at is seen then. */
+const AT_LEAST = 1000;
+
+const IS = new THREE.Vector2();
 
 /** What draws, with the graphics card's memory for a whole window's pictures: some hundreds of MB. */
 function graphics() {
@@ -55,6 +60,8 @@ export class Stage {
     this.fit();
     this.last = 0;
     this.took = 0;   // the last picture, in ms of this page's own work
+    this.drawn = 0;  // pictures so far
+    this.still = new Still();
     this.sleep(false);
   }
 
@@ -67,10 +74,11 @@ export class Stage {
     }
     shared.front = this;
     this.host.append(renderer.domElement);
+    this.drawnAt = -AT_LEAST;
     renderer.setAnimationLoop((now) => {
       const from = performance.now();
       this.step(now);
-      if (!UNSEEN && !this.warming) this.draw();
+      if (!UNSEEN && !this.warming && (this.still.changed(this.scene, this.camera) || this.resized() || from - this.drawnAt >= AT_LEAST)) this.draw();
       this.took = performance.now() - from;
     });
   }
@@ -152,9 +160,15 @@ export class Stage {
     this.draw();
   }
 
+  resized() {
+    const is = this.renderer.getSize(IS);
+    return is.x !== this.size.x || is.y !== this.size.y;
+  }
+
   draw() {
-    const is = this.renderer.getSize(new THREE.Vector2());
-    if (is.x !== this.size.x || is.y !== this.size.y) this.renderer.setSize(this.size.x, this.size.y, false);
+    if (this.resized()) this.renderer.setSize(this.size.x, this.size.y, false);
+    this.drawn++;
+    this.drawnAt = performance.now();
     for (const f of this.before) f();
     this.renderer.render(this.scene, this.camera);
   }

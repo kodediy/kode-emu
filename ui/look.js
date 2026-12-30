@@ -21,7 +21,7 @@ console.error = (...a) => { note(a.join(" ")); said.apply(console, a); };
 export class Look {
   /** @status gives what the page tells the person, if anything. */
   constructor(link, stage, world, now, status, shelf, code) {
-    Object.assign(this, { link, stage, world, now, status, shelf, code, at: [], answered: new Set() });
+    Object.assign(this, { link, stage, world, now, status, shelf, code, at: [], drawn: [], answered: new Set() });
     this.watch(stage);
     stage.renderer.domElement.addEventListener("webglcontextlost", () => note("the graphics were lost"));
     shelf.onlaid = (its) => this.watch(its);
@@ -47,10 +47,11 @@ export class Look {
   watch(stage) {
     stage.moving.push(() => {
       if (stage !== this.front) return;
-      if (stage !== this.counted) { this.counted = stage; this.at.length = 0; this.second = null; }
+      if (stage !== this.counted) { this.counted = stage; this.at.length = this.drawn.length = 0; this.second = null; }
       const at = performance.now();
       this.at.push(at);
-      while (at - this.at[0] > OVER_MS) this.at.shift();
+      this.drawn.push(stage.drawn);
+      while (at - this.at[0] > OVER_MS) { this.at.shift(); this.drawn.shift(); }
       // Hidden, it only draws when it is asked: what goes by between is nobody's wait.
       if (!UNSEEN && !document.hidden) this.keep(this.link, at);
     });
@@ -90,7 +91,9 @@ export class Look {
       code: !!this.code?.open,
       // What a picture costs is known all the same: under 16 ms, there is time for 60 a second.
       draw_ms: document.hidden ? this.cost() : null,
-      pictures: gaps.length ? { per_second: of(1000 * gaps.length / (at.at(-1) - at[0])), usual_ms: of(gaps[gaps.length >> 1]), slow_ms: of(gaps[Math.floor(gaps.length * 0.99)]), worst_ms: of(gaps.at(-1)) } : null,
+      pictures: gaps.length ? { per_second: of(1000 * gaps.length / (at.at(-1) - at[0])), usual_ms: of(gaps[gaps.length >> 1]), slow_ms: of(gaps[Math.floor(gaps.length * 0.99)]), worst_ms: of(gaps.at(-1)),
+        // Those with something new: with nothing moving, the one before stays.
+        drawn_per_second: of(1000 * (this.drawn.at(-1) - this.drawn[0]) / (at.at(-1) - at[0])) } : null,
       pace: now.pace ?? null, sim_ms: now.ms ?? null,
       size: [c.width, c.height], graphics: gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER),
       servos: Object.fromEntries((world?.servos ?? []).map(([sent, angle, torque], i) => [idOf(now, world.about.servos[i].part), { sent: of(sent), angle: of(angle), torque: of(torque) }])),

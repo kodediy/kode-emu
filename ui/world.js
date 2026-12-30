@@ -356,8 +356,8 @@ export class World {
       o.updateMatrix();
       k.m.setMatrixAt(i++, o.matrix);
     }
+    if (i || k.m.count) k.m.instanceMatrix.needsUpdate = true;
     k.m.count = i;
-    k.m.instanceMatrix.needsUpdate = true;
   }
 
   clearTrail() { if (this.marks) { this.marks.list = []; this.marks.last = null; } }

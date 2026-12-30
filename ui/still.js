@@ -1,0 +1,50 @@
+// Whether a scene would be drawn as it was the last time: then it is not
+// drawn again, and a table on which nothing moves costs next to nothing.
+// It looks at what is there and not at who changed it, so that nobody has to say.
+
+/** What nobody sees: hundredths of a millimetre, and of a degree. */
+const MOVED = 0.02, TURNED = 2e-4;
+
+export class Still {
+  constructor() { this.was = []; }
+
+  /** Is anything of @scene, seen by @camera, other than when this last said yes? */
+  changed(scene, camera) {
+    const { was } = this;
+    let n = 0, yes = false;
+    const is = (v, off = 0) => {
+      if (yes || !(Math.abs(was[n] - v) <= off)) { was[n] = v; yes = true; }
+      n++;
+    };
+    const place = (e) => { for (let i = 0; i < 16; i++) is(e[i], i > 11 ? MOVED : TURNED); };
+    const colour = (c) => { is(c.r); is(c.g); is(c.b); };
+    // What creeps adds up: @was is of the last picture, and not of the last time it was asked.
+    const all = () => {
+      n = 0;
+      place(camera.matrixWorld.elements);
+      for (const v of camera.projectionMatrix.elements) is(v);
+      scene.traverseVisible((o) => {
+        is(o.id);
+        place(o.matrixWorld.elements);
+        if (o.isLight) { colour(o.color); is(o.intensity); }
+        if (!o.geometry) return;
+        is(o.geometry.id);
+        const { position } = o.geometry.attributes;
+        is((position?.data ?? position)?.version ?? 0);
+        if (o.isInstancedMesh) { is(o.count); is(o.instanceMatrix.version); }
+        // Not a material's version: in clear ones with two sides, drawing them is what raises it.
+        for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+          is(m.id); is(m.opacity); is(m.map?.version ?? 0);
+          if (m.color) colour(m.color);
+          if (m.emissive) { colour(m.emissive); is(m.emissiveIntensity); }
+        }
+      });
+    };
+    scene.updateMatrixWorld();
+    camera.updateMatrixWorld();
+    all();
+    if (was.length !== n) { was.length = n; yes = true; }
+    if (yes) all();   // whole, as it is about to be drawn
+    return yes;
+  }
+}

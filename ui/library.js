@@ -171,6 +171,7 @@ export class Library {
     stage.draw();
     tray.view.getContext("2d").drawImage(stage.renderer.domElement, 0, 0, tray.view.width, tray.view.height);
     stage.size = size;
+    stage.drawnAt = 0;   // what is in the window now is this small one
     camera.aspect = was.aspect;
     camera.position.copy(was.at); camera.quaternion.copy(was.turned);
     camera.updateProjectionMatrix();

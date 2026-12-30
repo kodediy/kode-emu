@@ -20,6 +20,9 @@ change how kode-emu is used, and says so here.
   C5's console is with the logs.
 - **"Back" does not leave the table** in the Mac app: it went to the page that
   waits for the Kode Dot, and stayed there.
+- **A table on which nothing moves is drawn once a second**, and not sixty
+  times: less battery and less memory. `GET /api/look` says how many pictures
+  had something new, `drawn_per_second`.
 - **The window takes much less memory**: the project's table and the library are
   drawn by the same graphics, and a picture that the graphics card has is not
   kept twice. The

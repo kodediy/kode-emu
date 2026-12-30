@@ -52,6 +52,7 @@ export async function finish(model, file) {
     if (!done.has(from)) {
       const m = from.clone();
       if (m.normalScale) m.normalScale.multiplyScalar(GRAIN);
+      m.defines = { ...m.defines, INSIDE_DEPTH: "" };   // stage.js
       // Small and see-through, in the simple way: light bent through it would have the whole table drawn a second time.
       if (from.transmission > 0) Object.assign(m, MILKY);
       done.set(from, from.transmission > 0 && from.roughness < 0.1 ? GLASS : is ? shaded(m) : m);

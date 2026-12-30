@@ -24,10 +24,12 @@ case "$for" in
     mkdir "$tmp/disk"
     hdiutil attach -quiet -readonly -nobrowse -mountpoint "$tmp/disk" "$tmp/$for"
     program=$(ls "$tmp"/disk/*.app/Contents/MacOS/kelvin)
+    whole="$tmp/disk"
     data=$(dirname "$(dirname "$program")")/SharedSupport ;;
   *)
     tar -xJf "$tmp/$for" -C "$tmp"
     program="$tmp/Kelvin/app-$version/bin/kelvin"
+    whole="$tmp/Kelvin"
     data="$tmp/Kelvin/app-$version/share/kicad" ;;
 esac
 rm -rf target/pcb
@@ -47,7 +49,7 @@ for f in sym-lib-table fp-lib-table; do
 done
 cd "$here"
 COPYFILE_DISABLE=1 tar -cJf target/pcb/libraries.tar.xz -C "$tmp/libraries" .
-found=$(find "${data%/share/kicad}" -name Kelvin-LICENSE.txt | head -1)
+found=$(find "$whole" -name Kelvin-LICENSE.txt 2>/dev/null | head -1)
 [ -n "$found" ] || { echo "get_pcb: Kelvin came without its licences" >&2; exit 1; }
 cp "$(dirname "$found")"/* target/pcb/licenses/
 echo "$version" > target/pcb/version

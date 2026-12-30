@@ -7,6 +7,7 @@ import * as THREE from "three";
 import { loader } from "./dot.js";
 import { el } from "./make.js";
 import { arc, around, Pane, svg } from "./pane.js";
+import { plate } from "./plate.js";
 import { Stage } from "./stage.js";
 import { t } from "./words.js";
 
@@ -28,48 +29,6 @@ const FRONT = "#C83434", BACK = "#4D7FC4", INSIDE = ["#7FC87F", "#CE7D2C", "#4FC
 const plain = (net) => net.replace(/^\//, "");
 const V = (...a) => new THREE.Vector3(...a);
 const still = matchMedia("(prefers-reduced-motion: reduce)");
-
-/** What a board is painted, by its name in KiCad: over copper, and where there is none. As it comes off a
- *  factory: KiCad's own shows the copper's yellow through it, and green comes out khaki. */
-const PAINT = {
-  green: ["#15643A", "#0C4226"], black: ["#1E1E1E", "#111111"], white: ["#F2F2EF", "#E2E2DC"], red: ["#A81F24", "#7D151A"],
-  blue: ["#1B4BA3", "#123473"], yellow: ["#D3A81E", "#AE8713"], purple: ["#4E2478", "#371857"],
-};
-/** Bare copper with its gold, and how much brighter a part's gold is than in its model: Kode's room is dimmer than KiCad's. */
-const GOLD = "#FAD488", GOLDEN = 1.5;
-const bytes = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
-const shine = ([r, g, b]) => 0.3 * r + 0.59 * g + 0.11 * b;
-
-/** Paints @m, a side of the board, with @mask: its surface says where there is any (red), and where bare metal (blue). */
-export function paint(m, mask) {
-  const own = /^#[0-9a-f]{6}/i.exec(mask)?.[0];
-  const [over, off] = (own ? [own, `#${bytes(own).map((v) => Math.round(v * 0.72).toString(16).padStart(2, "0")).join("")}`] : PAINT[mask.toLowerCase()] ?? PAINT.green).map(bytes), gold = bytes(GOLD);
-  const { width, height } = m.map.image, at = (t) => {
-    const c = new OffscreenCanvas(width, height).getContext("2d", { willReadFrequently: true });
-    c.drawImage(t.image, 0, 0, width, height);
-    return [c, c.getImageData(0, 0, width, height)];
-  };
-  const [c, is] = at(m.map), [, how] = at(m.metalnessMap), p = is.data, s = how.data;
-  // How bright its paint is over copper and where there is none: the two that there is most of.
-  const many = new Uint32Array(256);
-  let all = 0;
-  for (let i = 0; i < p.length; i += 4 * 7) if (s[i] > 250) { many[Math.round(shine([p[i], p[i + 1], p[i + 2]]))]++; all++; }
-  const some = [...many.keys()].filter((v) => many[v] > all * 0.02), low = some[0] ?? 0, high = some.at(-1) ?? 255;
-  for (let i = 0; i < p.length; i += 4) {
-    const painted = s[i] / 255, metal = s[i + 2] / 255, yellow = p[i + 2] < 60;
-    if (!painted && !(metal && yellow)) continue;
-    const k = high - low > 3 ? Math.min(1, Math.max(0, (shine([p[i], p[i + 1], p[i + 2]]) - low) / (high - low))) : 1;
-    for (let j = 0; j < 3; j++) {
-      if (painted) p[i + j] += (off[j] + (over[j] - off[j]) * k - p[i + j]) * painted;
-      else p[i + j] += (gold[j] - p[i + j]) * metal;
-    }
-  }
-  c.putImageData(is, 0, 0);
-  const was = m.map, map = new THREE.CanvasTexture(c.canvas);
-  Object.assign(map, { colorSpace: was.colorSpace, flipY: was.flipY, wrapS: was.wrapS, wrapT: was.wrapT, minFilter: was.minFilter, magFilter: was.magFilter, channel: was.channel });
-  was.dispose(); was.image.close?.();
-  m.map = map;
-}
 
 export class Board {
   /** @under is the project's table; @button is its place in the bar, there only with a board; @opener tells the person things; @leave goes back to the table. */
@@ -366,13 +325,7 @@ export class Board {
       o.castShadow = o.receiveShadow = true;
       for (const m of Object.values(o.material)) if (m?.isTexture) m.anisotropy = sharp;
     });
-    const { mask, bare } = this.is.copper, golden = new Set();
-    model.traverse((o) => {
-      const side = ["Board top", "Board bottom"].indexOf(o.material?.name);
-      if (side >= 0) paint(o.material, mask[side]);
-      if (o.material?.name === "Plated holes") o.material.color.set(GOLD);
-      if (o.material?.name === "Gold coloured metal" && !golden.has(o.material)) { golden.add(o.material); o.material.color.multiplyScalar(GOLDEN); }
-    });
+    const { bare } = this.is.copper;
     // Its parts are all beside it. One that is only copper is given a body, which it has not.
     model.parts = (model.getObjectByName("PCB")?.parent.children ?? []).filter((o) => o.name !== "PCB");
     const made = [];
@@ -380,7 +333,8 @@ export class Board {
     for (const o of made) { o.removeFromParent(); this.drop(o); }
     const was = this.model;
     if (was) { stage.scene.remove(was.holder); this.drop(was); }
-    const holder = new THREE.Group().add(model), box = new THREE.Box3().setFromObject(model), size = box.getSize(V());
+    model.plate = plate(model, model.parts, this.is.copper, stage.renderer);
+    const holder = new THREE.Group().add(model, model.plate.labels), box = new THREE.Box3().setFromObject(model), size = box.getSize(V());
     model.holder = holder;
     this.model = model;
     // It is held over the table so that it does not touch it when it turns.
@@ -418,13 +372,16 @@ export class Board {
     const { holder } = this.model, turn = over * Math.PI;
     holder.rotation.x = turn;
     holder.position.y = this.reach.up + this.reach.half * Math.sin(turn);
+    holder.updateMatrixWorld();
+    this.model.plate.turn(holder.matrixWorld);
   }
 
   /** With its parts or without them. */
-  undress() { for (const o of this.model?.parts ?? []) o.visible = !this.bare; }
+  undress() { for (const o of this.model?.parts ?? []) o.visible = !this.bare; this.model?.plate.bare(this.bare); }
 
   drop(model) {
     model.holder?.removeFromParent();
+    model.plate?.drop();
     model.traverse((o) => {
       if (!o.isMesh) return;
       o.geometry.dispose();

@@ -92,7 +92,7 @@ export class Look {
       // How its board is seen, if it is: "schematic", "copper" or "solid".
       board: this.board.figures(),
       // What a picture costs is known all the same: under 16 ms, there is time for 60 a second.
-      draw_ms: document.hidden ? this.cost() : null,
+      draw_ms: document.hidden || this.board.at === "solid" ? this.cost() : null,
       pictures: gaps.length ? { per_second: of(1000 * gaps.length / (at.at(-1) - at[0])), usual_ms: of(gaps[gaps.length >> 1]), slow_ms: of(gaps[Math.floor(gaps.length * 0.99)]), worst_ms: of(gaps.at(-1)),
         // Those with something new: with nothing moving, the one before stays.
         drawn_per_second: of(1000 * (this.drawn.at(-1) - this.drawn[0]) / (at.at(-1) - at[0])) } : null,

@@ -26,6 +26,7 @@ if (!said.ok) throw Error(await said.text());
 await until("a project with a board opens", async () => (await json("api/open")).run !== before.run, 60);
 const { board } = await until("it has a board", async () => { const s = await json("api/stats"); return s.board && s; }, 30);
 
+const from = Date.now();
 for (const way of ["schematic", "copper", "solid"]) {
   // Asked again until it is: the page starts again with each project, and what it was asked before is gone.
   await until(`its ${way} is seen`, async () => { await post("api/show", { board: way }); const b = (await json("api/look")).board; return b?.seen === way && b.there && !b.says; }, 90);
@@ -33,6 +34,9 @@ for (const way of ["schematic", "copper", "solid"]) {
   writeFileSync(join(out, `${way}.there`), "");
   await until("its picture is taken", () => !existsSync(join(out, `${way}.there`)), 30);
 }
+// Each time the window stopped, from when it was first seen: here nothing of it is kept from another time.
+const stops = ((await json("api/log?is=slow&last=400")).events ?? []).filter((e) => e.at * 1000 >= from);
+console.log("the window stopped, in ms (the page's own work):", stops.map((e) => `${e.for_ms} (${e.ours_ms})`).join(", ") || "never");
 console.log("a picture of it takes, in ms:", (await json("api/look")).draw_ms);
 writeFileSync(join(out, "board-look.jpg"), Buffer.from(await (await fetch(`${url}api/look.jpg`)).arrayBuffer()));
 

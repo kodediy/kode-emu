@@ -331,9 +331,10 @@ export class Board {
     const made = [];
     model.traverse((o) => { if (o.userData.synthesized && bare.includes(o.userData.reference)) made.push(o); });
     for (const o of made) { o.removeFromParent(); this.drop(o); }
+    model.plate = await plate(model, model.parts, this.is.copper, stage.renderer);
+    if (!here()) return this.drop(model);
     const was = this.model;
-    if (was) { stage.scene.remove(was.holder); this.drop(was); }
-    model.plate = plate(model, model.parts, this.is.copper, stage.renderer);
+    if (was) this.drop(was);
     const holder = new THREE.Group().add(model, model.plate.labels), box = new THREE.Box3().setFromObject(model), size = box.getSize(V());
     model.holder = holder;
     this.model = model;
@@ -347,7 +348,8 @@ export class Board {
     this.pose(this.turned ? 1 : 0);
     // Changed while it is looked at, it is seen from where it was.
     if (!was || !stage.byHand) stage.look(box.clone().expandByScalar(-size.x * 0.06).translate(V(0, this.reach.up, 0)), V(-0.22, 0.8, 0.8), true);
-    host.classList.add("laid");
+    await stage.warm();
+    if (here()) host.classList.add("laid");
   }
 
   lay(host) {

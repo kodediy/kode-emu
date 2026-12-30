@@ -29,16 +29,21 @@ const FINE = 4096, HEIGHTS = 1024;
 const sheet = (width, height) => Object.assign(document.createElement("canvas"), { width, height });
 const V = (...a) => new THREE.Vector3(...a);
 
+/** The window goes on between a piece of work and the next. Not a requestAnimationFrame: a covered window has none. */
+const breath = () => new Promise((next) => setTimeout(next));
+
 /** One picture, drawn by the graphics card itself from others. */
-function drawn(renderer, w, h, fragment, uniforms, options) {
+async function drawn(renderer, w, h, fragment, uniforms, options) {
   const to = new THREE.WebGLRenderTarget(w, h, { depthBuffer: false, minFilter: THREE.LinearMipmapLinearFilter, generateMipmaps: true, ...options });
   const m = new THREE.ShaderMaterial({ uniforms: Object.fromEntries(Object.entries(uniforms).map(([k, value]) => [k, { value }])), depthTest: false, depthWrite: false, toneMapped: false,
     vertexShader: "varying vec2 at; void main() { at = uv; gl_Position = vec4( position.xy, 0.0, 1.0 ); }", fragmentShader: `varying vec2 at;\n${fragment}` });
   const whole = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), m), was = renderer.getRenderTarget(), scene = new THREE.Scene().add(whole);
   whole.frustumCulled = false;
-  renderer.setRenderTarget(to);
-  renderer.render(scene, new THREE.Camera());
-  renderer.setRenderTarget(was);
+  const eye = new THREE.Camera(), draw = (f) => { renderer.setRenderTarget(to); try { return f(scene, eye); } finally { renderer.setRenderTarget(was); } };
+  await draw((...a) => renderer.compileAsync(...a));
+  for (const t of Object.values(uniforms)) if (t.isTexture && !t.isRenderTargetTexture) { renderer.initTexture(t); await breath(); }
+  draw((...a) => renderer.render(...a));
+  await breath();
   whole.geometry.dispose(); m.dispose();
   to.texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
   return to;
@@ -204,8 +209,8 @@ function marked(part, value, made) {
 
 /** @model, as Kelvin makes it, looking as it will be made; @copper is what /api/board says of it. What is given back
  *  has `turn(matrix)`, for where the board is each time it moves, `bare(is)`, for when it is seen without its parts,
- *  and `drop()`. */
-export function plate(model, parts, copper, renderer) {
+ *  and `drop()`. It is made a little at a time, so that the window does not stop. */
+export async function plate(model, parts, copper, renderer) {
   model.updateMatrixWorld(true);
   const faces = {}, others = new Set(), refs = new Map();
   model.traverse((o) => {
@@ -223,18 +228,21 @@ export function plate(model, parts, copper, renderer) {
   });
   const board = new THREE.Box3().setFromObject(model.getObjectByName("PCB")), size = board.getSize(V()), made = [];
   const around = new THREE.Box3().setFromObject(model).expandByScalar(1), wide = around.getSize(V());
+  await breath();
   const over = heights(renderer, model, parts, around, size.y);
+  await breath();
   const into = { value: new THREE.Matrix4() }, there = { value: 1 };
   const on = new Set([...refs.values()].flat()), box = copper.outline ?? [0, 0, 0, 0], middle = [box[0] + box[2] / 2, box[1] + box[3] / 2];
   for (const [side, o] of Object.entries(faces).map(([k, v]) => [Number(k), v])) {
     const from = o.material, name = copper.mask[side]?.toLowerCase() ?? "", own = /^#[0-9a-f]{6}/.exec(name)?.[0];
     const paint = own ? [1, 1.18].map((k) => new THREE.Color(own).multiplyScalar(k).toArray()) : PAINT[name] ?? PAINT.green;
     const w = Math.min(FINE, from.map.image.width), h = Math.round(w * size.z / size.x), is = traced(copper, side, w, h, middle, size, on);
+    await breath();
     for (const t of [from.map, from.metalnessMap]) { t.generateMipmaps = false; t.minFilter = THREE.LinearFilter; }
-    const maps = drawn(renderer, w, h, MAPS, { made: is, colour: from.map, surface: from.metalnessMap });
+    const maps = await drawn(renderer, w, h, MAPS, { made: is, colour: from.map, surface: from.metalnessMap });
     // Where its sides end, in the picture of what is on it.
     const at = new THREE.Vector4((board.min.x - around.min.x) / wide.x, (board.min.z - around.min.z) / wide.z, size.x / wide.x, size.z / wide.z);
-    const sees = drawn(renderer, 640, 640, SEES, { heights: over[side].texture, size: new THREE.Vector2(wide.x, wide.z) }, { format: THREE.RedFormat });
+    const sees = await drawn(renderer, 640, 640, SEES, { heights: over[side].texture, size: new THREE.Vector2(wide.x, wide.z) }, { format: THREE.RedFormat });
     is.dispose();
     for (const t of new Set([from.map, from.metalnessMap, from.normalMap, from.clearcoatMap])) if (t) { t.dispose(); t.image?.close?.(); }
     made.push(maps, sees);

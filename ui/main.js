@@ -19,9 +19,12 @@ import { Opener } from "./open.js";
 import { Project } from "./project.js";
 import { Sound } from "./sound.js";
 import { Stage } from "./stage.js";
+import { Projects } from "./projects.js";
+import { Sheet } from "./sheet.js";
 import { settings } from "./settings.js";
 import { num, said, t } from "./words.js";
 import { Tries } from "./tries.js";
+import { Where, placeName } from "./where.js";
 import { Wires } from "./wires.js";
 import { World } from "./world.js";
 
@@ -234,11 +237,27 @@ async function put(file) {
 const opener = new Opener(now, show, put);
 opener.oncode = () => code && cover(code);
 new Project(now, opener);
-account = new Account(now, show, code, opener, () => settings(sound, connect.who(), () => { account.close(); connect.open(); }, (title, why) => opener.notice(title, [why], t("Got it"))));
+account = new Account(now, show, code, opener, () => settings(sound, connect.who(), () => { account.close(); connect.open(); }, placeName(account.is.compiles?.at), () => { account.close(); where.open(); }, (title, why) => opener.notice(title, [why], t("Got it"))));
 account.oncode = async () => { cover(code); await code.shown; };
 new Kodes(now, account);
+const sheet = new Sheet(), where = new Where(sheet, account);
+account.askWhere = () => where.ask();
+const projects = new Projects(sheet, account, opener, now);
+account.onprojects = () => projects.open();
 
 const seen = new Look(link, stage, world, now, () => $("status").hidden ? "" : $("status").textContent, shelf, code);
+// For the person's list: as it stands when it has settled, with all of it in view.
+if (opened?.kind === "project" && !opened.carried && !new URLSearchParams(location.search).has("unseen")) {
+  let on = 0;
+  const wait = setInterval(async () => {
+    // The app on for a while, not kodeOS as it starts.
+    if ((on = now.ready ? on + 1 : 0) < 3) return;
+    clearInterval(wait);
+    if (stage.byHand || shelf.open || code?.open || document.hidden) return;
+    const jpg = await seen.small();
+    if (jpg) fetch("../api/picture", { method: "POST", body: jpg }).catch(() => {});
+  }, 2500);
+}
 link.on("show", (to) => { cover(to.library ? shelf : to.code ? code : null); if (typeof to.library === "string") shelf.bring(to.library); });
 // In the app its menus change too, so it is the app that starts the page again (app/src/main.rs).
 link.on("language", () => { if (window.inApp) location.href = "kode-emu://language"; else location.reload(); });

@@ -8,8 +8,10 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
-/// As many as the window lists, and the one that is open.
-const RECENT: usize = 7;
+/// As many as the list under the project's name has.
+const RECENT: usize = 6;
+/// As many as are known: the person's projects.
+const KEPT: usize = 60;
 
 fn kept() -> PathBuf {
     crate::emu::kept("window.json".as_ref())
@@ -37,7 +39,7 @@ fn with(mut is: Value, about: &Value) -> Value {
     let (Some(path), Some(title)) = (about["path"].as_str(), about["title"].as_str()) else { return is };
     let mut all = vec![json!({"path": path, "title": title})];
     all.extend(is["recent"].as_array().into_iter().flatten().filter(|r| r["path"] != path).cloned());
-    all.truncate(RECENT);
+    all.truncate(KEPT);
     is["recent"] = json!(all);
     is
 }
@@ -45,7 +47,47 @@ fn with(mut is: Value, about: &Value) -> Value {
 /// What was opened before, the last one first, without the one in @now and
 /// without those that are not there any more.
 pub fn recent(now: Option<&str>) -> Vec<Value> {
-    before(&read(&kept()), now)
+    before(&read(&kept()), now).into_iter().take(RECENT).collect()
+}
+
+/// All that was opened and is still there, the last one first.
+pub fn all() -> Vec<Value> {
+    before(&read(&kept()), None)
+}
+
+/// Where the picture of the project in @path is kept, for the person's list.
+fn picture_at(path: &str) -> PathBuf {
+    use sha2::{Digest, Sha256};
+    let name: String = Sha256::digest(path).iter().take(12).map(|b| format!("{b:02x}")).collect();
+    crate::emu::kept("pictures".as_ref()).join(name + ".jpg")
+}
+
+pub fn picture(path: &str) -> Option<Vec<u8>> {
+    std::fs::read(picture_at(path)).ok()
+}
+
+/// How the project in @path looks now. Those of projects no longer known go.
+pub fn pictured(path: &str, jpg: &[u8]) -> std::io::Result<()> {
+    let at = picture_at(path);
+    let folder = at.with_file_name("");
+    std::fs::create_dir_all(&folder)?;
+    let known: Vec<PathBuf> = all().iter().filter_map(|r| r["path"].as_str()).map(picture_at).collect();
+    for old in std::fs::read_dir(&folder)?.flatten().map(|f| f.path()).filter(|f| !known.contains(f)) {
+        let _ = std::fs::remove_file(old);
+    }
+    std::fs::write(at, jpg)
+}
+
+/// Where the person chose to compile: "here" or "kode".
+pub fn compiles() -> Option<String> {
+    read(&kept())["compiles"].as_str().map(str::to_string)
+}
+
+pub fn compile(at: &str) -> std::io::Result<()> {
+    let file = kept();
+    let mut is = read(&file);
+    is["compiles"] = json!(at);
+    write(&file, &is)
 }
 
 fn before(is: &Value, now: Option<&str>) -> Vec<Value> {
@@ -97,9 +139,9 @@ mod tests {
         assert_eq!(names(None), ["src", "Cargo.toml"], "not the one that is gone");
         assert_eq!(names(here("src")["path"].as_str()), ["Cargo.toml"], "nor the one that is open");
         assert_eq!(is["sound"], false, "the rest stays");
-        for n in 0..20 {
+        for n in 0..KEPT + 9 {
             is = with(is, &here(&n.to_string()));
         }
-        assert_eq!(is["recent"].as_array().unwrap().len(), RECENT);
+        assert_eq!(is["recent"].as_array().unwrap().len(), KEPT);
     }
 }

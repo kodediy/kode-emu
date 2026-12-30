@@ -24,11 +24,11 @@ Kode's cloud where there is no ESP-IDF ([how](#compiling-the-app)).
 7. Say what was tested, what was not, and what is estimated.
 
 With the Model Context Protocol (`kode-emu mcp`) those are the tools `design`,
-`compile` (in the cloud), `open`, `look`, `test` and `log`. From a terminal:
+`compile`, `open`, `look`, `test` and `log`. From a terminal:
 
 ```sh
 kode-emu design PROJECT TOOL '{"its": "arguments"}'   # one of the CAD's tools
-kode-emu compile PROJECT          # its app, in Kode's cloud
+kode-emu compile PROJECT          # its app, here or in Kode's cloud
 kode-emu run PROJECT              # or open it in the app
 kode-emu look --out shots/        # how it is, and two pictures
 kode-emu test test.json           # played in its window

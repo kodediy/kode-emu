@@ -117,8 +117,9 @@ enum Cmd {
         #[arg(long, env = "KODE_EMU_KODEOS")]
         kodeos: Option<PathBuf>,
     },
-    /// Compile a Kode project's app in Kode's cloud, in the Kode account that
-    /// is signed in at Kode Emu's window: for whoever has no ESP-IDF.
+    /// Compile a Kode project's app where it was chosen in Kode Emu's window:
+    /// on this computer, with its ESP-IDF, or in Kode's cloud, in the account
+    /// that is signed in there.
     Compile {
         /// The project's folder (hardware/parts.json)
         project: PathBuf,

@@ -172,7 +172,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Compile the project's app in Kode's cloud, in the person's own Kode account, when this computer has no ESP-IDF. Where there is ESP-IDF use idf.py build instead: each compilation here spends some of the person's Kode plan, so find the mistakes you can before it. If it answers that nobody is signed in, ask the person to press Sign in at the top right of Kode Emu's window. If the app has errors it gives the file and the line of each. After it, open the project again.",
+        description = "Compile the project's app where the person chose in Kode Emu's window: on this computer with their ESP-IDF, or in Kode's cloud, in their own Kode account. In the cloud each compilation spends some of their Kode plan, so find the mistakes you can before it. If it answers that nobody is signed in, ask the person to press Sign in at the top right of Kode Emu's window. If the app has errors it gives the file and the line of each. After it, open the project again.",
         annotations(title = "Compile the app", read_only_hint = false, destructive_hint = false)
     )]
     async fn compile(&self, Parameters(c): Parameters<Compile>) -> CallToolResult {

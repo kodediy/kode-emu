@@ -415,3 +415,35 @@ body:has(#library.held) #corner { display: none; }
 #kodes .help { padding-top: 12px; border-top: 1px solid #19191914; }
 #kodes .go { background: var(--kode-bold-yellow); color: var(--kode-soft-black); font-weight: 700; padding: 8px 16px; border-radius: 99px; text-align: center; text-decoration: none; }
 #kodes > .go { display: block; width: 100%; margin-top: 14px; padding: 10px; }
+
+/* What needs more room than a menu, over all of it (sheet.js). */
+#veil { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; padding: 20px; background: #19191926; }
+#sheet { width: min(var(--w), 100%); max-height: calc(100vh - 40px); overflow: auto; padding: 22px 24px 24px; border-radius: 26px; background: var(--paper); box-shadow: var(--shade); animation: pop .22s var(--ease); outline: none; }
+#sheet > header { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+#sheet h2 { margin: 0; flex: 1; font-size: 22px; font-weight: 800; }
+#sheet .shut { width: 32px; height: 32px; border-radius: 50%; color: var(--kode-text-muted); }
+#sheet .shut:hover { background: #1919190f; }
+#sheet p { margin: 0; color: var(--kode-text-muted); }
+#sheet p.wrong { margin-bottom: 14px; color: #A33B3F; }
+#sheet .foot { margin-top: 18px; padding-top: 14px; border-top: 1px solid #19191914; }
+#sheet .pick { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+#sheet .pick button { display: flex; flex-direction: column; gap: 3px; padding: 14px 16px; text-align: left; border-radius: 18px; background: #1919190a; }
+#sheet .pick button:hover { background: #19191912; }
+#sheet .pick button[aria-pressed=true] { background: #fff; box-shadow: inset 0 0 0 2px var(--kode-soft-black); }
+#sheet .pick b { display: flex; align-items: center; gap: 8px; font-size: 16px; }
+#sheet .pick svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#sheet .pick small { font-size: 13px; color: var(--kode-text-muted); }
+#sheet .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px; }
+#sheet .tile { display: flex; flex-direction: column; border-radius: 18px; background: #1919190a; overflow: hidden; }
+#sheet .tile > :is(img, canvas, .none) { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; background: #DED7CD; }
+#sheet .tile canvas { image-rendering: pixelated; }
+#sheet .tile .none { display: grid; place-content: center; font-size: 40px; font-weight: 800; color: #19191940; }
+#sheet .tile .is { flex: 1; display: grid; grid-template-rows: 1fr auto; gap: 8px; padding: 10px 12px 12px; }
+#sheet .tile b { display: block; font-size: 15px; overflow-wrap: anywhere; }
+#sheet .tile small { font-size: 13px; color: var(--kode-text-muted); }
+#sheet .tile :is(button, a) { justify-self: start; padding: 6px 13px; border-radius: 99px; font-size: 13.5px; font-weight: 600; color: inherit; text-decoration: none; }
+#sheet .tile button { background: var(--kode-bold-yellow); font-weight: 700; }
+#sheet .do { display: flex; flex-wrap: wrap; gap: 10px; }
+#sheet .do > * { padding: 9px 16px; border-radius: 99px; font-weight: 600; }
+#sheet a.go { background: var(--kode-bold-yellow); font-weight: 700; color: inherit; text-decoration: none; }
+@media (max-width: 560px) { #sheet .pick { grid-template-columns: 1fr; } }

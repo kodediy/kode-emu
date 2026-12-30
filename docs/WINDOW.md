@@ -12,7 +12,10 @@ it belongs:
 | of one piece: a card near the Kode Dot, its battery | in that piece's card (`ui/cards.js`) |
 | of the table alone: the camera, start again, Advanced | in the column at its side (`#tools`) |
 | of the code alone: compile | in the bar over the file (`ui/account.js`) |
-| something done once: sound, language, connecting an AI | in the settings of the account's menu (`ui/settings.js`) |
+| something done once: sound, language, connecting an AI, where to compile | in the settings of the account's menu (`ui/settings.js`) |
+
+What needs more room than a menu, and is looked at and left, is a window over all
+of it (`ui/sheet.js`): the person's projects, where to compile.
 
 Until an AI has been connected for the first time, a button at the top right of the
 table says that it can be done. In the code `#corner` is moved into the bar over the file.

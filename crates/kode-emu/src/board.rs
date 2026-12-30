@@ -224,7 +224,66 @@ fn copper(board: &Is) -> Value {
         })
         .map(|f| f.property("Reference"))
         .collect();
-    json!({"mask": [paint("F.Mask"), paint("B.Mask")], "bare": bare, "layers": layers, "nets": nets, "tracks": tracks, "vias": vias, "pads": pads, "zones": zones})
+    json!({"outline": outline(board), "mask": [paint("F.Mask"), paint("B.Mask")], "bare": bare, "layers": layers, "nets": nets, "tracks": tracks, "vias": vias, "pads": pads, "zones": zones})
+}
+
+/// The box around the board's outline, [x, y, w, h]; nothing, if it has none.
+fn outline(board: &Is) -> Option<[f64; 4]> {
+    let (mut least, mut most) = ([f64::MAX; 2], [f64::MIN; 2]);
+    let mut take = |p: [f64; 2]| {
+        for i in 0..2 {
+            least[i] = least[i].min(p[i]);
+            most[i] = most[i].max(p[i]);
+        }
+    };
+    let whole = |p: [f64; 2]| p;
+    let mut line = |x: &Is, to: &dyn Fn([f64; 2]) -> [f64; 2]| {
+        if x.say("layer") != "Edge.Cuts" {
+            return;
+        }
+        let (from, end) = (x.xy("start"), x.xy("end"));
+        match x.at(0).split_once('_').map_or("", |(_, kind)| kind) {
+            "line" => [from, end].into_iter().for_each(|p| take(to(p))),
+            "rect" => [from, [end[0], from[1]], end, [from[0], end[1]]].into_iter().for_each(|p| take(to(p))),
+            "circle" => {
+                let (c, r) = (x.xy("center"), (end[0] - x.xy("center")[0]).hypot(end[1] - x.xy("center")[1]));
+                let c = to(c);
+                take([c[0] - r, c[1] - r]);
+                take([c[0] + r, c[1] + r]);
+            }
+            "arc" => arc([to(from), to(x.xy("mid")), to(end)]).into_iter().for_each(&mut take),
+            _ => x.points().into_iter().for_each(|p| take(to(p))),
+        }
+    };
+    board.list().iter().filter(|x| x.at(0).starts_with("gr_")).for_each(|x| line(x, &whole));
+    for f in board.all("footprint") {
+        let (at, turn) = (f.xy("at"), f.one("at").map_or(0.0, |a| a.num(3)));
+        let its = |p: [f64; 2]| {
+            let by = turned(p, turn);
+            [at[0] + by[0], at[1] + by[1]]
+        };
+        f.list().iter().filter(|x| x.at(0).starts_with("fp_")).for_each(|x| line(x, &its));
+    }
+    (least[0] <= most[0]).then(|| [least[0], least[1], most[0] - least[0], most[1] - least[1]].map(short))
+}
+
+/// The ends of an arc through three points, and what of its circle's four sides is on it.
+fn arc([a, b, c]: [[f64; 2]; 3]) -> Vec<[f64; 2]> {
+    let mut all = vec![a, b, c];
+    let d = 2.0 * (a[0] * (b[1] - c[1]) + b[0] * (c[1] - a[1]) + c[0] * (a[1] - b[1]));
+    if d.abs() < 1e-9 {
+        return all;
+    }
+    let far = |p: [f64; 2]| p[0] * p[0] + p[1] * p[1];
+    let x = (far(a) * (b[1] - c[1]) + far(b) * (c[1] - a[1]) + far(c) * (a[1] - b[1])) / d;
+    let y = (far(a) * (c[0] - b[0]) + far(b) * (a[0] - c[0]) + far(c) * (b[0] - a[0])) / d;
+    let (r, side) = ((a[0] - x).hypot(a[1] - y), |p: [f64; 2]| {
+        ((c[0] - a[0]) * (p[1] - a[1]) - (c[1] - a[1]) * (p[0] - a[0])).signum()
+    });
+    // On the arc is what is on its middle's side of the line between its ends.
+    let sides = [[x + r, y], [x - r, y], [x, y + r], [x, y - r]];
+    all.extend(sides.into_iter().filter(|p| side(*p) == side(b)));
+    all
 }
 
 // ---- The schematic -----------------------------------------------------------
@@ -590,6 +649,16 @@ mod tests {
         let is = read("(a \"b (c) \\\"d\\\"\" (e -1.5 é)\n (f))").unwrap();
         assert_eq!((is.at(1), is.xy("e")[0], is.one("e").unwrap().at(2)), ("b (c) \"d\"", -1.5, "é"));
         assert!(read("(a (b)").is_err() && read(")").is_err() && read("(a \"").is_err());
+    }
+
+    #[test]
+    fn a_boards_box_is_that_of_its_outline() {
+        // 20 x 10, with its right end round, and something on another layer that does not count.
+        let is = read(
+            "(kicad_pcb (gr_line (start 10 10) (end 25 10) (layer \"Edge.Cuts\")) (gr_arc (start 25 10) (mid 30 15) (end 25 20) (layer \"Edge.Cuts\")) (gr_line (start 25 20) (end 10 20) (layer \"Edge.Cuts\")) (gr_line (start 0 0) (end 90 90) (layer \"F.SilkS\")))",
+        );
+        assert_eq!(outline(&is.unwrap()), Some([10.0, 10.0, 20.0, 10.0]));
+        assert_eq!(outline(&read("(kicad_pcb)").unwrap()), None);
     }
 
     #[test]

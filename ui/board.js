@@ -74,7 +74,7 @@ export function paint(m, mask) {
 export class Board {
   /** @under is the project's table; @button is its place in the bar, there only with a board; @opener tells the person things; @leave goes back to the table. */
   constructor(under, button, opener, leave) {
-    Object.assign(this, { under, button, opener, leave, version: null, at: null, layer: "every", bare: false, turned: false, sheet: null });
+    Object.assign(this, { under, button, opener, leave, version: null, at: null, layer: "every", bare: false, turned: false, sheet: null, kept: [] });
     this.box = $("board");
     this.host = el("div.seen");
     this.card = el("aside.said", { hidden: true });
@@ -178,6 +178,7 @@ export class Board {
 
   clear() {
     this.pane?.gone(); this.pane = null;
+    for (const href of this.kept.splice(0)) URL.revokeObjectURL(href);
     this.none();
     if (this.model) { this.drop(this.model); this.model = null; }
     this.table?.remove();
@@ -270,7 +271,9 @@ export class Board {
     // In a picture of its own: nothing that is written in a file of the project's runs here.
     const href = URL.createObjectURL(new Blob([text], { type: "image/svg+xml" }));
     const image = svg("image", { x: 0, y: 0, width: w, height: h });
-    await new Promise((done, failed) => { image.onload = done; image.onerror = () => failed(new Error(part)); image.setAttribute("href", href); this.host.append(svg("svg", { width: 0, height: 0 }, image)); }).finally(() => { image.parentNode?.remove(); URL.revokeObjectURL(href); });
+    await new Promise((done, failed) => { image.onload = done; image.onerror = () => failed(new Error(part)); image.setAttribute("href", href); this.host.append(svg("svg", { width: 0, height: 0 }, image)); }).finally(() => image.parentNode?.remove());
+    // Put in another place, WebKit reads it again: it is let go with what it is drawn in.
+    this.kept.push(href);
     return { image, w, h };
   }
 

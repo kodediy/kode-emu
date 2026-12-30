@@ -13,7 +13,7 @@ import { Hands } from "./hands.js";
 import { Kodes } from "./kodes.js";
 import { Library } from "./library.js";
 import { Link } from "./link.js";
-import { el } from "./make.js";
+import { KODE_DOT, el } from "./make.js";
 import { Near } from "./near.js";
 import { Opener } from "./open.js";
 import { Project } from "./project.js";
@@ -111,7 +111,7 @@ const hands = new Hands(stage, link, dot, world, { open: (id) => cards.open(id),
 
 const ICON = {
   all: '<path d="M4 9V5a1 1 0 0 1 1-1h4M20 9V5a1 1 0 0 0-1-1h-4M4 15v4a1 1 0 0 0 1 1h4M20 15v4a1 1 0 0 1-1 1h-4"/>',
-  dot: '<rect x="6" y="2.5" width="12" height="19" rx="3"/><rect x="8.7" y="5.3" width="6.6" height="7.6" rx="1.6"/><path d="M9.7 17h.01M14.3 17h.01"/>',
+  dot: KODE_DOT,
   library: '<rect x="3.5" y="3.5" width="7" height="7" rx="1.8"/><circle cx="17" cy="7" r="3.5"/><path d="M7 13.5 10.8 20H3.2z"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.8"/>',
   code: '<path d="M8 6.5 2.8 12 8 17.5M16 6.5l5.2 5.5-5.2 5.5M13.6 4.5l-3.2 15"/>',
   table: '<path d="M6.5 5h11L21 16H3zM5 16v3.5M19 16v3.5"/>',

@@ -2,11 +2,11 @@
 // (crates/kode-emu/src/cloud/kodes.rs). Its button is over everything, and says
 // whether one is there and how an app's going is, also with the list closed.
 
-import { el } from "./make.js";
+import { KODE_DOT, el } from "./make.js";
 import { language, percent, said, t } from "./words.js";
 
 const $ = (id) => document.getElementById(id);
-const DOT = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="2.5" width="12" height="19" rx="3"/><rect x="8.7" y="5.3" width="6.6" height="7.6" rx="1.6"/><path d="M9.7 17h.01M14.3 17h.01"/></svg>';
+const DOT = `<svg viewBox="0 0 24 24" aria-hidden="true">${KODE_DOT}</svg>`;
 /** How often it is asked which are there: with the list in sight, and without. */
 const SEEN = 5000, UNSEEN = 60000;
 

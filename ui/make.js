@@ -24,3 +24,6 @@ export function slider(label, min, max, is, say, on) {
   r.oninput = () => { at(); v.textContent = say(Number(r.value)); on(Number(r.value)); };
   return el("div", {}, el("div.row", {}, el("span", {}, label), v), r);
 }
+
+/** The Kode Dot in small, in its own colours: its shape is the real one's, as wide to its height. For a svg of 24 x 24. */
+export const KODE_DOT = '<rect x="5.1" y="1.1" width="13.8" height="21.8" rx="3.1" fill="#fff" stroke="#191919" stroke-width="1.3"/><rect x="7" y="3" width="10" height="11.3" rx="2.9" fill="#191919" stroke="none"/><path stroke="#191919" stroke-width="1.7" d="M9.4 16.3v3.8M7.5 18.2h3.8"/><g stroke="none"><circle cx="15.6" cy="16.7" r="1.35" fill="#028AC2"/><circle cx="13.9" cy="19.9" r="1.35" fill="#D8262C"/></g>';

@@ -620,6 +620,8 @@ pub struct Bridge {
     installing: Arc<tokio::sync::Mutex<()>>,
     /// What was kept last of what the app saves.
     saving: tokio::sync::Mutex<installed::Pieces>,
+    /// The app has something saved, that could be forgotten.
+    pub has_saved: AtomicBool,
     serial: Mutex<Option<Arc<Serial>>>,
     /// What the servos move, laid with the first boot.
     table: std::sync::OnceLock<crate::table::Table>,
@@ -707,6 +709,7 @@ impl Bridge {
             closing: tokio::sync::watch::Sender::new(false),
             installing: Arc::new(tokio::sync::Mutex::new(())),
             saving: Default::default(),
+            has_saved: AtomicBool::new(false),
             serial: Mutex::new(None),
             table: std::sync::OnceLock::new(),
             next: tokio::sync::watch::Sender::new(None),
@@ -1003,7 +1006,10 @@ impl Bridge {
         };
         let (from, to) = (file.clone(), dir.0.join("flash.bin"));
         let why = match tokio::task::spawn_blocking(move || crate::saved::lay(&from, &to)).await {
-            Ok(Ok(true)) => return Some(dir),
+            Ok(Ok(true)) => {
+                self.has_saved.store(true, Ordering::Relaxed);
+                return Some(dir);
+            }
             Ok(Ok(false)) => "this kodeOS keeps it elsewhere".into(),
             Ok(Err(e)) => e.to_string(),
             Err(e) => e.to_string(),
@@ -1056,9 +1062,18 @@ impl Bridge {
             return Ok(());
         }
         let file = self.saved_file().ok_or("the app cannot be read")?;
-        let what = now.clone();
-        let done = tokio::task::spawn_blocking(move || installed::write(&file, &what)).await;
-        done.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+        let (what, kodeos) = (now.clone(), self.firmware.lock().unwrap_or_else(PoisonError::into_inner).0.clone());
+        let done = tokio::task::spawn_blocking(move || {
+            let saved = crate::saved::only_saved(what, &kodeos)?;
+            match (saved.is_empty(), file.exists()) {
+                (true, true) => std::fs::remove_file(&file)?,
+                (true, false) => {}
+                (false, _) => installed::write(&file, &saved)?,
+            }
+            Ok::<_, std::io::Error>(!saved.is_empty())
+        });
+        let has = done.await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+        self.has_saved.store(has, Ordering::Relaxed);
         *last = now;
         Ok(())
     }
@@ -1081,6 +1096,7 @@ impl Bridge {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
                 _ => last.clear(),
             }
+            self.has_saved.store(false, Ordering::Relaxed);
         }
         match running {
             Some(emu) => self.restart(&emu).await,

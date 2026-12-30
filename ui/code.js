@@ -1,4 +1,5 @@
-// The project's code, over its table while it is open: the tree of firmware/,
+// The project's code, over its table while it is open: the tree of firmware/, or of
+// the ESP-IDF project of an app by itself,
 // and the file that is pressed. It is only seen: nothing here changes a file.
 // Each is read again as it is opened, as an AI may be writing it meanwhile.
 
@@ -141,7 +142,7 @@ export class Code {
 
 /** The one to begin with: the app's own, or what there is to read. */
 function first(files) {
-  for (const like of [/\/main\/app_ao\.c$/, /\/main\/app_main\.c$/, /\/main\/[^/]+\.c(pp)?$/, /README\.md$/]) { const f = files.find((p) => like.test(p)); if (f) return f; }
+  for (const like of [/(^|\/)main\/app_ao\.c$/, /(^|\/)main\/app_main\.c$/, /(^|\/)main\/[^/]+\.c(pp)?$/, /README\.md$/]) { const f = files.find((p) => like.test(p)); if (f) return f; }
   return files[0];
 }
 

@@ -24,23 +24,23 @@ export class Project {
 
   close() { this.box.hidden = true; }
   open() {
-    const { recent = [], path, app } = this.now.opened ?? {};
+    const { recent = [], path } = this.now.opened ?? {};
     const does = (name, act, more = {}, ...beside) => el("button", { onclick: () => { this.close(); act(); }, ...more }, el("span", {}, name), ...beside);
     this.box.replaceChildren(...[
       does(t("Open…"), () => this.opener.pick(), {}, MAC && window.inApp ? el("kbd", {}, "⌘O") : null),
       recent.length ? el("div", {}, el("h3", {}, t("Recent")), ...recent.map((r) => does(r.title, () => this.opener.open(r.path), { title: r.path }))) : null,
       MAC && path ? el("div", {}, does(t("Show in Finder"), () => this.show())) : null,
-      app ? el("div", {}, does(t("Erase what the app saved…"), () => this.forget())) : null].filter(Boolean));
+      this.now.saved ? el("div", {}, does(t("Reset app data…"), () => this.forget())) : null].filter(Boolean));
     this.box.hidden = false;
     this.box.querySelector("button").focus({ focusVisible: false });
   }
 
   forget() {
-    const erase = async () => {
+    const reset = async () => {
       const r = await fetch("../api/saved/forget", { method: "POST" }).catch(() => null);
-      if (!r?.ok) this.opener.notice(t("It can't be erased"), [(await r?.json().catch(() => null))?.error ?? ""], t("Got it"));
+      if (!r?.ok) this.opener.notice(t("The app data can't be reset"), [(await r?.json().catch(() => null))?.error ?? ""], t("Got it"));
     };
-    this.opener.notice(t("Erase what the app saved?"), [t("Its settings, a game's progress and anything else it keeps in the Kode Dot go away for good, and it starts again as on the first day. The memory card is not touched.")], t("Erase"), erase);
+    this.opener.notice(t("Reset app data?"), [t("Its settings, a game's progress and anything else it keeps in the Kode Dot go away for good, and it starts again as on the first day. The memory card is not touched.")], t("Reset"), reset);
   }
 
   async show() {

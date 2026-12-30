@@ -18,6 +18,8 @@ export class Account {
       this.make = el("button.make", { onclick: () => this.compile() });
       this.make.innerHTML = CLOUD;
       this.make.append(el("span"));
+      // The cloud takes a Kode project: an app by itself is compiled where it was made.
+      this.make.hidden = now.opened?.kind !== "project";
       code.head.append(this.make);
     }
     // Before the code's own Escape, which goes back to the table.

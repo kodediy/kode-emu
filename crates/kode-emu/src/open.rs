@@ -66,6 +66,17 @@ pub struct Opened {
 }
 
 impl Opened {
+    /// The folder with its code: a project's `firmware/`, or the ESP-IDF
+    /// project that the app was built in, if it is still there.
+    fn code(&self) -> Option<PathBuf> {
+        if let Some(k) = &self.kode {
+            return Some(k.root().join("firmware"));
+        }
+        let build = self.app.as_ref()?.parent()?;
+        let made = build.file_name().is_some_and(|n| n == "build") && build.join("project_description.json").is_file();
+        build.parent().filter(|p| made && p.join("CMakeLists.txt").is_file()).map(Path::to_path_buf)
+    }
+
     /// What it is, for a page: see `GET /api/open`.
     pub fn about(&self) -> Value {
         let mut about = match &self.kode {
@@ -75,6 +86,7 @@ impl Opened {
         about["kind"] = json!(if self.kode.is_some() { "project" } else { "app" });
         about["path"] = json!(self.kode.as_ref().map(KodeProject::root).or(self.app.as_deref()));
         about["app"] = json!(self.app);
+        about["code"] = json!(self.code());
         let (plain, more): (Vec<&Said>, Vec<&Said>) = self.notes.iter().partition(|n| n.plainly.is_some());
         about["notes"] = plain.into_iter().map(Said::json).collect();
         about["details"] = more.into_iter().map(ToString::to_string).chain(self.details.iter().cloned()).collect();
@@ -338,6 +350,24 @@ mod tests {
         b.resize(b.len() | 15, 0);
         b.push(sum);
         b
+    }
+
+    #[test]
+    fn an_app_has_its_code_only_in_the_folder_it_was_built_in() {
+        let all = std::env::temp_dir().join(format!("kode-emu-open-code-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&all);
+        let build = all.join("game/build");
+        std::fs::create_dir_all(&build).unwrap();
+        std::fs::write(all.join("game/CMakeLists.txt"), "project(game)").unwrap();
+        std::fs::write(build.join("project_description.json"), r#"{"app_bin": "game.bin"}"#).unwrap();
+        for at in [build.join("game.bin"), all.join("game.bin")] {
+            std::fs::write(at, an_app("Game")).unwrap();
+        }
+        let home = all.canonicalize().unwrap();
+        let of = |p: &str| open(&all.join(p)).unwrap().about()["code"].clone();
+        assert_eq!(of("game"), json!(home.join("game")));
+        assert_eq!(of("game.bin"), Value::Null);
+        std::fs::remove_dir_all(&all).unwrap();
     }
 
     fn why(b: &[u8]) -> String {

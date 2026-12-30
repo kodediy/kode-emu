@@ -16,7 +16,12 @@ permissions:
 
 jobs:
   mac:
-    runs-on: macos-15
+    # On two of them: whichever is free first says, and they differ as people's do.
+    strategy:
+      fail-fast: false
+      matrix:
+        on: [macos-14, macos-15]
+    runs-on: ${{ matrix.on }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7

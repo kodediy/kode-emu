@@ -51,7 +51,7 @@ export class Account {
     this.following = false;
   }
 
-  get busy() { return !!(this.is.entering || this.is.build); }
+  get busy() { return !!(this.is.entering || this.is.build || this.is.kode?.does); }
 
   take(is) {
     const was = this.is;
@@ -62,6 +62,7 @@ export class Account {
     else if (!is.entering) this.then = false;
     if (is.failed) { this.failed(is.failed); this.ask({ do: "heard" }).catch(() => {}); }
     this.show();
+    this.onchange?.();
   }
 
   draw() {

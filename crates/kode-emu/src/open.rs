@@ -228,6 +228,8 @@ fn notes_of(image: &Image, app: &Path) -> Vec<Said> {
 #[derive(Debug, PartialEq)]
 struct Image {
     title: Option<String>,
+    /// Its project's name, ESP-IDF's.
+    project: Option<String>,
     /// Made with kode-sdk: it has Kode's manifest.
     kode: bool,
 }
@@ -235,6 +237,13 @@ struct Image {
 fn read_app(app: &Path) -> Result<Image, Said> {
     let image = std::fs::read(app).map_err(|e| said!("{0} cannot be read: {1}", name(app), e))?;
     read_image(&image, &name(app))
+}
+
+/// What @app calls its project and itself: the first is its folder's name in a Kode Dot.
+pub fn names(app: &Path) -> Result<(String, String), Said> {
+    let image = read_app(app)?;
+    let project = image.project.unwrap_or_else(|| name(app));
+    Ok((project.clone(), image.title.unwrap_or(project)))
 }
 
 /// ESP32-P4, as an image's header has it.
@@ -305,7 +314,8 @@ fn read_image(b: &[u8], file: &str) -> Result<Image, Said> {
         (!s.is_empty()).then_some(s)
     };
     let kode = b.get(KODE_DESC..KODE_DESC + 4) == Some(b"KAPD");
-    Ok(Image { title: kode.then(|| text(KODE_DESC + 8)).flatten().or_else(|| text(DESC + 48)), kode })
+    let project = text(DESC + 48);
+    Ok(Image { title: kode.then(|| text(KODE_DESC + 8)).flatten().or_else(|| project.clone()), project, kode })
 }
 
 #[cfg(test)]
@@ -337,7 +347,10 @@ mod tests {
     #[test]
     fn an_app_says_its_name_and_what_is_not_one_is_told_apart() {
         let good = an_app("Dimmer");
-        assert_eq!(read_image(&good, "x.bin"), Ok(Image { title: Some("Dimmer".into()), kode: true }));
+        assert_eq!(
+            read_image(&good, "x.bin"),
+            Ok(Image { title: Some("Dimmer".into()), project: Some("an_app".into()), kode: true })
+        );
         let with = |at: usize, v: u8| {
             let mut b = good.clone();
             b[at] = v;
@@ -347,7 +360,10 @@ mod tests {
         let last = good.len() - 1;
         let mut other = with(KODE_DESC, 0);
         other[last] ^= b'K';
-        assert_eq!(read_image(&other, "x.bin"), Ok(Image { title: Some("an_app".into()), kode: false }));
+        assert_eq!(
+            read_image(&other, "x.bin"),
+            Ok(Image { title: Some("an_app".into()), project: Some("an_app".into()), kode: false })
+        );
 
         assert!(why(b"").contains("empty"));
         assert!(why(b"PK\x03\x04 a zip").contains("not an app"));

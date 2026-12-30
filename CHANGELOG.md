@@ -40,6 +40,10 @@ change how kode-emu is used, and says so here.
 
 ### Added
 
+- **The open app goes into your own Kode Dot**, over Wi-Fi: "My Kode Dot", at the
+  top right, says which Kodes your Kode account has and which are online, and
+  sends it to the one you choose. An app that Kode's cloud did not compile is
+  kept first in your account as a private draft, as the Kode downloads it from there.
 - **In American English or in Spanish**, as the person chooses in the 3D window's
   Advanced, and in English until then whatever the computer is in. The Mac app's
   menus and questions follow. Another language is one file in

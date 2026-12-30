@@ -24,6 +24,8 @@ use sha2::{Digest, Sha256};
 
 use crate::open::{name, said, Said};
 
+mod kodes;
+
 /// How long the browser is waited for.
 const APPROVAL: Duration = Duration::from_secs(10 * 60);
 /// A build that is not over by then is given up here; the cloud's own limit is 15 minutes of compiling.
@@ -148,18 +150,22 @@ impl Cloud {
         if let Some(body) = body {
             c += &format!("header = \"content-type: application/json\"\ndata-raw = {}\n", quoted(&body.to_string()));
         }
-        let mut out = curl(&c)?;
-        let end = out.iter().rposition(|b| *b == b'\n').ok_or_else(unreachable)?;
-        let status = std::str::from_utf8(&out[end + 1..]).ok().and_then(|s| s.trim().parse().ok()).filter(|s| *s != 0);
-        let status = status.ok_or_else(unreachable)?;
-        out.truncate(end);
-        Ok(Answer(status, out))
+        answer(curl(&c)?)
+    }
+
+    /// The key of whoever is signed in.
+    fn key(&self) -> Result<String, Failed> {
+        self.account().and_then(|a| a["key"].as_str().map(str::to_string)).ok_or_else(signed_out)
     }
 
     /// The same as whoever is signed in, and what it answers when all is well.
     fn call(&self, what: Asked) -> Result<Answer, Failed> {
-        let key = self.account().and_then(|a| a["key"].as_str().map(str::to_string)).ok_or_else(signed_out)?;
-        let a = self.ask(Some(&key), what)?;
+        self.call_or(what, refused)
+    }
+
+    /// The same, with its no in the words of @no.
+    fn call_or(&self, what: Asked, no: fn(u16, &Value) -> Failed) -> Result<Answer, Failed> {
+        let a = self.ask(Some(&self.key()?), what)?;
         if a.0 < 300 {
             return Ok(a);
         }
@@ -167,7 +173,7 @@ impl Cloud {
             // Ended from the account's page: there is nobody signed in any more.
             let _ = std::fs::remove_file(&self.kept);
         }
-        Err(refused(a.0, &a.json()))
+        Err(no(a.0, &a.json()))
     }
 
     fn get(&self, path: &str) -> Result<Value, Failed> {
@@ -180,7 +186,7 @@ impl Cloud {
 
     /// The files @all, each under its hash, in one go.
     fn send(&self, project: &str, all: &[(&String, &PathBuf)]) -> Result<(), Failed> {
-        let key = self.account().and_then(|a| a["key"].as_str().map(str::to_string)).ok_or_else(signed_out)?;
+        let key = self.key()?;
         let each = all.iter().map(|(sha, path)| {
             format!(
                 "url = {}\nrequest = PUT\noutput = /dev/null\nwrite-out = \"%{{http_code}}\\n\"\n{}header = \"content-type: application/octet-stream\"\ndata-binary = {}\n",
@@ -213,7 +219,26 @@ fn quoted(s: &str) -> String {
     format!("\"{s}\"")
 }
 
+/// What came, whose last line is its status.
+fn answer(mut out: Vec<u8>) -> Result<Answer, Said> {
+    let end = out.iter().rposition(|b| *b == b'\n').ok_or_else(unreachable)?;
+    let status = std::str::from_utf8(&out[end + 1..]).ok().and_then(|s| s.trim().parse().ok()).filter(|s| *s != 0);
+    let status = status.ok_or_else(unreachable)?;
+    out.truncate(end);
+    Ok(Answer(status, out))
+}
+
 fn curl(settings: &str) -> Result<Vec<u8>, Said> {
+    let out = start(settings)?.wait_with_output().map_err(|e| said!("curl didn't start: {0}", e))?;
+    if out.status.success() {
+        Ok(out.stdout)
+    } else {
+        Err(unreachable())
+    }
+}
+
+/// curl, already going.
+fn start(settings: &str) -> Result<std::process::Child, Said> {
     let mut c = Command::new("curl")
         // Nothing of the person's own settings for it.
         .args(["-q", "-K", "-"])
@@ -225,12 +250,7 @@ fn curl(settings: &str) -> Result<Vec<u8>, Said> {
     if let Some(mut to) = c.stdin.take() {
         let _ = to.write_all(settings.as_bytes());
     }
-    let out = c.wait_with_output().map_err(|e| said!("curl didn't start: {0}", e))?;
-    if out.status.success() {
-        Ok(out.stdout)
-    } else {
-        Err(unreachable())
-    }
+    Ok(c)
 }
 
 fn unreachable() -> Said {
@@ -238,7 +258,7 @@ fn unreachable() -> Said {
 }
 
 fn signed_out() -> Failed {
-    said!("Sign in to your Kode account to compile").into()
+    said!("Sign in to your Kode account").into()
 }
 
 /// Whether it may be otherwise in a moment: no line, or a cloud that is busy or down.
@@ -538,7 +558,7 @@ impl Cloud {
         let at = format!("/projects/{project}");
         let revision = |r: &str| -> Result<Option<Value>, Failed> {
             // With none yet, it is a 404: the project itself is there.
-            let key = self.account().and_then(|a| a["key"].as_str().map(str::to_string)).ok_or_else(signed_out)?;
+            let key = self.key()?;
             let a = self.ask(Some(&key), ("GET", &format!("{at}/revisions/{r}"), None))?;
             match a.0 {
                 404 => Ok(None),
@@ -817,6 +837,14 @@ struct Now {
     step: Option<(Step, Instant)>,
     /// How the last thing went wrong, until something else is asked for.
     failed: Option<Value>,
+    /// The app going into a Kode, or the last that went: its `serial`, what it `does`, and `failed`.
+    kode: Option<Value>,
+}
+
+impl Now {
+    fn sending(&self) -> bool {
+        self.kode.as_ref().is_some_and(|k| k["does"].is_string())
+    }
 }
 
 #[derive(Clone, Default)]
@@ -830,14 +858,14 @@ impl Desk {
     /// Whether there is something to follow closely.
     pub fn busy(&self) -> bool {
         let n = self.now();
-        n.step.is_some() || n.entering.is_some()
+        n.step.is_some() || n.entering.is_some() || n.sending()
     }
 
     pub fn json(&self) -> Value {
         let who = Cloud::new().who();
         let n = self.now();
         let step = n.step.as_ref().map(|(s, at)| json!({"does": s.0, "place": s.1, "seconds": at.elapsed().as_secs()}));
-        json!({"account": who, "entering": n.entering, "build": step, "failed": n.failed})
+        json!({"account": who, "entering": n.entering, "build": step, "failed": n.failed, "kode": n.kode})
     }
 
     /// Start signing in: the address for the browser.
@@ -878,6 +906,25 @@ impl Desk {
         n.turn += 1;
         n.entering = None;
         n.failed = None;
+    }
+
+    /// @app into the Kode @serial, by itself. False: one is going already.
+    pub fn send(&self, serial: String, app: PathBuf, root: Option<PathBuf>) -> bool {
+        {
+            let mut n = self.now();
+            if n.sending() {
+                return false;
+            }
+            n.kode = Some(json!({"serial": serial, "does": "uploading"}));
+        }
+        let me = self.clone();
+        std::thread::spawn(move || {
+            let went = Cloud::new().send_app(&serial, &app, root.as_deref(), |(does, pct)| {
+                me.now().kode = Some(json!({"serial": serial, "does": does, "pct": pct}));
+            });
+            me.now().kode = Some(json!({"serial": serial, "failed": went.err().map(|f| f.why.json())}));
+        });
+        true
     }
 
     /// Compile @root's @app; @done takes the app when it is there. False: one is being compiled already.

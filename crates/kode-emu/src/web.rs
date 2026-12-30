@@ -392,7 +392,8 @@ async fn connecting(work: impl FnOnce() -> Result<serde_json::Value, crate::open
 }
 
 /// Kode's cloud: the `account` signed in, the browser's address while it is
-/// being signed in (`entering`), what the `build` does, and how the last thing `failed`.
+/// being signed in (`entering`), what the `build` does, how the last thing
+/// `failed`, and the app that goes into a real `kode`, or the last that went.
 async fn cloud(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Response {
     if !bridge.origin_ok(origin(&headers)) {
         return forbidden();
@@ -400,7 +401,8 @@ async fn cloud(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Respons
     Json(bridge.cloud.json()).into_response()
 }
 
-/// POST `{"do": "enter" | "cancel" | "leave" | "build" | "copy" | "heard"}`, as a person presses.
+/// POST `{"do": "enter" | "cancel" | "leave" | "build" | "copy" | "heard" | "kodes" | "send"}`, as a person presses.
+/// `kodes` says which the account has. `send` puts the open app in the one of that `serial`.
 /// `copy` leaves the open project's folder in the one it is told, `to`: to open there.
 /// `build` compiles the open project's app and opens it again with it.
 async fn clouded(
@@ -456,7 +458,22 @@ async fn clouded(
                 refuse(StatusCode::CONFLICT, "it is being compiled already")
             }
         }
-        _ => refuse(StatusCode::BAD_REQUEST, "it takes enter, cancel, leave, build, copy or heard"),
+        "kodes" => {
+            let all = || crate::cloud::Cloud::new().kodes().map(|k| json!({"ok": true, "kodes": k})).map_err(|e| e.why);
+            connecting(all).await
+        }
+        "send" => {
+            let Some(app) = bridge.cfg.about.as_ref().and_then(|a| a["app"].as_str()).map(PathBuf::from) else {
+                return refuse(StatusCode::NOT_FOUND, "no app is open");
+            };
+            let root = folder(&bridge).and_then(|f| f.parent().map(PathBuf::from));
+            if bridge.cloud.send(asked["serial"].as_str().unwrap_or("").into(), app, root) {
+                Json(json!({"ok": true})).into_response()
+            } else {
+                refuse(StatusCode::CONFLICT, "an app is going into a Kode already")
+            }
+        }
+        _ => refuse(StatusCode::BAD_REQUEST, "it takes enter, cancel, leave, build, copy, heard, kodes or send"),
     }
 }
 

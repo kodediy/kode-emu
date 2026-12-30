@@ -10,6 +10,7 @@ import { Connect } from "./connect.js";
 import { Dot } from "./dot.js";
 import { Ears } from "./ears.js";
 import { Hands } from "./hands.js";
+import { Kodes } from "./kodes.js";
 import { Library } from "./library.js";
 import { Link } from "./link.js";
 import { el } from "./make.js";
@@ -253,6 +254,7 @@ const opener = new Opener(now, show, put);
 opener.oncode = () => code && cover(code);
 account = new Account(now, show, code, opener);
 account.oncode = async () => { cover(code); await code.shown; };
+new Kodes(now, account);
 advanced.wrong = (title, why) => opener.notice(title, [why], t("Got it"));
 
 const seen = new Look(link, stage, world, now, () => $("status").hidden ? "" : $("status").textContent, shelf, code);

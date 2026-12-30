@@ -8,6 +8,7 @@ import hashlib
 import json
 import re
 import threading
+from email import message_from_bytes
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
@@ -23,7 +24,12 @@ class Cloud:
         self.refuse = {}                 # "METHOD /path/end" -> (status, body)
         self.fails = None                # how the next builds end, if not well
         self.steps = ["queued", "compiling"]
+        self.kodes = []                  # the account's, as GET /kodes has them
+        self.apps = []                   # what was uploaded: its fields, and its `file`
+        self.installs = []               # (serial, what)
+        self.goes = [{"phase": "sending"}, {"phase": "installing", "pct": 40}, {"done": True, "ok": True}]
         self.hangs = 0                   # so many questions of how a build goes get no answer
+        self.pace = 0                    # seconds between an install's lines
         self.closing = threading.Event()
         cloud = self
 
@@ -40,6 +46,15 @@ class Cloud:
                     cloud.closing.wait()
                     return
                 status, said = cloud.answer(self.command, path, self.headers, body)
+                if isinstance(said, list):       # lines, one by one
+                    self.send_response(status)
+                    self.send_header("content-type", "application/x-ndjson")
+                    self.end_headers()
+                    for line in said:
+                        self.wfile.write(json.dumps(line).encode() + b"\n")
+                        self.wfile.flush()
+                        cloud.closing.wait(cloud.pace)
+                    return
                 raw = said if isinstance(said, bytes) else b"" if said is None else json.dumps(said).encode()
                 self.send_response(status)
                 self.send_header("content-length", str(len(raw)))
@@ -103,10 +118,43 @@ class Cloud:
             p = {"id": f"prj_{len(self.projects)}", "role": "owner", **j}
             self.projects.append(p)
             return 201, {"project": p}
+        if (method, path) == ("GET", "/kodes"):
+            return 200, {"kodes": self.kodes}
+        if (method, path) == ("GET", "/apps/mine"):
+            return 200, {"apps": [{k: v for k, v in a.items() if k != "file"} for a in self.apps]}
+        if (method, path) == ("POST", "/apps/upload"):
+            return self.upload(headers, body)
+        if m := re.fullmatch(r"/builds/(\w+)/link", path):
+            assert method == "POST" and any(b["id"] == m[1] and b["status"] == "succeeded" for b in self.builds)
+            return 200, {"url": f"https://api.kode.diy/builds/dl/{m[1]:_<32}", "identity": {"project": "dimmer", "name": "Dimmer"}}
+        if m := re.fullmatch(r"/kodes/([\w-]+)/install", path):
+            what = json.loads(body)
+            if not any(k["serial"] == m[1] for k in self.kodes):
+                return 404, {"error": "not_found"}
+            if "url" not in what and not any(a["id"] == what["appId"] for a in self.apps):
+                return 404, {"error": "app_not_found"}
+            assert headers["accept"] == "application/x-ndjson"
+            self.installs.append((m[1], what))
+            return 200, list(self.goes)
         _, _, project, *rest = path.split("/")
         if not any(p["id"] == project for p in self.projects):
             return 404, {"error": "not_found"}
         return self.inside(method, project, rest, body)
+
+    def upload(self, headers, body):
+        """Over a draft of the same slug, or a new app; on a published one it would go to the reviewers."""
+        m = message_from_bytes(b"content-type: " + headers["content-type"].encode() + b"\r\n\r\n" + body)
+        parts = {p.get_param("name", header="content-disposition"): p.get_payload(decode=True) for p in m.get_payload()}
+        a = {k: v.decode() for k, v in parts.items() if k != "file"} | {"file": parts["file"], "submission": None}
+        if not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", a["slug"]) or len(a["slug"]) > 64 or not (a["name"] and a["version"]) or a["category"] != "maker":
+            return 400, {"error": "invalid"}
+        old = next((o for o in self.apps if o["slug"] == a["slug"]), None)
+        assert old is None or old["status"] == "draft", "a published app was written over"
+        if old:
+            old.update(a)
+            return 200, {"id": old["id"], "created": False}
+        self.apps.append({**a, "id": f"app_{len(self.apps)}"})
+        return 201, {"id": self.apps[-1]["id"], "created": True}
 
     def inside(self, method, project, rest, body):
         mine = [r for r in self.revisions if r["project"] == project]

@@ -1,4 +1,4 @@
-//! What is open, as its files: every one a person finds in its folder, for
+//! A folder's files, such as a project's code: every one a person finds, for
 //! the window to show. Only read, and nothing outside that folder.
 
 use std::path::{Component, Path};

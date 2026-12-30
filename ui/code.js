@@ -1,4 +1,4 @@
-// The project's code, over its table while it is open: the tree of its folder,
+// The project's code, over its table while it is open: the tree of firmware/,
 // and the file that is pressed. It is only seen: nothing here changes a file.
 // Each is read again as it is opened, as an AI may be writing it meanwhile.
 
@@ -38,7 +38,7 @@ export class Code {
       this.name = name; this.files = files;
       this.cm.refresh();
       if (!files.includes(this.at)) this.at = first(files);
-      if (!this.at) { this.draw(); return this.say(t("This folder is empty.")); }
+      if (!this.at) { this.draw(); return this.say(t("This project has no code yet.")); }
       await this.go(this.at);
     } catch (e) { console.error(e); this.say(t("The files cannot be read: {x}", e.message)); }
   }
@@ -127,7 +127,7 @@ export class Code {
 
 /** The one to begin with: the app's own, or what there is to read. */
 function first(files) {
-  for (const like of [/\/main\/app_ao\.c$/, /\/main\/app_main\.c$/, /\/main\/[^/]+\.c(pp)?$/, /^README\.md$/]) { const f = files.find((p) => like.test(p)); if (f) return f; }
+  for (const like of [/\/main\/app_ao\.c$/, /\/main\/app_main\.c$/, /\/main\/[^/]+\.c(pp)?$/, /README\.md$/]) { const f = files.find((p) => like.test(p)); if (f) return f; }
   return files[0];
 }
 

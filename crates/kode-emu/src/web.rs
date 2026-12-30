@@ -247,13 +247,13 @@ async fn library(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Respo
     Json(crate::library::catalogue(&web_dir().join("models"))).into_response()
 }
 
-/// The open project's folder: None, what is open is not one.
+/// The open project's code, its `firmware/`: None, what is open is not a project.
 fn folder(bridge: &Bridge) -> Option<PathBuf> {
     let about = bridge.cfg.about.as_ref().filter(|a| a["kind"] == "project")?;
-    about["path"].as_str().map(PathBuf::from)
+    Some(PathBuf::from(about["path"].as_str()?).join("firmware"))
 }
 
-/// The open project's files, as they are now: [`crate::tree`].
+/// The files of the open project's code, as they are now: [`crate::tree`].
 async fn files(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Response {
     if !bridge.origin_ok(origin(&headers)) {
         return forbidden();

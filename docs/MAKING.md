@@ -517,7 +517,7 @@ When it fails:
 - *`angle_deg` right and the thing in the wrong place*: the scene's geometry,
   or the turn goes the other way.
 
-`POST /api/show` with `{"code": true}` takes the window to the project's files,
+`POST /api/show` with `{"code": true}` takes the window to the project's `firmware/`,
 and `false` back to the table, which is not drawn meanwhile.
 `POST /api/show` with `{"library": true}` takes the window to the library of
 parts, and `false` back to the table. While it is open, the figures of

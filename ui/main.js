@@ -138,7 +138,7 @@ connect.onhere(connect.who());
 /** Kode's parts, on their own table; the project's goes on underneath, and is drawn when it is back. */
 const shelf = new Library(library.parts, stage, () => cover(null));
 const parts = button("library", t("Library"), () => cover(shelf.open ? null : shelf), ".quiet");
-/** The project's files; an app opened by itself has none. */
+/** The project's code; an app opened by itself has none. */
 const code = opened?.kind === "project" ? new Code(() => fetch("../api/files").then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status)))), (path) => fetch(`../api/files/one?path=${encodeURIComponent(path)}`), () => cover(null)) : null;
 const pages = code && button("code", t("Code"), () => cover(code.open ? null : code), ".quiet");
 /** @what goes over the project's table, which is not drawn meanwhile: the library, the code or nothing. */

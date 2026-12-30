@@ -47,8 +47,7 @@ export class Advanced {
     });
   }
 
-  /** The language to choose. kode-emu keeps it, and the page starts again in it;
-   *  in the app its menus change too, so it is the app that starts it again (app/src/main.rs). */
+  /** The language to choose. kode-emu keeps it, and tells every page to start again in it (main.js). */
   languages() {
     const pick = el("select", { "aria-label": t("Language") }, ...Object.entries(languages).map(([code, name]) => el("option", { value: code, lang: code }, name)));
     pick.value = language;
@@ -56,7 +55,6 @@ export class Advanced {
       try {
         const r = await fetch("../api/language", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ language: pick.value }) });
         if (!r.ok) throw new Error((await r.json()).error);
-        if (window.inApp) location.href = "kode-emu://language"; else location.reload();
       } catch (e) {
         pick.value = language;
         this.wrong?.(t("Language"), t("The language could not be changed: {x}", e.message));

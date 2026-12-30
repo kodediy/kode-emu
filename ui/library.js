@@ -103,7 +103,7 @@ export class Library {
     if (on === this.open) return;
     this.box.hidden = !on;
     if (!on) { this.drop(); this.stage.sleep(true); return; }
-    if (!this.stage) this.lay(); else this.stage.sleep(false);
+    if (!this.stage) this.laid = this.lay(); else this.stage.sleep(false);
     this.home(true);
   }
 
@@ -227,6 +227,15 @@ export class Library {
   }
 
   // ---- Taking one ----
+
+  /** The part @name, such as "kode:servo", in the hand, once the table is there. */
+  async bring(name) {
+    await this.laid;
+    const p = this.pieces.find((x) => x.about.part === name);
+    if (!p) { console.error(`no part ${name} in the library`); return; }
+    this.choose(p.tray);
+    if (this.open) this.take(p);
+  }
 
   home(now) {
     this.box.classList.remove("moved");

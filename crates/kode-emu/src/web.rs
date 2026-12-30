@@ -225,10 +225,14 @@ async fn show(State(bridge): State<Arc<Bridge>>, headers: HeaderMap, Json(what):
     if !bridge.origin_ok(origin(&headers)) {
         return forbidden();
     }
-    let Some((name, on)) = ["library", "code"].iter().find_map(|n| Some((n, what[n].as_bool()?))) else {
-        return refuse(StatusCode::BAD_REQUEST, "it takes \"library\" or \"code\", true or false");
+    let known = |n: &&str| what[*n].is_boolean() || (*n == "library" && what[*n].is_string());
+    let Some(name) = ["library", "code"].into_iter().find(known) else {
+        return refuse(
+            StatusCode::BAD_REQUEST,
+            "it takes \"library\" or \"code\", true or false, or a part of the library",
+        );
     };
-    bridge.show(name, on);
+    bridge.show(name, &what[name]);
     StatusCode::NO_CONTENT.into_response()
 }
 
@@ -344,7 +348,10 @@ async fn choose_language(
         return forbidden();
     }
     match crate::language::choose(asked["language"].as_str().unwrap_or_default()) {
-        Ok(()) => Json(json!({"ok": true})).into_response(),
+        Ok(()) => {
+            bridge.speak();
+            Json(json!({"ok": true})).into_response()
+        }
         Err(e) => refuse(StatusCode::UNPROCESSABLE_ENTITY, &e),
     }
 }

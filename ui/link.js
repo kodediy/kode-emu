@@ -31,7 +31,7 @@ export class Link extends EventTarget {
 
   json(j) {
     if ("state" in j) this.say("state", { state: j.state, detail: j.detail });
-    for (const k of ["console", "battery", "sd", "j3", "j3_catalogue", "part_state", "part_render", "look", "show", "try", "ais"]) if (k in j) this.say(k, j[k]);
+    for (const k of ["console", "battery", "sd", "j3", "j3_catalogue", "part_state", "part_render", "look", "show", "language", "try", "ais"]) if (k in j) this.say(k, j[k]);
   }
 
   frames(buf) {

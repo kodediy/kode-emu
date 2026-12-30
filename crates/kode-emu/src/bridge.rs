@@ -1472,8 +1472,14 @@ impl Bridge {
     }
 
     /// The pages go to @what is over the table, "library" or "code", or back to the table.
-    pub fn show(&self, what: &str, on: bool) {
+    /// The library takes in the hand the part that @on names.
+    pub fn show(&self, what: &str, on: &Value) {
         self.lock().broadcast_json(json!({"show": {what: on}}));
+    }
+
+    /// Another language has been chosen: the pages start again in it.
+    pub fn speak(&self) {
+        self.lock().broadcast_json(json!({"language": true}));
     }
 
     /// How the 3D table is, out of the page that draws it: its own figures as

@@ -253,6 +253,8 @@ account.oncode = async () => { cover(code); await code.shown; };
 advanced.wrong = (title, why) => opener.notice(title, [why], t("Got it"));
 
 const seen = new Look(link, stage, world, now, () => $("status").hidden ? "" : $("status").textContent, shelf, code);
-link.on("show", (to) => cover(to.library ? shelf : to.code ? code : null));
+link.on("show", (to) => { cover(to.library ? shelf : to.code ? code : null); if (typeof to.library === "string") shelf.bring(to.library); });
+// In the app its menus change too, so it is the app that starts the page again (app/src/main.rs).
+link.on("language", () => { if (window.inApp) location.href = "kode-emu://language"; else location.reload(); });
 
 window.kode = { stage, dot, world, link, now, cards, look, shelf, code };   // for the console, and the tests

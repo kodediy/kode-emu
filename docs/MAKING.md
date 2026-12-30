@@ -537,7 +537,8 @@ When it fails:
 `POST /api/show` with `{"code": true}` takes the window to the project's `firmware/`,
 and `false` back to the table, which is not drawn meanwhile.
 `POST /api/show` with `{"library": true}` takes the window to the library of
-parts, and `false` back to the table. While it is open, the figures of
+parts, and `false` back to the table; with a part, `{"library": "kode:servo"}`, to
+its tray and with it in the hand. `GET /api/look.jpg` is then a picture of it. While it is open, the figures of
 `GET /api/look` say `library` and are the library's own.
 
 ## The log

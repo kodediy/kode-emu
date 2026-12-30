@@ -59,21 +59,18 @@ export class Dot {
     this.held = new Set();
     this.moved = true;
 
-    const c = this.canvas = document.createElement("canvas");
-    c.width = SCREEN.w; c.height = SCREEN.h;
-    const g = c.getContext("2d");
-    g.fillRect(0, 0, c.width, c.height);
-    this.glassMap = new THREE.CanvasTexture(c);
-    Object.assign(this.glassMap, { colorSpace: THREE.SRGBColorSpace, anisotropy: stage.renderer.capabilities.getMaxAnisotropy() });
-    // One picture for all that come: at some tens a second, a new one each time is a GB a minute to be cleaned up.
-    const im = g.createImageData(c.width, c.height), d = im.data;
+    // One picture for all that come, and straight to the graphics card, its rows from the bottom up as it wants them:
+    // through a canvas each one leaves 1 MB behind, some tens a second, that the browser is in no hurry to clean up.
+    const { w: W, h: H } = SCREEN, d = new Uint8Array(W * H * 4);
+    for (let i = 3; i < d.length; i += 4) d[i] = 255;
+    this.glassMap = new THREE.DataTexture(d, W, H);
+    Object.assign(this.glassMap, { colorSpace: THREE.SRGBColorSpace, magFilter: THREE.LinearFilter, minFilter: THREE.LinearMipmapLinearFilter, generateMipmaps: true, anisotropy: stage.renderer.capabilities.getMaxAnisotropy(), needsUpdate: true });
     link.on("screen", ({ x, y, w, h, px }) => {
-      if (!w || !h || x + w > c.width || y + h > c.height || px.length < w * h * 2) return;
-      for (let j = 0, i = 0; j < h; j++) for (let k = 0, o = ((y + j) * c.width + x) * 4; k < w; k++, i += 2, o += 4) {
+      if (!w || !h || x + w > W || y + h > H || px.length < w * h * 2) return;
+      for (let j = 0, i = 0; j < h; j++) for (let k = 0, o = ((H - 1 - y - j) * W + x) * 4; k < w; k++, i += 2, o += 4) {
         const v = px[i] | px[i + 1] << 8;   // two bytes a pixel, the low one first
-        d[o] = RB[v >> 11]; d[o + 1] = G[(v >> 5) & 63]; d[o + 2] = RB[v & 31]; d[o + 3] = 255;
+        d[o] = RB[v >> 11]; d[o + 1] = G[(v >> 5) & 63]; d[o + 2] = RB[v & 31];
       }
-      g.putImageData(im, 0, 0, x, y, w, h);
       this.glassMap.needsUpdate = true;
     });
     this.glassMaterial = new THREE.MeshBasicMaterial({ map: this.glassMap, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });

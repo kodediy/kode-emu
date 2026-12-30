@@ -12,7 +12,7 @@
     "targets": ["app"],
     "category": "DeveloperTool",
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
-    "externalBin": ["bin/kode-emu", "bin/solidcraft-cli"],
+    "externalBin": ["bin/kode-emu", "bin/solidcraft-cli", "bin/kelvin"],
     "resources": {
       "../ui/": "ui/",
       "../web/": "web/",
@@ -26,7 +26,9 @@
       "../LICENSE": "LICENSE",
       "../NOTICE.md": "NOTICE.md",
       "../target/mujoco/licenses/": "licenses/mujoco/",
-      "../target/cad/licenses/": "licenses/solidcraft/"
+      "../target/cad/licenses/": "licenses/solidcraft/",
+      "../target/pcb/libraries.tar.xz": "pcb/libraries.tar.xz",
+      "../target/pcb/licenses/": "licenses/kelvin/"
     },
     "macOS": {
       "minimumSystemVersion": "13.0",

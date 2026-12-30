@@ -94,6 +94,11 @@ change how kode-emu is used, and says so here.
   to install. A project's `hardware/design/<name>.sc` is the original. What is
   seen, what each piece touches with, its weight and its joints are taken from
   it as the project opens, when it has changed.
+- **Circuit boards are made in kode-emu** (`pcb` for an AI, `kode-emu pcb` from
+  a terminal): it carries Kelvin, which draws the schematic, places the parts,
+  routes the tracks, checks them and makes the factory's files, with nothing to
+  install and without going on the network. The board is KiCad's own files, in
+  `hardware/pcb/`.
 - **Connect your AI agent**, a button in the window: it finds the AIs on this computer
   (Claude, Claude Code, ChatGPT and Codex, Google Antigravity, Cursor, VS Code)
   and puts kode-emu in the settings of the one you press, with a copy of them

@@ -16,16 +16,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
-use std::io::{BufRead, BufReader, Write as _};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::Command;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use base64::Engine as _;
 use roxmltree::{Document, Node};
 use serde_json::{json, Value};
 use sha1::{Digest, Sha1};
 
+use crate::engine::{Answer, Engine};
 use crate::open::{name, said, Said};
 
 const DESIGNS: &str = "hardware/design";
@@ -36,64 +35,27 @@ const MAKER: u32 = 3;
 
 // ---- the CAD, running -------------------------------------------------------
 
-/// The CAD beside this program, or the one tools/get_cad.sh left in the checkout.
-fn program() -> Option<PathBuf> {
-    if let Some(p) = std::env::var_os("KODE_CAD") {
-        return Some(p.into());
-    }
-    let me = std::env::current_exe().ok()?.canonicalize().ok()?;
-    let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/cad/solidcraft-cli");
-    [me.with_file_name("solidcraft-cli"), checkout].into_iter().find(|p| p.is_file())
-}
-
-/// A picture, or the words of an answer.
-pub struct Answer {
-    pub said: Value,
-    pub pictures: Vec<Vec<u8>>,
-}
-
-/// The CAD with one design open. It ends as this is dropped.
+/// The CAD with one design open.
 struct Cad {
-    child: Child,
-    to: ChildStdin,
-    from: BufReader<ChildStdout>,
-    asked: u64,
+    engine: Engine,
     file: PathBuf,
     /// The file as it was last read or written here: another print, and
     /// somebody else has changed it.
     print: String,
 }
 
-impl Drop for Cad {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
 impl Cad {
     /// With @file open, or a new design that will be @file, of the project in @root.
     fn open(root: &Path, file: &Path) -> Result<Cad, String> {
-        let program = program().ok_or("this kode-emu has no CAD beside it (tools/get_cad.sh fetches it)")?;
+        let program = crate::engine::beside("KODE_CAD", "solidcraft-cli", "cad")
+            .ok_or("this kode-emu has no CAD beside it (tools/get_cad.sh fetches it)")?;
         let mut run = Command::new(program);
         run.args(["mcp", "--headless", "--structured", "--compact", "--allow-path"]).arg(root);
         let library = library();
         if library.is_dir() {
             run.arg("--allow-path").arg(library);
         }
-        let mut child = run
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| format!("the CAD did not start: {e}"))?;
-        let to = child.stdin.take().expect("piped");
-        let from = BufReader::new(child.stdout.take().expect("piped"));
-        let mut cad = Cad { child, to, from, asked: 0, file: file.into(), print: String::new() };
-        let hello = json!({"protocolVersion": "2025-06-18", "capabilities": {},
-            "clientInfo": {"name": "kode-emu", "version": env!("CARGO_PKG_VERSION")}});
-        cad.ask("initialize", &hello)?;
-        cad.tell(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))?;
+        let mut cad = Cad { engine: Engine::start(&mut run, "the CAD")?, file: file.into(), print: String::new() };
         if file.is_file() {
             cad.run("doc.open", json!({"path": file}))?;
             cad.print = print_of(file);
@@ -104,52 +66,9 @@ impl Cad {
         Ok(cad)
     }
 
-    fn tell(&mut self, m: &Value) -> Result<(), String> {
-        writeln!(self.to, "{m}").and_then(|()| self.to.flush()).map_err(|e| format!("the CAD has stopped: {e}"))
-    }
-
-    fn ask(&mut self, method: &str, params: &Value) -> Result<Value, String> {
-        self.asked += 1;
-        let id = self.asked;
-        self.tell(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))?;
-        let mut line = String::new();
-        loop {
-            line.clear();
-            match self.from.read_line(&mut line) {
-                Ok(0) => return Err("the CAD has stopped".into()),
-                Err(e) => return Err(format!("the CAD has stopped: {e}")),
-                Ok(_) => {}
-            }
-            // Its notices go by.
-            let Ok(mut m) = serde_json::from_str::<Value>(&line) else { continue };
-            if m["id"] != json!(id) || m["method"].is_string() {
-                continue;
-            }
-            return match m["error"]["message"].as_str() {
-                Some(e) => Err(e.into()),
-                None => Ok(m["result"].take()),
-            };
-        }
-    }
-
     /// One of its tools, by the name its own guides give it.
     fn tool(&mut self, tool: &str, args: &Value) -> Result<Answer, String> {
-        let r = self.ask("tools/call", &json!({"name": tool, "arguments": args}))?;
-        let content = r["content"].as_array().map(Vec::as_slice).unwrap_or_default();
-        if r["isError"] == json!(true) {
-            let words: Vec<&str> = content.iter().filter_map(|c| c["text"].as_str()).collect();
-            return Err(words.join("\n"));
-        }
-        let picture = |c: &Value| base64::engine::general_purpose::STANDARD.decode(c["data"].as_str()?).ok();
-        let mut said = r["structuredContent"]["result"].clone();
-        if let Some(notes) = r["structuredContent"].get("notes").filter(|_| said.is_object()) {
-            said["notes"] = notes.clone();
-        }
-        if said.is_null() {
-            let words: Vec<&str> = content.iter().filter_map(|c| c["text"].as_str()).collect();
-            said = json!(words.join("\n"));
-        }
-        Ok(Answer { said, pictures: content.iter().filter_map(picture).collect() })
+        self.engine.tool(tool, args)
     }
 
     fn run(&mut self, command: &str, params: Value) -> Result<Value, String> {
@@ -189,7 +108,7 @@ fn drawing() -> MutexGuard<'static, Option<Cad>> {
 
 /// The CAD with @file open: the one there was, unless the file has changed under it.
 fn with<'a>(on: &'a mut Option<Cad>, root: &Path, file: &Path) -> Result<&'a mut Cad, String> {
-    let good = |c: &mut Cad| c.file == file && c.print == print_of(file) && matches!(c.child.try_wait(), Ok(None));
+    let good = |c: &mut Cad| c.file == file && c.print == print_of(file) && c.engine.runs();
     if !on.as_mut().is_some_and(good) {
         *on = None;
         *on = Some(Cad::open(root, file)?);
@@ -197,7 +116,7 @@ fn with<'a>(on: &'a mut Option<Cad>, root: &Path, file: &Path) -> Result<&'a mut
     Ok(on.as_mut().expect("just opened"))
 }
 
-fn print_of(file: &Path) -> String {
+pub(crate) fn print_of(file: &Path) -> String {
     std::fs::read(file).map(|b| hex(&b)).unwrap_or_default()
 }
 
@@ -369,16 +288,7 @@ pub fn command(project: &Path, tool: Option<&str>, args: &str, picture: &Path) -
             return Ok(());
         };
         let args = serde_json::from_str(args).map_err(|e| format!("what it takes is not JSON: {e}"))?;
-        let answer = draw(project, tool, &args)?;
-        match answer.said.as_str() {
-            Some(s) => println!("{s}"),
-            None => println!("{:#}", answer.said),
-        }
-        for p in &answer.pictures {
-            std::fs::write(picture, p).map_err(|e| format!("{}: {e}", picture.display()))?;
-            eprintln!("kode-emu: a picture in {}", picture.display());
-        }
-        Ok(())
+        draw(project, tool, &args)?.print(picture)
     };
     let done = done();
     // A static is not dropped: the CAD would be left running.

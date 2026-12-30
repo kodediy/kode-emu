@@ -4,7 +4,8 @@ For whoever makes something with a Kode Dot, a person or an AI: how to put it
 on kode-emu's table, run it and check it, before buying or building anything.
 kode-emu runs the real app in an emulated Kode Dot, and what its servos move
 follows real physics (MuJoCo). The pieces are drawn in it too, in the CAD it
-carries ([how](#the-design)). The app is compiled with `idf.py build`, or in
+carries ([how](#the-design)), and so are circuit boards
+([how](#the-circuit-board)). The app is compiled with `idf.py build`, or in
 Kode's cloud where there is no ESP-IDF ([how](#compiling-the-app)).
 
 ## The loop
@@ -24,10 +25,11 @@ Kode's cloud where there is no ESP-IDF ([how](#compiling-the-app)).
 7. Say what was tested, what was not, and what is estimated.
 
 With the Model Context Protocol (`kode-emu mcp`) those are the tools `design`,
-`compile` (in the cloud), `open`, `look`, `test` and `log`. From a terminal:
+`pcb`, `compile` (in the cloud), `open`, `look`, `test` and `log`. From a terminal:
 
 ```sh
 kode-emu design PROJECT TOOL '{"its": "arguments"}'   # one of the CAD's tools
+kode-emu pcb PROJECT TOOL '{"its": "arguments"}'      # the same for its circuit board
 kode-emu compile PROJECT          # its app, in Kode's cloud
 kode-emu run PROJECT              # or open it in the app
 kode-emu look --out shots/        # how it is, and two pictures
@@ -52,6 +54,7 @@ hardware/models/X.glb        the same piece as it is seen, with its colours
 hardware/print/X.3mf         a printed piece, for the slicer (`print` in parts.json)
 hardware/physics/design.xml  its weights, its joints and what each piece touches with
 hardware/physics/scene.xml   the table: design.xml, and what is on it besides
+hardware/pcb/<name>.kicad_*  its circuit board, if it has one: KiCad's own files
 firmware/<app>/              the app: an ESP-IDF project with kode-sdk
 tests/*.json                 what must happen when it works
 firmware/<app>/build/        the app compiled, as `idf.py build` leaves it
@@ -268,6 +271,55 @@ A `scene.xml` with a marble besides:
   </worldbody>
 </mujoco>
 ```
+
+## The circuit board
+
+What is wired by hand on the table can be a board of its own. It is made with the
+program that comes in kode-emu for it (Kelvin, a port of KiCad's engine that
+also routes), and its files are KiCad's: a person opens
+`hardware/pcb/<name>.kicad_pro` in KiCad 10, and what they change there is what
+the next change starts from. The board is not on the 3D table, and its circuit
+is not checked against `circuit.json`: see yourself that both say the same.
+
+`pcb` runs one of its tools, `search`, `do`, `open` or `render`, on the project's
+board. `do` makes the board if there is none and saves what it changes. To begin:
+
+```json
+{ "project": "/path/barrier", "tool": "search", "args": { "query": "kelvin.build" } }
+{ "project": "/path/barrier", "tool": "do", "args": { "code": "return kelvin.build({parts: {R1: {symbol: 'Device:R', footprint: 'Resistor_SMD:R_0603_1608Metric', value: '330'}, …}, nets: {GND: ['J1.2', 'D1.1'], …}, board: {place: 'auto', size_mm: [45, 35], holes: 4}, finish: {pour: {net: 'GND', layers: ['F.Cu', 'B.Cu']}}})" } }
+{ "project": "/path/barrier", "tool": "render", "args": { "view": "board" } }
+{ "project": "/path/barrier", "tool": "do", "args": { "dsl": "ripup all; route all max=60; check" } }
+```
+
+- **Ask `search` before each thing**: it answers with how it is called and an example.
+- **Look at it**, `view` being `board`, `schematic` or `3d`. No check says that a
+  connector faces inwards or that a knob covers a button. Say where those go
+  (`board.anchors_mm`), and leave only the rest to `place: 'auto'`.
+- **A change that leaves an error more is not saved.** The answer says so in `saved`, and
+  which. It is still there to be put right: with one track that
+  finds no way, `ripup all; route all` often finds them all. From a terminal, or
+  some minutes later, it begins with `{"recover": "load"}`.
+- **Parts of your own**: KiCad's libraries are there, but for those of the biggest
+  chips. Others go in `hardware/pcb/sym-lib-table` and `fp-lib-table`, as KiCad has
+  them. It does not go on the network, so it finds no parts in a shop.
+- **It knows no radio that is not written down.** It may run a track under an
+  antenna, or make thin one that has to be of 50 ohms, and find nothing wrong.
+  Write it before routing in `hardware/pcb/<name>.kicad_dru`, with the names of your
+  own parts, nets and classes:
+
+  ```text
+  (version 1)
+  (rule "Antenna: nothing of others under it"
+    (condition "A.intersectsCourtyard('ANT*') && A.NetName != 'GND' && !A.hasNetclass('RF')")
+    (constraint disallow track via))
+  (rule "RF: whole width"
+    (condition "A.Type == 'Track' && A.hasNetclass('RF')")
+    (constraint track_width (min 0.3mm)))
+  ```
+- **For the factory**: `return kelvin.export.fab({house: 'jlcpcb'})` leaves the
+  files in `hardware/pcb/fab/` and says what that factory would refuse. Before
+  paying for one, a person who knows looks at it in KiCad: no errors is not
+  the same as working.
 
 ## What moves
 

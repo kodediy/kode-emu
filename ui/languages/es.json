@@ -331,6 +331,7 @@
   "Show in code": "Verlo en el código",
   "Copy for your AI": "Copiar para tu IA",
   "Go to the code": "Ir al código",
+  "{x} is making the circuit board…": "{x} está haciendo la placa…",
   "{x} is compiling the app…": "{x} está compilando la app…",
   "Can't reach Kode's cloud. Are you connected to the internet?": "La nube de Kode no contesta. ¿Tienes internet?",
   "Kode couldn't sign you out ({0}). Try again later": "Kode no ha cerrado tu sesión ({0}): prueba otra vez dentro de un rato",

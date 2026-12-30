@@ -15,6 +15,7 @@ who=$2 profile=${3:-} dmg=${4:-$(dirname "$app")/Kode-Emu.dmg}
 cd "$(dirname "$0")/.."
 [ "$who" = - ] || [ -n "$profile" ] || { echo "sign_mac: which notary profile?" >&2; exit 2; }
 cad="$app/Contents/MacOS/solidcraft-cli"
+pcb="$app/Contents/MacOS/kelvin"
 
 sign() {
   local it=$1; shift
@@ -41,11 +42,12 @@ notarize() {
 
 # ---- The app, from the inside out ----
 xattr -cr "$app"
-# SolidCraft's goes with its maker's own signature, which the build took off:
-# it has the runtime, Apple's time, and the one permission its plugins need.
+# SolidCraft's and Kelvin's go with their makers' own signatures, which the build
+# took off: they have the runtime, Apple's time, and the one permission each needs.
 install -m 755 target/cad/solidcraft-cli "$cad"
+install -m 755 target/pcb/kelvin "$pcb"
 programs | while IFS= read -r f; do
-  case "$f" in "$cad" | "$app/Contents/MacOS/kode-emu-app") continue ;; esac
+  case "$f" in "$cad" | "$pcb" | "$app/Contents/MacOS/kode-emu-app") continue ;; esac
   sign "$f"
 done
 sign "$app" --entitlements app/entitlements.plist

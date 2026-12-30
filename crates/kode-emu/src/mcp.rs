@@ -114,6 +114,16 @@ struct Design {
     args: Option<serde_json::Map<String, Value>>,
 }
 
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+struct Pcb {
+    /// Absolute path of the project's folder. Its board is hardware/pcb/<name>.kicad_pro, made with the first change if it has none.
+    project: String,
+    /// The program's tool: search (how something is done: ask it first), do (reads, makes, places, routes, checks and saves), open (a summary), render (a picture).
+    tool: String,
+    /// What that tool takes, with no path. For example, for search: {"query": "kelvin.build"}; for do: {"dsl": "autoplace; route all max=60; check"} or {"code": "return kelvin.summary()"}; for render: {"view": "board"}.
+    args: Option<serde_json::Map<String, Value>>,
+}
+
 #[tool_router]
 impl Server {
     #[tool(
@@ -133,6 +143,19 @@ impl Server {
             let args = Value::Object(d.args.unwrap_or_default());
             let a = crate::design::draw(&PathBuf::from(d.project), &d.tool, &args)?;
             Ok(Done { said: a.said, pictures: a.pictures.into_iter().map(|p| ("design.png".into(), p)).collect() })
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Make the project's circuit board, schematic and all, in the program for it that comes with Kode Emu (Kelvin). It runs one of that program's own tools on the project's board, saves each change that adds no error, and says what its checks find. The files are KiCad's, for a person to open there. Read guide first (its part The circuit board), and never write those files by hand.",
+        annotations(title = "Make the circuit board", read_only_hint = false, destructive_hint = false)
+    )]
+    async fn pcb(&self, Parameters(p): Parameters<Pcb>) -> CallToolResult {
+        self.begin("pcb", move || {
+            let args = Value::Object(p.args.unwrap_or_default());
+            let a = crate::pcb::work(&PathBuf::from(p.project), &p.tool, &args)?;
+            Ok(Done { said: a.said, pictures: a.pictures.into_iter().map(|p| ("pcb.png".into(), p)).collect() })
         })
         .await
     }
@@ -276,7 +299,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Get the answer of an open, a design, a compile or a test that said it was still going on.",
+        description = "Get the answer of an open, a design, a pcb, a compile or a test that said it was still going on.",
         annotations(title = "Wait for it", read_only_hint = true)
     )]
     async fn wait(&self) -> CallToolResult {
@@ -408,6 +431,7 @@ pub async fn serve() -> i32 {
         _ = stop.changed() => 0,
     };
     crate::design::close();
+    crate::pcb::close();
     // One that is still opening holds the desk; its end is its stdin's, closed as this process goes.
     if let Ok(mut d) = desk.try_lock() {
         d.close();

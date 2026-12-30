@@ -17,6 +17,7 @@ mod cloud;
 mod connect;
 mod design;
 mod emu;
+mod engine;
 mod files;
 mod format;
 mod github;
@@ -34,6 +35,7 @@ mod panel;
 use kodedot_board::{nfc, proto};
 use kodedot_usb::{usbhost, usblink};
 mod parts;
+mod pcb;
 mod pins;
 mod project;
 mod remember;
@@ -196,6 +198,21 @@ enum Cmd {
         #[arg(long, value_name = "FILE.png", default_value = "design.png")]
         picture: PathBuf,
     },
+    /// Make a project's circuit board with the program that kode-emu carries
+    /// for it, Kelvin: one of its tools on hardware/pcb/<name>.kicad_pro, which
+    /// KiCad opens too. What it changes is saved.
+    Pcb {
+        /// The project's folder
+        project: PathBuf,
+        /// The tool: search, do, open or render
+        tool: String,
+        /// What it takes, as a JSON object
+        #[arg(default_value = "{}")]
+        args: String,
+        /// Where a picture goes, if it gives one
+        #[arg(long, value_name = "FILE.png", default_value = "pcb.png")]
+        picture: PathBuf,
+    },
     /// The same for an AI, over the Model Context Protocol on stdin and
     /// stdout: Claude, ChatGPT, Codex, Antigravity and others start it themselves.
     Mcp,
@@ -293,6 +310,7 @@ fn main() -> ExitCode {
         Cmd::Log { since, is, last, follow } => agent::log_command(journal::Wanted { since, is, last }, follow),
         Cmd::Test { test, on } => agent::test_command(&test, on),
         Cmd::Design { project, tool, args, picture } => design::command(&project, tool.as_deref(), &args, &picture),
+        Cmd::Pcb { project, tool, args, picture } => pcb::command(&project, &tool, &args, &picture),
         Cmd::Mcp => {
             let rt = tokio::runtime::Runtime::new().expect("a tokio runtime");
             let code = rt.block_on(mcp::serve());

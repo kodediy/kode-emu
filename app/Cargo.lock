@@ -1577,7 +1577,7 @@ dependencies = [
 
 [[package]]
 name = "kode-emu-app"
-version = "1.0.0-alpha.43"
+version = "1.0.0-alpha.44"
 dependencies = [
  "libc",
  "objc2",

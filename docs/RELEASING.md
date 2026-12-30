@@ -22,7 +22,8 @@
    git push origin vX.Y.Z
    gh release create vX.Y.Z --title "kode-emu X.Y.Z" --notes-file <that CHANGELOG section>
    ```
-   CI runs again on the tag.
+   CI runs again on the tag. With the Mac app in it, as "The installer and the
+   updates" says, in a draft first.
 
 ## Test builds
 
@@ -52,23 +53,29 @@ updates in `TAURI_SIGNING_PRIVATE_KEY` then. The build by itself signs ad hoc an
 without the hardened runtime, with which a Mac would refuse libmujoco: it wants
 the program and its libraries to be of one team.
 
-The app looks for a newer one only if its build says where and with which key it
-must be signed. Those are settings of the build, given to it in a file:
+The downloads and the updates are the files of this repository's releases. The
+app looks for a newer one only if it is built with `app/updates.json`, which says
+where and with which key it must be signed: test builds are not, and look nowhere.
 
-```json
-{
-  "bundle": { "createUpdaterArtifacts": true },
-  "plugins": { "updater": { "pubkey": "THE PUBLIC KEY", "endpoints": ["https://WHERE/latest.json"] } }
-}
-```
+1. Once and for all, `tools/update_key.sh` makes the key. **The private one stays
+   in the keychain of the Mac that signs, and in no repository nor log.** If it is
+   lost, no app out there can be updated again, only downloaded again: a copy goes
+   in a password manager. The public one is committed in `app/updates.json`.
+2. `tools/release_mac.sh "Developer ID Application: ..." NOTARY_PROFILE` builds,
+   signs and leaves in `target/release-mac/` the three files of the release:
+   `Kode-Emu.dmg`, `Kode-Emu.app.tar.gz` and `latest.json`. It publishes nothing.
+3. They go up in a draft, which nobody sees, and are published all at once:
+   ```
+   gh release create vX.Y.Z --draft --title "kode-emu X.Y.Z" --notes-file NOTES target/release-mac/*
+   gh release edit vX.Y.Z --draft=false
+   ```
 
-1. Once and for all: `npx @tauri-apps/cli signer generate -w FILE` makes the key.
-   **The private one never comes into this repository, nor into a log.** If it is
-   lost, no app out there can be updated again, only downloaded again.
-2. `TAURI_SIGNING_PRIVATE_KEY="$(cat FILE)" tools/make_app.sh --bundles app --config THAT.json`
-   leaves `Kode Emu.app.tar.gz` and its `.sig` beside the app.
-3. `node tools/make_feed.mjs VERSION PACKAGE URL > latest.json`, and up go the
-   package first and `latest.json` last.
+Every release from then on must carry the three files: an app asks the latest one,
+and with no `latest.json` in it, finds nothing. A pre-release is never the latest:
+who has the app does not get it by itself.
+
+A person always finds the newest at
+`https://github.com/kodediy/kode-emu/releases/latest/download/Kode-Emu.dmg`.
 
 `tools/try_installer.sh`, which `installer.yml` runs on a Mac, tries all of it
 between two test versions: from the disk image to Applications, an update as the
@@ -77,5 +84,5 @@ with another key is refused.
 
 ## From the checkout
 
-kode-emu is installed from its checkout (`cargo build --release`), so a
-release is a tag and its notes, not a binary to download.
+On its own, without the Mac app, kode-emu is installed from its checkout
+(`cargo build --release`).

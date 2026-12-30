@@ -37,10 +37,11 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 #project, #corner > button { height: 40px; border-radius: 99px; background: var(--paper); box-shadow: var(--shade); font-weight: 600; white-space: nowrap; }
 :is(#project, #corner, #tools) svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 #about { position: absolute; left: 22px; top: 20px; pointer-events: none; }
-#about h1 { margin: 0; font-size: 16px; }
+#about h1 { display: flex; align-items: center; gap: 14px; margin: 0; font-size: 16px; }
+#logo { width: 79px; height: 24px; flex: none; background: var(--kode-soft-black); -webkit-mask: url(../brand/logos/kode.svg) no-repeat center / contain; mask: url(../brand/logos/kode.svg) no-repeat center / contain; }
 #about p { max-width: 280px; margin: 9px 0 0 8px; color: var(--kode-text-muted); transition: opacity .25s; }
 #project { display: flex; align-items: center; gap: 6px; max-width: 300px; padding: 0 12px 0 18px; font-weight: 700; overflow: hidden; pointer-events: auto; }
-#projects { position: absolute; left: 22px; top: 70px; width: 270px; max-height: calc(100vh - 170px); overflow: auto; padding: 10px 18px; border-radius: 22px; background: var(--paper); box-shadow: var(--shade); transform-origin: 10% 0; animation: pop .22s var(--ease); z-index: 1; }
+#projects { position: absolute; left: 115px; top: 70px; width: 270px; max-height: calc(100vh - 170px); overflow: auto; padding: 10px 18px; border-radius: 22px; background: var(--paper); box-shadow: var(--shade); transform-origin: 10% 0; animation: pop .22s var(--ease); z-index: 1; }
 #projects button { display: flex; justify-content: space-between; gap: 12px; width: 100%; padding: 8px 0; font-weight: 600; text-align: left; overflow-wrap: anywhere; }
 #projects button:hover { color: var(--kode-link); }
 #projects kbd { font: inherit; font-weight: 400; color: var(--kode-text-muted); }
@@ -51,6 +52,7 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 #status { left: 50%; top: 24px; transform: translateX(-50%); padding: 9px 18px; display: flex; gap: 10px; align-items: center; box-shadow: var(--shade); }
 /* Out of the way of what is in the corners, and of what is over the file. */
 @media (max-width: 1400px) { #status { top: 74px; } }
+@media (max-width: 1000px) { #about p { opacity: 0; } }
 body:has(#code:not([hidden])) #status { top: auto; bottom: 92px; }
 #status::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--kode-bold-yellow); animation: beat .7s ease-in-out infinite alternate; }
 #status.bad { pointer-events: auto; border-radius: 18px; max-width: 460px; }

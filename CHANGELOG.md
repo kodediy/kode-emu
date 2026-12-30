@@ -9,8 +9,8 @@ change how kode-emu is used, and says so here.
 ### Changed
 
 - **The bar at the bottom has only the places**: the table, the code and the
-  library. The rest is where it belongs: the project's name, at the top left,
-  opens another one or a recent one; the AI agent and the account are at the top
+  library. The rest is where it belongs: the project's name, at the top left
+  beside Kode's logo, opens another one or a recent one; the AI agent and the account are at the top
   right, with the sound and the language in the account's menu; and the table's
   own, which look at the Kode Dot or at everything, start again and open
   Advanced, are in a column at its side. Where a new button goes is in

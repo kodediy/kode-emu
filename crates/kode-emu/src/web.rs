@@ -53,6 +53,7 @@ pub fn app(bridge: Arc<Bridge>) -> Router {
         .route("/api/language", post(choose_language))
         .route("/api/sound", post(sound))
         .route("/api/reveal", post(reveal))
+        .route("/api/saved/forget", post(forget_saved))
         .route("/api/language.js", get(language))
         .route("/api/files", get(files))
         .route("/api/files/one", get(file))
@@ -365,6 +366,17 @@ async fn reveal(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Respon
         Ok(s) if s.success() => Json(json!({"ok": true})).into_response(),
         Ok(s) => refuse(StatusCode::INTERNAL_SERVER_ERROR, &s.to_string()),
         Err(e) => refuse(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    }
+}
+
+/// The app as on its first day: [`Bridge::forget_saved`].
+async fn forget_saved(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Response {
+    if !bridge.origin_ok(origin(&headers)) {
+        return forbidden();
+    }
+    match bridge.forget_saved().await {
+        Ok(()) => Json(json!({"ok": true})).into_response(),
+        Err(e) => refuse(StatusCode::CONFLICT, &e),
     }
 }
 

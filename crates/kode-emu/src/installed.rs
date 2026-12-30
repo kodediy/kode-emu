@@ -31,6 +31,8 @@ pub struct Places {
     pub apps: (u32, u32),
     /// What else an install leaves behind: kodeOS's settings and files.
     pub around: Vec<(u32, u32)>,
+    /// Those of them where an app saves what is its own: [`crate::saved`].
+    pub saves: Vec<(u32, u32)>,
 }
 
 impl Places {
@@ -40,6 +42,7 @@ impl Places {
         Some(Places {
             apps: find("apps")?,
             around: ["nvs", "otadata", "storage"].into_iter().filter_map(find).collect(),
+            saves: ["nvs", "storage"].into_iter().filter_map(find).collect(),
         })
     }
 
@@ -102,8 +105,8 @@ pub fn kept_at(dir: &Path, kodeos: &[u8], app: &[u8]) -> PathBuf {
     dir.join(name)
 }
 
-/// Keep `pieces` as `file`, whole or not at all, and let the oldest go.
-pub fn keep(file: &Path, pieces: &Pieces) -> std::io::Result<()> {
+/// `pieces` as `file`, whole or not at all.
+pub fn write(file: &Path, pieces: &Pieces) -> std::io::Result<()> {
     let dir = file.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir)?;
     let new = file.with_extension(format!("{}.new", std::process::id()));
@@ -118,7 +121,13 @@ pub fn keep(file: &Path, pieces: &Pieces) -> std::io::Result<()> {
         f.into_inner().map_err(|e| e.into_error())?.sync_all()?;
         std::fs::rename(&new, file)
     };
-    write().inspect_err(|_| drop(std::fs::remove_file(&new)))?;
+    write().inspect_err(|_| drop(std::fs::remove_file(&new)))
+}
+
+/// Keep `pieces` as `file`, and let the oldest go.
+pub fn keep(file: &Path, pieces: &Pieces) -> std::io::Result<()> {
+    write(file, pieces)?;
+    let dir = file.parent().unwrap_or(Path::new("."));
     let used = |p: &PathBuf| std::fs::metadata(p).and_then(|m| m.modified()).ok();
     let mut all: Vec<PathBuf> = std::fs::read_dir(dir)?.filter_map(|e| Some(e.ok()?.path())).collect();
     all.sort_by_key(|p| std::cmp::Reverse(used(p)));
@@ -128,7 +137,7 @@ pub fn keep(file: &Path, pieces: &Pieces) -> std::io::Result<()> {
     Ok(())
 }
 
-fn pieces(file: &Path) -> Option<Pieces> {
+pub fn pieces(file: &Path) -> Option<Pieces> {
     let mut all = vec![];
     std::fs::File::open(file).ok()?.read_to_end(&mut all).ok()?;
     let mut rest = all.strip_prefix(MAGIC)?;
@@ -207,7 +216,7 @@ mod tests {
         let t = Tmp::new("installed");
         let (kodeos, app) = (kodeos(), b"the app".to_vec());
         let places = Places::of(&kodeos[0x8000..0x8C00]).unwrap();
-        assert_eq!(places, Places { apps: APPS, around: vec![(0xB000, 0x1000)] });
+        assert_eq!(places, Places { apps: APPS, around: vec![(0xB000, 0x1000)], saves: vec![(0xB000, 0x1000)] });
         let apps = apps_piece(&places, installed(&app, BOOTED), &app).unwrap();
         let (file, flash) = (kept_at(&t.0, &kodeos, &app), t.0.join("flash"));
         assert!(!lay(&file, &kodeos, &app, &flash).unwrap(), "not kept yet");
@@ -234,7 +243,7 @@ mod tests {
         assert_ne!(one, kept_at(&t.0, b"kodeOS", b"apq"));
         assert_ne!(one, kept_at(&t.0, b"kodeOT", b"app"));
         assert_ne!(one, kept_at(&t.0, b"kodeOSa", b"pp"));
-        let places = Places { apps: APPS, around: vec![] };
+        let places = Places { apps: APPS, around: vec![], saves: vec![] };
         assert!(apps_piece(&places, installed(b"app", BOOTED), b"apq").is_none());
     }
 

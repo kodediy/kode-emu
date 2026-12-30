@@ -453,6 +453,10 @@ nothing.
   { "picture": "after" } ] }
 ```
 
+What the app saves (its settings, a game's progress) is there the next time, as
+on the Kode Dot, and so in a test played in the window. `kode-emu review` is the
+one that starts with nothing saved.
+
 What is done to it:
 
 | step | what it does |

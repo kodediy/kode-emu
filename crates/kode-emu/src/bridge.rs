@@ -262,6 +262,8 @@ pub struct Config {
 const NOT_IN: &str = "the app did not install: ";
 /// How [`Bridge::how`] says that a project has no app to put in.
 pub const NO_APP: &str = "the app is not compiled yet";
+/// How often what the app saves is looked at: under 2 ms each time.
+const SAVED_EVERY: Duration = Duration::from_secs(2);
 /// How often J3's parts are asked what they show.
 const PART_POLL: Duration = Duration::from_millis(200);
 /// How long esp-emu has to answer a `part` command.
@@ -616,6 +618,8 @@ pub struct Bridge {
     /// One install at a time, held by the work itself (not by the request
     /// that asked for it, which may go before the work does).
     installing: Arc<tokio::sync::Mutex<()>>,
+    /// What was kept last of what the app saves.
+    saving: tokio::sync::Mutex<installed::Pieces>,
     serial: Mutex<Option<Arc<Serial>>>,
     /// What the servos move, laid with the first boot.
     table: std::sync::OnceLock<crate::table::Table>,
@@ -702,6 +706,7 @@ impl Bridge {
             phone_link: Mutex::new((false, false)),
             closing: tokio::sync::watch::Sender::new(false),
             installing: Arc::new(tokio::sync::Mutex::new(())),
+            saving: Default::default(),
             serial: Mutex::new(None),
             table: std::sync::OnceLock::new(),
             next: tokio::sync::watch::Sender::new(None),
@@ -843,8 +848,11 @@ impl Bridge {
         (launch.firmware, launch.elf) = self.firmware.lock().unwrap_or_else(PoisonError::into_inner).clone();
         launch.sd = self.cfg.sd.clone().filter(|_| self.lock().sd_in);
         let kept = self.kept_install(&launch).await;
-        if let Some(kept) = &kept {
-            launch.firmware = kept.0.join("flash.bin");
+        let installed = kept.is_some();
+        // What the app saved the last time, back in its flash.
+        let flash = self.with_saved(kept, &launch.firmware).await;
+        if let Some(flash) = &flash {
+            launch.firmware = flash.0.join("flash.bin");
         }
         // J3 as it is at power-on; later, set_j3 plugs parts in and out.
         let j3 = self.lock().j3.clone();
@@ -872,7 +880,12 @@ impl Bridge {
         // A launch given up half-way stops what it started (emu::launch).
         let mut closing = self.closing.subscribe();
         let (emu, wiring) = tokio::select! {
-            launched = emu::launch(&launch, Arc::new(move |l| me.line(&l))) => launched?,
+            launched = emu::launch(&launch, Arc::new(move |l| {
+                // esp-emu tells of each piece of flash it hands over: no news to anybody.
+                if !l.contains("cli::run] control: read ") {
+                    me.line(&l);
+                }
+            })) => launched?,
             _ = closing.wait_for(|c| *c) => return Err("kode-emu is stopping".into()),
         };
         self.lock().emu = Some(emu.clone());
@@ -887,16 +900,17 @@ impl Bridge {
         });
         self.set_state("running", "");
         self.lock().send_battery();
-        self.install_project_app(emu, kept);
+        self.keep_saving(emu.clone());
+        self.install_project_app(emu, flash, installed);
         Ok(())
     }
 
     /// A project's app into the kodeOS just booted, through its mailbox, as
     /// once it is running on the board: esp-emu starts from the factory
     /// kodeOS, so every boot (a power-on, a J3 or card change) needs it
-    /// again. Booted from an install that was `kept`, it is there already:
-    /// that is only made sure of.
-    fn install_project_app(self: &Arc<Self>, emu: Arc<Emu>, kept: Option<TempDir>) {
+    /// again. Booted from one where it is `installed`, that is only made sure
+    /// of. `flash` is what it boots from, until it has.
+    fn install_project_app(self: &Arc<Self>, emu: Arc<Emu>, flash: Option<TempDir>, installed: bool) {
         let Some(app) = self.app.lock().unwrap_or_else(PoisonError::into_inner).clone() else { return };
         let me = self.clone();
         tokio::spawn(async move {
@@ -905,9 +919,9 @@ impl Bridge {
                 Ok(image) => image,
                 Err(e) => return me.line(&format!("[kode-emu] {}: {e}", app.display())),
             };
-            if let Some(flash) = kept {
+            let _flash = flash;
+            if installed {
                 let on = me.app_starts(&emu, Duration::from_secs(20)).await;
-                drop(flash);
                 if on {
                     *me.put_in.lock().unwrap_or_else(PoisonError::into_inner) = Some(image);
                     return;
@@ -964,6 +978,115 @@ impl Bridge {
             laid.is_ok_and(|yes| yes).then_some(dir)
         });
         laid.await.ok()?
+    }
+
+    /// Where what the app saves is kept: [`crate::saved`]. None: there is no
+    /// app of its own, or its whole flash is kept (`--save-state`).
+    fn saved_file(&self) -> Option<PathBuf> {
+        if self.cfg.launch.save_state {
+            return None;
+        }
+        crate::saved::file(&self.app.lock().unwrap_or_else(PoisonError::into_inner).clone()?)
+    }
+
+    /// `flash`, or one of its own made from @kodeos, with what the app saved
+    /// the last time in it; as it was if there is nothing.
+    async fn with_saved(&self, flash: Option<TempDir>, kodeos: &std::path::Path) -> Option<TempDir> {
+        let Some(file) = self.saved_file().filter(|f| f.exists()) else { return flash };
+        let dir = match flash {
+            Some(dir) => dir,
+            None => {
+                let dir = self.temp_dir("saved").ok()?;
+                std::fs::copy(kodeos, dir.0.join("flash.bin")).ok()?;
+                dir
+            }
+        };
+        let (from, to) = (file.clone(), dir.0.join("flash.bin"));
+        let why = match tokio::task::spawn_blocking(move || crate::saved::lay(&from, &to)).await {
+            Ok(Ok(true)) => return Some(dir),
+            Ok(Ok(false)) => "this kodeOS keeps it elsewhere".into(),
+            Ok(Err(e)) => e.to_string(),
+            Err(e) => e.to_string(),
+        };
+        // Set aside, or what the app saves from now on would go over it.
+        let aside = file.with_extension("saved.before");
+        let _ = std::fs::rename(&file, &aside);
+        self.line(&format!("[kode-emu] what the app had saved is not in ({why}): it is in {}", aside.display()));
+        Some(dir)
+    }
+
+    /// What the app saves, kept every little while as @emu runs, as nobody
+    /// knows how it will end.
+    fn keep_saving(self: &Arc<Self>, emu: Arc<Emu>) {
+        if self.saved_file().is_none() {
+            return;
+        }
+        let me = Arc::downgrade(self);
+        tokio::spawn(async move {
+            let mut said = None;
+            loop {
+                tokio::select! {
+                    _ = tokio::time::sleep(SAVED_EVERY) => {}
+                    _ = emu.wait() => return,
+                }
+                let Some(me) = me.upgrade() else { return };
+                let wrong = me.save(&emu).await.err();
+                // It went while it was being read: what was kept before is good.
+                if let Some(e) = wrong.filter(|e| said.as_ref() != Some(e) && !emu.has_gone()) {
+                    eprintln!("kode-emu: what the app saves is not kept: {e}");
+                    said = Some(e);
+                }
+            }
+        });
+    }
+
+    /// What the app has saved in @emu, kept if it is not what is kept.
+    async fn save(&self, emu: &Emu) -> Result<(), String> {
+        let mut last = self.saving.lock().await;
+        let app = self.app.lock().unwrap_or_else(PoisonError::into_inner).is_some();
+        if !app || self.cfg.launch.save_state || emu.has_gone() {
+            return Ok(());
+        }
+        let dir = self.temp_dir("save")?;
+        let mut now = vec![];
+        for at in &self.places(emu, &dir).await?.saves {
+            now.push((at.0, self.flash(emu, &dir, *at).await?));
+        }
+        if *last == now {
+            return Ok(());
+        }
+        let file = self.saved_file().ok_or("the app cannot be read")?;
+        let what = now.clone();
+        let done = tokio::task::spawn_blocking(move || installed::write(&file, &what)).await;
+        done.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+        *last = now;
+        Ok(())
+    }
+
+    /// The app as on its first day: what it saved is thrown away, and the
+    /// Kode Dot starts again.
+    pub async fn forget_saved(self: &Arc<Self>) -> Result<(), String> {
+        let _one = self.rebuilding.lock().await;
+        let file = self.saved_file().ok_or("there is no app that saves anything here")?;
+        let running = self.lock().running_emu().cloned();
+        {
+            let mut last = self.saving.lock().await;
+            if let Some(emu) = &running {
+                self.lock().powering_off = true;
+                emu.stop().await;
+            }
+            // An install made with something saved has it in as well.
+            let _ = std::fs::remove_dir_all(emu::cache_dir().join("installed"));
+            match std::fs::remove_file(&file) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
+                _ => last.clear(),
+            }
+        }
+        match running {
+            Some(emu) => self.restart(&emu).await,
+            None => self.power_on().await?,
+        }
+        Ok(())
     }
 
     /// Part of the flash esp-emu runs.
@@ -1269,7 +1392,11 @@ impl Bridge {
             proto::POWER_OFF => {
                 st.powering_off = true;
                 if let Some(emu) = st.emu.clone() {
-                    tokio::spawn(async move { emu.stop().await });
+                    let me = self.clone();
+                    tokio::spawn(async move {
+                        let _ = me.save(&emu).await;
+                        emu.stop().await;
+                    });
                 }
             }
             _ => {}
@@ -2213,6 +2340,7 @@ impl Bridge {
     /// is. Its watcher may not have heard it go yet: it is told here, or
     /// power_on would find it still running and boot nothing.
     async fn restart(self: &Arc<Self>, emu: &Arc<Emu>) {
+        let _ = self.save(emu).await;
         emu.stop().await;
         self.exited(emu, 0);
         if let Err(e) = self.power_on().await {
@@ -2397,6 +2525,7 @@ impl Bridge {
             st.emu.clone()
         };
         if let Some(emu) = emu {
+            let _ = self.save(&emu).await;
             emu.stop().await;
         }
         if let Some(mut eyes) = self.eyes.lock().await.take() {

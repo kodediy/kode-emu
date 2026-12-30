@@ -333,7 +333,8 @@ kept in kode-emu's tools folder (`kodeos/<tag>/flash.bin`). Offline, or
 while a new release's pack cannot be fetched yet, the newest one kept boots.
 A reset goes back to kodeOS, its launcher with the app in it. Every start of
 the emulator (a power-on, a part plugged into J3, the card) is from that
-factory kodeOS with the app installed in it. kodeOS installs it the first
+factory kodeOS with the app installed in it, and with what that app saved
+the last time. kodeOS installs it the first
 time (some seconds of its own), and what it leaves is kept in kode-emu's
 cache (`installed/`, the last eight), so the same app on the same kodeOS is
 there at once the next time; delete the folder to have it all done again.
@@ -696,8 +697,18 @@ stop talking, not the cable go.
 | USB-OTG (dock port) | ✓ a device on a cable to a simulated computer: an app's TinyUSB runs as is, the page's "Computer (USB)" mounts its disk or reads its keyboard (below) |
 | Expansion header J3 | ✓ Espressif's virtual parts on the positions the page picks (below); a serial part reaches UART0 and UART1 only |
 
-With `kode-emu run`, flash does not persist between runs or power cycles:
-each start is from the freshly built image, so an installed app lasts until
+With `kode-emu run`, what the project's app saves is kept, as on the board:
+its settings and files (the flash's `nvs` and `storage`), looked at every two
+seconds and as it stops, in `saved/` of kode-emu's data (on a Mac,
+`~/Library/Application Support/Kode Emu`). It goes by the name of the app's
+project, so a new build finds what the one before saved. "Erase what the app
+saved…", under the project's name in the window, or
+`POST /api/saved/forget`, takes it back to its first day. `review` always
+starts with nothing saved, and so do an app that is not the project's and
+a firmware of its own.
+
+The rest of the flash does not persist between runs or power cycles: each
+start is from the freshly built image, so an app installed by hand lasts until
 the next power-off. `--save-state` keeps it: `run <project> --save-state`
 boots a `flash.bin` kept beside the build in the cache, made from the build
 when there is none or the build changed, and esp-emu writes it back (a

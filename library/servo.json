@@ -1,7 +1,7 @@
 {
   "part": "kode:servo",
   "name": "Micro servo",
-  "summary": "Turns to the angle the app asks for, 180 degrees in all, and holds it there.",
+  "summary": "Micro servo with metal gears, MG90S type. Turns to the angle the app asks for, 180 degrees in all, and holds it there.",
   "kind": "motor",
   "provisional": false,
   "model": "kode-servo.glb",

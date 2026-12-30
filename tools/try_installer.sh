@@ -26,6 +26,10 @@ bad() {
   tail -n 15 "$(ls "$logs"/*.jsonl | tail -1)" | cut -c1-300
   ps -axo pid=,etime=,command= | grep -i 'kode\|esp-emu' | grep -v grep
   curl -sS -m 5 "$(page)api/open" | cut -c1-300
+  echo "what the Mac says of it:"
+  log show --last 5m --style compact --predicate 'eventMessage CONTAINS "kode-emu-app" OR eventMessage CONTAINS "diy.kode.emu"' 2>/dev/null |
+    grep -i 'kill\|exit\|terminat\|damaged\|invalid\|quit' | tail -25 | cut -c1-300
+  ls ~/Library/Logs/DiagnosticReports | tail -5
   echo "its kode-emu by itself, from / as a double click does:"
   (cd / && sleep 25 | KODE_EMU_HOME="$there/Contents/Resources" "$there/Contents/MacOS/kode-emu" run \
     "$there/Contents/Resources/examples/servo-arm" --port 0 --no-open --until-eof 2>&1 | head -40)
@@ -46,6 +50,19 @@ quit() {
 }
 picture() { screencapture -x "$out/$1.png" & local s=$!; sleep 4; kill $s 2>/dev/null || true; }
 old_one() { rm -rf "$there" "$logs/update.txt"; ditto "$out/old.app" "$there"; }
+
+# The part $1, by itself: one that fails does not leave the others untried.
+failed=
+stage() {
+  set +e
+  (set -eE; "$1")
+  local how=$?
+  set -e
+  [ $how = 0 ] && return
+  failed="$failed $1"
+  pkill -f 'MacOS/kode-emu|esp-emu' || true
+  within 30 stopped || pkill -9 -f 'MacOS/kode-emu|esp-emu' || true
+}
 
 # ---- The two versions ----
 npx --yes @tauri-apps/cli@2.13.1 signer generate --ci -p "" -w "$out/key" >/dev/null
@@ -97,6 +114,7 @@ quit
 hdiutil detach -quiet "/Volumes/Kode Emu"
 
 # ---- By itself, as it closes ----
+itself() {
 feed good.tar.gz
 open "$there"
 within 120 on || bad "the old one did not open"
@@ -113,20 +131,27 @@ sleep 30
 if said "is ready"; then bad "it wants to be updated again"; fi
 quit
 ok "from $old to $new by itself"
+}
+stage itself
 
 # ---- With the button, and the same project open again ----
+button() {
 old_one
-# Who presses it. (The seal of this copy is broken by it; the new one brings its own.)
+# Who presses it; and sealed again, as a Mac may end a program whose seal is broken.
 echo 'setInterval(() => { const b = document.getElementById("newer"); if (!b.hidden && !b.disabled) b.click(); }, 3000);' >> "$there/Contents/Resources/ui/main.js"
-"$there/Contents/MacOS/kode-emu-app" "$there/Contents/Resources/examples/dimmer" > "$out/button.log" 2>&1 &
+codesign --force --sign - "$there"
+open "$there" --args "$there/Contents/Resources/examples/dimmer"
 within 150 is $new || bad "the button did nothing"
 within 120 on || bad "it did not open again"
 grep -q dimmer "$out/open.json" || { cat "$out/open.json"; bad "it opened something else"; }
 codesign --verify --deep --strict "$there"
 quit
 ok "with the button, and what was open is open again"
+}
+stage button
 
 # ---- What is not to be trusted ----
+trusted() {
 refused() {
   old_one
   feed "$1"
@@ -160,8 +185,11 @@ open "$there"
 within 120 on || bad "with no feed it does not open"
 quit
 ok "with no one to answer, it opens as always"
+}
+stage trusted
 
 # ---- Off this Mac ----
+off() {
 old_one
 mkdir -p ~/.cursor
 printf '{\n  "mcpServers": {\n    "other": {}\n  }\n}\n' > ~/.cursor/mcp.json
@@ -201,3 +229,7 @@ left=$(find ~/Library \( -iname '*kode-emu*' -o -iname '*kode emu*' -o -iname '*
 [ -z "$left" ] || { echo "$left"; bad "left behind"; }
 ls ~/.Trash || true
 ok "nothing left of it"
+}
+stage off
+
+[ -z "$failed" ] || { echo "FAILED:$failed"; exit 1; }

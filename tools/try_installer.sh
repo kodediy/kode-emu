@@ -26,7 +26,6 @@ bad() {
   tail -n 15 "$(ls "$logs"/*.jsonl | tail -1)" | cut -c1-300
   ps -axo pid=,etime=,command= | grep -i 'kode\|esp-emu' | grep -v grep
   curl -sS -m 5 "$(page)api/open" | cut -c1-300
-  curl -sSI -m 15 https://github.com/kodediy/KodeOS/releases/latest | head -5
   echo "its kode-emu by itself, from / as a double click does:"
   (cd / && sleep 25 | KODE_EMU_HOME="$there/Contents/Resources" "$there/Contents/MacOS/kode-emu" run \
     "$there/Contents/Resources/examples/servo-arm" --port 0 --no-open --until-eof 2>&1 | head -40)

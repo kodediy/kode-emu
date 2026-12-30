@@ -7,7 +7,7 @@ tools/get_cad.sh
 cargo build --release -p kode-emu
 mkdir -p app/bin
 host=$(rustc -vV | sed -n 's/^host: //p')
-cp target/release/kode-emu "app/bin/kode-emu-$host"
-cp target/cad/solidcraft-cli "app/bin/solidcraft-cli-$host"
+install -m 755 target/release/kode-emu "app/bin/kode-emu-$host"
+install -m 755 target/cad/solidcraft-cli "app/bin/solidcraft-cli-$host"
 cd app
 npx --yes @tauri-apps/cli@2.13.1 build "$@"

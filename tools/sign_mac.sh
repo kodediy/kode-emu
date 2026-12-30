@@ -42,7 +42,7 @@ notarize() {
 xattr -cr "$app"
 # SolidCraft's goes with its maker's own signature, which the build took off:
 # it has the runtime, Apple's time, and the one permission its plugins need.
-cp target/cad/solidcraft-cli "$cad"
+install -m 755 target/cad/solidcraft-cli "$cad"
 programs | while IFS= read -r f; do
   case "$f" in "$cad" | "$app/Contents/MacOS/kode-emu-app") continue ;; esac
   sign "$f"

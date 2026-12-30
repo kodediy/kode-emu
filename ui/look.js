@@ -20,11 +20,11 @@ console.error = (...a) => { note(a.join(" ")); said.apply(console, a); };
 
 export class Look {
   /** @status gives what the page tells the person, if anything. */
-  constructor(link, stage, world, now, status, shelf, code) {
-    Object.assign(this, { link, stage, world, now, status, shelf, code, at: [], drawn: [], answered: new Set() });
+  constructor(link, stage, world, now, status, shelf, code, board) {
+    Object.assign(this, { link, stage, world, now, status, shelf, code, board, at: [], drawn: [], answered: new Set() });
     this.watch(stage);
     stage.renderer.domElement.addEventListener("webglcontextlost", () => note("the graphics were lost"));
-    shelf.onlaid = (its) => this.watch(its);
+    shelf.onlaid = board.onlaid = (its) => this.watch(its);
     const seen = () => {
       this.second = null;
       if (!UNSEEN) link.ask({ log: { is: "hidden", hidden: document.hidden } });
@@ -40,8 +40,8 @@ export class Look {
     });
   }
 
-  /** The table in front: the project's, or the library's over it. */
-  get front() { return this.shelf.open && this.shelf.stage || this.stage; }
+  /** The table in front: the project's, or over it the library's or the one with its board. */
+  get front() { return this.shelf.open && this.shelf.stage || this.board.open && this.board.at === "solid" && this.board.stage || this.stage; }
 
   /** Counts @stage's pictures while it is the one in front. */
   watch(stage) {
@@ -76,7 +76,7 @@ export class Look {
 
   figures() {
     const { now, world, stage, at } = this;
-    const front = this.front, library = front !== stage;
+    const front = this.front, library = this.shelf.open;
     if (performance.now() - stage.last > 200) stage.step(performance.now());
     const gaps = at.slice(1).map((t, i) => t - at[i]).sort((a, b) => a - b);
     const gl = stage.renderer.getContext(), info = gl.getExtension("WEBGL_debug_renderer_info");
@@ -89,6 +89,8 @@ export class Look {
       library,
       // The code covers it, and it is not drawn: only as it is asked.
       code: !!this.code?.open,
+      // How its board is seen, if it is: "schematic", "copper" or "solid".
+      board: this.board.open ? this.board.at : null,
       // What a picture costs is known all the same: under 16 ms, there is time for 60 a second.
       draw_ms: document.hidden ? this.cost() : null,
       pictures: gaps.length ? { per_second: of(1000 * gaps.length / (at.at(-1) - at[0])), usual_ms: of(gaps[gaps.length >> 1]), slow_ms: of(gaps[Math.floor(gaps.length * 0.99)]), worst_ms: of(gaps.at(-1)),

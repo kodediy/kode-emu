@@ -8,7 +8,7 @@ change how kode-emu is used, and says so here.
 
 ### Changed
 
-- **The bar at the bottom has only the places**: the table, the code and the
+- **The bar at the bottom has only the places**: the table, the board, the code and the
   library. The rest is where it belongs: the project's name, at the top left
   beside Kode's logo, opens another one or a recent one; your Kode Dot and the account are at the
   top right, with the AI agents, the sound and the language in the account's menu; and the table's
@@ -94,6 +94,12 @@ change how kode-emu is used, and says so here.
   to install. A project's `hardware/design/<name>.sc` is the original. What is
   seen, what each piece touches with, its weight and its joints are taken from
   it as the project opens, when it has changed.
+- **The project's circuit board is seen in the window**: "Board", in the bar while
+  the project has one. It is seen as it is once made, and turns over or goes
+  without its parts; as its copper, by layers, where a track that is pressed
+  lights all that it joins; and as its schematic, where a part that is pressed says
+  what it is. It says how many errors its checks find, opens it in KiCad, and follows
+  its files as an AI or KiCad changes them.
 - **Circuit boards are made in kode-emu** (`pcb` for an AI, `kode-emu pcb` from
   a terminal): it carries Kelvin, which draws the schematic, places the parts,
   routes the tracks, checks them and makes the factory's files, with nothing to

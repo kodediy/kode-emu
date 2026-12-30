@@ -279,7 +279,9 @@ What is wired by hand on the table can be a board of its own. It is made with th
 program that comes in kode-emu for it (Kelvin, a port of KiCad's engine that
 also routes), and its files are KiCad's: a person opens
 `hardware/pcb/<name>.kicad_pro` in KiCad 10, and what they change there is what
-the next change starts from. The board is not on the 3D table, and its circuit
+the next change starts from. The person sees it at "Board" in the window: its
+schematic, its copper and how it is once made, which follow its files as they
+change. It is not on the 3D table, and its circuit
 is not checked against `circuit.json`: see yourself that both say the same.
 
 `pcb` runs one of its tools, `search`, `do`, `open` or `render`, on the project's
@@ -621,7 +623,8 @@ When it fails:
   or the turn goes the other way.
 
 `POST /api/show` with `{"code": true}` takes the window to the project's `firmware/`,
-and `false` back to the table, which is not drawn meanwhile.
+and `false` back to the table, which is not drawn meanwhile. With `{"board": true}` it goes
+to its circuit board, if it has one; `board` in `GET /api/look` is then how it is seen.
 `POST /api/show` with `{"library": true}` takes the window to the library of
 parts, and `false` back to the table; with a part, `{"library": "kode:servo"}`, to
 its tray and with it in the hand. `GET /api/look.jpg` is then a picture of it. While it is open, the figures of

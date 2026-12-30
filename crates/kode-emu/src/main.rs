@@ -9,6 +9,7 @@
 mod agent;
 mod appinstall;
 mod ble;
+mod board;
 mod bridge;
 mod build;
 mod c5;

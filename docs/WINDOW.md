@@ -6,11 +6,12 @@ it belongs:
 
 | It is… | It goes… |
 |---|---|
-| a place: the table, the code, the library | in the bar (`#dock`), five at most |
+| a place: the table, the board (while the project has one), the code, the library | in the bar (`#dock`), five at most |
 | of the project: open, recent ones, Finder, resetting its app's data | under its name, at the top left (`ui/project.js`) |
 | something connected: a Kode Dot, the account | at the top right (`#corner`) |
 | of one piece: a card near the Kode Dot, its battery | in that piece's card (`ui/cards.js`) |
 | of the table alone: the app's view, the camera, start again, Advanced | in the column at its side (`#tools`) |
+| of the board alone: how it is seen, and the two or three things that each way has to choose | in the column at its side (`ui/board.js`) |
 | of the code alone: compile | in the bar over the file (`ui/account.js`) |
 | something done once: sound, language, connecting an AI, where to compile | in the settings of the account's menu (`ui/settings.js`) |
 

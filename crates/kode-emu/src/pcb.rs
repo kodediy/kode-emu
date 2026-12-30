@@ -51,31 +51,64 @@ fn prints(file: &Path) -> String {
 
 impl Bench {
     fn open(file: &Path) -> Result<Bench, String> {
-        let program = crate::engine::beside("KODE_PCB", "kelvin", "pcb")
-            .ok_or("this kode-emu has nothing to make boards with beside it (tools/get_pcb.sh fetches it)")?;
-        let own = crate::emu::cache_dir().join("pcb");
-        let settings = own.join("settings");
-        // Where KiCad 10 has the libraries that every board can take from.
-        let lists = settings.join("10.0");
-        std::fs::create_dir_all(&lists).map_err(|e| format!("{}: {e}", lists.display()))?;
-        let libraries = libraries(&own)?;
-        for list in ["sym-lib-table", "fp-lib-table"] {
-            std::fs::copy(libraries.join(list), lists.join(list)).map_err(|e| format!("{list}: {e}"))?;
-        }
-        let mut run = Command::new(program);
-        run.arg("mcp")
-            .current_dir(file.parent().expect("it is in hardware/pcb"))
-            .env("KELVIN_OFFLINE", "1")
-            .env("KICAD_CONFIG_HOME", &settings)
-            .env("KICAD_CACHE_HOME", own.join("cache"))
-            .env("KELVIN_CACHE_DIR", own.join("cache"))
-            .env("KICAD_STOCK_DATA_HOME", libraries);
+        let mut run = kelvin()?;
+        run.arg("mcp").current_dir(file.parent().expect("it is in hardware/pcb"));
         let mut engine = Engine::start(&mut run, "the board's program")?;
         if file.is_file() {
             engine.tool("open", &json!({"path": file}))?;
         }
         Ok(Bench { engine, file: file.into(), print: prints(file), used: Instant::now() })
     }
+}
+
+/// The program, with no network and its settings apart, to be told what to do.
+pub(crate) fn kelvin() -> Result<Command, String> {
+    let program = crate::engine::beside("KODE_PCB", "kelvin", "pcb")
+        .ok_or("this kode-emu has nothing to make boards with beside it (tools/get_pcb.sh fetches it)")?;
+    let own = crate::emu::cache_dir().join("pcb");
+    let settings = own.join("settings");
+    // Where KiCad 10 has the libraries that every board can take from.
+    let lists = settings.join("10.0");
+    std::fs::create_dir_all(&lists).map_err(|e| format!("{}: {e}", lists.display()))?;
+    let libraries = libraries(&own)?;
+    for list in ["sym-lib-table", "fp-lib-table"] {
+        std::fs::copy(libraries.join(list), lists.join(list)).map_err(|e| format!("{list}: {e}"))?;
+    }
+    let mut run = Command::new(program);
+    run.envs(theirs())
+        .env("KELVIN_OFFLINE", "1")
+        .env("KICAD_CONFIG_HOME", &settings)
+        .env("KICAD_CACHE_HOME", own.join("cache"))
+        .env("KELVIN_CACHE_DIR", own.join("kept"))
+        .env("KICAD_STOCK_DATA_HOME", libraries);
+    Ok(run)
+}
+
+/// The paths that the person gave names to in their KiCad, as that of their own
+/// library: boards say those names. And its 3D models, which are not carried.
+pub(crate) fn theirs() -> Vec<(String, String)> {
+    let mut all = vec![];
+    let models = "/Applications/KiCad/KiCad.app/Contents/SharedSupport/3dmodels";
+    if Path::new(models).is_dir() {
+        all.push(("KICAD10_3DMODEL_DIR".into(), models.into()));
+    }
+    let Some(home) = std::env::home_dir() else { return all };
+    let at = home.join(if cfg!(target_os = "macos") { "Library/Preferences/kicad" } else { ".config/kicad" });
+    let said = ["11.0", "10.0", "9.0"].iter().find_map(|v| std::fs::read(at.join(v).join("kicad_common.json")).ok());
+    all.extend(names(&said.unwrap_or_default()));
+    all
+}
+
+/// Those of a kicad_common.json.
+fn names(common: &[u8]) -> Vec<(String, String)> {
+    let said: Value = serde_json::from_slice(common).unwrap_or_default();
+    let vars = said["environment"]["vars"].as_object().cloned().unwrap_or_default();
+    // Not one of the system's, whatever the file says.
+    let fits = |k: &str| !k.is_empty() && k.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_');
+    vars.into_iter()
+        .filter(|(k, _)| fits(k) && k != "PATH" && !k.starts_with("DYLD_") && !k.starts_with("LD_"))
+        .filter_map(|(k, v)| Some((k, v.as_str()?.to_string())))
+        .collect()
 }
 
 /// KiCad's libraries, unpacked in @own the first time.
@@ -111,7 +144,7 @@ fn libraries(own: &Path) -> Result<PathBuf, String> {
 }
 
 /// The project's board: the only one, or the one called as the project.
-fn original(root: &Path) -> Result<PathBuf, String> {
+pub(crate) fn original(root: &Path) -> Result<PathBuf, String> {
     let dir = root.join(BOARDS);
     let mut all: Vec<PathBuf> =
         std::fs::read_dir(&dir).map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default();
@@ -254,6 +287,15 @@ mod tests {
         assert_eq!(on(json!({"undo": "undo"})), json!({"undo": "undo", "path": file}));
         assert_eq!(on(json!({"job": "j1", "wait": 60})), json!({"job": "j1", "wait": 60}));
         assert_eq!(on_the_board(&json!({"setup": {}}), file, true)["create"], json!(true));
+    }
+
+    #[test]
+    fn the_names_of_a_person_s_kicad_are_taken_and_the_system_s_are_not() {
+        let said =
+            br#"{"environment": {"vars": {"KODE_LIB": "/lib", "PATH": "/x", "DYLD_INSERT_LIBRARIES": "/y", "A": 1}}}"#;
+        assert_eq!(names(said), [("KODE_LIB".to_string(), "/lib".to_string())]);
+        assert_eq!(names(br#"{"environment": {"vars": null}}"#), []);
+        assert_eq!(names(b""), []);
     }
 
     #[test]

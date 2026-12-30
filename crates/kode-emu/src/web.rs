@@ -55,6 +55,9 @@ pub fn app(bridge: Arc<Bridge>) -> Router {
         .route("/api/reveal", post(reveal))
         .route("/api/saved/forget", post(forget_saved))
         .route("/api/language.js", get(language))
+        .route("/api/board", get(board))
+        .route("/api/board/open", post(board_open))
+        .route("/api/board/{part}", get(board_part))
         .route("/api/files", get(files))
         .route("/api/files/one", get(file))
         .route("/api/project/file", get(project_read).put(project_write))
@@ -169,6 +172,7 @@ async fn stats(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Respons
         "ais": bridge.ais(),
         "cloud": bridge.cloud.busy(),
         "room": bridge.room.get().map(|r| r.json()),
+        "board": project_folder(&bridge).and_then(|root| crate::board::version(&root)),
         "saved": bridge.has_saved.load(std::sync::atomic::Ordering::Relaxed),
         "sim_ms": bridge.sim_time_ns().unwrap_or(0) / 1_000_000,
     }))
@@ -225,17 +229,17 @@ async fn looked(
     if bridge.looked(id, said) { StatusCode::NO_CONTENT } else { StatusCode::GONE }.into_response()
 }
 
-/// POST `{"library": true}` or `{"code": true}`: the window goes there, or back
+/// POST `{"library": true}`, `{"code": true}` or `{"board": true}`: the window goes there, or back
 /// to the project's table with false, as if its button had been pressed.
 async fn show(State(bridge): State<Arc<Bridge>>, headers: HeaderMap, Json(what): Json<serde_json::Value>) -> Response {
     if !bridge.origin_ok(origin(&headers)) {
         return forbidden();
     }
     let known = |n: &&str| what[*n].is_boolean() || (*n == "library" && what[*n].is_string());
-    let Some(name) = ["library", "code"].into_iter().find(known) else {
+    let Some(name) = ["library", "code", "board"].into_iter().find(known) else {
         return refuse(
             StatusCode::BAD_REQUEST,
-            "it takes \"library\" or \"code\", true or false, or a part of the library",
+            "it takes \"library\", \"code\" or \"board\", true or false, or a part of the library",
         );
     };
     bridge.show(name, &what[name]);
@@ -293,6 +297,69 @@ async fn file(State(bridge): State<Arc<Bridge>>, headers: HeaderMap, Query(q): Q
         Ok(Err(Not::There)) => refuse(StatusCode::NOT_FOUND, "it is not there"),
         Ok(Err(Not::Small)) => refuse(StatusCode::PAYLOAD_TOO_LARGE, "too big to show"),
         Ok(Err(Not::Text)) => refuse(StatusCode::UNSUPPORTED_MEDIA_TYPE, "neither text nor a picture"),
+        Err(e) => refuse(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    }
+}
+
+/// The folder of the project that is open.
+fn project_folder(bridge: &Bridge) -> Option<PathBuf> {
+    let about = bridge.cfg.about.as_ref()?;
+    Some(PathBuf::from(about["path"].as_str()?)).filter(|p| about["kind"] == "project" && p.is_dir())
+}
+
+/// The open project's circuit board, its copper and its schematic's parts: [`crate::board::about`].
+async fn board(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Response {
+    if !bridge.origin_ok(origin(&headers)) {
+        return forbidden();
+    }
+    let Some(root) = project_folder(&bridge) else { return refuse(StatusCode::NOT_FOUND, "no project is open") };
+    match tokio::task::spawn_blocking(move || crate::board::about(&root)).await {
+        Ok(Ok(is)) => Json(is).into_response(),
+        Ok(Err(e)) => refuse(StatusCode::NOT_FOUND, &e),
+        Err(e) => refuse(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    }
+}
+
+/// A drawing of it, its 3D model or what its checks find, at `?version=`: [`crate::board::part`].
+async fn board_part(
+    State(bridge): State<Arc<Bridge>>,
+    headers: HeaderMap,
+    axum::extract::Path(part): axum::extract::Path<String>,
+    Query(q): Query<FileAt>,
+) -> Response {
+    if !bridge.origin_ok(origin(&headers)) {
+        return forbidden();
+    }
+    let Some(root) = project_folder(&bridge) else { return refuse(StatusCode::NOT_FOUND, "no project is open") };
+    let made = tokio::task::spawn_blocking(move || {
+        let version = q.get("version").map_or("", String::as_str);
+        if part == "check" {
+            return crate::board::check(&root, version).map(|c| ("application/json", c.to_string().into_bytes()));
+        }
+        crate::board::part(&root, &part, version)
+    });
+    match made.await {
+        Ok(Ok((kind, bytes))) => {
+            ([(axum::http::header::CONTENT_TYPE, kind), (axum::http::header::X_CONTENT_TYPE_OPTIONS, "nosniff")], bytes)
+                .into_response()
+        }
+        Ok(Err(e)) => refuse(StatusCode::NOT_FOUND, &e),
+        Err(e) => refuse(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    }
+}
+
+/// POST: it opens in KiCad.
+async fn board_open(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Response {
+    if !bridge.origin_ok(origin(&headers)) {
+        return forbidden();
+    }
+    let file = project_folder(&bridge).and_then(|root| crate::board::of(&root));
+    let (true, Some(file)) = (cfg!(target_os = "macos"), file) else {
+        return refuse(StatusCode::NOT_FOUND, "there is no board, or it is not a Mac");
+    };
+    match tokio::process::Command::new("open").arg(file).status().await {
+        Ok(s) if s.success() => Json(json!({"ok": true})).into_response(),
+        Ok(s) => refuse(StatusCode::NOT_FOUND, &s.to_string()),
         Err(e) => refuse(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     }
 }

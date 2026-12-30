@@ -235,11 +235,11 @@ async fn show(State(bridge): State<Arc<Bridge>>, headers: HeaderMap, Json(what):
     if !bridge.origin_ok(origin(&headers)) {
         return forbidden();
     }
-    let known = |n: &&str| what[*n].is_boolean() || (*n == "library" && what[*n].is_string());
+    let known = |n: &&str| what[*n].is_boolean() || (*n != "code" && what[*n].is_string());
     let Some(name) = ["library", "code", "board"].into_iter().find(known) else {
         return refuse(
             StatusCode::BAD_REQUEST,
-            "it takes \"library\", \"code\" or \"board\", true or false, or a part of the library",
+            "it takes \"library\", \"code\" or \"board\", true or false, a part of the library, or \"schematic\", \"copper\" or \"solid\" of the board",
         );
     };
     bridge.show(name, &what[name]);

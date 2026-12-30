@@ -31,6 +31,18 @@ url=$(sed -n 's/.*the Kode Dot is at \([^ ]*\).*/\1/p' "$out/said.log" | head -1
 tried=0
 node "$(dirname "$0")/try_table.mjs" "$url" "$out" || tried=1
 node "$(dirname "$0")/try_open.mjs" "$url" "$out/open" || tried=1
+# With the board that was made for it before, if any.
+if [ -d "$HOME/try/board/hardware/pcb" ]; then
+  node "$(dirname "$0")/try_board.mjs" "$url" "$out" "$HOME/try/board/hardware/pcb" & b=$!
+  # Its drawings are not in the table's pictures: the window's own are taken when it says so.
+  for way in schematic copper solid; do
+    n=0
+    until [ -e "$out/$way.there" ] || [ $n -gt 180 ] || ! kill -0 $b 2>/dev/null; do n=$((n + 1)); sleep 1; done
+    shot "$out/board-$way.png" || true
+    rm -f "$out/$way.there"
+  done
+  wait $b || tried=1
+fi
 shot "$out/window.png" || true
 kept=$(ls "$logs"/*.jsonl | tail -1)
 echo "its journal: $kept, $(wc -l < "$kept") events"

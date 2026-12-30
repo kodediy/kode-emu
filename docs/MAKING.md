@@ -624,7 +624,8 @@ When it fails:
 
 `POST /api/show` with `{"code": true}` takes the window to the project's `firmware/`,
 and `false` back to the table, which is not drawn meanwhile. With `{"board": true}` it goes
-to its circuit board, if it has one; `board` in `GET /api/look` is then how it is seen.
+to its circuit board, if it has one, and with `"schematic"`, `"copper"` or `"solid"` (its 3D model)
+to that way to see it; `board` in `GET /api/look` says which it is and if it is there yet.
 `POST /api/show` with `{"library": true}` takes the window to the library of
 parts, and `false` back to the table; with a part, `{"library": "kode:servo"}`, to
 its tray and with it in the hand. `GET /api/look.jpg` is then a picture of it. While it is open, the figures of

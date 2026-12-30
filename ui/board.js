@@ -96,6 +96,15 @@ export class Board {
 
   get open() { return !this.box.hidden; }
 
+  /** @way to see it, "schematic", "copper" or "solid", now or once it is open. */
+  see(way) {
+    if (!["schematic", "copper", "solid"].includes(way) || way === this.at) return;
+    if (this.open && this.can?.[way]) this.go(way); else this.at = way;
+  }
+
+  /** For ui/look.js: how it is seen, once it is there, and what it says if it is not. */
+  figures() { return this.open ? { seen: this.at, there: !!(this.at === "solid" ? this.model : this.pane), says: this.say.hidden ? null : this.say.textContent } : null; }
+
   /** What /api/stats says of it: another @version when its files change, null with no board. */
   hear(version) {
     if (version === this.version) return;

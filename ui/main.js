@@ -275,7 +275,7 @@ if (opened?.kind === "project" && !opened.carried && !new URLSearchParams(locati
     if (jpg) fetch("../api/picture", { method: "POST", body: jpg }).catch(() => {});
   }, 2500);
 }
-link.on("show", (to) => { cover(to.library ? shelf : to.code ? code : to.board && !plate.hidden ? board : null); if (typeof to.library === "string") shelf.bring(to.library); });
+link.on("show", (to) => { (to.board && !plate.hidden ? board.see(to.board) : null, cover(to.library ? shelf : to.code ? code : to.board && !plate.hidden ? board : null)); if (typeof to.library === "string") shelf.bring(to.library); });
 // In the app its menus change too, so it is the app that starts the page again (app/src/main.rs).
 link.on("language", () => { if (window.inApp) location.href = "kode-emu://language"; else location.reload(); });
 

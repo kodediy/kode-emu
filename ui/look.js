@@ -84,7 +84,7 @@ export class Look {
     const gl = stage.renderer.getContext(), info = gl.getExtension("WEBGL_debug_renderer_info");
     const of = (n) => +n.toFixed(4), c = stage.renderer.domElement;
     return {
-      version: now.version, ready: now.ready, state: now.state, status: this.status(), errors,
+      steps: globalThis.steps?.slice(0, 80), version: now.version, ready: now.ready, state: now.state, status: this.status(), errors,
       // Hidden, a window draws nothing, and its pictures say nothing.
       hidden: document.hidden,
       // The library is over the table: the pictures counted, and their cost, are its own.

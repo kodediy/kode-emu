@@ -120,7 +120,7 @@ export class Stage {
     this.warming = true;
     try {
       const r = this.renderer, pictures = new Set(), shapes = new Set();
-      await r.compileAsync(this.scene, this.camera);
+      globalThis.mark?.("lay"); const cc = r.compileAsync(this.scene, this.camera); globalThis.mark?.("compile all call"); await cc; globalThis.mark?.("-compile all wait");
       this.scene.traverse((o) => {
         if (o.isMesh) shapes.add(o.geometry);
         for (const m of [o.material ?? []].flat()) for (const v of Object.values(m)) if (v?.isTexture && v.image && !v.isRenderTargetTexture) pictures.add(v);
@@ -132,7 +132,7 @@ export class Stage {
         await new Promise((next) => setTimeout(next));
         from = performance.now();
       };
-      for (const p of pictures) { r.initTexture(p); await breathe(); }
+      for (const p of pictures) { r.initTexture(p); globalThis.mark?.("warm texture"); await breathe(); globalThis.mark?.("-w"); }
       // The graphics card has them now: here they would only take room, 16 MB the biggest ones.
       for (const { image } of pictures) if (image instanceof ImageBitmap) image.close();
       // A shape goes over when it is first drawn: each is, on a single dot that nobody sees.
@@ -143,7 +143,7 @@ export class Stage {
         r.setRenderTarget(dot);
         r.render(alone, this.camera);
         r.setRenderTarget(null);
-        await breathe();
+        globalThis.mark?.("shape"); await breathe(); globalThis.mark?.("-w");
       }
       dot.dispose(); one.material.dispose();
     } finally { this.warming = false; }
@@ -206,8 +206,8 @@ export class Stage {
     this.drawn++;
     this.drawnAt = performance.now();
     for (const f of this.before) f();
-    this.renderer.render(this.scene, this.camera);
-    this.shared.show();
+    globalThis.mark?.("-idle"); this.renderer.render(this.scene, this.camera);
+    globalThis.mark?.("render"); this.shared.show(); globalThis.mark?.("show");
     this.shared.drawn++;
   }
 

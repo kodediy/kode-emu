@@ -306,10 +306,10 @@ export class Board {
 
   async solid(here) {
     const slow = setTimeout(() => here() && this.wait(t("Making its 3D model… The first time it can take a minute.")), 900);
-    let model;
+    let model; steps.length = 0; mark("");
     try {
       const url = URL.createObjectURL(await (await this.ask("board.glb")).blob());
-      model = await loader.one(url).finally(() => URL.revokeObjectURL(url));
+      model = await loader.one(url).finally(() => URL.revokeObjectURL(url)); mark("load glb");
     } finally { clearTimeout(slow); }
     if (!here()) return this.drop(model);
     this.wait(null);
@@ -331,7 +331,7 @@ export class Board {
     const made = [];
     model.traverse((o) => { if (o.userData.synthesized && bare.includes(o.userData.reference)) made.push(o); });
     for (const o of made) { o.removeFromParent(); this.drop(o); }
-    model.plate = await plate(model, model.parts, this.is.copper, stage.renderer);
+    mark("stage"); steps.push("ext " + stage.renderer.getContext().getSupportedExtensions().includes("KHR_parallel_shader_compile")); model.plate = await plate(model, model.parts, this.is.copper, stage.renderer);
     if (!here()) return this.drop(model);
     const was = this.model;
     if (was) this.drop(was);

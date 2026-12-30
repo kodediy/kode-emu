@@ -34,6 +34,7 @@ for (const way of ["schematic", "copper", "solid"]) {
   writeFileSync(join(out, `${way}.there`), "");
   await until("its picture is taken", () => !existsSync(join(out, `${way}.there`)), 30);
 }
+console.log("steps:", (await json("api/look")).steps?.join(" | "));
 // Each time the window stopped, from when it was first seen: here nothing of it is kept from another time.
 const stops = ((await json("api/log?is=slow&last=400")).events ?? []).filter((e) => e.at * 1000 >= from);
 console.log("the window stopped, in ms (the page's own work):", stops.map((e) => `${e.for_ms} (${e.ours_ms})`).join(", ") || "never");

@@ -32,11 +32,11 @@ const V = (...a) => new THREE.Vector3(...a);
 /** The window goes on between a piece of work and the next. Not a requestAnimationFrame: a covered window has none. */
 const breath = () => new Promise((next) => setTimeout(next));
 
-/** The graphics card is through with all it has been told. */
+/** The graphics card is through with all it has been told; or it has been waited for long enough: some never say so. */
 async function done(gl) {
-  const s = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+  const s = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0), until = performance.now() + 500;
   gl.flush();
-  do await breath(); while (gl.clientWaitSync(s, 0, 0) === gl.TIMEOUT_EXPIRED);
+  do await breath(); while (gl.clientWaitSync(s, 0, 0) === gl.TIMEOUT_EXPIRED && performance.now() < until);
   gl.deleteSync(s);
 }
 

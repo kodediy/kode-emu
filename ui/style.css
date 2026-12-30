@@ -49,6 +49,9 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 
 #status, #name { position: absolute; background: var(--kode-soft-black); color: var(--paper); border-radius: 99px; pointer-events: none; }
 #status { left: 50%; top: 24px; transform: translateX(-50%); padding: 9px 18px; display: flex; gap: 10px; align-items: center; box-shadow: var(--shade); }
+/* Out of the way of what is in the corners, and of what is over the file. */
+@media (max-width: 1400px) { #status { top: 74px; } }
+body:has(#code:not([hidden])) #status { top: auto; bottom: 92px; }
 #status::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--kode-bold-yellow); animation: beat .7s ease-in-out infinite alternate; }
 #status.bad { pointer-events: auto; border-radius: 18px; max-width: 460px; }
 #status.asks { pointer-events: auto; }

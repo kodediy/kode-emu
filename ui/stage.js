@@ -6,6 +6,12 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { light } from "./light.js";
 import { mat, sizeFor, THICK } from "./mat.js";
 
+// A triangle thinner than a pixel takes its depth from the pixel's middle, that is out of it, where depth is
+// anything: what is under a case came out on it as dark specks. Taken from inside the triangle, there are none.
+for (const c of ["logdepthbuf_pars_vertex", "logdepthbuf_pars_fragment"]) {
+  THREE.ShaderChunk[c] = THREE.ShaderChunk[c].replace("varying float vFragDepth", "centroid varying float vFragDepth");
+}
+
 /** Opened by kode-emu for its pictures alone (window.rs): drawn when one is asked for, and not all the time. */
 const UNSEEN = new URLSearchParams(location.search).has("unseen");
 

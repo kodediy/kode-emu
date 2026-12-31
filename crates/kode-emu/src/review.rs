@@ -58,10 +58,11 @@ const SCENARIO_KEYS: [&str; 9] =
     ["timeout_s", "settle_s", "network", "wifi", "sd", "home_reset", "forbid", "steps", "measure"];
 /// Each step's kind, in the order a step is recognised by, and the other
 /// keys it may have. Any of them may also "say" what it is for, to a person.
-const STEP_KEYS: [(&str, &[&str]); 20] = [
+const STEP_KEYS: [(&str, &[&str]); 21] = [
     ("wait", &[]),
     ("button", &["hold_ms"]),
-    ("tap", &[]),
+    ("tap", &["hold_ms"]),
+    ("slide", &["ms", "second"]),
     ("console", &[]),
     ("expect_console", &["timeout_s"]),
     ("screenshot", &[]),
@@ -172,6 +173,16 @@ fn in_range(v: &Value, max: f64, what: &str) -> Result<f64, String> {
     }
 }
 
+/// A place on the screen, [x, y].
+fn place(v: &Value) -> Option<[u16; 2]> {
+    match v.as_array()?[..] {
+        [ref x, ref y] => {
+            Some([x.as_u64().filter(|x| *x < W as u64)? as u16, y.as_u64().filter(|y| *y < H as u64)? as u16])
+        }
+        _ => None,
+    }
+}
+
 /// A screenshot's name: a file in the out folder, nowhere else.
 fn shot_name(v: &Value) -> Result<String, String> {
     let name = text(v);
@@ -197,7 +208,12 @@ pub enum Step {
         mask: u8,
         hold_s: f64,
     },
-    Tap(u16, u16),
+    /// A finger that goes from a place to another, and a second one with it.
+    Finger {
+        path: [[u16; 2]; 2],
+        second: Option<[[u16; 2]; 2]>,
+        for_s: f64,
+    },
     Console(String),
     ExpectConsole {
         pattern: String,
@@ -523,6 +539,13 @@ pub fn check_scenario(s: &Value) -> Result<Scenario, ReviewError> {
         let o = o.unwrap();
         let v = &o[*kind];
         let number = |v: &Value| in_range(v, MAX_S, "seconds").map_err(|e| ReviewError(format!("step {n}: {e}")));
+        let held = |key: &str, or: f64| match o.get(key) {
+            None => Ok(or / 1000.0),
+            Some(h) => match in_range(h, MAX_HOLD_MS, key) {
+                Ok(ms) => Ok(ms / 1000.0),
+                Err(e) => Err(ReviewError(format!("step {n}: {e}"))),
+            },
+        };
         steps.push(match *kind {
             "wait" => Step::Wait(number(v)?),
             "button" => {
@@ -530,23 +553,26 @@ pub fn check_scenario(s: &Value) -> Result<Scenario, ReviewError> {
                     let names: Vec<&str> = BUTTONS.iter().map(|(b, _)| *b).collect();
                     return err(format!("step {n}: no button {v} ({})", names.join(", ")));
                 };
-                let hold_ms = match o.get("hold_ms") {
-                    None => 150.0,
-                    Some(h) => {
-                        in_range(h, MAX_HOLD_MS, "hold_ms").map_err(|e| ReviewError(format!("step {n}: {e}")))?
-                    }
-                };
-                Step::Button { mask, hold_s: hold_ms / 1000.0 }
+                Step::Button { mask, hold_s: held("hold_ms", 150.0)? }
             }
             "tap" => {
-                let at: Vec<u64> =
-                    v.as_array().map(|a| a.iter().filter_map(Value::as_u64).collect()).unwrap_or_default();
-                match at[..] {
-                    [x, y] if v.as_array().is_some_and(|a| a.len() == 2) && (x as usize) < W && (y as usize) < H => {
-                        Step::Tap(x as u16, y as u16)
-                    }
-                    _ => return err(format!("step {n}: a tap is [x, y] on the {W}x{H} screen")),
+                let Some(at) = place(v) else {
+                    return err(format!("step {n}: a tap is [x, y] on the {W}x{H} screen"));
+                };
+                Step::Finger { path: [at, at], second: None, for_s: held("hold_ms", 100.0)? }
+            }
+            "slide" => {
+                let path = |v: &Value| match v.as_array().map(Vec::as_slice) {
+                    Some([from, to]) => Some([place(from)?, place(to)?]),
+                    _ => None,
+                };
+                let (Some(first), second) = (path(v), o.get("second").map(path)) else {
+                    return err(format!("step {n}: a slide is [[x, y], [x, y]] on the {W}x{H} screen, from and to"));
+                };
+                if second == Some(None) {
+                    return err(format!("step {n}: the \"second\" finger is [[x, y], [x, y]] too"));
                 }
+                Step::Finger { path: first, second: second.flatten(), for_s: held("ms", 300.0)? }
             }
             "console" => Step::Console(text(v)),
             "expect_console" => {
@@ -705,9 +731,6 @@ pub const KODEOS: &str = "kodeos";
 const BOOT_S: f64 = 60.0;
 /// The app booted after its install.
 const START_S: f64 = 60.0;
-/// A tap: down this long, then up.
-const TAP_S: f64 = 0.1;
-
 /// Seconds as Python's `{t:g}` shows them, near enough: 10, 1.5.
 fn secs(t: f64) -> String {
     if t.fract() == 0.0 && t.abs() < 1e15 {
@@ -954,16 +977,30 @@ impl Run {
         self.bridge.from_page(proto::BUTTONS, &[0]).await;
     }
 
-    async fn tap(&self, x: u16, y: u16) {
-        let touch = |pressed: u8| {
-            let mut p = vec![pressed];
-            p.extend_from_slice(&x.to_le_bytes());
-            p.extend_from_slice(&y.to_le_bytes());
-            p
+    /// A finger, or two, from one place to another in @for_s.
+    async fn finger(&self, path: [[u16; 2]; 2], second: Option<[[u16; 2]; 2]>, for_s: f64) {
+        const EACH_S: f64 = 0.01;
+        let at = |[from, to]: [[u16; 2]; 2], part: f64| {
+            [0, 1].map(|i| (from[i] as f64 + (to[i] as f64 - from[i] as f64) * part).round() as u16)
         };
-        self.bridge.from_page(proto::TOUCH, &touch(1)).await;
-        self.held(TAP_S).await;
-        self.bridge.from_page(proto::TOUCH, &touch(0)).await;
+        let touch = |down: u8, part: f64| {
+            let places = [Some(path), second].into_iter().flatten().flat_map(|p| at(p, part));
+            [down].into_iter().chain(places.flat_map(u16::to_le_bytes)).collect::<Vec<u8>>()
+        };
+        let still = [Some(path), second].into_iter().flatten().all(|[from, to]| from == to);
+        self.bridge.from_page(proto::TOUCH, &touch(1, 0.0)).await;
+        if still {
+            self.held(for_s).await;
+        } else {
+            let steps = (for_s / EACH_S).ceil().max(1.0);
+            for n in 1..=steps as u32 {
+                self.held(for_s / steps).await;
+                self.bridge.from_page(proto::TOUCH, &touch(1, n as f64 / steps)).await;
+            }
+            // Seen there before it goes.
+            self.held(2.0 * EACH_S).await;
+        }
+        self.bridge.from_page(proto::TOUCH, &touch(0, 1.0)).await;
     }
 
     /// The scenario's steps, and from when to when they were played.
@@ -1030,7 +1067,7 @@ impl Run {
         match step {
             Step::Wait(t) => self.held(*t).await,
             Step::Button { mask, hold_s } => self.buttons(*mask, *hold_s).await,
-            Step::Tap(x, y) => self.tap(*x, *y).await,
+            Step::Finger { path, second, for_s } => self.finger(*path, *second, *for_s).await,
             Step::Console(line) => b.console_in(line),
             Step::ExpectConsole { pattern, timeout_s } => {
                 let re = Pattern::new(pattern).expect("checked with the scenario");
@@ -1936,7 +1973,7 @@ mod tests {
                 Step::Wait(0.2),
                 Step::Button { mask: kodedot_chips::BTN_RIGHT, hold_s: 0.1 },
                 Step::Button { mask: kodedot_chips::BTN_BOT, hold_s: 0.15 },
-                Step::Tap(10, 20),
+                Step::Finger { path: [[10, 20]; 2], second: None, for_s: 0.1 },
                 Step::Console("hola".into()),
                 Step::ExpectConsole { pattern: "echo: hola".into(), timeout_s: 5.0 },
                 Step::ExpectConsole { pattern: "x".into(), timeout_s: 10.0 },
@@ -1955,6 +1992,8 @@ mod tests {
         assert!(bad(json!({"steps": [{"button": "middle"}]})).contains("step 1: no button \"middle\""));
         assert!(bad(json!({"steps": [{"tap": [410, 0]}]})).contains("a tap is [x, y] on the 410x502 screen"));
         assert!(bad(json!({"steps": [{"tap": [1]}]})).contains("a tap is [x, y]"));
+        assert!(bad(json!({"steps": [{"slide": [[1, 2]]}]})).contains("from and to"));
+        assert!(bad(json!({"steps": [{"slide": [[1, 2], [3, 4]], "second": [1, 2]}]})).contains("\"second\""));
         assert!(bad(json!({"steps": [{"wait": "a while"}]})).contains("seconds are a number"));
         assert!(bad(json!({"steps": [{"expect_console": "x", "timeout_s": "5"}]})).contains("seconds are a number"));
     }

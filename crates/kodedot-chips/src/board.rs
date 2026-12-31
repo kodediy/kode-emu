@@ -149,7 +149,12 @@ impl Board {
 
     /// A finger on the glass, or none: the controller finds it as it scans.
     pub fn set_touch(&mut self, pressed: bool, x: u16, y: u16) {
-        self.cst820.set_touch(&mut self.ctx, pressed, x, y);
+        self.set_fingers(pressed.then_some((x, y)), None);
+    }
+
+    /// The same, with a second finger.
+    pub fn set_fingers(&mut self, first: Option<(u16, u16)>, second: Option<(u16, u16)>) {
+        self.cst820.set_fingers(&mut self.ctx, first, second);
         self.screen_wires();
     }
 

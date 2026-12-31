@@ -1,40 +1,50 @@
 //! The touch controller, CST820 (Hynitron, on the screen's module), whoever
-//! talks to it. There is no public data sheet of the CST820: its registers are
-//! those of the map Hynitron gives for its family (CST816S register
-//! declaration), its times the CST816D's data sheet (V1.3), and what it comes
-//! up with, what a Kode Dot's own part was seen to have (docs.kode.diy,
-//! kdrv/cst820).
+//! talks to it. Its data sheet (V1.0) and the CST816D's (V1.3), which says the
+//! same in more words, give its modes and times and send whoever wants its
+//! registers to the maker. Those here are of the map Hynitron gives for its
+//! family (CST816S register declaration), and what it comes up with, what a
+//! Kode Dot's own part was seen to have (docs.kode.diy, kdrv/cst820).
 //!
-//! It looks at the glass every scan period, and tells a finger, one, by its
-//! frame (01h-06h) and by low pulses on INT, for what IrqCtl asks: each report,
-//! a change, a gesture. Left alone with auto-sleep on it scans in low power and
-//! answers nothing until a finger comes; in deep sleep and in reset, nothing at
-//! all. Its supply is the board's 3.3 V, always there: the expander's P7 gives
-//! the panel its own, and not the touch.
+//! It looks at the glass every scan period, and tells its fingers, two at most,
+//! by its frame (01h-0Ch) and by low pulses on INT, for what IrqCtl asks: each
+//! report, a change, a gesture. Left alone with auto-sleep on it scans in low
+//! power and answers nothing until a finger comes; asked for gestures alone, it
+//! then wakes the host with the first one it knows. In deep sleep and in reset,
+//! nothing at all. Its supply is the board's 3.3 V, always there: the
+//! expander's P7 gives the panel its own, and not the touch.
 //!
-//! Where neither says, or they say two things:
+//! Where none of them says, or they say two things:
 //! - A gesture's measures: a slide is 40 pixels, a click less than 0.3 s, a
 //!   second one within 0.3 s makes it double, and a long press is 1 s. A slide
 //!   is told as it happens; again every 40 pixels with its EnCon bit.
+//! - The second finger. The data sheets promise "real two-point operation", and
+//!   the map has one point. It is taken to be 6 bytes after the first (09h-0Ch),
+//!   where the drivers that read it look for it (bb_captouch), with 2 in 02h.
+//!   Two fingers make no gesture, for there is no code for one, and the one that
+//!   stays goes on as the first.
+//! - The interrupt's edge can be the rising one, by the data sheets; no register
+//!   of the map chooses it.
 //! - AutoReset and LongPressTime (FBh, FCh) come up at 0, off: the map has 10 s
 //!   for the second, but this part's firmware has its own values wherever they
 //!   were read, and nobody has seen it reset under a finger.
-//! - AutoSleepTime at 0, as this part has it, is taken as the family's 2 s.
+//! - AutoSleepTime at 0, as this part has it, is taken as the 2 s of its data
+//!   sheet.
 //! - It answers 100 ms after its reset or its supply, the least the data sheet
 //!   has a program wait.
 //! - 03h written to E5h is deep sleep: it is in no map, and in every driver.
 //! - A touch shorter than a scan is held for one, so that a click is never lost.
 //! - A pulse of INT is as short as the emulator's word of the time lets it be,
 //!   about a millisecond; the expander reads it at its own length.
-//! - The low-power scan's settings (F4h-F8h) are kept and change nothing: there
-//!   is no noise on this glass to tune them for.
+//! - The low-power scan's settings (F4h-F8h) are kept and change nothing, and
+//!   its readings (B0h-B3h, F0h-F3h) are 0: there is no noise on this glass.
 
 use crate::{Chip, Ctx, Event};
 
 const REG_GESTURE: usize = 0x01;
 const REG_FINGERS: usize = 0x02;
 const REG_XH: usize = 0x03;
-const REG_YL: usize = 0x06;
+const REG_SECOND: usize = 0x09; // to 0Ch, as the first
+const REG_LAST: usize = 0x0C;
 const REG_CHIP_ID: usize = 0xA7;
 const REG_SLEEP: usize = 0xE5;
 const DEEP: u8 = 0x03;
@@ -77,7 +87,6 @@ const EN_CON_UD: u8 = 0x02;
 const EN_CON_LR: u8 = 0x04;
 // IOCtl.
 const SOFT_RESET: u8 = 0x04;
-const EN_1V8: u8 = 0x01;
 
 // The gesture codes and, in the top bits of 03h, the finger's event.
 const UP: u8 = 1;
@@ -98,9 +107,6 @@ const BOOT_US: u64 = 100_000;
 const SECOND: u64 = 1_000_000;
 
 const NOT_IN_MAP: &str = "a register that is not in its map was written: here it is kept and does nothing";
-const LOW_IO: &str = "its lines were set to 1.8 V (register 0xFD, bit 0), and the board's bus is at 3.3 V";
-const NO_ANSWER: &str =
-    "it is asleep with auto-sleep on, and answers nothing until a finger comes or the screen is reset (GPIO7)";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -121,6 +127,8 @@ struct Contact {
     /// Where the slide being measured began.
     from: (i32, i32),
     gesture: u8,
+    /// There have been two fingers.
+    two: bool,
 }
 
 pub struct Cst820 {
@@ -132,6 +140,7 @@ pub struct Cst820 {
     at: (u16, u16),
     down: bool,
     landed: bool,
+    second: Option<(u16, u16)>,
     contact: Option<Contact>,
     /// A click that may be the first of two.
     click: Option<u64>,
@@ -140,7 +149,7 @@ pub struct Cst820 {
     idle: u64,
     /// INT is low up to this time.
     low_until: u64,
-    said: Vec<&'static str>,
+    told: bool,
 }
 
 impl Default for Cst820 {
@@ -152,12 +161,13 @@ impl Default for Cst820 {
             at: (0, 0),
             down: false,
             landed: false,
+            second: None,
             contact: None,
             click: None,
             next_scan: 0,
             idle: 0,
             low_until: 0,
-            said: vec![],
+            told: false,
         }
     }
 }
@@ -196,11 +206,17 @@ impl Cst820 {
     }
 
     pub fn set_touch(&mut self, ctx: &mut Ctx, pressed: bool, x: u16, y: u16) {
-        if pressed {
+        self.set_fingers(ctx, pressed.then_some((x, y)), None);
+    }
+
+    /// The fingers on the glass. The second is one only beside the first.
+    pub fn set_fingers(&mut self, ctx: &mut Ctx, first: Option<(u16, u16)>, second: Option<(u16, u16)>) {
+        if let Some((x, y)) = first {
             self.at = (x & 0xFFF, y & 0xFFF);
             self.landed |= !self.down;
         }
-        self.down = pressed;
+        self.down = first.is_some();
+        self.second = second.filter(|_| self.down).map(|(x, y)| (x & 0xFFF, y & 0xFFF));
         self.tick(ctx);
     }
 
@@ -251,14 +267,20 @@ impl Cst820 {
             self.idle = now;
             let (x, y) = (self.at.0 as i32, self.at.1 as i32);
             let new = self.contact.is_none();
-            let mut c = self.contact.unwrap_or(Contact { since: now, from: (x, y), gesture: 0 });
+            let mut c = self.contact.unwrap_or(Contact { since: now, from: (x, y), gesture: 0, two: false });
             if new {
                 why |= EN_CHANGE;
                 self.reg[REG_GESTURE] = 0;
             }
-            why |= self.moved(&mut c, now, (x, y));
+            if self.second.is_some() != (self.reg[REG_FINGERS] == 2) {
+                why |= EN_CHANGE;
+            }
+            c.two |= self.second.is_some();
+            if !c.two {
+                why |= self.moved(&mut c, now, (x, y));
+            }
             self.contact = Some(c);
-            self.frame(1, if new { EV_DOWN } else { EV_CONTACT });
+            self.frame(if new { EV_DOWN } else { EV_CONTACT });
             let held = now - c.since;
             let over = |s: u64| s != 0 && held >= s;
             if (c.gesture == 0 && over(self.seconds(REG_AUTO_RESET))) || over(self.seconds(REG_LONG_PRESS)) {
@@ -267,8 +289,8 @@ impl Cst820 {
             }
         } else if let Some(c) = self.contact.take() {
             why |= EN_CHANGE;
-            self.frame(0, EV_UP);
-            if c.gesture == 0 && now - c.since < CLICK_US {
+            self.frame(EV_UP);
+            if c.gesture == 0 && !c.two && now - c.since < CLICK_US {
                 let second = self.click.take().is_some();
                 if second {
                     why |= self.gesture(DOUBLE);
@@ -326,16 +348,16 @@ impl Cst820 {
         0
     }
 
-    fn frame(&mut self, fingers: u8, event: u8) {
-        let (x, y) = self.at;
-        self.reg[REG_FINGERS] = fingers;
-        self.reg[REG_XH..=REG_YL].copy_from_slice(&[event << 6 | (x >> 8) as u8, x as u8, (y >> 8) as u8, y as u8]);
-    }
-
-    fn odd(&mut self, ctx: &mut Ctx, what: &'static str) {
-        if !self.said.contains(&what) {
-            self.said.push(what);
-            ctx.events.push(Event::Odd { chip: "CST820", what });
+    fn frame(&mut self, event: u8) {
+        let point = |event: u8, (x, y): (u16, u16)| [event << 6 | (x >> 8) as u8, x as u8, (y >> 8) as u8, y as u8];
+        let had = self.reg[REG_FINGERS] == 2;
+        self.reg[REG_FINGERS] = if event == EV_UP { 0 } else { 1 + self.second.is_some() as u8 };
+        self.reg[REG_XH..REG_XH + 4].copy_from_slice(&point(event, self.at));
+        if let Some(at) = self.second {
+            let event = if had { EV_CONTACT } else { EV_DOWN };
+            self.reg[REG_SECOND..=REG_LAST].copy_from_slice(&point(event, at));
+        } else if had {
+            self.reg[REG_SECOND] = EV_UP << 6 | self.reg[REG_SECOND] & 0x0F;
         }
     }
 }
@@ -351,9 +373,6 @@ impl Chip for Cst820 {
 
     fn answers(&mut self, ctx: &mut Ctx) -> bool {
         self.tick(ctx);
-        if self.mode == Mode::Standby {
-            self.odd(ctx, NO_ANSWER);
-        }
         self.awake()
     }
 
@@ -361,7 +380,7 @@ impl Chip for Cst820 {
         for (i, &b) in v.iter().enumerate() {
             let r = reg.wrapping_add(i as u8) as usize;
             match r {
-                REG_GESTURE..=REG_YL | 0xA7..=0xA9 | REG_LP_RAW..=0xF3 => continue, // read only
+                REG_GESTURE..=REG_LAST | 0xA7..=0xA9 | 0xB0..=0xB3 | REG_LP_RAW..=0xF3 => continue, // read only
                 REG_SLEEP if b == DEEP => {
                     self.mode = Mode::Deep;
                     self.contact = None;
@@ -369,14 +388,15 @@ impl Chip for Cst820 {
                     return true;
                 }
                 REG_SLEEP | REG_MOTION_MASK..=REG_NO_AUTO_SLEEP => {}
-                _ => self.odd(ctx, NOT_IN_MAP),
+                _ if self.told => {}
+                _ => {
+                    self.told = true;
+                    ctx.events.push(Event::Odd { chip: "CST820", what: NOT_IN_MAP });
+                }
             }
             self.reg[r] = b;
             if r == REG_NO_AUTO_SLEEP {
                 self.idle = ctx.now_us;
-            }
-            if r == REG_IO_CTL && b & EN_1V8 != 0 {
-                self.odd(ctx, LOW_IO);
             }
         }
         true

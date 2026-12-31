@@ -256,6 +256,7 @@ pub enum Input {
         pressed: bool,
         x: u16,
         y: u16,
+        second: Option<(u16, u16)>,
     },
     Battery(Battery),
     /// What the Mac's microphone heard: mono i16 LE at the receiver's rate.
@@ -526,7 +527,7 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
         for i in in_rx {
             let _ = match i {
                 Input::Buttons(m) => board.set_buttons(m),
-                Input::Touch { pressed, x, y } => board.set_touch(pressed, x, y),
+                Input::Touch { pressed, x, y, second } => board.set_fingers(pressed.then_some((x, y)), second),
                 Input::Battery(b) => board.set_battery(b),
                 Input::Mic(pcm) => {
                     board.heard(&pcm);

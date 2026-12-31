@@ -346,8 +346,8 @@ impl Dot {
         self.flush();
     }
 
-    pub fn set_touch(&mut self, pressed: bool, x: u16, y: u16) {
-        self.board.set_touch(pressed, x, y);
+    pub fn set_fingers(&mut self, first: Option<(u16, u16)>, second: Option<(u16, u16)>) {
+        self.board.set_fingers(first, second);
         self.flush();
     }
 
@@ -406,7 +406,7 @@ impl Dot {
         use crate::page::Input;
         match input {
             Input::Buttons(m) => self.set_buttons(m),
-            Input::Touch { pressed, x, y } => self.set_touch(pressed, x, y),
+            Input::Touch { pressed, x, y, second } => self.set_fingers(pressed.then_some((x, y)), second),
             Input::Battery(b) => self.set_battery(b),
             Input::Motion(m) => self.set_motion(m),
             Input::Move(m) => self.make(m),

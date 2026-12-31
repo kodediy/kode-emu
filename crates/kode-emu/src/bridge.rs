@@ -1996,7 +1996,7 @@ impl Bridge {
         // The board's own inputs, for its chips, decoded as a tab decodes them.
         let input = kodedot_board::page::input_of(t, p).map(|i| match i {
             kodedot_board::page::Input::Buttons(m) => Input::Buttons(m),
-            kodedot_board::page::Input::Touch { pressed, x, y } => Input::Touch { pressed, x, y },
+            kodedot_board::page::Input::Touch { pressed, x, y, second } => Input::Touch { pressed, x, y, second },
             kodedot_board::page::Input::Battery(b) => Input::Battery(b),
             kodedot_board::page::Input::Mic(pcm) => Input::Mic(pcm),
             kodedot_board::page::Input::Motion(m) => Input::Motion(m),
@@ -2033,7 +2033,7 @@ impl Bridge {
                 }
             }
             // Not each place of a finger that slides: where it goes down, and up.
-            Some(Input::Touch { pressed, x, y }) if self.finger.swap(pressed, Ordering::SeqCst) != pressed => {
+            Some(Input::Touch { pressed, x, y, .. }) if self.finger.swap(pressed, Ordering::SeqCst) != pressed => {
                 self.note("finger", json!({"down": pressed, "x": x, "y": y}));
             }
             _ => {}
@@ -3415,7 +3415,7 @@ mod tests {
 
     #[test]
     fn only_the_page_s_own_frames_of_their_own_sizes_pass() {
-        assert_eq!(from_page_len(proto::TOUCH), Some((5, 5)));
+        assert_eq!(from_page_len(proto::TOUCH), Some((5, 9)));
         assert_eq!(from_page_len(proto::PCM_IN), Some((2, 8185)));
         assert_eq!(from_page_len(proto::MOTION), Some((40, 40)));
         assert_eq!(from_page_len(proto::PICTURE), Some((3, proto::MAX_LEN)));

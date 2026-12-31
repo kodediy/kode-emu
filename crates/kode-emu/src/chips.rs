@@ -202,8 +202,8 @@ impl Handle {
         self.shared.with(|d| d.set_buttons(mask))
     }
 
-    pub fn set_touch(&self, pressed: bool, x: u16, y: u16) -> io::Result<()> {
-        self.shared.with(|d| d.set_touch(pressed, x, y))
+    pub fn set_fingers(&self, first: Option<(u16, u16)>, second: Option<(u16, u16)>) -> io::Result<()> {
+        self.shared.with(|d| d.set_fingers(first, second))
     }
 
     pub fn set_battery(&self, battery: Battery) -> io::Result<()> {

@@ -980,8 +980,9 @@ have every choice made where a data sheet does not say. Not modelled, or a guess
 - The maker's own registers (pages of `FEh` other than 0), its current limit and
   its sunlight mode, which change how the picture looks and not what it is.
 - Dimming, which is a jump here.
-- There is no public data sheet of the CST820. Its registers are its family's,
-  and how far a slide or how long a long press is are guesses.
+- The CST820's data sheet gives no registers. They are its family's, and how far a
+  slide or how long a long press is are guesses. So is where the second finger is told
+  (`09h` to `0Ch`): it is where the drivers that read it look for it.
 
 ## The sound
 

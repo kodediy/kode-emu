@@ -511,6 +511,38 @@ fn cst820_tells_the_gestures_of_its_map() {
 }
 
 #[test]
+fn cst820_tells_two_fingers_and_makes_no_gesture_of_them() {
+    let (mut c, mut ctx) = touch_up();
+    w1(&mut c, &mut ctx, 0xFA, 0x20); // changes alone
+    let mut told = |first, second| {
+        c.set_fingers(&mut ctx, first, second);
+        let pulses = pass(&mut c, &mut ctx, 20);
+        let mut f = [0; 12];
+        assert!(c.read(&mut ctx, 0x01, &mut f));
+        (pulses, f)
+    };
+    assert_eq!(told(Some((10, 20)), None), (1, [0, 1, 0x80, 10, 0, 20, 0, 0, 0, 0, 0, 0]));
+    assert_eq!(told(Some((10, 20)), Some((300, 257))), (1, [0, 2, 0x80, 10, 0, 20, 0, 0, 0x81, 44, 1, 1]));
+    assert_eq!(told(Some((200, 20)), Some((100, 257))).1[0], 0, "no slide");
+    assert_eq!(told(Some((200, 20)), None), (1, [0, 1, 0x80, 200, 0, 20, 0, 0, 0x40, 100, 1, 1]));
+    assert_eq!(told(None, None).1[..3], [0, 0, 0x40], "nor a click");
+}
+
+#[test]
+fn cst820_wakes_the_host_with_a_gesture_while_it_sleeps() {
+    let (mut c, mut ctx) = touch_up();
+    w1(&mut c, &mut ctx, 0xFA, 0x10); // gestures alone
+    w1(&mut c, &mut ctx, 0xFE, 0);
+    pass(&mut c, &mut ctx, 2100);
+    assert!(!c.answers(&mut ctx), "asleep after its 2 s");
+    c.set_touch(&mut ctx, true, 100, 400);
+    assert_eq!(pass(&mut c, &mut ctx, 50), 0, "a finger is no gesture");
+    c.set_touch(&mut ctx, true, 100, 300);
+    assert_eq!(pass(&mut c, &mut ctx, 50), 1);
+    assert_eq!(frame(&mut c, &mut ctx)[0], 1);
+}
+
+#[test]
 fn cst820_slides_on_only_with_its_bit() {
     for (mask, pulses) in [(0, 1), (0x04, 3)] {
         let (mut c, mut ctx) = touch_up();
@@ -590,8 +622,8 @@ fn cst820_refuses_its_read_only_registers_and_tells_of_the_unknown() {
     assert_eq!([r1(&mut c, &mut ctx, 0x02), r1(&mut c, &mut ctx, 0xA7)], [0, 0xB7]);
     assert!(ctx.events.is_empty());
     w1(&mut c, &mut ctx, 0x40, 9);
-    w1(&mut c, &mut ctx, 0xFD, 1);
-    assert_eq!(ctx.events.iter().filter(|e| matches!(e, Event::Odd { chip: "CST820", .. })).count(), 2);
+    w1(&mut c, &mut ctx, 0x41, 9);
+    assert_eq!(ctx.events.iter().filter(|e| matches!(e, Event::Odd { chip: "CST820", .. })).count(), 1);
 }
 
 /// The haptic driver with these registers written, at 5 s, on a full cell or @percent of one.

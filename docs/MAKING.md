@@ -546,7 +546,8 @@ What is done to it:
 | step | what it does |
 |---|---|
 | `{"button": "top", "hold_ms": 150}` | a button: top, bottom, left, right, up, down |
-| `{"tap": [205, 251]}` | a finger on the 410 × 502 screen |
+| `{"tap": [205, 251], "hold_ms": 100}` | a finger on the 410 × 502 screen |
+| `{"slide": [[60, 250], [350, 250]], "ms": 300}` | a finger that goes from a place to another, and `"second": [[60, 400], [350, 400]]` another one with it |
 | `{"tilt": [30, 0]}` | the Kode Dot held at a pitch and a roll, in degrees, as its motion sensor feels it |
 | `{"battery": {"percent": 10, "usb": false, "temp_c": 40}}` | the battery so, with the USB cable in or out; what is not said stays. From there it charges and empties by itself |
 | `{"knock": "back", "times": 2}` | knocks on its glass, back, left, right, top or bottom, four a second: a tap, or a double one, for an app that has the motion sensor find them |

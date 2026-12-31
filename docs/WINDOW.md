@@ -9,7 +9,8 @@ it belongs:
 | a place: the table, the board (while the project has one), the code, the library | in the bar (`#dock`), five at most |
 | of the project: open, recent ones, Finder, resetting its app's data | under its name, at the top left (`ui/project.js`) |
 | something connected: a Kode Dot, the account | at the top right (`#corner`) |
-| of one piece: a card near the Kode Dot, its battery | in that piece's card (`ui/cards.js`) |
+| of one piece: the Kode Dot's battery, what a tag says | in that piece's card (`ui/cards.js`) |
+| something that is put in front of the Kode Dot: a tag, a card, a remote | in the library, as an object (`ui/things.js`), and from there on the table (`ui/objects.js`). The Kode Dot's own card has only what is the Kode Dot's |
 | of the table alone: the app's view, the camera, start again, Advanced | in the column at its side (`#tools`) |
 | of the board alone: how it is seen, and the two or three things that each way has to choose | in the column at its side (`ui/board.js`) |
 | of the code alone: compile | in the bar over the file (`ui/account.js`) |

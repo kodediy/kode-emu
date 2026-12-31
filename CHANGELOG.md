@@ -8,6 +8,12 @@ change how kode-emu is used, and says so here.
 
 ### Added
 
+- **What is put in front of the Kode Dot is on the table**: NFC tags, a 125 kHz card,
+  a pet's microchip, a phone, a 125 kHz reader and a remote are in the library, under
+  "Objects". The Kode Dot goes on top of what it reads, or has it at its back when it
+  is part of something. The remote's keys are pressed on it, and it is heard only
+  from the side of the infrared window. The Kode Dot's own card keeps only what is
+  its own: "Shake it" and "Knock on it" are gone from it; a test still knocks on it.
 - **The ESP32-P4's LP core runs.** esp-emu has none, so Kode Emu does it: its program
   runs with the main cores awake or asleep, wakes them, reads and moves the LP pads and
   talks to the board's chips by its own I2C. What it prints is on the console.
@@ -171,8 +177,7 @@ change how kode-emu is used, and says so here.
   taps, steps, motion and stillness by itself, wakes the app through the expander,
   and keeps its samples in its FIFO. Their data comes when the real one's
   does: the gyroscope has none for 150 ms after it is turned on. A test can
-  knock on the Kode Dot and walk with it (`{"knock": "back", "times": 2}`, `{"walk": 12}`),
-  and its card has **Knock on it**. They read as a real Kode Dot's: they have
+  knock on the Kode Dot and walk with it (`{"knock": "back", "times": 2}`, `{"walk": 12}`). They read as a real Kode Dot's: they have
   their noise, they sit on the board as its do, the motion sensor feels the
   vibration motor, and the compass measures the board's own magnets, so an app
   must be calibrated here too. A test can turn the Kode Dot every way (`{"turn": 15}`)

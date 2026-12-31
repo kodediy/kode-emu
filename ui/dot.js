@@ -57,7 +57,7 @@ async function packed(url) {
 /** Each module's middle from the middle of the screen, as Kode's CAD mounts it, in metres. */
 const MODULES = { maker: [-0.000015, -0.01273, -0.058301], robotics: [-0.000015, -0.01273, -0.050161] };
 /** The table is this far under the front of the glass. */
-const HEIGHT = 19.5;
+export const HEIGHT = 19.5;
 const TRAVEL = 0.0006, ROCK = THREE.MathUtils.degToRad(3);
 /** The light's window while it is off: frosted, over the dark inside. */
 export const UNLIT = "#3d3e3f";
@@ -77,6 +77,7 @@ export class Dot {
   constructor(stage, link, x, z) {
     this.group = new THREE.Group();      // on the table
     this.group.position.set(x, HEIGHT, z);
+    this.at = this.group.position.clone();   // where it is put, by objects.js
     this.model = new THREE.Group();      // the model's metres
     this.model.scale.setScalar(1000);
     this.group.add(this.model);
@@ -193,13 +194,14 @@ export class Dot {
     let going = 0;
     for (const a in t) { const d = this.asked[a] - t[a]; going += Math.abs(d); t[a] = Math.abs(d) < 0.01 ? this.asked[a] : t[a] + d * k; }
     const buzzing = this.buzz && performance.now() < this.buzz.until;
-    this.moved = going > 0 || buzzing || !!this.buzz;
+    const { group, at } = this, x = group.position.x - at.x, y = group.position.y - at.y - t.up, z = group.position.z - at.z;
+    this.moved = going > 0 || buzzing || !!this.buzz || (!this.seat && Math.abs(x) + Math.abs(y) + Math.abs(z) > 1e-3);
     if (!this.moved) return;
     if (!buzzing) this.buzz = null;
     const mm = () => (buzzing ? (Math.random() - 0.5) * 2 * this.buzz.mm : 0);
     if (this.seat) return;   // it leans with what it is on
     this.group.rotation.set(THREE.MathUtils.degToRad(t.pitch), 0, THREE.MathUtils.degToRad(-t.roll));
-    this.group.position.y = HEIGHT + t.up;
+    this.group.position.copy(this.at).y += t.up;
     this.model.position.set(mm(), 0, mm());
     this.group.updateMatrixWorld(true);
   }

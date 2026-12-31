@@ -538,6 +538,9 @@ export function route({ fixed, moving, ribbons, front, floor, known }) {
   for (const r of ribbons) for (const p of [r.a, r.b, along(r.a, r.outA, 25), along(r.b, r.outB, 30), ...r.via]) p.forEach((v, i) => { min[i] = Math.min(min[i], v - round); max[i] = Math.max(max[i], v + round); });
   // Up to over the highest of all, where there is nothing: the sides may cut through a piece.
   for (const { pos } of fixed) for (let i = 2; i < pos.length; i += 3) if (pos[i] + 5 > max[2]) max[2] = pos[i] + 5;
+  // What stays where it is until a hand takes it: it is not in the grid of what is fixed, but it is in the way.
+  const stood = moving.map(({ meshes, start, stands }) => (stands ? meshes.map(({ pos, index }) => ({ index, pos: carried(pos, start) })) : []));
+  for (const { pos } of stood.flat()) for (let i = 2; i < pos.length; i += 3) if (pos[i] + 5 > max[2]) max[2] = pos[i] + 5;
   const still = Grid.over(min, max);
   for (const m of fixed) still.add(m);
   const bodies = moving.map(({ meshes }) => {
@@ -552,6 +555,7 @@ export function route({ fixed, moving, ribbons, front, floor, known }) {
   const all = new Grid({ ...still, d: still.d.slice() }), swept = new Uint8Array(all.d.length);
   bodies.forEach((g, i) => {
     if (!g) return;
+    if (moving[i].stands) { for (const m of stood[i]) all.add(m); g.close().measure(); return; }
     const solid = [];   // x, y, z of one after another
     for (let k = 0; k < g.d.length; k++) if (g.d[k] === 0) solid.push(...g.at(k));
     const put = (m, f) => {
@@ -636,6 +640,13 @@ export function route({ fixed, moving, ribbons, front, floor, known }) {
   }
   const of = (r) => best.laid.find((o) => o.r === r), paths = ribbons.map((r) => of(r)?.p ?? null), rolls = ribbons.map((r) => of(r)?.roll ?? null);
   return { paths, rolls, rounds: ribbons.map((r) => of(r)?.round), looses: ribbons.map((r) => of(r)?.loose ?? []), fixed: still, moving: bodies };
+}
+
+/** The points @pos, x, y and z of one after another, put through @m. */
+function carried(pos, m) {
+  const out = new Float32Array(pos.length);
+  for (let i = 0; i < pos.length; i += 3) out.set(mul(m, pos[i], pos[i + 1], pos[i + 2]), i);
+  return out;
 }
 
 /** Ribbons laid one by one, eased together until none is in another. */

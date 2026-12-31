@@ -35,7 +35,8 @@ const I2C: std::ops::RangeInclusive<u32> = 68..=71;
 /// J3's: GPIO8 to GPIO21.
 const PINS: std::ops::RangeInclusive<u32> = 8..=21;
 
-/// Who looks at them; dropped, nobody does.
+/// Who looks at them; dropped, nobody does. Each look stops the chip: for while
+/// there is something on J3.
 pub struct Freed(Arc<AtomicBool>);
 
 impl Freed {

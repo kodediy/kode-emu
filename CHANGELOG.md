@@ -152,6 +152,10 @@ change how kode-emu is used, and says so here.
 
 ### Changed
 
+- **Less memory, for the same.** The Bluetooth phone runs only while it is used; the
+  firmwares are read where they are, with no copies of them; the Kode Dot's flash is
+  given to esp-emu without the part that is erased, which it would hold twice; and what
+  opening a project leaves behind goes back to the system.
 - **"My projects" is wider than tall**: its title stays put, those on this computer
   and those only in the account are apart, and all of a project is what is pressed.
   What scrolls in the window has a thin bar of its own.
@@ -288,8 +292,20 @@ change how kode-emu is used, and says so here.
 
 ### Fixed
 
+- **Moving or tilting the Kode Dot no longer puts its board through the wires.** They
+  went round where it had been when they were laid. Now they go round it wherever it
+  is, give more length if it is taken away, and are laid again where it is left if
+  they do not lie well there.
 - **A Kode Dot no longer crashes now and then as it starts** ("Cache error"): Kode Emu
   read the app's code while the app had its flash out of reach.
+- **The console of a plain ESP-IDF app is read once.** Espressif's own examples, with
+  ESP-IDF's default console, printed every letter twice.
+- **The compass measures right after its self-test**: the first reading was still the
+  self-test's.
+- **Kode Emu goes a little faster**: it no longer stops the ESP32-P4 all the time to look
+  for touch pads and pins of J3 that nobody uses.
+- **An app that is mostly idle reads the screen's registers too**: its code was never
+  found, and it got zeros.
 - **The links to the web open in the app**, in the person's own browser: "My plan
   and usage", a project of the account, a part's data sheet. Nothing happened, as
   the app's window only goes to its own table.

@@ -26,6 +26,7 @@ use tokio::sync::{mpsc, watch};
 
 use crate::chips;
 use crate::ir::Line;
+use crate::memory::Mapped;
 use crate::p4::P4;
 
 /// The esp-emu kode-emu runs: the first with MIPI-DSI, SDMMC and a C5 as
@@ -213,6 +214,8 @@ pub fn net_arg(forwards: &[(u16, u16)], restrict: bool) -> String {
 /// What to run, and how.
 #[derive(Clone, Debug)]
 pub struct Launch {
+    /// Whether there is anything on J3.
+    pub j3: bool,
     /// The parts that talk through a serial port ([`crate::parts::serial`]).
     pub serial: Vec<crate::uarts::Talks>,
     pub firmware: PathBuf,
@@ -305,7 +308,8 @@ pub struct Emu {
     /// The C5's other pins, once attached.
     pins: Arc<OnceLock<crate::c5pins::Pins>>,
     /// Held for as long as the P4 runs.
-    _freed_i2c: Option<crate::freed_i2c::Freed>,
+    /// While there is something on J3 that a pin could reach.
+    freed_i2c: Mutex<Option<crate::freed_i2c::Freed>>,
     /// The phone on the C5's Bluetooth, if Bumble is there.
     phone: Option<crate::ble::Phone>,
 }
@@ -349,7 +353,7 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
     // The C5 first: the P4 connects to its socket as it boots.
     // What the board, the infrared and the Bluetooth phone do, for the bridge.
     let (ev_tx, ev_rx) = mpsc::unbounded_channel();
-    // The phone first: its controller is listening when the C5 boots.
+    // The phone first: its port is listening when the C5 boots.
     let phone = if cfg.wifi && cfg.phone { start_phone(ev_tx.clone()).await } else { None };
     let ble_port = phone.as_ref().map(|(port, _)| *port);
     let c5 = if cfg.wifi { Some(start_c5(&exe, cfg, ble_port).await?) } else { None };
@@ -411,8 +415,10 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
         // The computer on the USB-C port is kode-emu's (usblink): esp-emu's
         // own host stays off it, so the device is enumerated once.
         .args(["--usb-host", "cosim"])
-        // The Kode Dot's console is its USB-Serial/JTAG.
-        .args(["--console", "usb-jtag"]);
+        // Whichever the firmware has: the USB-Serial/JTAG of kodeOS and its apps,
+        // or ESP-IDF's own default, UART0 with it as a second. Asked for
+        // "usb-jtag" alone, esp-emu 1.7.0 prints each letter of those twice.
+        .args(["--console", "auto"]);
     if let Some(sd) = &cfg.sd {
         cmd.arg("--sd").arg(format!("{},{}", sd.display(), CARD_WAYS[0].1));
     }
@@ -519,7 +525,7 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
         uarts: Mutex::new(None),
         touch: None,
         pins,
-        _freed_i2c: None,
+        freed_i2c: Mutex::default(),
         phone: phone.map(|(_, p)| p),
     };
     let fail = |emu: Emu, e: String| async move {
@@ -584,7 +590,6 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
     if let Some(p4) = chip.clone().and_then(|chip| P4::serve(chip, board.clone(), link).ok()) {
         board.set_p4(p4);
     }
-    let freed = chip.clone().and_then(|chip| crate::freed_i2c::Freed::serve(chip).ok());
     std::thread::spawn(move || {
         let _ = attached.run(); // until esp-emu goes
     });
@@ -627,8 +632,8 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
             };
         }
     });
-    (emu_stub.chip, emu_stub.touch, emu_stub._freed_i2c) = (chip, touch, freed);
-    if let Err(e) = emu_stub.set_serial(&cfg.serial) {
+    (emu_stub.chip, emu_stub.touch) = (chip, touch);
+    if let Err(e) = emu_stub.set_j3(cfg.j3, &cfg.serial) {
         eprintln!("kode-emu: what talks through a serial port reaches UART0 and UART1 only: {e}");
     }
     *emu_stub.inputs.lock().unwrap_or_else(PoisonError::into_inner) = Some(in_tx);
@@ -637,7 +642,7 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
 }
 
 /// The first @len bytes of the flash, as it now is.
-fn read_flash(control: &str, len: usize) -> io::Result<Vec<u8>> {
+fn read_flash(control: &str, len: usize) -> io::Result<Mapped> {
     use std::io::{BufRead, Write};
     let port = control.rsplit(':').next().unwrap_or_default();
     let to = std::env::temp_dir().join(format!("kode-emu-flash-{port}.bin"));
@@ -646,7 +651,7 @@ fn read_flash(control: &str, len: usize) -> io::Result<Vec<u8>> {
     writeln!(s, "read-region 0 0x{len:x} {}", to.display())?;
     let mut said = String::new();
     std::io::BufReader::new(s).read_line(&mut said)?;
-    let flash = if said.starts_with("ok") { std::fs::read(&to) } else { Err(io::Error::other(said)) };
+    let flash = if said.starts_with("ok") { Mapped::open(&to) } else { Err(io::Error::other(said)) };
     let _ = std::fs::remove_file(&to);
     flash
 }
@@ -704,18 +709,16 @@ fn c5_scratch(name: &str) -> PathBuf {
 /// The C5's esp-emu, listening on its SDIO socket: Kode's C5 firmware, the
 /// network behind it (esp-emu's open soft AP, [`crate::c5::SSID`], NAT'd
 /// through the Mac, with the forwards), its console into the cache's c5.log.
-/// The Bluetooth phone, its controller on a port of its own: None, and the C5
+/// The Bluetooth phone, reached on a port of its own: None, and the C5
 /// keeps esp-emu's own controller, when Bumble is not there and will not
 /// install.
 async fn start_phone(ev_tx: mpsc::UnboundedSender<chips::Out>) -> Option<(u16, crate::ble::Phone)> {
     let started = tokio::task::spawn_blocking(move || -> Result<(u16, crate::ble::Phone), String> {
         crate::ble::ensure()?;
-        let port = TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).map_err(|e| e.to_string())?.port();
         let sink: crate::ble::Sink = Arc::new(move |ev| {
             let _ = ev_tx.send(chips::Out::Ble(ev));
         });
-        let phone = crate::ble::Phone::start(port, sink).map_err(|e| e.to_string())?;
-        Ok((port, phone))
+        crate::ble::Phone::new(sink).map_err(|e| e.to_string())
     })
     .await;
     match started {
@@ -900,9 +903,16 @@ impl Emu {
         }
     }
 
-    /// The parts that talk through a serial port are these now
-    /// ([`crate::parts::serial`]).
-    pub fn set_serial(&self, parts: &[crate::uarts::Talks]) -> io::Result<()> {
+    /// On J3 there is something or nothing (@any) now, and the parts that talk
+    /// through a serial port are these ([`crate::parts::serial`]).
+    pub fn set_j3(&self, any: bool, parts: &[crate::uarts::Talks]) -> io::Result<()> {
+        let mut freed = self.freed_i2c.lock().unwrap_or_else(PoisonError::into_inner);
+        match self.chip.as_ref().filter(|_| any) {
+            Some(chip) if freed.is_none() => *freed = Some(crate::freed_i2c::Freed::serve(chip.clone())?),
+            Some(_) => {}
+            None => *freed = None,
+        }
+        drop(freed);
         let mut uarts = self.uarts.lock().unwrap_or_else(PoisonError::into_inner);
         *uarts = None;
         if let Some(chip) = self.chip.as_ref().filter(|_| !parts.is_empty()) {
@@ -1015,7 +1025,7 @@ mod tests {
             uarts: Mutex::new(None),
             touch: None,
             pins: Arc::new(OnceLock::new()),
-            _freed_i2c: None,
+            freed_i2c: Mutex::default(),
             phone: None,
         }
     }

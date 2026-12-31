@@ -2145,6 +2145,7 @@ fn qmc5883p_self_test_shifts_the_next_data_then_parks_the_part() {
     assert_eq!(r1(&mut c, &mut ctx, 0x0B) & 0x40, 0, "and the bit clears itself");
     w1(&mut c, &mut ctx, 0x0A, 0x00);
     w1(&mut c, &mut ctx, 0x0A, 0x07);
+    assert_eq!(r1(&mut c, &mut ctx, 0x09) & 1, 0, "and what it left is not told as new");
     ctx.now_us += 25_000;
     assert_eq!(mag_read(&mut c, &mut ctx), before, "back to what it measures");
 }

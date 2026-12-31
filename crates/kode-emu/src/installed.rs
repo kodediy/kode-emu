@@ -153,6 +153,13 @@ pub fn pieces(file: &Path) -> Option<Pieces> {
     Some(out)
 }
 
+/// @flash without what is erased at its end, which esp-emu gives by itself: it
+/// holds the file it was given twice, and kodeOS leaves the last 6 MB erased.
+fn written(flash: &[u8]) -> &[u8] {
+    let len = flash.iter().rposition(|b| *b != 0xff).map_or(0, |last| last + 1);
+    &flash[..len.next_multiple_of(0x1000).min(flash.len())]
+}
+
 /// `kodeos` with `app` installed as it was kept, written to `flash`. False:
 /// it was not kept, or no longer is that app whole.
 pub fn lay(file: &Path, kodeos: &[u8], app: &[u8], flash: &Path) -> std::io::Result<bool> {
@@ -164,9 +171,10 @@ pub fn lay(file: &Path, kodeos: &[u8], app: &[u8], flash: &Path) -> std::io::Res
         Some(kept)
     };
     let Some(kept) = whole() else { return Ok(false) };
+    let kodeos = written(kodeos);
     let mut f = std::fs::File::create(flash)?;
     f.write_all(kodeos)?;
-    // Past the factory's end the flash is erased, which is ones.
+    // Past its end the flash is erased, which is ones.
     let end = kept.iter().map(|(at, d)| *at as usize + d.len()).max().unwrap_or(0);
     f.write_all(&vec![0xff; end.saturating_sub(kodeos.len())])?;
     for (at, data) in &kept {
@@ -186,6 +194,17 @@ mod tests {
     use crate::build::tests::Tmp;
 
     const APPS: (u32, u32) = (0x20000, 0x40000);
+
+    #[test]
+    fn a_flash_is_laid_without_its_erased_end() {
+        let mut flash = vec![0xff; 0x5000];
+        assert!(written(&flash).is_empty());
+        flash[0x1fff] = 0;
+        assert_eq!(written(&flash).len(), 0x2000);
+        flash[0x2000] = 0;
+        assert_eq!(written(&flash).len(), 0x3000);
+        assert_eq!(written(&[0; 10]).len(), 10);
+    }
 
     fn kodeos() -> Vec<u8> {
         let mut flash = vec![0xffu8; 0x10000];

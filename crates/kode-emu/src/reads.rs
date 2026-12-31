@@ -52,6 +52,8 @@ pub struct Reads {
 struct Seen {
     /// Where the P4 stops, now.
     sites: Vec<u32>,
+    /// …and where it does for the code to be looked at, once.
+    back: Vec<u32>,
     /// The loads of each app that has been looked at.
     known: HashMap<Vec<u8>, Vec<(u32, Load)>>,
 }
@@ -67,7 +69,32 @@ impl Reads {
 
     /// What runs next is another code.
     pub fn forget(&self, s: &mut Stopped) -> io::Result<()> {
+        self.no_more_back(s)?;
         std::mem::take(&mut self.seen().sites).into_iter().try_for_each(|pc| s.unbreak(pc))
+    }
+
+    /// As [`Reads::look`], as soon as a core is back in the flash. Those of an
+    /// app that is mostly idle wait in the RAM, and are hardly ever found there.
+    pub fn look_when_back(&self, s: &mut Stopped) -> io::Result<()> {
+        self.no_more_back(s)?;
+        for to in s.ways_back()? {
+            if s.breaks_at(to) {
+                continue;
+            }
+            let me = self.clone();
+            let look = move |s: &mut Stopped| {
+                me.no_more_back(s)?;
+                let _ = me.look(s);
+                Ok(())
+            };
+            s.break_at(to, Box::new(look))?;
+            self.seen().back.push(to);
+        }
+        Ok(())
+    }
+
+    fn no_more_back(&self, s: &mut Stopped) -> io::Result<()> {
+        std::mem::take(&mut self.seen().back).into_iter().try_for_each(|pc| s.unbreak(pc))
     }
 
     /// An app runs: it will stop where it takes the panel's answers.

@@ -15,6 +15,12 @@ change how kode-emu is used, and says so here.
   {"below": 10}}}`), a review's verdict has it, and so have `look` and
   `kode-emu log --is led`. The LED also stays as it is when the Kode Dot
   restarts, since its driver has no reset line.
+- **The infrared is its circuit**, and not a list of protocols: any signal goes in and
+  out. What an app sends is seen with its carrier, and what is in front of the
+  Kode Dot (a NEC key, one learned from a real remote, a Pronto code or something
+  made up) goes through a receiver that works as the TSOP75338's data sheet
+  says. The Kode Dot hears its own light too, so kodeOS's own test of it passes. In a test,
+  `{"ir": {"signal": "...", "metres": 3}}` and `{"expect": {"dot": "ir", ...}}`.
 - **The bar at the bottom has only the places**: the table, the board, the code and the
   library. The rest is where it belongs: the project's name, at the top left
   beside Kode's logo, opens another one or a recent one; your Kode Dot and the account are at the

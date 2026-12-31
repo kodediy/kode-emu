@@ -1,202 +1,85 @@
-//! The Kode Dot's infrared, on its ESP32-C5: kode-emu is what is in front
-//! of it.
+//! The Kode Dot's infrared, on its ESP32-C5: kode-emu is what is in front of
+//! it. How its circuit works is [`kodedot_board::ir`]'s; here it is put on the
+//! C5's `--cosim-tcp`: IO24's edges, which light the emitters, and IO23, the
+//! receiver's output.
 //!
-//! The C5's own firmware (kode_slave_c5's `kode_ir.c`) drives the emitters
-//! on its IO24 with RMT, active high, the marks on a 38 kHz carrier, and
-//! reads a TSOP75338 on its IO23, active low, with RMT. Over the C5's
-//! `--cosim-tcp`, kode-emu reads IO24's edges in runs ([`Receiver`] turns the
-//! carrier back into marks and spaces, and [`nec`] reads a NEC frame out of
-//! them, as kode-sdk's `knec.c` writes one), and plays a remote's frame into
-//! IO23 as the TSOP would give it ([`nec_waveform`]).
+//! esp-emu gives IO24 without the carrier that the C5's RMT puts on it: the pin
+//! is high for a whole mark. The carrier is in the RMT's registers, so it is
+//! read there as each frame starts, and put back.
 
 use std::io;
+use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use cosim::client::Sender;
 use cosim::{gpio_drive, pulse_drive, register, Claim, Client, Payload};
+pub use kodedot_board::ir::{hears, Sent, Signal};
+use kodedot_board::ir::{Front, PIN_RX, PIN_TX};
+use serde_json::{json, Value};
 
-/// The C5's IO the emitters are on.
-pub const PIN_TX: u8 = 24;
-/// The C5's IO the receiver is on.
-pub const PIN_RX: u8 = 23;
+use crate::registers::Registers;
 
-/// A level held longer than this is not the carrier's: a mark has ended.
-const CARRIER_GAP_NS: u64 = 100_000;
-/// A space longer than this ends a frame (NEC's longest is 4.5 ms; a repeat
-/// comes some 40 ms after).
-const FRAME_END_NS: u64 = 15_000_000;
-/// The most symbols a frame holds here; past it, it is cut.
-const MAX_SYMBOLS: usize = 256;
+/// How near and how far somebody with a remote can be, in metres, and where
+/// they are unless told.
+const METRES: std::ops::RangeInclusive<f64> = 0.05..=100.0;
+const IN_FRONT_M: f64 = 1.0;
 
-/// One mark and the space after it, in microseconds, as kode-sdk's symbols.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Symbol {
-    pub mark_us: u32,
-    pub space_us: u32,
+/// What a page or a test's step has somebody send: `{"nec": {"addr": 4, "cmd": 8}}`
+/// or `{"signal": "raw 38000 9000 4500 ..."}`, and from how many `"metres"`.
+pub fn asked(ir: &Value) -> Result<(Vec<Signal>, f64), String> {
+    let metres = match &ir["metres"] {
+        Value::Null => IN_FRONT_M,
+        m => m.as_f64().filter(|m| METRES.contains(m)).ok_or("\"metres\" is a number from 0.05 to 100")?,
+    };
+    let signals = match (&ir["nec"], &ir["signal"]) {
+        (Value::Null, Value::String(text)) => Signal::read(text)?,
+        (nec @ Value::Object(_), Value::Null) => {
+            let of = |k: &str| nec[k].as_u64().and_then(|v| u16::try_from(v).ok());
+            match (of("addr"), of("cmd")) {
+                (Some(addr), Some(cmd)) => vec![Signal::nec(addr, cmd)],
+                _ => return Err("\"nec\" has an \"addr\" and a \"cmd\", 0 to 65535".into()),
+            }
+        }
+        _ => return Err("it has a \"nec\" or a \"signal\"".into()),
+    };
+    Ok((signals, metres))
 }
 
-/// IO24's edges back into marks and spaces: the carrier's toggles are one
-/// mark, a level held past [`CARRIER_GAP_NS`] is a space, and a space past
-/// [`FRAME_END_NS`] ends the frame.
-#[derive(Debug, Default)]
-pub struct Receiver {
-    level: bool,
-    mark_from: Option<u64>,
-    last_fall: u64,
-    symbols: Vec<Symbol>,
+/// What the Kode Dot sent, for a page.
+pub fn sent_json(sent: &Sent) -> Value {
+    let nec = sent.nec().map(|(addr, cmd)| json!({"addr": addr, "cmd": cmd}));
+    let symbols: Vec<_> = sent.symbols.iter().map(|s| [s.mark_us, s.space_us]).collect();
+    json!({"nec": nec, "said": sent.said(), "carrier_hz": sent.carrier_hz, "symbols": symbols, "signal": sent.text()})
 }
 
-fn us(ns: u64) -> u32 {
-    u32::try_from(ns / 1000).unwrap_or(u32::MAX)
+/// RMT_CH0CONF0 and RMT_CH0CARRIER_DUTY of the C5: kode_slave_c5 opens one
+/// transmitter, which is channel 0.
+const CARRIER: [u32; 2] = [0x6000_6010, 0x6000_6048];
+/// RMT_CARRIER_EN_CH0, and the clock that the carrier is counted in.
+const CARRIER_EN: u32 = 1 << 21;
+const RMT_HZ: u32 = 80_000_000;
+
+/// The carrier that those two say, in Hz: 0 for none.
+fn carrier_hz([conf, duty]: [u32; 2]) -> u32 {
+    let ticks = (duty >> 16) + (duty & 0xFFFF);
+    if conf & CARRIER_EN == 0 || ticks == 0 {
+        return 0;
+    }
+    (RMT_HZ + ticks / 2) / ticks
 }
 
-impl Receiver {
-    /// A run of edges: `first_level` at `at_ns`, toggled after each width.
-    /// The frames it finished, oldest first.
-    pub fn edges(&mut self, at_ns: u64, first_level: bool, widths_ns: &[u32]) -> Vec<Vec<Symbol>> {
-        let mut done = vec![];
-        let (mut t, mut level) = (at_ns, first_level);
-        done.extend(self.transition(t, level));
-        for w in widths_ns {
-            t += u64::from(*w);
-            level = !level;
-            done.extend(self.transition(t, level));
-        }
-        done
-    }
+/// Whoever is told what the app sent.
+pub type Sink = Arc<dyn Fn(Sent) + Send + Sync>;
 
-    /// The emulated time went on to `now_ns`: a frame whose last mark ended
-    /// long enough ago is over.
-    pub fn tick(&mut self, now_ns: u64) -> Option<Vec<Symbol>> {
-        match self.mark_from {
-            Some(_) if !self.level && now_ns.saturating_sub(self.last_fall) > FRAME_END_NS => self.finish(0),
-            _ => None,
-        }
-    }
-
-    fn transition(&mut self, t: u64, level: bool) -> Option<Vec<Symbol>> {
-        if level == self.level {
-            return None;
-        }
-        self.level = level;
-        if !level {
-            self.last_fall = t;
-            return None;
-        }
-        let Some(from) = self.mark_from else {
-            self.mark_from = Some(t);
-            return None;
-        };
-        let gap = t.saturating_sub(self.last_fall);
-        if gap > FRAME_END_NS {
-            let frame = self.finish(0);
-            self.mark_from = Some(t);
-            return frame;
-        }
-        if gap > CARRIER_GAP_NS {
-            self.push(Symbol { mark_us: us(self.last_fall - from), space_us: us(gap) });
-            self.mark_from = Some(t);
-        }
-        None
-    }
-
-    fn push(&mut self, s: Symbol) {
-        if self.symbols.len() < MAX_SYMBOLS {
-            self.symbols.push(s);
-        }
-    }
-
-    fn finish(&mut self, space_us: u32) -> Option<Vec<Symbol>> {
-        let from = self.mark_from.take()?;
-        self.push(Symbol { mark_us: us(self.last_fall.saturating_sub(from)), space_us });
-        Some(std::mem::take(&mut self.symbols))
-    }
-}
-
-// ---- NEC, as kode-sdk's knec.c has it -----------------------------------------
-
-const LEADER_MARK_US: u32 = 9000;
-const LEADER_SPACE_US: u32 = 4500;
-const BIT_MARK_US: u32 = 560;
-const ZERO_SPACE_US: u32 = 560;
-const ONE_SPACE_US: u32 = 1690;
-/// A mark may run this long past its window (KNEC_MARK_EXCESS_US).
-const MARK_EXCESS_US: u32 = 200;
-const NEC_SYMBOLS: usize = 34;
-
-/// Within a quarter of `nominal`.
-fn space_ok(got: u32, nominal: u32) -> bool {
-    got >= nominal - nominal / 4 && got <= nominal + nominal / 4
-}
-
-fn mark_ok(got: u32, nominal: u32) -> bool {
-    got >= nominal - nominal / 4 && got <= nominal + nominal / 4 + MARK_EXCESS_US
-}
-
-/// A NEC frame's address and command, 16 bits each, LSB first, as
-/// knec_decode() reads them; None when it is not one.
-pub fn nec(symbols: &[Symbol]) -> Option<(u16, u16)> {
-    if symbols.len() < NEC_SYMBOLS
-        || !mark_ok(symbols[0].mark_us, LEADER_MARK_US)
-        || !space_ok(symbols[0].space_us, LEADER_SPACE_US)
-    {
-        return None;
-    }
-    let mut word = 0u32;
-    for (bit, s) in symbols[1..=32].iter().enumerate() {
-        if !mark_ok(s.mark_us, BIT_MARK_US) {
-            return None;
-        }
-        if space_ok(s.space_us, ONE_SPACE_US) {
-            word |= 1 << bit;
-        } else if !space_ok(s.space_us, ZERO_SPACE_US) {
-            return None;
-        }
-    }
-    if !mark_ok(symbols[33].mark_us, BIT_MARK_US) {
-        return None;
-    }
-    Some((word as u16, (word >> 16) as u16))
-}
-
-/// A remote's NEC frame as the TSOP gives it on IO23: low through each mark
-/// (the carrier demodulated), high through each space and after, in ns.
-pub fn nec_waveform(addr: u16, cmd: u16) -> (bool, Vec<u32>) {
-    let word = u32::from(cmd) << 16 | u32::from(addr);
-    let mut us = vec![LEADER_MARK_US, LEADER_SPACE_US];
-    for bit in 0..32 {
-        us.push(BIT_MARK_US);
-        us.push(if word >> bit & 1 == 1 { ONE_SPACE_US } else { ZERO_SPACE_US });
-    }
-    us.push(BIT_MARK_US);
-    (false, us.into_iter().map(|u| u * 1000).collect())
-}
-
-/// What the app sent, for the console and the page.
-pub fn describe(symbols: &[Symbol]) -> String {
-    match nec(symbols) {
-        Some((addr, cmd)) => format!("NEC addr=0x{addr:04x} cmd=0x{cmd:04x}"),
-        None => format!("{} marks, not NEC", symbols.len()),
-    }
-}
-
-// ---- the C5's co-simulation -----------------------------------------------------
-
-/// A frame the app sent.
-pub type Sink = Arc<dyn Fn(Vec<Symbol>) + Send + Sync>;
-
-/// What kode-emu keeps to play a remote's frames into the receiver.
+/// What is in front of the Kode Dot's infrared.
 #[derive(Clone)]
-pub struct Ir {
-    sender: Arc<Mutex<Sender>>,
-}
+pub struct Ir(Arc<Mutex<Front>>);
 
 impl Ir {
-    /// Connect to the C5's `--cosim-tcp` as its infrared front: IO24's edges
-    /// in runs, and IO23 driven, high (no light) until a remote is played.
-    /// The frames the app sends go to `sink` from a thread of their own.
-    pub fn attach(cosim: &str, sink: Sink) -> io::Result<Ir> {
+    /// Connect to the C5's `--cosim-tcp` as its infrared front, and to its
+    /// `--gdb` for its registers. What the app
+    /// sends goes to `sink` from a thread of its own.
+    pub fn attach(cosim: &str, registers: SocketAddr, sink: Sink) -> io::Result<Ir> {
         let mut client = Client::connect(cosim, Duration::from_secs(10))?;
         client.send(&register(
             "kodedot-ir",
@@ -219,27 +102,54 @@ impl Ir {
             }
         }
         client.send(&gpio_drive(0, PIN_RX, true))?;
-        let sender = Arc::new(Mutex::new(client.sender()));
+        let front = Arc::new(Mutex::new(Front::default()));
+        let ir = Ir(front.clone());
+        let mut registers = Registers::connect(registers).ok();
+        // Once a read fails they are left alone, and the connection kept: it is
+        // what shuts everybody else out of them.
+        let mut answers = true;
         std::thread::Builder::new().name("ir".into()).spawn(move || {
-            let mut rx = Receiver::default();
             while let Ok(Some(m)) = client.next_message() {
-                if let Payload::GpioEdges { pin: PIN_TX, first_level, widths_ns } = &m.payload {
-                    for frame in rx.edges(m.sim_time_ns, *first_level, widths_ns) {
-                        sink(frame);
+                let starts = |f: &Mutex<Front>| f.lock().unwrap_or_else(PoisonError::into_inner).starts(m.sim_time_ns);
+                if matches!(m.payload, Payload::GpioEdges { pin: PIN_TX, .. }) && starts(&front) {
+                    match registers.as_mut().filter(|_| answers).map(|r| r.read(CARRIER)) {
+                        Some(Ok(said)) => {
+                            front.lock().unwrap_or_else(PoisonError::into_inner).carrier(carrier_hz(said));
+                        }
+                        Some(Err(_)) => answers = false,
+                        None => {}
                     }
                 }
-                if let Some(frame) = rx.tick(m.sim_time_ns) {
-                    sink(frame);
+                let mut front = front.lock().unwrap_or_else(PoisonError::into_inner);
+                let (sent, pulse) = match &m.payload {
+                    Payload::GpioEdges { pin: PIN_TX, first_level, widths_ns } => {
+                        (front.edges(m.sim_time_ns, *first_level, widths_ns), None)
+                    }
+                    Payload::Clock => {
+                        let (sent, pulse) = front.clock(m.sim_time_ns);
+                        (sent.into_iter().collect(), pulse)
+                    }
+                    Payload::ChipReset { .. } => {
+                        *front = Front::default();
+                        continue;
+                    }
+                    _ => continue,
+                };
+                drop(front);
+                sent.into_iter().for_each(|s| sink(s));
+                if let Some((at, first, widths)) = pulse {
+                    if client.send(&pulse_drive(at, PIN_RX, first, &widths)).is_err() {
+                        return;
+                    }
                 }
             }
         })?;
-        Ok(Ir { sender })
+        Ok(ir)
     }
 
-    /// A remote's NEC frame, now, into the receiver.
-    pub fn send_nec(&self, addr: u16, cmd: u16) -> io::Result<()> {
-        let (first, widths) = nec_waveform(addr, cmd);
-        self.sender.lock().unwrap_or_else(PoisonError::into_inner).send(&pulse_drive(0, PIN_RX, first, &widths))
+    /// Somebody so far in front of the Kode Dot sends these, now.
+    pub fn play(&self, signals: Vec<Signal>, metres: f64) {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).play(signals, metres);
     }
 }
 
@@ -247,88 +157,27 @@ impl Ir {
 mod tests {
     use super::*;
 
-    /// IO24 for a frame of (mark, space) µs, the marks on a 38 kHz carrier
-    /// at 50 %: one run of edges, from the first mark's rise.
-    fn carrier(frame: &[(u32, u32)]) -> Vec<u32> {
-        let half = 13_158u32; // ns: half a 38 kHz period
-        let mut widths = vec![];
-        for (i, (mark, space)) in frame.iter().enumerate() {
-            let toggles = (mark * 1000 / half).max(1) as usize;
-            let toggles = if toggles.is_multiple_of(2) { toggles - 1 } else { toggles };
-            widths.extend(std::iter::repeat_n(half, toggles));
-            if i + 1 < frame.len() {
-                widths.push(space * 1000);
-            }
+    #[test]
+    fn the_carrier_is_the_one_that_the_rmt_has() {
+        assert_eq!(carrier_hz([0x0072_5050, 0x041c_041d]), 38_005);
+        assert_eq!(carrier_hz([0x0072_5050, 0x03e8_03e8]), 40_000);
+        assert_eq!(carrier_hz([0x0052_5050, 0x041c_041d]), 0, "off");
+    }
+
+    #[test]
+    fn somebody_sends_a_key_or_any_signal_from_where_they_are() {
+        let read = |v: Value| asked(&v);
+        assert_eq!(read(json!({"nec": {"addr": 4, "cmd": 8}})), Ok((vec![Signal::nec(4, 8)], 1.0)));
+        let sony = Signal { carrier_hz: 40_000, us: vec![2400, 600, 1200] };
+        assert_eq!(read(json!({"signal": "raw 40000 2400 600 1200", "metres": 3})), Ok((vec![sony], 3.0)));
+        for no in [
+            json!({}),
+            json!({"nec": {"addr": 70000, "cmd": 1}}),
+            json!({"signal": "hello"}),
+            json!({"signal": "500", "metres": 0}),
+            json!({"nec": {"addr": 1, "cmd": 1}, "signal": "500"}),
+        ] {
+            assert!(read(no.clone()).is_err(), "{no}");
         }
-        widths
-    }
-
-    fn nec_frame(addr: u16, cmd: u16) -> Vec<(u32, u32)> {
-        let (_, w) = nec_waveform(addr, cmd);
-        w.chunks(2).map(|c| (c[0] / 1000, c.get(1).map_or(0, |s| s / 1000))).collect()
-    }
-
-    #[test]
-    fn a_carrier_s_toggles_are_one_mark_and_a_held_level_a_space() {
-        let mut rx = Receiver::default();
-        let widths = carrier(&[(9000, 4500), (560, 1690), (560, 0)]);
-        assert!(rx.edges(1_000_000, true, &widths).is_empty(), "a frame is not over until its silence");
-        let frame = rx.tick(1_000_000 + 40_000_000).expect("the frame, after its silence");
-        assert_eq!(frame.len(), 3);
-        assert!(frame[0].mark_us.abs_diff(9000) < 30 && frame[0].space_us.abs_diff(4500) < 30, "{frame:?}");
-        assert!(frame[1].mark_us.abs_diff(560) < 30 && frame[1].space_us.abs_diff(1690) < 30, "{frame:?}");
-        assert_eq!(frame[2].space_us, 0);
-        assert_eq!(rx.tick(2_000_000_000), None, "once");
-    }
-
-    #[test]
-    fn what_knec_encode_sends_reads_back_as_its_address_and_command() {
-        let mut rx = Receiver::default();
-        rx.edges(0, true, &carrier(&nec_frame(0x0004, 0x0008)));
-        let frame = rx.tick(200_000_000).unwrap();
-        assert_eq!(nec(&frame), Some((0x0004, 0x0008)));
-        assert_eq!(describe(&frame), "NEC addr=0x0004 cmd=0x0008");
-    }
-
-    #[test]
-    fn a_frame_in_several_runs_and_the_next_one_are_told_apart() {
-        let mut rx = Receiver::default();
-        let widths = carrier(&nec_frame(0xBF40, 0xE51A));
-        let (a, b) = widths.split_at(widths.len() / 2);
-        rx.edges(0, true, a);
-        let t = a.iter().map(|w| u64::from(*w)).sum::<u64>();
-        // The level after the first run is open: the second starts with the edge that ends it.
-        let first = !a.len().is_multiple_of(2);
-        assert!(rx.edges(t, !first, b).is_empty());
-        let end = t + b.iter().map(|w| u64::from(*w)).sum::<u64>();
-        // A second frame 40 ms on ends the first without a tick.
-        let done = rx.edges(end + 40_000_000, true, &carrier(&nec_frame(1, 2)));
-        assert_eq!(done.len(), 1);
-        assert_eq!(nec(&done[0]), Some((0xBF40, 0xE51A)));
-        assert_eq!(nec(&rx.tick(end + 200_000_000).unwrap()), Some((1, 2)));
-    }
-
-    #[test]
-    fn what_is_not_nec_is_said_as_marks() {
-        let frame = vec![Symbol { mark_us: 2400, space_us: 600 }, Symbol { mark_us: 1200, space_us: 0 }];
-        assert_eq!(nec(&frame), None);
-        assert_eq!(describe(&frame), "2 marks, not NEC");
-    }
-
-    #[test]
-    fn a_remote_s_frame_is_the_tsop_s_output_low_through_each_mark() {
-        let (first, widths) = nec_waveform(0x0004, 0x0008);
-        assert!(!first, "a mark first, and the TSOP is active low");
-        assert_eq!(widths.len(), 67);
-        assert_eq!(&widths[..4], &[9_000_000, 4_500_000, 560_000, 560_000]);
-        // addr bit 2 is a one: symbol 3's space.
-        assert_eq!(widths[7], 1_690_000);
-        // An odd number of widths: the pin ends high, the TSOP at rest.
-        assert!(!widths.len().is_multiple_of(2));
-        let frame: Vec<Symbol> = widths
-            .chunks(2)
-            .map(|c| Symbol { mark_us: c[0] / 1000, space_us: c.get(1).map_or(0, |s| s / 1000) })
-            .collect();
-        assert_eq!(nec(&frame), Some((0x0004, 0x0008)));
     }
 }

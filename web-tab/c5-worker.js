@@ -6,7 +6,7 @@
 // From emu-worker.js, once:
 //   {type: 'boot', firmware: ArrayBuffer, elf: ArrayBuffer, sdio: MessagePort, ssid, relay}
 // Then {type: 'ble', cmd}, the page's command to the Bluetooth phone, and
-// {type: 'ir', addr, cmd}, a remote's NEC frame into the receiver.
+// {type: 'ir', signal, metres}, what somebody in front of it sends.
 // To it: {type: 'started'}, {type: 'ble', ev}, {type: 'ir', sent}, {type: 'output', text}, {type: 'line', text} (for
 // the P4's console), {type: 'error', text}.
 import init, { WasmEmulator } from './esp/pkg/esp_emu.js';
@@ -79,17 +79,23 @@ async function plugInIr(pump) {
   const worker = new Worker('./esp/part-worker.js', { type: 'module' });
   const chan = new MessageChannel();
   let sent = '0';
+  let came = '0';
   const attached = new Promise((ok) => {
     worker.onmessage = (ev) => {
       const m = ev.data;
       if (m.type === 'ready') ok();
       else if (m.type === 'error') { postMessage({ type: 'line', text: `IR: ${m.text}` }); ok(); }
-      else if (m.type === 'state' && m.values && m.values.sent && m.values.sent !== sent) {
-        sent = m.values.sent;
+      else if (m.type === 'state' && m.values) {
         const v = m.values;
+        if (v.came && v.came !== came) {
+          came = v.came;
+          postMessage({ type: 'line', text: `IR in: ${v.came_said}` });
+        }
+        if (!v.sent || v.sent === sent) return;
+        sent = v.sent;
         const nec = v.nec_addr ? { addr: Number(v.nec_addr), cmd: Number(v.nec_cmd) } : null;
         const symbols = (v.symbols || '').split(' ').filter(Boolean).map((p) => p.split('/').map(Number));
-        postMessage({ type: 'ir', sent: { nec, said: v.said, symbols } });
+        postMessage({ type: 'ir', sent: { nec, said: v.said, carrier_hz: Number(v.carrier_hz), symbols } });
       }
     };
   });
@@ -103,5 +109,5 @@ async function plugInIr(pump) {
 onmessage = (ev) => {
   if (ev.data.type === 'boot') boot(ev.data).catch(fail);
   else if (ev.data.type === 'ble') phone?.command(ev.data.cmd);
-  else if (ev.data.type === 'ir') ir?.postMessage({ type: 'input', kind: `nec:${ev.data.addr},${ev.data.cmd}` });
+  else if (ev.data.type === 'ir') ir?.postMessage({ type: 'input', kind: `play:${ev.data.metres}:${ev.data.signal}` });
 };

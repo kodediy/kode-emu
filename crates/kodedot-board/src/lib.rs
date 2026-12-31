@@ -5,6 +5,7 @@
 
 pub mod audio;
 pub mod dot;
+pub mod ir;
 pub mod nfc;
 pub mod page;
 pub mod panel;

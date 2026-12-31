@@ -42,6 +42,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
+name = "cosim"
+version = "1.0.0-alpha.49"
+
+[[package]]
 name = "either"
 version = "1.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -138,10 +142,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "kodedot-board"
+version = "1.0.0-alpha.49"
+dependencies = [
+ "cosim",
+ "kodedot-chips",
+]
+
+[[package]]
+name = "kodedot-chips"
+version = "1.0.0-alpha.49"
+
+[[package]]
 name = "kodedot-ir"
 version = "0.1.0"
 dependencies = [
  "esp-part",
+ "kodedot-board",
 ]
 
 [[package]]

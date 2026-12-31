@@ -10,7 +10,8 @@
 //! `{"console_in": line}`, `{"power": "on"|"reset"|"again"}`
 //! (`again`: the last app put in starts over, and the table with it), `{"sd": bool}`,
 //! `{"mic": bool}` (the Mac's microphone on or off, for every page),
-//! `{"ir": {"nec": {"addr": n, "cmd": n}}}` (a remote pointed at the Kode Dot),
+//! `{"ir": {"nec": {"addr": n, "cmd": n}}}` or `{"ir": {"signal": "raw 38000 9000 4500 ..."}}`
+//! (a remote pointed at the Kode Dot, from so many `"metres"`),
 //! `{"rfid": {"em4100": "0102030405" | null}}` (a 125 kHz card held to it, or taken away),
 //! `{"nfc": {"uid": "04A1B2C3D4E5F6", "text": "..."} | null}` (an NFC tag held to it, or taken away),
 //! `{"ble": {"cmd": "scan" | "connect" | ...}}` (the Bluetooth phone, [`crate::ble`]),
@@ -25,6 +26,7 @@
 //! them - and JSON `{"console": line}`,
 //! `{"state": ..., "detail": ...}`, `{"battery": {...}}`, `{"sd": bool}`,
 //! `{"ir": {"sent": {...}}}` (what an app sent through the infrared),
+//! `{"ir": {"came": {"heard": true} | {"wrong": "..."}}}` (what came of a remote's),
 //! `{"j3_catalogue": {...}}`, `{"j3": [...]}`, `{"part_state": {NAME: {...}}}`
 //! and `{"part_render": {"name", "hex"}}` (what J3's parts show and draw).
 //!
@@ -342,6 +344,8 @@ struct State {
     led: Option<Vec<u8>>,
     /// How the LED is, in figures, and has been.
     light: Light,
+    /// How many times the app has sent by infrared since it was turned on, and the last one.
+    ir: (u32, Option<crate::ir::Sent>),
     /// What a data sheet warns of in how the app uses its chip.
     odd: Vec<String>,
     /// The Mac's microphone (MIC_START's rate and channels), while a page
@@ -742,6 +746,7 @@ impl Bridge {
                 panel: None,
                 led: None,
                 light: Light::default(),
+                ir: (0, None),
                 odd: vec![],
                 mic: None,
                 mic_rate: 48000,
@@ -913,6 +918,7 @@ impl Bridge {
             st.panel = None;
             st.led = None;
             st.light = Light::default();
+            st.ir = (0, None);
             st.odd.clear();
             st.mic = None;
             st.powering_off = false;
@@ -1810,6 +1816,7 @@ impl Bridge {
             ids.into_iter().find(|id| id.replace('-', "_") == name).unwrap_or(name).to_string()
         };
         let sim_ms = self.sim_ms();
+        let ir = self.ir();
         let st = self.lock();
         let mut wrong = [&st.wrong[..], &st.odd].concat();
         if self.no_app() {
@@ -1870,7 +1877,7 @@ impl Bridge {
             "version": env!("CARGO_PKG_VERSION"),
             "dot": st.state, "app": st.app, "sim_ms": sim_ms,
             "project": self.cfg.about.as_ref().map(|about| about["title"].clone()),
-            "led": st.light.figures(), "parts": parts, "table": table, "wrong": wrong,
+            "led": st.light.figures(), "ir": ir, "parts": parts, "table": table, "wrong": wrong,
             "console": st.recent.iter().skip(tail).collect::<Vec<_>>(),
         })
     }
@@ -1905,20 +1912,42 @@ impl Bridge {
 
     /// What an app sent through the infrared: said on the console and to
     /// every page.
-    fn ir_sent(&self, frame: &[crate::ir::Symbol]) {
-        let said = crate::ir::describe(frame);
+    fn ir_sent(&self, sent: &crate::ir::Sent) {
+        let said = sent.said();
         self.line(&format!("[kode-emu] IR out: {said}"));
-        let nec = crate::ir::nec(frame).map(|(addr, cmd)| json!({"addr": addr, "cmd": cmd}));
-        let symbols: Vec<_> = frame.iter().map(|s| [s.mark_us, s.space_us]).collect();
-        self.lock().broadcast_json(json!({"ir": {"sent": {"nec": nec, "said": said, "symbols": symbols}}}));
+        self.note("infrared", json!({"sent": said, "signal": sent.text()}));
+        let mut st = self.lock();
+        st.ir = (st.ir.0 + 1, Some(sent.clone()));
+        st.broadcast_json(json!({"ir": {"sent": crate::ir::sent_json(sent)}}));
     }
 
-    /// A remote pointed at the Kode Dot: its NEC frame into the receiver.
-    pub fn ir_send_nec(&self, addr: u16, cmd: u16) -> Result<(), String> {
-        match self.lock().running_emu() {
-            Some(emu) => emu.ir_send_nec(addr, cmd),
-            None => Err("the Kode Dot is off".into()),
+    /// The Kode Dot's infrared, in figures: how many times it has sent, and
+    /// the last one.
+    pub fn ir(&self) -> Value {
+        let (times, last) = self.lock().ir.clone();
+        let mut all = json!({"sent": times});
+        if let Some(last) = last {
+            all["said"] = json!(last.said());
+            all["carrier_kHz"] = json!(last.carrier_hz as f64 / 1000.0);
+            all["marks"] = json!(last.symbols.len());
+            all["lasts_ms"] = json!(last.lasts_us() as f64 / 1000.0);
         }
+        all
+    }
+
+    /// A remote pointed at the Kode Dot ([`crate::ir::asked`]): whether its
+    /// receiver hears it.
+    fn ir_asked(&self, ir: &Value) -> Result<bool, String> {
+        let (signals, metres) = crate::ir::asked(ir)?;
+        let said = signals.iter().map(|s| crate::ir::Sent::of(s).said()).collect::<Vec<_>>().join("; ");
+        let heard = crate::ir::hears(&signals, metres) > 0;
+        match self.lock().running_emu() {
+            Some(emu) => emu.ir_play(signals, metres)?,
+            None => return Err("the Kode Dot is off".into()),
+        }
+        let deaf = if heard { String::new() } else { format!(", which its receiver does not hear from {metres} m") };
+        self.line(&format!("[kode-emu] IR in: {said}{deaf}"));
+        Ok(heard)
     }
 
     /// A 125 kHz card held to the antenna, or taken away: every page is told.
@@ -2370,14 +2399,15 @@ impl Bridge {
                 _ => {}
             }
         }
-        if let Some(nec) = j.get("ir").and_then(|i| i.get("nec")) {
-            let field = |k| nec.get(k).and_then(Value::as_u64).and_then(|v| u16::try_from(v).ok());
-            if let (Some(addr), Some(cmd)) = (field("addr"), field("cmd")) {
-                match self.ir_send_nec(addr, cmd) {
-                    Ok(()) => self.line(&format!("[kode-emu] IR in: NEC addr=0x{addr:04x} cmd=0x{cmd:04x}")),
-                    Err(e) => self.line(&format!("[kode-emu] IR in: {e}")),
+        if let Some(ir) = j.get("ir") {
+            let came = match self.ir_asked(ir) {
+                Ok(heard) => json!({"heard": heard}),
+                Err(e) => {
+                    self.line(&format!("[kode-emu] IR in: {e}"));
+                    json!({"wrong": e})
                 }
-            }
+            };
+            self.lock().broadcast_json(json!({"ir": {"came": came}}));
         }
         if let Some(sd) = j.get("sd") {
             self.set_card_in(truthy(sd)).await;

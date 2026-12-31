@@ -16,6 +16,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+kodedot-board = { path = "../../crates/kodedot-board" }
 # Espressif's part SDK, at the esp-emu kode-emu runs.
 esp-part = { git = "https://github.com/espressif/esp-emulator", tag = "v1.6.0" }
 

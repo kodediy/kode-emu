@@ -482,14 +482,10 @@ async function fromJson(j) {
     if (c5) c5.postMessage({ type: 'ble', cmd: j.ble });
     else line('[kode-emu] BLE: there is no Bluetooth phone: the C5 is not running');
   }
-  if (j.ir?.nec) {
-    const { addr, cmd } = j.ir.nec;
-    const hex4 = (v) => '0x' + Number(v).toString(16).padStart(4, '0');
+  if (j.ir) {
+    const { nec, signal = `nec ${nec?.addr} ${nec?.cmd}`, metres = 1 } = j.ir;
     if (!c5) line('[kode-emu] IR in: the infrared is on the C5, which is not running');
-    else if (Number.isInteger(addr) && Number.isInteger(cmd) && addr >= 0 && addr < 65536 && cmd >= 0 && cmd < 65536) {
-      c5.postMessage({ type: 'ir', addr, cmd });
-      line(`[kode-emu] IR in: NEC addr=${hex4(addr)} cmd=${hex4(cmd)}`);
-    }
+    else c5.postMessage({ type: 'ir', signal, metres });
   }
   if (j.power === 'on' && state !== 'running') await boot();
   if (j.power === 'reset' && emu) { emu.restart(); }

@@ -149,6 +149,11 @@ fn follow(w: &WebviewWindow, said: impl std::io::Read, turn: u32) {
                 Some(url) if e.served.is_none() => {
                     e.served =
                         format!("{url}ui/").parse().ok().filter(|url: &tauri::Url| w.navigate(url.clone()).is_ok());
+                    let served = e.served.is_some();
+                    drop(e);
+                    if served {
+                        update::opened(w.app_handle());
+                    }
                     continue;
                 }
                 _ => e.served.is_some(),
@@ -176,6 +181,7 @@ fn follow(w: &WebviewWindow, said: impl std::io::Read, turn: u32) {
 }
 
 fn failed(w: &WebviewWindow, why: &str) {
+    update::failed(w.app_handle());
     // `kode-emu mcp`, which may have opened this window, waits for it (agent.rs).
     eprintln!("kode-emu: the Kode Dot is not on");
     // The opening page may not be there yet.
@@ -315,6 +321,11 @@ fn goes_out(url: &tauri::Url) -> Option<tauri::Url> {
 }
 
 fn main() {
+    // An update asks it before it takes this one's place.
+    if std::env::args().nth(1).is_some_and(|a| a == "--version") {
+        println!("kode-emu-app {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     let app = tauri::Builder::default()
         .menu(menu)
         .on_menu_event(|app, e| {
@@ -326,9 +337,10 @@ fn main() {
             }
         })
         .setup(|app| {
-            if place::moved() {
+            if place::moved() || update::back(app.handle()) {
                 std::process::exit(0);
             }
+            app.manage(update::Updates::default());
             let h = app.handle().clone();
             let w = WebviewWindowBuilder::new(app, "table", WebviewUrl::App("index.html".into()))
                 .title("Kode Emu")
@@ -398,7 +410,6 @@ fn main() {
                     _ => {}
                 }
             });
-            app.manage(update::Updates::default());
             let shown = w.clone();
             update::watch(app.handle(), move |version| tell_update(&shown, version));
             // Something given on the command line, or the example it comes with.

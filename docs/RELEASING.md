@@ -47,9 +47,7 @@ tools/make_app.sh --bundles app
 tools/sign_mac.sh "app/target/release/bundle/macos/Kode Emu.app" "Developer ID Application: ..." NOTARY_PROFILE
 ```
 
-It leaves the disk image beside the app, both signed, notarized and stapled, and
-makes the update package again if there is one: run it with the key of the
-updates in `TAURI_SIGNING_PRIVATE_KEY` then. The build by itself signs ad hoc and
+It leaves the disk image beside the app, both signed, notarized and stapled. The build by itself signs ad hoc and
 without the hardened runtime, with which a Mac would refuse libmujoco: it wants
 the program and its libraries to be of one team.
 
@@ -62,25 +60,53 @@ where and with which key it must be signed: test builds are not, and look nowher
    lost, no app out there can be updated again, only downloaded again: a copy goes
    in a password manager. The public one is committed in `app/updates.json`.
 2. `tools/release_mac.sh "Developer ID Application: ..." NOTARY_PROFILE` builds,
-   signs and leaves in `target/release-mac/` the three files of the release:
-   `Kode-Emu.dmg`, `Kode-Emu.app.tar.gz` and `latest.json`. It publishes nothing.
+   signs and leaves in `target/release-mac/` the files of the release:
+   `Kode-Emu.dmg`, `latest.json` and the parts of the app, `Kode-Emu-*.tar.xz`.
+   It publishes nothing.
 3. They go up in a draft, which nobody sees, and are published all at once:
    ```
    gh release create vX.Y.Z --draft --title "kode-emu X.Y.Z" --notes-file NOTES target/release-mac/*
    gh release edit vX.Y.Z --draft=false
    ```
 
-Every release from then on must carry the three files: an app asks the latest one,
+Every release from then on must carry all of them: an app asks the latest one,
 and with no `latest.json` in it, finds nothing. A pre-release is never the latest:
 who has the app does not get it by itself.
 
 A person always finds the newest at
 `https://github.com/kodediy/kode-emu/releases/latest/download/Kode-Emu.dmg`.
 
+### Only what changed
+
+An update brings only the parts of the app with something new, by
+`latest.json`, which has every file's print and is signed with the key:
+
+| Part | What | When it comes |
+|---|---|---|
+| `cad` | SolidCraft | its version changes |
+| `pcb` | Kelvin and KiCad's libraries | its version changes |
+| `table` | models, library, parts, the C5's firmware, examples | any of them changes |
+| `program` | all the rest, with MuJoCo | always |
+
+`kode-emu update` makes the new app out of the files of the one there is and of
+those parts, and it has to be, file by file, the one that was signed: Apple's
+seal and ticket stay good, and nobody has an engine that this version was not
+tried with. Before it takes the place of the other, each program in it has to
+start on that Mac. The app before is kept until the new one has turned a Kode
+Dot on; if it cannot, the next opening puts the old one back, and that version
+is not brought again (`did-not-open`, in the cache). How the last update went is
+in `~/Library/Logs/Kode Emu/update.txt`.
+
+An engine's new version is a change to `tools/get_cad.sh` or `tools/get_pcb.sh`,
+tried with the examples before, and goes out as a release like any other. So
+that its part stays the same between releases, build them all on the same Mac
+and leave `target/pcb` there: KiCad's libraries are packed as it is fetched.
+
 `tools/try_installer.sh`, which `installer.yml` runs on a Mac, tries all of it
 between two test versions: from the disk image to Applications, an update as the
-app closes and one with the button, and that a changed package or one signed
-with another key is refused.
+app closes and one with the button, that only the parts with something new come,
+that one that does not open gives its place back, and that a changed package or
+one signed with another key is refused.
 
 ## From the checkout
 

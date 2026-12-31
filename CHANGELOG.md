@@ -49,9 +49,13 @@ change how kode-emu is used, and says so here.
   static files.
 - **An installer for the Mac app**, a disk image that opens with a double click.
   Opened from there, the app offers to go to Applications.
+- **SolidCraft 0.79.0 and Kelvin 0.3.4.** The same pieces and the same boards;
+  the pieces' files for the physics have up to half the triangles, and Kode's
+  own parts, saved with the new one, are half as big.
 - **The Mac app can update itself**: a newer one is downloaded by itself and put
-  in place as the app closes, or with "Restart and update". Only one signed with
-  Kode's key is taken.
+  in place as the app closes, or with "Restart and update". Only the parts that
+  changed come, some 10 MB and not 200 when no engine did; only what Kode's key signed is
+  taken; and one that does not open gives its place back to the one before.
 - **"Uninstall Kode Emu…"** in the Mac app's menu, and `kode-emu uninstall`:
   nothing of it is left on the Mac but the person's projects.
 - **An AI makes something and checks that it works** (`kode-emu mcp`): any

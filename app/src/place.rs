@@ -67,29 +67,64 @@ fn go(app: &Path) -> Result<PathBuf, String> {
 
 /// A copy of @app at @at, instead of the one there may be: whole or not at all.
 fn put(app: &Path, at: &Path) -> Result<(), String> {
-    let beside = |what: &str| at.with_file_name(format!(".kode-emu-{what}-{}", std::process::id()));
-    let (new, old) = (beside("new"), beside("old"));
-    let copied = Command::new("ditto").arg(app).arg(&new).output().map_err(|e| e.to_string())?;
-    if !copied.status.success() {
-        let _ = std::fs::remove_dir_all(&new);
-        return Err(String::from_utf8_lossy(&copied.stderr).trim().into());
-    }
+    let new = beside(at, "new");
+    copy(app, &new)?;
     // The person has just let this one open; with the mark of a download
     // still on it, the Mac would run the copy from that other place again.
     let _ = Command::new("xattr").args(["-dr", "com.apple.quarantine"]).arg(&new).output();
+    let old = swap(&new, at)?;
+    let _ = std::fs::remove_dir_all(old);
+    Ok(())
+}
+
+/// Where something waits next to @at, so that it takes its place at once.
+fn beside(at: &Path, what: &str) -> PathBuf {
+    at.with_file_name(format!(".kode-emu-{what}-{}", std::process::id()))
+}
+
+fn copy(app: &Path, to: &Path) -> Result<(), String> {
+    let copied = Command::new("ditto").arg(app).arg(to).output().map_err(|e| e.to_string())?;
+    if !copied.status.success() {
+        let _ = std::fs::remove_dir_all(to);
+        return Err(String::from_utf8_lossy(&copied.stderr).trim().into());
+    }
+    Ok(())
+}
+
+/// @new takes the place of @at, or all stays as it was. Where the one there was is now.
+pub fn swap(new: &Path, at: &Path) -> Result<PathBuf, String> {
+    let (near, old) = (beside(at, "new"), beside(at, "old"));
+    if new != near && std::fs::rename(new, &near).is_err() {
+        copy(new, &near)?; // it is on another disk
+    }
     let had = at.exists();
     let put = (|| {
         if had {
             std::fs::rename(at, &old)?;
         }
-        std::fs::rename(&new, at).inspect_err(|_| {
+        std::fs::rename(&near, at).inspect_err(|_| {
             if had {
                 let _ = std::fs::rename(&old, at);
             }
         })
     })();
-    let _ = std::fs::remove_dir_all(&new);
+    if put.is_err() {
+        let _ = std::fs::remove_dir_all(&near);
+    }
     put.map_err(|e| format!("{}: {e}", at.display()))?;
-    let _ = std::fs::remove_dir_all(&old);
-    Ok(())
+    Ok(old)
+}
+
+/// The same where this person may not write: the Mac asks for the password of one who may.
+pub fn swap_with_password(new: &Path, at: &Path) -> Result<(), String> {
+    let say = "on run a\n\
+        set {new, at, old} to {quoted form of item 1 of a, quoted form of item 2 of a, quoted form of item 3 of a}\n\
+        do shell script \"mv \" & at & \" \" & old & \" && { mv \" & new & \" \" & at & \" || { mv \" & old & \" \" & at & \"; exit 1; }; } && rm -rf \" & old with administrator privileges\n\
+        end run";
+    let done = Command::new("osascript").args(["-e", say]).args([new, at, &beside(at, "old")]).output();
+    match done {
+        Ok(d) if d.status.success() => Ok(()),
+        Ok(d) => Err(String::from_utf8_lossy(&d.stderr).trim().into()),
+        Err(e) => Err(e.to_string()),
+    }
 }

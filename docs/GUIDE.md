@@ -101,8 +101,9 @@ your own files:
 | `~/Library/Application Support/Kode Emu` | the microSD card, and what `--save-state` keeps | the card's files are lost |
 | `~/Library/Logs/Kode Emu` | the last 20 runs, and what was measured in the last 20 versions, in `measures/` | nothing is missed |
 
-The app downloads a newer one, where its build says there may be one, into
-`update/` of that cache, and puts it in place as it closes.
+The app downloads what changed in a newer one, where its build says there may be
+one, into `update/` of that cache, and puts it in place as it closes. The one
+before waits in `before/` until the new one has opened well.
 
 "Uninstall Kode Emu…", in the app's menu, takes all of that away, what the Mac
 keeps for its window, and Kode Emu out of the settings of the AIs connected to

@@ -181,6 +181,8 @@ codesign --verify --deep --strict "$there"
 mkdir -p "$out/piece"
 "$there/Contents/MacOS/kode-emu" design "$out/piece" batch '{"commands": [{"command": "component.create", "params": {"name": "block"}}, {"command": "solid.box", "params": {"length": 20, "width": 10, "height": 5}}]}' > /dev/null ||
   bad "the new engine does not draw"
+"$there/Contents/MacOS/kode-emu" pcb "$out/piece" do '{"code": "return kelvin.build({parts: {J1: {symbol: \"Connector_Generic:Conn_01x02\", footprint: \"Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical\", value: \"3V3\"}, R1: {symbol: \"Device:R\", footprint: \"Resistor_SMD:R_0603_1608Metric\", value: \"330\"}}, nets: {\"+3V3\": [\"J1.1\", \"R1.1\"], GND: [\"J1.2\", \"R1.2\"]}, board: {place: \"auto\", size_mm: [20, 15]}, finish: {}})"}' > /dev/null
+grep -q '(segment' "$out/piece/hardware/pcb/piece.kicad_pcb" || bad "no board is made"
 ok "an engine by itself"
 }
 stage engine

@@ -330,6 +330,42 @@ fn tca_a_pressed_button_wins_over_an_output() {
 }
 
 #[test]
+fn tca_refuses_a_command_that_is_not_a_register() {
+    let mut b = Board::new();
+    assert!(b.i2c(0x20, &[0x02, 0x15], 0, false).is_some());
+    for command in [0x04, 0x06, 0x82] {
+        assert_eq!(b.i2c(0x20, &[command, 0], 0, false), None);
+        assert_eq!(b.i2c(0x20, &[command], 1, false), None);
+    }
+    assert_eq!(b.i2c(0x20, &[], 1, false), Some(vec![0x15]));
+}
+
+#[test]
+fn the_bottom_button_rings_after_a_long_hold_only() {
+    let falls = |hold_us: u64| {
+        let mut b = Board::new();
+        b.i2c(0x20, &[0], 1, false);
+        b.set_buttons(BTN_BOT);
+        b.set_now_us(hold_us);
+        assert_eq!(b.i2c(0x20, &[0], 1, false).unwrap()[0] & 1, 0);
+        b.set_buttons(0);
+        // Read every 20 us for 10 ms: how many times it is seen pressed again.
+        let mut was = 1;
+        let mut again = 0;
+        for i in 0..500 {
+            b.set_now_us(hold_us + i * 20);
+            let now = b.i2c(0x20, &[0], 1, false).unwrap()[0] & 1;
+            again += (was == 1 && now == 0) as u32;
+            was = now;
+        }
+        assert_eq!(was, 1);
+        again
+    };
+    assert_eq!(falls(150_000), 0);
+    assert!((8..=20).contains(&falls(1_000_000)));
+}
+
+#[test]
 fn tca_its_reset_and_address_pins() {
     let (mut c, mut ctx) = fresh::<Tca6408a>();
     assert_eq!(c.addr(), 0x20);

@@ -146,6 +146,8 @@ change how kode-emu is used, and says so here.
   its reset as the real one. What an app asks that the real chip would not do is
   said in `look` and in a review. Back and Left held for a second restart the
   Kode Dot, whatever it runs.
+  The bottom button rings when it is let go after a hold, as a real one
+  measured with `tools/button_bench`.
 - **The Kode Dot's sound is its codec's data sheet, its speaker and its
   microphone.** Any library, or code that writes the ES8311's registers, gets
   what they do: which slot plays, the gains and volumes with their ramps, the

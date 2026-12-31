@@ -11,9 +11,9 @@
 
 mod aw86233;
 mod board;
+mod bottom;
 mod bq25896;
 mod cell;
-mod contacts;
 mod cst820;
 mod cw2217;
 mod es8311;
@@ -64,9 +64,6 @@ pub enum Event {
     Haptic { mv: u16, ma: u16, mg: u16, ms: u16 },
     /// A pin a chip drives on the P4, such as the expander's INT.
     Pin { pin: u8, level: bool },
-    /// A pin that goes to a level in so many microseconds, and from there
-    /// changes after each of these.
-    Pulse { pin: u8, level: bool, in_us: u64, widths_us: &'static [u32] },
     /// The BATFET opened on battery, or the cell ran flat: the board is off.
     PowerOff,
     /// The bottom button, held 16 s with no cable, took the power away for a

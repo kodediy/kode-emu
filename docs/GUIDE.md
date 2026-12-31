@@ -961,6 +961,13 @@ app without kode-sdk has to do, here as there:
 A restart of the P4 resets neither the expander nor, by itself, the screen: the picture
 stays until something pulls GPIO7 low.
 
+The buttons are as measured on a Kode Dot: their contacts do not bounce, but the
+bottom one's line rings when it is let go after a third of a second or more, up and down some
+fifteen times in up to 7 ms. An app that reads the expander itself has to wait for
+it to stay still; kode-sdk does. Each release rings as the next of eight recorded ones,
+so a test is the same in every run. The left one was not
+measured. The expander's INT tells of the ringing up to 1 ms late, and of fewer changes than a real one.
+
 The pins that the Kode Dot leaves unconnected are in the models too, for another board: the
 expander's RESET and ADDR, the screen's tearing effect line and its QSPI interface.
 

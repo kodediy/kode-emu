@@ -11,8 +11,8 @@
 //! defaults back, and it answers at 0x20.
 //!
 //! Where the data sheet does not say, or says two things:
-//! - The command byte has two bits that count, B1 and B0, and the rest are 0 in
-//!   its table: here the rest are not looked at, and it is told.
+//! - The command byte has two bits that count, B1 and B0. With any other set,
+//!   a real Kode Dot's does not acknowledge it, nor what comes after.
 //! - Nothing steps the register on: each byte more, read or written, is for the
 //!   same one, as in its figure 8-8.
 //! - The inversion is for "pins defined as inputs": an output reads as it is.
@@ -28,6 +28,7 @@ use crate::{Chip, Ctx, Event, BTN_BOT, BTN_DOWN, BTN_LEFT, BTN_RIGHT, BTN_UP, PI
 const REG_INPUT: u8 = 0;
 const REG_OUTPUT: u8 = 1;
 const REG_POLARITY: u8 = 2;
+const REG_CONFIG: u8 = 3;
 /// Which expander pin each button is on (kbsp_pins.h, KBSP_IOEXP_BIT_*).
 const BUTTON_BITS: [(u8, u8); 5] = [(BTN_BOT, 0), (BTN_UP, 1), (BTN_LEFT, 2), (BTN_DOWN, 3), (BTN_RIGHT, 4)];
 const BIT_IMU_INT1: u8 = 5;
@@ -36,8 +37,6 @@ const BIT_TP_INT: u8 = 6;
 const BIT_DSP_PWR: u8 = 7;
 /// What the pins read with nothing driving them: P7's pull-down.
 const AT_REST: u8 = !(1 << BIT_DSP_PWR);
-
-const COMMAND: &str = "its command byte has bits 7 to 2 set, which the data sheet keeps at 0";
 
 pub struct Tca6408a {
     out: u8,
@@ -53,22 +52,11 @@ pub struct Tca6408a {
     held: bool,
     /// ADDR is high.
     addr: bool,
-    said: Vec<&'static str>,
 }
 
 impl Default for Tca6408a {
     fn default() -> Self {
-        Tca6408a {
-            out: 0xFF,
-            pol: 0x00,
-            cfg: 0xFF,
-            pins: AT_REST,
-            seen: AT_REST,
-            int: None,
-            held: false,
-            addr: false,
-            said: vec![],
-        }
+        Tca6408a { out: 0xFF, pol: 0x00, cfg: 0xFF, pins: AT_REST, seen: AT_REST, int: None, held: false, addr: false }
     }
 }
 
@@ -86,20 +74,6 @@ impl Tca6408a {
             self.int = Some(level);
             ctx.events.push(Event::Pin { pin: PIN_IOEXP_INT, level });
         }
-    }
-
-    fn odd(&mut self, ctx: &mut Ctx, what: &'static str) {
-        if !self.said.contains(&what) {
-            self.said.push(what);
-            ctx.events.push(Event::Odd { chip: "TCA6408A", what });
-        }
-    }
-
-    fn register(&mut self, ctx: &mut Ctx, command: u8) -> u8 {
-        if command > 3 {
-            self.odd(ctx, COMMAND);
-        }
-        command & 3
     }
 
     /// Its RESET pin, held low or not. The Kode Dot has it pulled up.
@@ -169,7 +143,9 @@ impl Chip for Tca6408a {
     }
 
     fn write(&mut self, ctx: &mut Ctx, reg: u8, v: &[u8]) -> bool {
-        let reg = self.register(ctx, reg);
+        if reg > REG_CONFIG {
+            return false;
+        }
         for &b in v {
             match reg {
                 REG_INPUT => {} // "writes to this register have no effect"
@@ -183,7 +159,9 @@ impl Chip for Tca6408a {
     }
 
     fn read(&mut self, ctx: &mut Ctx, reg: u8, v: &mut [u8]) -> bool {
-        let reg = self.register(ctx, reg);
+        if reg > REG_CONFIG {
+            return false;
+        }
         if reg == REG_INPUT && !v.is_empty() {
             self.seen = self.levels();
         }

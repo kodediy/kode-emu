@@ -537,6 +537,14 @@ body:has(#library.held) #corner { display: none; }
 #sheet .tile small { font-size: 13px; color: var(--kode-text-muted); }
 #sheet .tile svg { flex: none; width: 16px; height: 16px; margin-top: 2px; fill: none; stroke: var(--kode-text-muted); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 #sheet .tile:hover svg { stroke: currentColor; }
+#sheet .used { display: flex; align-items: baseline; gap: 8px; }
+#sheet .used b { font-size: 34px; line-height: 1; font-weight: 700; }
+#sheet .used span, #sheet .spent small { color: var(--kode-text-muted); }
+#sheet .meter { height: 10px; margin: 14px 0 12px; border-radius: 99px; background: #19191914; overflow: hidden; }
+#sheet .meter i { display: block; height: 100%; border-radius: 99px; background: var(--kode-bold-yellow); }
+#sheet .spent small { display: block; font-size: 13px; }
+#sheet .do.end { justify-content: flex-end; }
+#sheet a.soft { color: inherit; text-decoration: none; }
 #sheet .do { display: flex; flex-wrap: wrap; gap: 10px; }
 #sheet .do > * { padding: 9px 16px; border-radius: 99px; font-weight: 600; }
 #sheet .go { background: var(--kode-bold-yellow); font-weight: 700; color: inherit; text-decoration: none; }

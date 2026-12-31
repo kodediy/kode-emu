@@ -154,6 +154,8 @@ change how kode-emu is used, and says so here.
   Kode Dot here and the window share that room. They stay on this computer
   until the person says otherwise.
 - "Upload to Kode" on each project of "My projects" is made, and off for now.
+- "My plan and usage" has a window here, for when Kode's cloud lets Kode Emu read
+  it. Until then it opens the web, as before.
 
 ### Changed
 

@@ -22,6 +22,7 @@ import { Project } from "./project.js";
 import { Sound } from "./sound.js";
 import { Stage } from "./stage.js";
 import { Projects } from "./projects.js";
+import { openPlan } from "./plan.js";
 import { Sheet } from "./sheet.js";
 import { settings } from "./settings.js";
 import { PARTS, load as things } from "./things.js";
@@ -288,6 +289,7 @@ account.askWhere = () => where.ask();
 view.account = account;
 const projects = new Projects(sheet, account, opener, now);
 account.onprojects = () => projects.open();
+account.onplan = (month) => openPlan(sheet, month);
 
 const seen = new Look(link, stage, world, now, () => $("status").hidden ? "" : $("status").textContent, shelf, code, board, objects);
 // For the person's list: as it stands when it has settled, with all of it in view.

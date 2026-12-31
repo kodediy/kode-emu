@@ -22,6 +22,7 @@ mod emu;
 mod engine;
 mod files;
 mod format;
+mod freed_i2c;
 mod github;
 mod install;
 mod installed;

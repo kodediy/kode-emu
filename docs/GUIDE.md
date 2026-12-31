@@ -462,9 +462,35 @@ changes, and its controls reach it as `part NAME input ...` on esp-emu's
 control port. A part goes in and out while the Kode Dot runs, as one would
 plug a sensor into a board that is on (esp-emu's `part NAME add` and
 `remove`); only a LED, which kode-emu reads off its pin itself, restarts it.
-A serial part
-reaches UART0 and UART1, the two esp-emu models; kodeOS's console is on the
-USB, so both are free.
+
+- **Serial parts** are heard and answer on any of the P4's five UARTs. esp-emu
+  joins its parts to UART0 and UART1; kode-emu does the other three itself
+  (`uarts.rs`), a few milliseconds late: a reading of nine bytes takes some 20.
+- **Touch pads.** IO8 to IO15 are the P4's touch channels 6 to 13, for an app
+  that uses its touch sensor (`touch_pads.rs`): `{"fingers": ["IO8", "IO12"]}`
+  on `/ws`, or as a step of a test, are the pads with a finger on them, and `[]`
+  none. How much a pad and a finger read is a guess (15 pF, and 8 more), as it
+  depends on what is wired there. Its water proofing and proximity modes are not
+  there.
+- **Turned round.** The Camera, Robotics and Maker modules fit both ways. `{"turned":
+  true}` turns what is on J3 round, and `false` back, on `/ws` or as a step; a
+  part's own `"turned": true` in a list does it from the start. 5 V, 3.3 V and ground
+  are in the same places; each line goes to the one across, IO8 to IO16, IO9 to
+  IO15, IO10 to IO18, IO11 to IO17, IO12 to IO20, IO13 to IO19 and IO14 to IO21. An
+  analog part that so ends on a pin with no ADC gives nothing there, and the console
+  says it. An I2C part answers on the pins of its own side only; an app that goes
+  back within a tenth of a second to pins it has already used may still find it on
+  the others. Mesh and F*CK do not fit turned round.
+- **Its 3.3 V** are on until the ESP32-C5 drives its IO5 low (kode-sdk's
+  `kode_pin_power_3v3`), and what lives off them goes: sensors do not answer, a
+  knob or an NTC gives 0 V, a screen goes dark, the camera stops. With them back
+  each starts again as if just plugged in. Servos, the Robotics' motors, a LED strip and
+  the CO₂ sensor live off 5 V. Not there: a module's pull-ups to 3.3 V still hold their
+  lines up, and the supply goes at once, with no slope. With `--no-wifi` there is no C5, and they
+  stay on.
+
+In a browser tab (`web-tab/`) there are no UART2 to UART4, touch pads,
+turning round nor 3.3 V off.
 
 kode-sdk's `expansion_io` takes EXP6 for a contact and EXP8 for a knob: a
 push button and a potentiometer there are what it reads.
@@ -749,8 +775,8 @@ maths against the compass's own formula.
 
 ## The USB cable
 
-The USB-C port is the P4's full-speed USB-OTG, modelled by esp-emu since
-1.3.0. The firmware's own TinyUSB runs on it, unchanged, in every binary: a
+The cable reaches the P4's full-speed USB-OTG, modelled by esp-emu since
+1.3.0, on whichever of its two connectors it is (below). The firmware's own TinyUSB runs on it, unchanged, in every binary: a
 `kode-emu build`, kodeOS's release, an app from the store (SD
 Reader, BadUSB, Air Mouse, Webcam). kode-emu is the computer on the other
 end of the cable (`crates/kode-emu/src/usbhost.rs`): it claims the port on
@@ -782,38 +808,57 @@ video is not shown); and pulling the cable out is the computer's side only,
 since esp-emu does not model VBUS on the port: the firmware sees the host
 stop talking, not the cable go.
 
-## The Kode Dot as the USB host
+## Its two USB connectors
 
-An app can also be the host, and read what is plugged into the USB-C
-(esp-emu 1.7.0; `usbc.rs`, `kodedot-usb`'s `gadget.rs`). Say what goes in
-with `{"usb_c": ...}`, on `/ws` or as a step of a test:
+The P4 has two USB controllers for the Kode Dot's two connectors, the USB-C
+(GPIO24 and GPIO25) and the four pads of the magnetic one (5 V, GPIO26, GPIO27 and
+ground). As it starts, the USB-C has the USB-Serial/JTAG, the console, and the
+magnetic connector the USB-OTG, that a dock's computer finds kodeOS's console on. An
+app may swap them. The page's cable, above, reaches the USB-OTG wherever it is. To say
+which connector, `{"usb_c": ...}` and `{"magnet": ...}`, on `/ws` or as a step
+of a test (`usbc.rs`):
 
-- `{"plug": "keyboard", "own_power": true}`, then `{"type": "hello"}`;
-- `{"plug": "mouse", "own_power": true}`, then `{"move": [20, -5],
-  "buttons": 1, "wheel": 0}`;
-- `{"plug": "drive", "own_power": true, "files": {"hello.txt": "hi"}}`: 1 GB,
-  FAT32, kept from one time to the next in `usb/drive.img`, beside the
-  microSD card;
-- `{"plug": "serial", "own_power": true, "echo": false}`, a CDC-ACM port, then
-  `{"send": "text"}`;
+- `{"plug": "computer"}`: 5 V, and a computer that finds the USB-OTG while it is
+  on that connector;
+- `{"plug": "charger"}`: 5 V alone;
+- something for an app that is the USB host (esp-emu 1.7.0, `kodedot-usb`'s `gadget.rs`):
+  - `{"plug": "keyboard", "own_power": true}`, then `{"type": "hello"}`;
+  - `{"plug": "mouse", "own_power": true}`, then `{"move": [20, -5],
+    "buttons": 1, "wheel": 0}`;
+  - `{"plug": "drive", "own_power": true, "files": {"hello.txt": "hi"}}`: 1 GB,
+    FAT32, kept from one time to the next in `usb/drive.img`, beside the
+    microSD card;
+  - `{"plug": "serial", "own_power": true, "echo": false}`, a CDC-ACM port, then
+    `{"send": "text"}`;
 - `null` takes it out.
 
 As on the board:
 
+- the app has to have its USB host on that connector's pins: `tools/usb_host_bench`
+  shows how it is moved to the USB-C, which takes the USB-Serial/JTAG off it. The
+  console says so of what is on the other one;
 - the USB-C gives no 5 V. What has no supply of its own (`own_power`, false
-  unless you say so) stays off, and the console says so;
+  unless you say so) stays off there, and the console says so;
+- the magnetic connector's 5 V are J3's: it gives them while there is a cable in the
+  USB-C or the app raises them from the battery, and what is on it needs no supply of its
+  own then;
+- 5 V that come in by it charge the battery as the USB-C's do. But with the USB-C's
+  in, the charger makes none from the battery; with the dock's, if it was already making them it
+  goes on, and does not charge until the app stops it;
 - it is full speed, 12 Mbit/s, on the P4's peripheral 1. The host library
   takes peripheral 0 unless told, which has no pins on the Kode Dot, and
   finds nothing;
-- it is one port: what goes in takes the computer's cable out, and the cable
-  takes it out.
+- each connector takes one thing at a time: what goes into the USB-C takes the
+  computer's cable out, and the cable takes it out;
+- its two pads are plain pins too: a part goes on them as `GPIO26` and `GPIO27`, or `D-`
+  and `D+`.
 
-What Kode Emu cannot see: the P4 starts with that controller on the magnetic
-pads (GPIO26/27), and the app has to move it to the USB-C (GPIO24/25), which
-takes the USB-Serial/JTAG console off it. esp-emu finds the device either way,
-so the console reminds you the first time. `tools/usb_host_bench` shows how it
-is done. No hubs, no webcams nor USB audio (isochronous). It has not been tried
-against a real Kode Dot.
+Not there: hubs, webcams and USB audio (isochronous); what an app sees when a
+cable is pulled, as esp-emu has no VBUS on its port; the console going away
+when the app moves it off the USB-C, or for nobody being there: Kode Emu always shows it; and two at
+once on the pads, a part and a USB device. It has not been tried against a real
+Kode Dot. With another debugger on esp-emu, or in a browser tab, Kode Emu cannot see
+which connector the app has its USB-OTG on, and takes it to be the right one.
 
 ## What is simulated, and what is not
 
@@ -841,7 +886,8 @@ against a real Kode Dot.
 | Console (USB-Serial/JTAG) | ✓ the terminal, the page and a serial port for kcli.py |
 | Wall clock (the P4's RTC) | ✓ set from the network, as on a board |
 | USB-OTG (dock port) | ✓ a device on a cable to a simulated computer: an app's TinyUSB runs as is, the page's "Computer (USB)" mounts its disk or reads its keyboard (below) |
-| Expansion header J3 | ✓ Espressif's virtual parts on the positions the page picks (below); a serial part reaches UART0 and UART1 only |
+| Expansion header J3 | ✓ Espressif's virtual parts and Kode's modules on the positions the page picks, either way round; the touch pads; its 3.3 V, that the C5 turns off (above) |
+| Magnetic connector | ✓ charges, gives 5 V, and its two pads are USB, a dock's or a host's, or plain pins (above) |
 
 With `kode-emu run`, what the project's app saves is kept, as on the board:
 its settings and files (the flash's `nvs` and `storage`), looked at every two

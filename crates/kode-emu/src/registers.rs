@@ -397,13 +397,13 @@ fn hear(mut from: TcpStream, to: &Sender<Event>) {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use std::net::TcpListener;
     use std::sync::{Arc, Mutex};
 
     /// A stub with some memory, that answers as esp-emu's; what it was told.
-    fn stub(at_stop: &'static str) -> (SocketAddr, Arc<Mutex<Vec<String>>>) {
+    pub fn stub(at_stop: &'static str) -> (SocketAddr, Arc<Mutex<Vec<String>>>) {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let at = l.local_addr().unwrap();
         let told = Arc::new(Mutex::new(vec![]));

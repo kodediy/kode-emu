@@ -9,7 +9,8 @@
 //!
 //! How the Kode Dot wires it, by Kode's own documentation: the cable's
 //! presence holds the OTG pin low, so there is no 5 V from the cell with it
-//! in; 590 ohm on ILIM; the pack's thermistor on TS; the bottom button on
+//! in; the magnetic connector's 5 V are its VBUS too, with nothing between
+//! them, so a dock's charge it and its own come out there; 590 ohm on ILIM; the pack's thermistor on TS; the bottom button on
 //! QON; and INT, STAT and PG go nowhere. The cable is a computer's port here:
 //! 5 V, and 500 mA by PSEL.
 //!
@@ -341,8 +342,15 @@ impl Bq25896 {
         now | if self.over { BAT_FAULT } else { 0 }
     }
 
-    /// The cable goes in or out.
-    pub fn cable(&mut self, ctx: &mut Ctx, usb: bool) {
+    /// Somebody gives it 5 V: the cable, or a dock on the magnetic connector,
+    /// unless it is raising them itself, and then it cannot tell.
+    fn given(&self, ctx: &Ctx) -> bool {
+        ctx.battery.usb || ctx.magnet && !self.boosting
+    }
+
+    /// The cable, or a dock, goes in or out.
+    pub fn cable(&mut self, ctx: &mut Ctx) {
+        let usb = self.given(ctx);
         if usb == self.good_at.is_some() {
             return;
         }
@@ -390,6 +398,8 @@ impl Bq25896 {
             ctx.events.push(Event::PowerCycle);
         }
         self.settle(ctx);
+        // Its own 5 V down with a dock on: it sees the dock's now.
+        self.cable(ctx);
     }
 
     /// What follows from its registers, the cable and the cell as they are.
@@ -555,7 +565,7 @@ impl Bq25896 {
             // A conversion under way goes on, whatever is written.
             0x02 if was & 0xC0 != 0 && self.converts.is_some() => self.reg[reg] |= was & 0x80,
             0x03 if v & 0x40 != 0 => self.host = Some(now),
-            0x03 if v & 0x20 != 0 && self.good_at.is_some() => self.odd(ctx, CABLE),
+            0x03 if v & 0x20 != 0 && ctx.battery.usb => self.odd(ctx, CABLE),
             0x06 if v >> 2 > DEFAULTS[0x06] >> 2 => self.odd(ctx, OVER),
             0x07 => {
                 if (v ^ was) & 0x30 != 0 {
@@ -585,7 +595,7 @@ impl Chip for Bq25896 {
 
     fn reset(&mut self, ctx: &mut Ctx) {
         *self = Self::default();
-        self.good_at = ctx.battery.usb.then_some(ctx.cell.clock_us);
+        self.good_at = self.given(ctx).then_some(ctx.cell.clock_us);
         self.settle(ctx);
     }
 

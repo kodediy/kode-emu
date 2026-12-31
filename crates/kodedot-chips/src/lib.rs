@@ -205,6 +205,8 @@ pub struct Ctx {
     pub now_us: u64,
     pub battery: Battery,
     pub cell: Cell,
+    /// The magnetic connector has 5 V from outside: a dock's.
+    pub magnet: bool,
     /// What J3 takes from its 5 V, in mA.
     pub five_volts_ma: f64,
     /// What is taken from the board's own supply (SYS), over what the board

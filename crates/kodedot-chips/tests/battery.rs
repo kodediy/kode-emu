@@ -544,3 +544,29 @@ fn the_cell_reads_as_the_slider_on_kodeos_curve() {
     }
     assert!(bad.is_empty(), "slider %, mV, mA, kodeOS shows: {bad:?}");
 }
+
+#[test]
+fn a_dock_on_the_magnetic_connector_charges_unless_the_charger_makes_the_5_v() {
+    let mut b = Bench::new(50, false);
+    b.bits(0x03, 0x10, 0x10); // CHG_CONFIG
+    assert!(!b.board.five_volts() && b.charge() == 0);
+    b.board.set_magnet(true);
+    b.wait(1.0);
+    assert!(b.board.five_volts());
+    assert_eq!(b.get(BQ, 0x0B) >> 2 & 1, 1, "power good");
+    assert_eq!(b.charge(), 2);
+    b.bits(0x03, 0x20, 0x20);
+    b.wait(1.0);
+    assert_eq!(b.get(BQ, 0x0B) >> 5, 1, "it is given 5 V: it makes none");
+    // Off the dock, it makes them; and back on it, it goes on.
+    b.board.set_magnet(false);
+    b.wait(1.0);
+    assert_eq!(b.get(BQ, 0x0B) >> 5, 7);
+    b.board.set_magnet(true);
+    b.wait(1.0);
+    assert_eq!(b.get(BQ, 0x0B) >> 5, 7);
+    assert_eq!(b.charge(), 0);
+    b.bits(0x03, 0x20, 0);
+    b.wait(1.0);
+    assert_eq!((b.get(BQ, 0x0B) >> 5, b.charge()), (1, 2), "and charges once it stops");
+}

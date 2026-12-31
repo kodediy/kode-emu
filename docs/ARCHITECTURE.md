@@ -51,6 +51,11 @@ Only who carries the messages changes.
 - The USB computer (`kodedot-usb`) runs on a thread of its own, on the
   system's clock.
 - esp-emu loads the `.wasm` parts itself (`--cosim-board`).
+- What esp-emu lacks of the P4 is done over its debugger port (`--gdb`), which takes
+  one client: `registers.rs` holds it, and lends it to `uarts.rs` (parts on
+  UART2 to UART4), `touch_pads.rs` (the touch sensor, whose registers it answers from
+  a handler of its own in the chip), `freed_i2c.rs` (pins an app has taken its I2C
+  off) and `usbc.rs` (which connector the USB-OTG is on).
 
 ## In a browser tab
 

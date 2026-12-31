@@ -174,7 +174,7 @@ impl Line {
     fn turn(&mut self, chip: &Chip) -> io::Result<()> {
         let (hears, talks, was) = (self.hears, self.talks, self.on);
         self.turns = self.turns.wrapping_add(1);
-        let anyway = self.turns % ANYWAY == 0;
+        let anyway = self.turns.is_multiple_of(ANYWAY);
         let mut for_app = std::mem::take(&mut *self.said.lock().unwrap_or_else(PoisonError::into_inner));
         // No more at once than a receiver holds: the app has to empty it.
         let left = for_app.split_off(for_app.len().min(DEEP - 8));

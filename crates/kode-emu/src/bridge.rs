@@ -18,11 +18,12 @@
 //! `{"usb_c": {"plug": "keyboard" | "mouse" | "drive" | "serial", "own_power": bool} | null}`
 //! (what is plugged into the USB-C for an app that is the USB host, or taken
 //! out) and a hand on it, `{"usb_c": {"type": "..."}}` ([`crate::usbc`]),
+//! `{"magnet": ...}`, the same on the magnetic connector, and on either `"computer"` or `"charger"`,
 //! `{"fingers": ["IO8", ...]}` (the pins of J3 with a finger on them now, of those that feel one),
 //! `{"ble": {"cmd": "scan" | "connect" | ...}}` (the Bluetooth phone, [`crate::ble`]),
 //! `{"j3": [{"name", "kind", "pins": {PIN: position}}]}` (what is plugged into
 //! the expansion header, [`crate::parts`]) and `{"part": {"name", "input"}}`
-//! (a person's hand on one of those parts).
+//! (a person's hand on one of those parts), and `{"turned": bool}` (the module on it the other way round).
 //! BOT and PAD_LEFT held together for [`RESET_HOLD`] reset the chip, as the
 //! board's reset circuit does.
 //!
@@ -32,7 +33,7 @@
 //! `{"state": ..., "detail": ..., "crash": ...}`, `{"crash": {...}}` (crash.rs), `{"battery": {...}}`, `{"sd": bool}`,
 //! `{"ir": {"sent": {...}}}` (what an app sent through the infrared),
 //! `{"ir": {"came": {"heard": true} | {"wrong": "..."}}}` (what came of a remote's),
-//! `{"usb_c": {"plug", "own_power", "in_use"} | null}`,
+//! `{"usb_c": {"plug", "own_power", "in_use"} | null}`, and `{"magnet": ...}`,
 //! `{"j3_catalogue": {...}}`, `{"j3": [...]}`, `{"part_state": {NAME: {...}}}`
 //! and `{"part_render": {"name", "hex"}}` (what J3's parts show and draw).
 //!
@@ -64,6 +65,7 @@ use crate::installed::{self, Places, Request};
 use crate::proto;
 use crate::sdcard::Card;
 use crate::serial::Serial;
+use crate::usbc::{Place, What};
 use crate::usbhost::{Cmd as UsbCmd, UsbHost};
 
 pub const W: usize = 410;
@@ -278,6 +280,8 @@ pub const NO_ELF: &str = "nothing can be measured of this app: its .elf, which i
 /// How often what the app saves is looked at: under 2 ms each time.
 const SAVED_EVERY: Duration = Duration::from_secs(2);
 /// How often J3's parts are asked what they show.
+/// How often what is in the USB connectors is looked at.
+const PORTS_POLL: Duration = Duration::from_millis(100);
 const PART_POLL: Duration = Duration::from_millis(200);
 /// How long esp-emu has to answer a `part` command.
 const PART_WAIT: Duration = Duration::from_secs(2);
@@ -467,13 +471,9 @@ struct State {
     motion: Motion,
     /// What is held to the two antennas: a new board is told it at boot.
     held: Held,
-    /// What is plugged into the USB-C: a new board boots with it. And what
-    /// it is doing, for the pages.
-    usb_c: Option<(crate::usbc::Thing, crate::usbc::Shown)>,
-    /// …in the running board's port; None while it is off or has no supply.
-    in_port: Option<crate::usbc::Plugged>,
-    /// A person has been told what of it only a real Kode Dot shows.
-    usb_c_pads_said: bool,
+    /// What is in the USB-C and on the magnetic connector, by [`Place`]: a new
+    /// board boots with it.
+    ports: [Port; 2],
     pages: HashMap<u64, Page>,
     recent: VecDeque<String>,
     join: AutoJoin,
@@ -503,6 +503,29 @@ struct State {
     straight: bool,
     /// Why what the servos move is not on the table, or the app not in it.
     wrong: Vec<String>,
+}
+
+/// One of the two USB connectors, and what is in it.
+#[derive(Default)]
+struct Port {
+    /// What was plugged in, and what it is doing, for the pages.
+    thing: Option<(crate::usbc::Thing, crate::usbc::Shown)>,
+    /// …in the running board's USB-OTG: None while it is off or does not reach it.
+    live: Option<crate::usbc::Plugged>,
+    /// Why it is not there, as last said.
+    why: Option<String>,
+    /// esp-emu did not take it: not asked again.
+    refused: bool,
+}
+
+impl Port {
+    fn shown(&mut self) -> Option<&mut crate::usbc::Shown> {
+        self.thing.as_mut().map(|(_, s)| s)
+    }
+
+    fn json(&self) -> Value {
+        json!(self.thing.as_ref().map(|(_, s)| s.json()))
+    }
 }
 
 /// One pin kode-emu reads for its own parts: what the firmware drives on it.
@@ -652,23 +675,52 @@ impl State {
         all
     }
 
-    /// What is in the USB-C, to every page.
-    fn say_usb_c(&mut self) {
-        let j = json!({"usb_c": self.usb_c.as_ref().map(|(_, s)| s.json())});
-        self.broadcast_json(j);
+    fn port(&mut self, at: Place) -> &mut Port {
+        &mut self.ports[at as usize]
     }
 
-    /// Whatever is in the USB-C, out.
-    fn usb_c_out(&mut self) {
-        self.in_port = None;
-        if self.usb_c.take().is_some() {
-            self.say_usb_c();
+    /// What is in the USB-C or on the magnetic connector, to every page.
+    fn say_port(&mut self, at: Place) {
+        let shown = self.port(at).json();
+        self.broadcast_json(json!({ at.key(): shown }));
+    }
+
+    /// Whatever is there, out, and the 5 V it gave.
+    fn port_out(&mut self, at: Place) {
+        let port = std::mem::take(self.port(at));
+        if let Some((thing, _)) = &port.thing {
+            self.say_port(at);
+            if thing.what.feeds() {
+                self.set_fed(at, false);
+            }
+        }
+    }
+
+    /// 5 V come in by @at, or no longer do.
+    fn set_fed(&mut self, at: Place, on: bool) {
+        match at {
+            Place::Magnet => {
+                if let Some(emu) = &self.emu {
+                    emu.input(Input::Magnet(on));
+                }
+            }
+            Place::UsbC if self.battery.usb != on => {
+                self.battery.usb = on;
+                let b = self.battery;
+                self.broadcast_json(json!({"battery": battery_json(&b)}));
+                if let Some(emu) = &self.emu {
+                    emu.input(Input::Battery(b));
+                }
+            }
+            Place::UsbC => {}
         }
     }
 
     fn send_battery(&self) {
         if let Some(emu) = &self.emu {
             emu.input(Input::Battery(self.battery));
+            let dock = &self.ports[Place::Magnet as usize].thing;
+            emu.input(Input::Magnet(dock.as_ref().is_some_and(|(t, _)| t.what.feeds())));
             emu.input(Input::Motion(self.motion));
             emu.input(Input::Rfid(self.held.rfid.0.clone()));
             emu.input(Input::Nfc(self.held.nfc.0.clone()));
@@ -834,6 +886,10 @@ pub struct Bridge {
     /// Whether esp-emu has the parts that live off J3's 3.3 V plugged in;
     /// held while parts go in and out.
     j3_fed: tokio::sync::Mutex<bool>,
+    wiring_usb: tokio::sync::Mutex<()>,
+    /// The connector where the computer that [`UsbHost`] is is plugged in, if a
+    /// message put it in one; the page's own cable is in neither.
+    cabled: Mutex<Option<Place>>,
     /// The firmware it boots, and the ELF esp-emu reads backtraces with:
     /// a project's app's, which Run replaces (esp-emu takes it at its next
     /// launch, and uses it only while that app runs).
@@ -933,9 +989,7 @@ impl Bridge {
                 battery: Battery::default(),
                 motion: Motion::default(),
                 held: Held::default(),
-                usb_c: None,
-                in_port: None,
-                usb_c_pads_said: false,
+                ports: Default::default(),
                 pages: HashMap::new(),
                 recent: VecDeque::new(),
                 join: AutoJoin::default(),
@@ -956,6 +1010,8 @@ impl Bridge {
             powering: tokio::sync::Mutex::new(()),
             rebuilding: tokio::sync::Mutex::new(()),
             j3_fed: tokio::sync::Mutex::new(true),
+            wiring_usb: tokio::sync::Mutex::new(()),
+            cabled: Mutex::new(None),
             line_watch: Mutex::new(vec![]),
             room: Default::default(),
             ble_watch: Mutex::new(vec![]),
@@ -1191,7 +1247,6 @@ impl Bridge {
         };
         self.lock().emu = Some(emu.clone());
         self.start_usb();
-        self.plug_usb_c().await;
         self.spawn_chips(emu.clone(), wiring.chips);
         self.spawn_parts(emu.clone());
         let me = self.clone();
@@ -1202,6 +1257,7 @@ impl Bridge {
         });
         self.set_state("running", "");
         self.lock().send_battery();
+        self.spawn_ports(emu.clone());
         self.keep_saving(emu.clone());
         self.install_project_app(emu, flash, installed);
         Ok(())
@@ -1828,11 +1884,12 @@ impl Bridge {
                 return;
             }
             st.mic = None;
-            st.in_port = None;
-            if let Some((_, s)) = &mut st.usb_c {
-                s.in_use = false;
+            for at in Place::ALL {
+                let port = st.port(at);
+                (port.live, port.why, port.refused) = (None, None, false);
+                port.shown().iter_mut().for_each(|s| s.in_use = false);
+                st.say_port(at);
             }
-            st.say_usb_c();
             if let Some(u) = self.usb.get() {
                 u.rebooted();
             }
@@ -1971,7 +2028,9 @@ impl Bridge {
         page.put(Msg::Text(json!({"j3": j3_json(&st.j3)}).to_string()));
         page.put(Msg::Text(st.held.said("nfc").to_string()));
         page.put(Msg::Text(st.held.said("rfid").to_string()));
-        page.put(Msg::Text(json!({"usb_c": st.usb_c.as_ref().map(|(_, s)| s.json())}).to_string()));
+        for at in Place::ALL {
+            page.put(Msg::Text(json!({ at.key(): st.ports[at as usize].json() }).to_string()));
+        }
         if !st.part_state.is_empty() {
             page.put(Msg::Text(json!({"part_state": st.part_state}).to_string()));
         }
@@ -2037,9 +2096,10 @@ impl Bridge {
             let had = st.battery.usb;
             if let Some(Input::Battery(b)) = input {
                 st.battery = b;
-                if b.usb {
-                    // A cable goes in: what was in the port is out.
-                    st.usb_c_out();
+                // A cable goes in, or out: what was in the port is out.
+                if st.port(Place::UsbC).thing.as_ref().is_some_and(|(t, _)| t.what.feeds() != b.usb) {
+                    *st.port(Place::UsbC) = Port::default();
+                    st.say_port(Place::UsbC);
                 }
                 st.broadcast_json(json!({"battery": battery_json(&b)}));
             }
@@ -2353,106 +2413,172 @@ impl Bridge {
         st.broadcast_json(said);
     }
 
-    /// Something into the USB-C, out of it, or a hand on what is in.
-    async fn usb_c(self: &Arc<Self>, asked: crate::usbc::Asked) {
+    /// Something into the USB-C or onto the magnetic connector, out of it, or
+    /// a hand on what is there.
+    async fn usb_at(self: &Arc<Self>, at: Place, asked: crate::usbc::Asked) {
         use crate::usbc::{Asked, Shown};
         match asked {
-            Asked::Out => self.lock().usb_c_out(),
+            Asked::Out => self.lock().port_out(at),
             Asked::Do(act) => {
-                let done = self.lock().in_port.as_ref().map(|p| p.act(act));
+                let done = self.lock().port(at).live.as_ref().map(|p| p.act(act));
                 if done.is_none() {
-                    self.line("[kode-emu] USB-C: there is nothing in it that is on");
+                    self.line(&format!("[kode-emu] {}: there is nothing in it that is on", at.name()));
                 }
+                return;
             }
             Asked::In(thing) => {
-                // One port: the cable to a computer or a charger is out.
-                if let Some(u) = self.usb.get() {
+                let feeds = thing.what.feeds();
+                let beside = at == Place::Magnet && thing.what == What::Charger;
+                let off = {
+                    let mut st = self.lock();
+                    st.port_out(at);
+                    let shown = Shown::of(&thing);
+                    *st.port(at) = Port { thing: Some((thing, shown)), ..Port::default() };
+                    st.say_port(at);
+                    // One port: the USB-C's cable to a computer or a charger is out.
+                    if feeds || at == Place::UsbC {
+                        st.set_fed(at, feeds);
+                    }
+                    st.state == "off"
+                };
+                // The page's own cable is out, then: what is where is said now.
+                let own = self.cabled.lock().unwrap_or_else(PoisonError::into_inner).is_none();
+                if let Some(u) = self.usb.get().filter(|_| own && !beside) {
                     u.command(UsbCmd::Unplug);
                 }
-                {
-                    let mut st = self.lock();
-                    st.usb_c_out();
-                    if st.battery.usb {
-                        st.battery.usb = false;
-                        let b = st.battery;
-                        st.broadcast_json(json!({"battery": battery_json(&b)}));
-                        if let Some(emu) = &st.emu {
-                            emu.input(Input::Battery(b));
-                        }
-                    }
-                    let shown = Shown::of(&thing);
-                    st.usb_c = Some((thing, shown));
-                    st.say_usb_c();
+                if feeds && off {
+                    self.power_on_from_page().await;
                 }
-                self.plug_usb_c().await;
+            }
+        }
+        self.wire_usb().await;
+    }
+
+    /// What is in the two USB connectors reaches the P4's USB-OTG while that
+    /// is on its pins and what has no supply of its own finds 5 V there:
+    /// looked at as long as @emu runs.
+    fn spawn_ports(self: &Arc<Self>, emu: Arc<Emu>) {
+        let me = self.clone();
+        tokio::spawn(async move {
+            loop {
+                if !me.lock().emu.as_ref().is_some_and(|e| Arc::ptr_eq(e, &emu)) {
+                    return;
+                }
+                me.wire_usb().await;
+                tokio::time::sleep(PORTS_POLL).await;
+            }
+        });
+    }
+
+    async fn wire_usb(self: &Arc<Self>) {
+        let _one = self.wiring_usb.lock().await;
+        let (emu, things) = {
+            let st = self.lock();
+            let things = st.ports.each_ref().map(|p| p.thing.as_ref().map(|(t, _)| t.clone()));
+            (st.running_emu().cloned(), things)
+        };
+        // Only while there is something: to look stops the P4 for a millisecond.
+        let otg = match &emu {
+            Some(e) if things.iter().any(Option::is_some) => {
+                let e = e.clone();
+                tokio::task::spawn_blocking(move || e.otg_on()).await.ok().flatten()
+            }
+            _ => None,
+        };
+        let raised = emu.as_ref().and_then(|e| e.board()).is_some_and(|b| b.power().five_volts);
+        let (mut gadgets, mut cable) = (vec![], None);
+        for (at, thing) in Place::ALL.into_iter().zip(things) {
+            let Some(thing) = thing else { continue };
+            let reached = otg.is_none_or(|o| o == at);
+            if thing.what == What::Computer {
+                cable = reached.then_some(at);
+            }
+            if thing.what.feeds() {
+                continue;
+            }
+            let name = thing.name();
+            let why = if !thing.own_power && at == Place::UsbC {
+                Some(format!(
+                    "the {name} stays off: the Kode Dot's USB-C gives no 5 V, and it has no supply of its own"
+                ))
+            } else if !thing.own_power && !raised {
+                Some(format!("the {name} is off: there are no 5 V there now, and it has no supply of its own"))
+            } else if !reached {
+                let on = if at == Place::UsbC { Place::Magnet } else { Place::UsbC };
+                Some(format!("the {name} is on, and the app has its USB host on the {}'s pins", on.name()))
+            } else {
+                None
+            };
+            let mut st = self.lock();
+            let port = st.port(at);
+            if why.is_some() && port.live.take().is_some() {
+                port.shown().iter_mut().for_each(|s| s.in_use = false);
+                st.say_port(at);
+            }
+            let port = st.port(at);
+            let new = why.is_some() && port.why != why;
+            port.why.clone_from(&why);
+            let there = port.live.is_some() || port.refused;
+            drop(st);
+            match why {
+                Some(why) if new => self.line(&format!("[kode-emu] {}: {why}", at.name())),
+                None if !there => gadgets.push((at, thing)),
+                _ => {}
+            }
+        }
+        let was = std::mem::replace(&mut *self.cabled.lock().unwrap_or_else(PoisonError::into_inner), cable);
+        if let Some(u) = self.usb.get().filter(|_| was != cable) {
+            u.command(if cable.is_some() { UsbCmd::Plug } else { UsbCmd::Unplug });
+        }
+        for (at, thing) in gadgets {
+            if let Some(emu) = &emu {
+                self.plug_in(emu, at, thing).await;
             }
         }
     }
 
-    /// What is to be in the USB-C, into the running board's port, if it has
-    /// a supply of its own.
-    async fn plug_usb_c(self: &Arc<Self>) {
-        let (thing, emu) = {
-            let st = self.lock();
-            match (&st.usb_c, &st.emu) {
-                (Some((t, _)), Some(e)) => (t.clone(), e.clone()),
-                _ => return,
-            }
-        };
-        let name = thing.name();
-        if !thing.own_power {
-            self.line(&format!(
-                "[kode-emu] USB-C: the {name} stays off: the Kode Dot's USB-C gives no 5 V, and it has no supply of its own"
-            ));
-            return;
-        }
+    /// @thing, which has its supply, into the running board's port.
+    async fn plug_in(self: &Arc<Self>, emu: &Arc<Emu>, at: Place, thing: crate::usbc::Thing) {
         let me = Arc::downgrade(self);
         let sink: crate::usbc::Sink = Arc::new(move |n| {
             if let Some(me) = me.upgrade() {
-                me.usb_c_said(&n);
+                me.usb_said(at, &n);
             }
         });
         let (cosim, what) = (emu.cosim.clone(), thing.what.clone());
-        let done = tokio::task::spawn_blocking(move || crate::usbc::Plugged::plug(&cosim, &what, sink)).await;
-        match done {
-            Ok(Ok(p)) => {
-                let mut st = self.lock();
-                // Unless it was taken out, or the board went, meanwhile.
-                if st.usb_c.as_ref().is_some_and(|(t, _)| *t == thing)
-                    && st.emu.as_ref().is_some_and(|e| Arc::ptr_eq(e, &emu))
-                {
-                    st.in_port = Some(p);
-                }
+        let done = tokio::task::spawn_blocking(move || crate::usbc::Plugged::plug(&cosim, at, &what, sink)).await;
+        let done = done.unwrap_or_else(|e| Err(std::io::Error::other(e)));
+        let failed = {
+            let mut st = self.lock();
+            // Unless it was taken out, or the board went, meanwhile.
+            let same = st.emu.as_ref().is_some_and(|e| Arc::ptr_eq(e, emu));
+            let port = st.port(at);
+            if !same || port.thing.as_ref().is_none_or(|(t, _)| *t != thing) {
+                return;
             }
-            Ok(Err(e)) => self.line(&format!("[kode-emu] USB-C: the {name} did not go in: {e}")),
-            Err(e) => self.line(&format!("[kode-emu] USB-C: {e}")),
+            port.refused = done.is_err();
+            done.map(|p| port.live = Some(p)).err()
+        };
+        if let Some(e) = failed {
+            self.line(&format!("[kode-emu] {}: the {} did not go in: {e}", at.name(), thing.name()));
         }
     }
 
-    /// What is in the USB-C did something.
-    fn usb_c_said(&self, n: &kodedot_usb::gadget::News) {
+    /// What is in the port @at did something.
+    fn usb_said(&self, at: Place, n: &kodedot_usb::gadget::News) {
         use kodedot_usb::gadget::News;
-        let (name, first) = {
+        let name = {
             let mut st = self.lock();
-            let Some((_, shown)) = &mut st.usb_c else { return };
+            let Some(shown) = st.port(at).shown() else { return };
             shown.heard(n);
             let name = shown.name;
-            st.say_usb_c();
-            let first = matches!(n, News::InUse(true)) && !std::mem::replace(&mut st.usb_c_pads_said, true);
-            (name, first)
+            st.say_port(at);
+            name
         };
         match n {
             News::InUse(on) => {
-                self.line(&format!(
-                    "[kode-emu] USB-C: the {name} is {}",
-                    if *on { "in use" } else { "no longer in use" }
-                ));
-                if first {
-                    // esp-emu's host finds it whichever pads it is on.
-                    self.line(
-                        "[kode-emu] USB-C: on a real Kode Dot the app also has to move the USB host from the magnetic pads to the USB-C (GPIO24/25); Kode Emu cannot see whether it does",
-                    );
-                }
+                let how = if *on { "in use" } else { "no longer in use" };
+                self.line(&format!("[kode-emu] {}: the {name} is {how}", at.name()));
             }
             News::Serial(b) => {
                 self.note("usb_serial", json!({"said": String::from_utf8_lossy(b)}));
@@ -2979,10 +3105,11 @@ impl Bridge {
             let on = truthy(on) && st.state == "running";
             st.set_mic(on);
         }
-        if let Some(c) = j.get("usb_c") {
-            match crate::usbc::Asked::from_json(c) {
-                Ok(asked) => self.usb_c(asked).await,
-                Err(e) => self.line(&format!("[kode-emu] USB-C: {e}")),
+        for at in Place::ALL {
+            match j.get(at.key()).map(crate::usbc::Asked::from_json) {
+                Some(Ok(asked)) => self.usb_at(at, asked).await,
+                Some(Err(e)) => self.line(&format!("[kode-emu] {}: {e}", at.name())),
+                None => {}
             }
         }
         if let Some(pins) = j.get("fingers") {
@@ -2994,7 +3121,16 @@ impl Bridge {
         }
         if let Some(c) = j.get("usb").and_then(UsbCmd::from_json) {
             if matches!(c, UsbCmd::Plug) {
-                self.lock().usb_c_out();
+                // This cable reaches the USB-OTG wherever the app has it.
+                *self.cabled.lock().unwrap_or_else(PoisonError::into_inner) = None;
+                let mut st = self.lock();
+                for at in Place::ALL {
+                    if st.port(at).thing.as_ref().is_some_and(|(t, _)| t.what != What::Charger) {
+                        let feeds = st.battery.usb;
+                        st.port_out(at);
+                        st.set_fed(Place::UsbC, feeds);
+                    }
+                }
             }
             if let Some(u) = self.usb.get() {
                 u.command(c);

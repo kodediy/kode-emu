@@ -181,7 +181,14 @@ impl Board {
     pub fn set_battery(&mut self, battery: Battery) {
         self.ctx.battery = Battery { percent: battery.percent.min(100), ..battery };
         self.ctx.cell.set(self.ctx.battery.percent);
-        self.bq25896.cable(&mut self.ctx, battery.usb);
+        self.bq25896.cable(&mut self.ctx);
+        self.bq25896.step(&mut self.ctx, 0);
+    }
+
+    /// 5 V come in by the magnetic connector, or no longer do.
+    pub fn set_magnet(&mut self, on: bool) {
+        self.ctx.magnet = on;
+        self.bq25896.cable(&mut self.ctx);
         self.bq25896.step(&mut self.ctx, 0);
     }
 
@@ -233,9 +240,10 @@ impl Board {
         self.ctx = ctx;
     }
 
-    /// Whether J3 has its 5 V: from the USB cable, or raised from the cell.
+    /// Whether J3 and the magnetic connector have their 5 V, which are the same:
+    /// from the USB cable, from a dock, or raised from the cell.
     pub fn five_volts(&self) -> bool {
-        self.ctx.battery.usb || self.bq25896.boosts()
+        self.ctx.battery.usb || self.ctx.magnet || self.bq25896.boosts()
     }
 
     /// What the motion sensors measure, as the page sets it.

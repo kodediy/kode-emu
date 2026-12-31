@@ -288,6 +288,10 @@ change how kode-emu is used, and says so here.
 
 ### Fixed
 
+- **Moving or tilting the Kode Dot no longer puts its board through the wires.** They
+  went round where it had been when they were laid. Now they go round it wherever it
+  is, give more length if it is taken away, and are laid again where it is left if
+  they do not lie well there.
 - **A Kode Dot no longer crashes now and then as it starts** ("Cache error"): Kode Emu
   read the app's code while the app had its flash out of reach.
 - **The links to the web open in the app**, in the person's own browser: "My plan

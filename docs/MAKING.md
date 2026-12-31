@@ -401,8 +401,8 @@ MuJoCo's own format, in metres, kilograms and radians, z up.
   the motor towards -z. Servo: its bottom, the shaft towards z, the cable towards -y.
 - **The wires lay themselves.** Each connection of `circuit.json` between a
   part and the module is drawn, those of a part side by side, round whatever is
-  in the way, moving pieces too, and loose enough for them to move. Do not draw
-  them. All they need is where they leave the part: the
+  in the way, moving pieces and the Kode Dot in a hand too, and loose enough for
+  them to move. Do not draw them. All they need is where they leave the part: the
   library knows it. The stand-in sensors are drawn from a mesh of the project's
   called as the part, `line-sensor.stl`.
   A wire between two parts is not drawn yet.

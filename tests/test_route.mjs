@@ -14,7 +14,7 @@ const ribbon = (a, outA, b, outB, more) => {
   return { a, outA, longA: 0, b, outB, longB: 0, wires, via: [], moves: false, ends: { A: row(a), B: row(b), outA, outB, longA: 0, longB: 0 }, ...more };
 };
 /** The ribbons as they are drawn, from what route gives. */
-const drawn = (ribbons, { paths, rolls }) => ribbons.map((r, i) => { const p = paths[i], each = long(p) / (p.length - 1); return { ends: r.ends, each, s: strands(p, r.ends, each, rolls[i]) }; });
+const drawn = (ribbons, { paths, rolls }) => ribbons.map((r, i) => { const p = paths[i], each = long(p) / (p.length - 1); return { ends: r.ends, each, s: strands(p, r.ends, rolls[i], [], 60) }; });
 /** A wall across the way, 6 mm thick, with an opening of @w by @h in the middle, 20 mm up. */
 const wall = (w, h) => [box([-3, -70, 0], [3, -w / 2, 90]), box([-3, w / 2, 0], [3, 70, 90]), box([-3, -w / 2, 0], [3, w / 2, 20]), box([-3, -w / 2, 20 + h], [3, w / 2, 90])];
 /** Four ribbons from one side of it to the other, each to the other end of the row: they have to cross. */
@@ -27,7 +27,7 @@ test("a wire goes round a piece, and never through it, not even inside it", () =
   const { paths: [p] } = run([ribbon([-40, 0, 20], [1, 0, 0], [40, 0, 20], [-1, 0, 0])], [box([-8, -30, 0], [8, 30, 60])]);
   assert.ok(!p.some((q) => isIn(q, [-8, -30, 0], [8, 30, 60])), "it is outside");
   assert.ok(long(p) > 95 && long(p) < 160, `round it, and no further: ${long(p)}`);
-  assert.deepEqual([p[0], p.at(-1)].map((q) => q.map(Math.round)), [[-40, 0, 20], [40, 0, 20]]);
+  assert.deepEqual([p[0], p.at(-1)].map((q) => q.map((v) => Math.round(v) + 0)), [[-40, 0, 20], [40, 0, 20]]);
 });
 
 test("out of a shell by the only side it has open", () => {

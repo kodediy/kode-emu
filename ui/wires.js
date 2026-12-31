@@ -5,7 +5,7 @@
 // The wires of a part go side by side, and apart only where they connect.
 
 import * as THREE from "three";
-import { apart, crossings, Grid, hang, inside, long, PITCH, R, strands } from "./route.js";
+import { apart, crossings, even, Grid, hang, inside, knots, long, PITCH, R, strands } from "./route.js";
 import { RoundedBoxGeometry } from "./vendor/RoundedBoxGeometry.js";
 
 const V = (...a) => new THREE.Vector3(...a), M = () => new THREE.Matrix4();
@@ -16,7 +16,10 @@ const PLUGS = { servo: { plug: "row" }, "motor A": { out: [0, 0, -1] }, "motor B
 /** A plug on a header's pin, or in a socket. */
 const PLUG = 14;
 /** The sides of a wire as it is drawn. */
-const SIDES = 7;
+const SIDES = 12;
+/** The pieces it is drawn in between two points of its way. */
+const FINE = 3;
+const ROUND = Array.from({ length: SIDES }, (_, i) => [Math.cos(i / SIDES * 2 * Math.PI), Math.sin(i / SIDES * 2 * Math.PI)]);
 const COLOURS = { power: "#D8262C", ground: "#2A2523", servo: "#FF9A1F", brown: "#5A3A22", more: ["#F4C430", "#3FA65A", "#2F7DD1", "#EDEBE4", "#8E5BB5", "#FF9A1F"] };
 const POWER = /^(5V|3V3|3\.3V|VCC|VDD|VIN|V\+|\+)$/i, GROUND = /^(GND|VSS|-)$/i;
 
@@ -212,7 +215,7 @@ export class Wires {
       const a = mid(s, "a"), b = mid(e, "b");
       if (r.chain?.length) r.reach = Math.max(...this.poses(r.start.body, r.chain).map((m) => at(m.multiply(zero.clone().multiply(this.start(r.start.body)).invert()), a).distanceTo(b)));
       const pins = (m, k) => r.wires.map((w) => at(m, w[k]).toArray()), outA = way(s, r.start.out).toArray(), outB = way(e, r.end.out).toArray();
-      return { ends: { A: pins(s, "a"), B: pins(e, "b"), outA, outB, longA: r.start.long, longB: r.end.long }, a: a.toArray(), outA, longA: r.start.long, b: b.toArray(), outB, longB: r.end.long, wires: r.wires.length,
+      return { ends: { A: pins(s, "a"), B: pins(e, "b"), outA, outB, longA: r.start.long, longB: r.end.long }, a: a.toArray(), outA, longA: r.start.long, b: b.toArray(), outB, longB: r.end.long, wires: r.wires.length, reach: r.reach && r.reach * 1.12 + r.end.long,
         moves: !!r.chain?.length || !r.chain, via: r.via.map((v) => at(zero.clone().multiply(this.start(v.body)), V(...v.pos).multiplyScalar(1000)).toArray()) };
     });
     // In front of the module and of the screen, only if there is no other way.
@@ -225,7 +228,7 @@ export class Wires {
       this.ms = Math.round(performance.now() - t);
       this.still = new Grid(data.fixed);
       this.moving.forEach((m, i) => { m.grid = data.moving[i] && new Grid(data.moving[i]); });
-      data.paths.forEach((p, i) => this.draw(this.ribbons[i], p, data.rolls[i], ribbons[i]));
+      data.paths.forEach((p, i) => this.draw(this.ribbons[i], p, data.rolls[i], ribbons[i], data.rounds[i], data.looses[i]));
       this.unsaid = true;
     };
     worker.postMessage({ fixed, moving, ribbons, front, floor: this.floor }, [...fixed, ...moving.flatMap((m) => m.meshes)].map((m) => m.pos.buffer));
@@ -233,22 +236,21 @@ export class Wires {
 
   // ---- Drawing it ----
 
-  draw(r, path, roll, { moves, a, b, longA, longB }) {
+  draw(r, path, roll, { moves, a, b, longA, longB }, round, loose) {
     if (!path) return;
-    const n = path.length, k = r.wires.length;
+    const n = path.length, k = r.wires.length, m = (n - 1) * FINE + 1;
     // One whose end moves has enough for wherever it goes, and some more.
     r.long = Math.max(long(path), moves ? (r.reach ?? 0) * 1.12 + longB : 0);
     r.each = r.long / (n - 1);
-    r.hold = [longA + 4, longB + 6].map((v) => Math.max(2, Math.ceil(v / r.each)));
-    Object.assign(r, { path, roll, was: { a: V(...a), b: V(...b) }, awake: moves ? 60 : 0, moves });
-    const colour = new Float32Array(n * k * SIDES * 3), index = [];
-    for (let j = 0; j < k; j++) for (let i = 0; i < n; i++) for (let s = 0; s < SIDES; s++) {
-      const at = (j * n + i) * SIDES + s, next = (j * n + i) * SIDES + (s + 1) % SIDES;
+    Object.assign(r, { path, roll, straight: [longA + 2, longB + 3], round, loose, was: { a: V(...a), b: V(...b) }, awake: moves ? 60 : 0, moves });
+    const colour = new Float32Array(m * k * SIDES * 3), index = [];
+    for (let j = 0; j < k; j++) for (let i = 0; i < m; i++) for (let s = 0; s < SIDES; s++) {
+      const at = (j * m + i) * SIDES + s, next = (j * m + i) * SIDES + (s + 1) % SIDES;
       r.wires[j].colour.toArray(colour, at * 3);
-      if (i < n - 1) index.push(at, next, at + SIDES, next, next + SIDES, at + SIDES);
+      if (i < m - 1) index.push(at, next, at + SIDES, next, next + SIDES, at + SIDES);
     }
     const g = new THREE.BufferGeometry();
-    for (const name of ["position", "normal"]) g.setAttribute(name, new THREE.BufferAttribute(new Float32Array(n * k * SIDES * 3), 3));
+    for (const name of ["position", "normal"]) g.setAttribute(name, new THREE.BufferAttribute(new Float32Array(m * k * SIDES * 3), 3));
     g.setAttribute("color", new THREE.BufferAttribute(colour, 3));
     g.setIndex(index);
     r.mesh = new THREE.Mesh(g, this.material);
@@ -257,6 +259,7 @@ export class Wires {
     const box = (w, h) => { const o = new THREE.Mesh(this.boxes[`${w} ${h}`] ??= new RoundedBoxGeometry(w, h, 2.5, 2, 0.35), this.black); Object.assign(o, { castShadow: true, receiveShadow: true, raycast: () => {} }); this.group.add(o); return o; };
     r.plugs = r.end.plug === "row" ? [box(PITCH + 2.54 * k - 1.25, PLUG)] : r.end.plug ? r.wires.map(() => box(2.46, PLUG)) : [];
     if (r.start.long) r.head = box(r.wires[0].a.distanceTo(r.wires[k - 1].a) * 1000 + 2.4, r.start.long);
+    r.s = strands(r.path, this.pins(r, this.ends(r)), r.roll, r.loose, 40);
     this.place(r);
   }
 
@@ -276,14 +279,18 @@ export class Wires {
       if (!r.awake) continue;
       r.awake--;
       Object.assign(r.was, { a: e.a, b: e.b });
-      const n = r.path.length, put = (i, p, out, s) => { r.path[i] = p.clone().addScaledVector(out, s).toArray(); };
-      for (let i = 0; i < r.hold[0]; i++) put(i, e.a, e.outA, i * r.each);
-      for (let i = 0; i < r.hold[1]; i++) put(n - 1 - i, e.b, e.outB, i * r.each);
+      // One with length to spare has its points nearer each other.
+      const n = r.path.length, gap = Math.min(r.each, long(r.path) / (r.path.length - 1));
+      r.hold = r.straight.map((v) => Math.max(2, Math.ceil(v / gap)));
+      const put = (i, p, out, s) => { r.path[i] = p.clone().addScaledVector(out, s).toArray(); };
+      for (let i = 0; i < r.hold[0]; i++) put(i, e.a, e.outA, i * gap);
+      for (let i = 0; i < r.hold[1]; i++) put(n - 1 - i, e.b, e.outB, i * gap);
       grids ??= this.grids();
-      hang(r.path, { hold: r.hold, each: r.each, clear: 2.5, floor: this.floor, grids });
+      r.path = even(r.path, n);   // as far from each other, all of its points
+      hang(r.path, { hold: r.hold, each: r.each, floor: this.floor, grids, round: r.round });
       // Off the other wires: those at rest only push.
       r.ends = this.pins(r, e);
-      r.s = strands(r.path, r.ends, r.each, r.roll);
+      r.s = strands(r.path, r.ends, r.roll, r.loose);
       apart(this.ribbons.filter((o) => o.path).map((o) => ({ p: o.path, s: o.s, ends: o.ends, each: o.each, roll: o.roll, hold: o.hold, still: o !== r })));
       this.place(r, e);
     }
@@ -310,8 +317,8 @@ export class Wires {
 
   place(r, e = this.ends(r)) {
     r.ends = this.pins(r, e);
-    r.s = strands(r.path, r.ends, r.each, r.roll);
-    const { lines } = r.s, { position, normal } = r.mesh.geometry.attributes, N = V(0, 0, 1), t = V(), side = V(), d = V(), q = V();
+    r.s = strands(r.path, r.ends, r.roll, r.loose, 1);
+    const lines = r.s.lines.map(fine), { position, normal } = r.mesh.geometry.attributes, N = V(0, 0, 1), t = V(), side = V(), q = V(), places = position.array, normals = normal.array;
     let o = 0;
     for (const l of lines) {
       for (let i = 0; i < l.length; i++) {
@@ -321,9 +328,9 @@ export class Wires {
         N.normalize();
         side.copy(t).cross(N);
         for (let s = 0; s < SIDES; s++, o += 3) {
-          const a = s / SIDES * 2 * Math.PI;
-          d.copy(N).multiplyScalar(Math.cos(a)).addScaledVector(side, Math.sin(a)).toArray(normal.array, o);
-          position.array[o] = l[i][0] + d.x * R; position.array[o + 1] = l[i][1] + d.y * R; position.array[o + 2] = l[i][2] + d.z * R;
+          const [c, z] = ROUND[s], x = N.x * c + side.x * z, y = N.y * c + side.y * z, h = N.z * c + side.z * z;
+          normals[o] = x; normals[o + 1] = y; normals[o + 2] = h;
+          places[o] = l[i][0] + x * R; places[o + 1] = l[i][1] + y * R; places[o + 2] = l[i][2] + h * R;
         }
       }
     }
@@ -357,14 +364,25 @@ export class Wires {
   /** Whose wires go through whose, now: [part, part, how many times]. */
   crossed() {
     const all = this.ribbons.filter((r) => r.path);
-    return Object.entries(crossings(all)).map(([k, n]) => [...k.split(" ").map((i) => all[i].id), n]);
+    return [...Object.entries(crossings(all)).map(([k, n]) => [...k.split(" ").map((i) => all[i].id), n]), ...all.map((r) => [r.id, r.id, knots(r.s.lines)]).filter(([, , n]) => n)];
   }
 
   /** For whoever looks from outside: mm, the points of each that are inside something, and whose wires go through whose. */
   figures() {
     this.rest();
-    return { ms: this.ms ?? null, laying: this.laying, not_drawn: [...this.notDrawn, ...(this.ms === undefined ? [] : this.ribbons.filter((r) => !r.path)).map((r) => ({ part: r.id, why: "there is no way that does not go through a piece: it needs an opening" }))], crossed: this.crossed(), ribbons: Object.fromEntries(this.ribbons.map((r) => [r.id, r.path ? { mm: Math.round(r.long), wires: r.wires.length, inside: this.touching(r), tightest_mm: Math.round(tightest(r.path)) } : null])) };
+    return { ms: this.ms ?? null, laying: this.laying, not_drawn: [...this.notDrawn, ...(this.ms === undefined ? [] : this.ribbons.filter((r) => !r.path)).map((r) => ({ part: r.id, why: "there is no way that does not go through a piece: it needs an opening" }))], crossed: this.crossed(), ribbons: Object.fromEntries(this.ribbons.map((r) => [r.id, r.path ? { mm: Math.round(r.long), wires: r.wires.length, inside: this.touching(r), tightest_mm: Math.round(Math.min(...r.s.lines.map(tightest))) } : null])) };
   }
+}
+
+/** A line as it is drawn: curved between its points, which are only some of it. */
+function fine(p) {
+  const out = [], n = p.length, ends = [p[0].map((v, k) => 2 * v - p[1][k]), p[n - 1].map((v, k) => 2 * v - p[n - 2][k])];
+  for (let i = 0; i < n - 1; i++) for (let q = 0; q < (i < n - 2 ? FINE : FINE + 1); q++) {
+    const f = q / FINE, g = 1 - f, a = g * g * g / 6, b = (3 * f * f * f - 6 * f * f + 4) / 6, c = (3 * g * g * g - 6 * g * g + 4) / 6, d = f * f * f / 6;
+    const A = i ? p[i - 1] : ends[0], B = p[i], C = p[i + 1], D = i < n - 2 ? p[i + 2] : ends[1];
+    out.push([a * A[0] + b * B[0] + c * C[0] + d * D[0], a * A[1] + b * B[1] + c * C[1] + d * D[1], a * A[2] + b * B[2] + c * C[2] + d * D[2]]);
+  }
+  return out;
 }
 
 /** The radius of the tightest bend of @p. */

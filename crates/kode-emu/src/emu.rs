@@ -259,6 +259,8 @@ pub enum Input {
 /// One running esp-emu: its process, its console, its control port and the
 /// board's chips beside it.
 pub struct Emu {
+    /// Its `--cosim-tcp`: what is plugged into the USB-C joins there.
+    pub cosim: String,
     pid: i32,
     control: String,
     /// The board's inputs, applied in order on a thread of their own: the
@@ -430,6 +432,7 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
 
     let emu_stub = Emu {
         pid,
+        cosim: cosim.clone(),
         control: control.clone(),
         inputs: Mutex::new(None),
         clock: clock.clone(),
@@ -786,6 +789,7 @@ mod tests {
         let (_tx, gone) = watch::channel(None);
         Emu {
             pid: 0,
+            cosim: String::new(),
             control,
             inputs: Mutex::new(None),
             clock: Arc::new(OnceLock::new()),

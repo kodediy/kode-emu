@@ -58,6 +58,10 @@ change how kode-emu is used, and says so here.
 
 ### Added
 
+- **An app can be the USB host.** A keyboard, a mouse, a USB drive or a serial
+  port goes into the Kode Dot's USB-C, from a test (`{"usb_c": {"plug":
+  "keyboard", "own_power": true}}`) or `/ws`. As on the board, the USB-C gives
+  no 5 V: what has no supply of its own stays off.
 - **The open app goes into your own Kode Dot**, over Wi-Fi: "My Kode Dot", at the
   top right, says which Kodes your Kode account has and which are online, and
   sends it to the one you choose. An app that Kode's cloud did not compile is

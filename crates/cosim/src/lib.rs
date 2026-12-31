@@ -43,6 +43,39 @@ pub enum Claim {
     /// [`Payload::UsbLink`] says when a device is there, and
     /// [`usb_transfer`] runs transfers on it (esp-emu 1.3.0).
     UsbHost { port: u8 },
+    /// What is plugged into a USB-OTG port the firmware runs as the host, a
+    /// full-speed device: [`Payload::UsbPort`] says how the port stands, and
+    /// each [`Payload::UsbToken`] is answered with [`usb_reply`]. It is in the
+    /// port for as long as its consumer is connected (esp-emu 1.7.0).
+    UsbDevice { port: u8 },
+}
+
+/// What a USB device answers a [`Payload::UsbToken`] (UsbHandshake).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UsbReply {
+    /// Taken, or here is an IN token's data.
+    Ack(Vec<u8>),
+    /// The endpoint is halted, or endpoint 0 does not know the request.
+    Stall,
+    /// Nobody answers: not this device's address, no such endpoint.
+    Silence,
+}
+
+/// One thing the chip's host asks of the device plugged into it (UsbToken).
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct UsbToken {
+    /// Quoted back in the answer.
+    pub id: u64,
+    /// The device address it carries: 0 until SET_ADDRESS.
+    pub address: u8,
+    /// The endpoint, bit 7 set for an IN token.
+    pub endpoint: u8,
+    /// A SETUP packet, 8 bytes; empty for IN and OUT tokens.
+    pub setup: Vec<u8>,
+    /// An OUT token's data.
+    pub data: Vec<u8>,
+    /// The most an IN token takes.
+    pub length: u32,
 }
 
 /// One transfer the USB host runs (UsbTransfer): a control transfer with
@@ -207,6 +240,15 @@ pub enum Payload {
         data: Vec<u8>,
         sent: u32,
     },
+    /// The port a [`Claim::UsbDevice`] is plugged into: whether the firmware
+    /// has it on, and how many bus resets have ended. At each the device is
+    /// at address 0 again.
+    UsbPort {
+        powered: bool,
+        resets: u32,
+    },
+    /// The host asks something of the device plugged in.
+    UsbToken(UsbToken),
     Other,
 }
 
@@ -345,6 +387,12 @@ pub fn register(name: &str, claims: &[Claim]) -> Vec<u8> {
                 vf(&mut usb, 1, port as u64);
                 ld(&mut inner, 24, &usb);
             }
+            Claim::UsbDevice { port } => {
+                let mut usb = vec![];
+                vf(&mut usb, 1, port as u64);
+                vf(&mut usb, 2, 1); // USB_SPEED_FULL
+                ld(&mut inner, 29, &usb);
+            }
         }
         ld(&mut reg, 3, &inner);
     }
@@ -473,6 +521,31 @@ pub fn usb_transfer(at_ns: u64, t: &UsbTransfer) -> Vec<u8> {
     let mut out = vec![];
     vf(&mut out, 1, at_ns);
     ld(&mut out, 44, &u);
+    out
+}
+
+/// EmulatorMessage{sim_time_ns, usb_reply}: the device's answer to the
+/// [`UsbToken`] `id`. Needs [`Claim::UsbDevice`].
+pub fn usb_reply(at_ns: u64, id: u64, reply: &UsbReply) -> Vec<u8> {
+    let mut u = vec![];
+    vf(&mut u, 1, id);
+    vf(
+        &mut u,
+        2,
+        match reply {
+            UsbReply::Ack(_) => 1,
+            UsbReply::Stall => 3,
+            UsbReply::Silence => 4,
+        },
+    );
+    if let UsbReply::Ack(data) = reply {
+        if !data.is_empty() {
+            ld(&mut u, 3, data);
+        }
+    }
+    let mut out = vec![];
+    vf(&mut out, 1, at_ns);
+    ld(&mut out, 56, &u);
     out
 }
 
@@ -607,6 +680,26 @@ pub fn decode(buf: &[u8]) -> Option<Message> {
                 };
                 let data = f.iter().find(|x| x.0 == 3).map_or(vec![], |x| x.2.to_vec());
                 m.payload = Payload::UsbResult { id: varint(1), status, data, sent: varint(4) as u32 };
+            }
+            54 => {
+                let f = fields(b)?;
+                let varint = |k: u32| f.iter().find(|x| x.0 == k).map_or(0, |x| x.1);
+                m.payload = Payload::UsbPort { powered: varint(1) != 0, resets: varint(2) as u32 };
+            }
+            55 => {
+                let mut t = UsbToken::default();
+                for (n, v, b) in fields(b)? {
+                    match n {
+                        1 => t.id = v,
+                        2 => t.address = v as u8,
+                        3 => t.endpoint = v as u8,
+                        4 => t.setup = b.to_vec(),
+                        5 => t.data = b.to_vec(),
+                        6 => t.length = v as u32,
+                        _ => {}
+                    }
+                }
+                m.payload = Payload::UsbToken(t);
             }
             _ => {}
         }

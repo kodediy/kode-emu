@@ -553,6 +553,8 @@ What is done to it:
 | `{"put": "post", "to_mm": [90, -172], "turn_deg": 0}` | a loose thing of the table there at once, still, and as it stood at the start; a third number is its height |
 | `{"nfc": {"uid": "04a1b2c3", "text": "hello"}}` | an NFC tag on the Kode Dot; `null` takes it away |
 | `{"rfid": {"em4100": "0123456789"}}` | a 125 kHz card on it; `null` takes it away |
+| `{"usb_c": {"plug": "keyboard", "own_power": true}}` | something in the USB-C, for an app that is the USB host: `keyboard`, `mouse`, `drive` or `serial`. Without `own_power` it stays off, since the USB-C gives no 5 V; `null` takes it out |
+| `{"usb_c": {"type": "hello"}}` | typed on that keyboard; `{"move": [20, 0], "buttons": 1, "wheel": 0}` moves the mouse, `{"send": "text"}` comes in by the serial port |
 | `{"ir": {"nec": {"addr": 4, "cmd": 8}}}` | a remote control pointed at it |
 | `{"console": "text"}` | a line typed at its console |
 | `{"wait": 2}` | seconds go by |

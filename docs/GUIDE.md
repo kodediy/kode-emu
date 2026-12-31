@@ -671,6 +671,39 @@ video is not shown); and pulling the cable out is the computer's side only,
 since esp-emu does not model VBUS on the port: the firmware sees the host
 stop talking, not the cable go.
 
+## The Kode Dot as the USB host
+
+An app can also be the host, and read what is plugged into the USB-C
+(esp-emu 1.7.0; `usbc.rs`, `kodedot-usb`'s `gadget.rs`). Say what goes in
+with `{"usb_c": ...}`, on `/ws` or as a step of a test:
+
+- `{"plug": "keyboard", "own_power": true}`, then `{"type": "hello"}`;
+- `{"plug": "mouse", "own_power": true}`, then `{"move": [20, -5],
+  "buttons": 1, "wheel": 0}`;
+- `{"plug": "drive", "own_power": true, "files": {"hello.txt": "hi"}}`: 1 GB,
+  FAT32, kept from one time to the next in `usb/drive.img`, beside the
+  microSD card;
+- `{"plug": "serial", "own_power": true, "echo": false}`, a CDC-ACM port, then
+  `{"send": "text"}`;
+- `null` takes it out.
+
+As on the board:
+
+- the USB-C gives no 5 V. What has no supply of its own (`own_power`, false
+  unless you say so) stays off, and the console says so;
+- it is full speed, 12 Mbit/s, on the P4's peripheral 1. The host library
+  takes peripheral 0 unless told, which has no pins on the Kode Dot, and
+  finds nothing;
+- it is one port: what goes in takes the computer's cable out, and the cable
+  takes it out.
+
+What Kode Emu cannot see: the P4 starts with that controller on the magnetic
+pads (GPIO26/27), and the app has to move it to the USB-C (GPIO24/25), which
+takes the USB-Serial/JTAG console off it. esp-emu finds the device either way,
+so the console reminds you the first time. `tools/usb_host_bench` shows how it
+is done. No hubs, no webcams nor USB audio (isochronous). It has not been tried
+against a real Kode Dot.
+
 ## What is simulated, and what is not
 
 | Part | State |

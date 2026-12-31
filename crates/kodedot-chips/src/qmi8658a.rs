@@ -29,11 +29,17 @@
 //! - A FIFO reset takes 3 ms, measured by kode-sdk; the other commands, none.
 //! - A pin left at high impedance reads high on the expander.
 //!
-//! It has no noise. The page tells how the board is some 30 times a second:
+//! Its noise is the data sheet's: a density by mode, over a bandwidth of 27.5 %
+//! of the rate; over 1 kHz the gyroscope's grows more than that, and it does
+//! not say how much. The accelerometer feels the vibration motor
+//! ([`Lra`](crate::lra::Lra)) as much as a real Kode Dot's did on a table
+//! (tools/motion_bench): how it is held changes that. The page tells how the board is some 30 times a second:
 //! between two of them it moves evenly.
 
 use std::collections::VecDeque;
 
+use crate::lra::{Shake, F0_HZ};
+use crate::noise::Noise;
 use crate::{Chip, Ctx, Event, Motion, Move};
 
 const WHO_AM_I: u8 = 0x00;
@@ -117,6 +123,14 @@ const SAME_US: u64 = 2;
 /// The longest a change of [`Motion`] takes to arrive.
 const GLIDE_US: u64 = 40_000;
 
+/// The part of the rate that is its bandwidth, with no filter of CTRL5's.
+const BAND: f64 = 0.275;
+/// Noise densities, in mg and mdps by the root of a hertz.
+const ACCEL_NOISE: f64 = 0.150;
+const GYRO_NOISE: f64 = 13.0;
+/// How much of the motor's shake, in g on its maker's jig, gets to each axis.
+const SHAKEN: [f64; 3] = [0.0, 0.0, 0.36];
+
 /// This part's firmware version and unique number; any would do.
 const FIRMWARE: [u8; 3] = [0x01, 0x03, 0x0A];
 const USID: [i16; 3] = [0x4B4F, 0x4445, 0x0001];
@@ -172,6 +186,8 @@ struct World {
     began: u64,
     lasts: u64,
     moves: Vec<(u64, Move)>,
+    /// The vibration motor, from each time on.
+    shakes: VecDeque<(u64, Shake)>,
 }
 
 impl World {
@@ -183,6 +199,17 @@ impl World {
             m.add(t.saturating_sub(*began), &mut accel);
         }
         (accel, mix(self.from.gyro_mdps, self.to.gyro_mdps))
+    }
+
+    /// What the motor adds at @t, in g. The times come one after another.
+    fn shake(&mut self, t: u64) -> f64 {
+        while self.shakes.get(1).is_some_and(|(from, _)| *from <= t) {
+            self.shakes.pop_front();
+        }
+        match self.shakes.front() {
+            Some((from, s)) if *from <= t => s.g((t - from) as f64 / 1e6),
+            _ => 0.0,
+        }
     }
 
     fn change(&mut self, now: u64, to: Motion) {
@@ -320,6 +347,7 @@ pub struct Qmi8658a {
     accel: Option<Beat>,
     gyro: Option<Beat>,
     filters: [Filter; 2],
+    noise: Noise,
     /// The output registers.
     a: [i16; 3],
     g: [i16; 3],
@@ -373,6 +401,7 @@ impl Default for Qmi8658a {
             accel: None,
             gyro: None,
             filters: Default::default(),
+            noise: Noise::new(0x8658),
             a: [0; 3],
             g: [0; 3],
             temp: 0,
@@ -452,6 +481,18 @@ impl Qmi8658a {
         match (self.r(CTRL3) & 15) as usize {
             code @ 0..=8 => (7_174_400 >> code, true),
             _ => (28_025, false),
+        }
+    }
+
+    /// The accelerometer's noise density: more in its four low power rates.
+    fn accel_noise(&self) -> f64 {
+        match self.r(CTRL2) & 15 {
+            _ if self.has(CTRL7, C7_G) => ACCEL_NOISE,
+            12 => 0.125,
+            13 => 0.180,
+            14 => 0.285,
+            15 => 0.700,
+            _ => ACCEL_NOISE,
         }
     }
 
@@ -537,6 +578,10 @@ impl Qmi8658a {
             self.world.change(then, ctx.motion);
             self.disturb();
         }
+        if !ctx.shakes.is_empty() {
+            self.world.shakes.extend(ctx.shakes.drain(..));
+            self.disturb();
+        }
         loop {
             let due = [self.accel, self.gyro].into_iter().flatten().map(|b| b.next()).min();
             let Some(t) = due.filter(|t| *t <= now) else { break };
@@ -547,9 +592,10 @@ impl Qmi8658a {
                     *took = true;
                 }
             }
-            self.sample(t, took);
+            self.sample(t, took, ctx.perfect);
         }
         self.at = now;
+        self.world.shake(now);
         self.world.moves.retain(|(began, m)| now.saturating_sub(*began) < m.lasts_us());
         if self.done_at.is_some_and(|t| t <= now) {
             self.done_at = None;
@@ -566,7 +612,8 @@ impl Qmi8658a {
         }
     }
 
-    fn sample(&mut self, t: u64, [a, g]: [bool; 2]) {
+    fn sample(&mut self, t: u64, [a, g]: [bool; 2], perfect: bool) {
+        let noisy = if perfect { 0.0 } else { 1.0 };
         let (accel, gyro) = self.world.at(t);
         let clip = |v: f64, lsb: f64| (v * lsb / 1000.0).round().clamp(i16::MIN as f64, i16::MAX as f64) as i16;
         let sync = self.has(CTRL7, C7_SYNC);
@@ -574,7 +621,12 @@ impl Qmi8658a {
         if a {
             let lsb = (16384u32 >> ((self.r(CTRL2) >> 4) & 3)) as f64;
             let most = 32768.0 * 1000.0 / lsb;
-            let v = [0, 1, 2].map(|i| (accel[i] + self.offset[0][i]).clamp(-most, most));
+            let band = self.accel.map_or(0.0, |b| b.mhz as f64 / 1000.0 * BAND);
+            // One faster than its bandwidth gets to it as to a filter of one pole.
+            let shake = self.world.shake(t) * 1000.0 / (1.0 + (F0_HZ / band).powi(2)).sqrt();
+            let (noise, n) = (noisy * self.accel_noise() * band.sqrt(), self.noise.three());
+            let v = [0, 1, 2].map(|i| accel[i] + shake * SHAKEN[i] + n[i] * noise + self.offset[0][i]);
+            let v = v.map(|v| v.clamp(-most, most));
             felt = self.filters[0].pass(self.r(CTRL5) & 7, v);
             if !self.locked {
                 self.a = felt.map(|v| clip(v, lsb));
@@ -583,7 +635,9 @@ impl Qmi8658a {
         if g {
             let lsb = (2048u32 >> ((self.r(CTRL3) >> 4) & 7)) as f64;
             let most = 32768.0 * 1000.0 / lsb;
-            let v = [0, 1, 2].map(|i| (gyro[i] + self.offset[1][i]).clamp(-most, most));
+            let noise = noisy * GYRO_NOISE * (self.gyro.map_or(0.0, |b| b.mhz as f64 / 1000.0) * BAND).sqrt();
+            let n = self.noise.three();
+            let v = [0, 1, 2].map(|i| (gyro[i] + n[i] * noise + self.offset[1][i]).clamp(-most, most));
             let v = self.filters[1].pass((self.r(CTRL5) >> 4) & 7, v);
             if !self.locked {
                 self.g = v.map(|v| clip(v, lsb));

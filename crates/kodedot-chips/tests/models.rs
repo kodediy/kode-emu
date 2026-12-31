@@ -13,8 +13,9 @@ fn w1(c: &mut impl Chip, ctx: &mut Ctx, reg: u8, v: u8) {
     assert!(c.write(ctx, reg, &[v]));
 }
 
+/// The motion sensors with no noise and no magnets by them: those have tests of their own.
 fn fresh<C: Chip + Default>() -> (C, Ctx) {
-    let mut ctx = Ctx::default();
+    let mut ctx = Ctx { perfect: true, ..Ctx::default() };
     let mut c = C::default();
     c.reset(&mut ctx);
     ctx.events.clear();
@@ -1420,7 +1421,7 @@ fn qmi8658a_fifo_streams_and_holds_both_sensors() {
 
 #[test]
 fn a_read_that_goes_on_stays_on_the_fifo() {
-    let mut b = Board::new();
+    let mut b = Board::new().perfect();
     for w in [[0x02, 0x58], [0x03, 0x23], [0x08, 0x01], [0x14, 0x0D]] {
         b.i2c(0x6A, &w, 0, false);
     }
@@ -1582,7 +1583,7 @@ fn qmi8658a_an_engine_with_no_settings_is_told() {
 
 #[test]
 fn the_motion_sensors_interrupt_reaches_the_p4_through_the_expander() {
-    let mut b = Board::new();
+    let mut b = Board::new().perfect();
     let mut w = motion_settings();
     w.extend([(0x09, 0xC2), (0x08, 0x01)]);
     for (reg, v) in [(0x02, 0x58), (0x03, 0x24)].into_iter().chain(w) {
@@ -1690,7 +1691,7 @@ fn qmc5883p_soft_reset_puts_it_back_as_powered() {
 
 #[test]
 fn the_board_answers_at_the_two_motion_addresses_and_takes_the_motion_the_page_sets() {
-    let mut b = Board::new();
+    let mut b = Board::new().perfect();
     let addrs = b.addrs();
     assert!(addrs.contains(&0x6A) && addrs.contains(&0x2C));
     assert!(!addrs.contains(&0x0D), "the QMC5883L's address stays a NACK: kdrv_qmc5883p_stray() looks there");
@@ -1734,4 +1735,80 @@ fn qmc5883p_says_what_its_data_sheet_warns_of() {
     w1(&mut c, &mut ctx, 0x0A, 0x00);
     w1(&mut c, &mut ctx, 0x0B, 0x40); // a self-test at rest
     assert_eq!((odd_words(&ctx).len(), r1(&mut c, &mut ctx, 0x0B)), (3, 0));
+}
+
+fn rms(v: &[f64]) -> f64 {
+    let mean = v.iter().sum::<f64>() / v.len() as f64;
+    (v.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / v.len() as f64).sqrt()
+}
+
+/// So many samples of X of the accelerometer, in mg, and of the gyroscope, in dps, with @regs written first.
+fn noisy(regs: &[(u8, u8)], n: usize, us: u64) -> (Vec<f64>, Vec<f64>) {
+    let (mut c, _) = fresh::<Qmi8658a>();
+    let mut ctx = Ctx::default();
+    w1(&mut c, &mut ctx, 0x02, 0x58);
+    regs.iter().for_each(|(reg, v)| w1(&mut c, &mut ctx, *reg, *v));
+    ctx.now_us += 1_000_000;
+    let mut one = |_| {
+        ctx.now_us += us;
+        let d = imu_burst(&mut c, &mut ctx);
+        (d[1] as f64 / 16.384, d[4] as f64 / 64.0)
+    };
+    (0..n).map(&mut one).unzip()
+}
+
+#[test]
+fn qmi8658a_noise_is_the_data_sheets_and_the_same_every_time() {
+    // +-2 g and +-512 dps, both at 896.8 Hz: 0.15 mg and 0.013 dps by the root of 246.6 Hz.
+    let both = [(0x03, 0x03), (0x04, 0x53), (0x08, 0x03)];
+    let (a, g) = noisy(&both, 4_000, 1_116);
+    close(rms(&a), 2.36, 0.12);
+    close(rms(&g), 0.204, 0.01);
+    assert_eq!((a, g), noisy(&both, 4_000, 1_116));
+    // Slower is quieter, a filter is too, and low power is not.
+    close(rms(&noisy(&[(0x03, 0x06), (0x08, 0x01)], 2_000, 8_000).0), 0.88, 0.05);
+    assert!(rms(&noisy(&[(0x03, 0x03), (0x06, 0x01), (0x08, 0x01)], 2_000, 1_000).0) < 1.0);
+    close(rms(&noisy(&[(0x03, 0x0E), (0x08, 0x01)], 2_000, 91_000).0), 0.50, 0.05);
+}
+
+#[test]
+fn the_accelerometer_feels_the_vibration_motor() {
+    let shaken = |play: bool| {
+        let mut b = Board::new();
+        let mut now = 0;
+        for w in [[0x02, 0x40], [0x03, 0x23], [0x08, 0x01]] {
+            b.i2c(0x6A, &w, 0, false);
+        }
+        // CONT, following the motor at its best, for as long as it can.
+        for w in [[0x08, 0x02], [0x1C, 0xA0], [0x1D, 0xA0], [0x1E, 0xFF], [0x1F, 0xFF], [0x09, play as u8]] {
+            b.i2c(0x5A, &w, 0, false);
+        }
+        let mut z = vec![];
+        for i in 0..400 {
+            now += 1_000;
+            b.set_now_us(now);
+            let v = b.i2c(0x6A, &[0x39], 2, false).unwrap();
+            if i >= 150 {
+                z.push(i16::from_le_bytes([v[0], v[1]]) as f64 / 4.096);
+            }
+        }
+        rms(&z)
+    };
+    assert!(shaken(false) < 4.0, "{}", shaken(false));
+    assert!(shaken(true) > 100.0, "{}", shaken(true));
+}
+
+#[test]
+fn qmc5883p_noise_is_the_data_sheets() {
+    let (mut c, _) = mag_up();
+    let mut ctx = Ctx::default();
+    let v: Vec<_> = (0..2_000)
+        .map(|_| {
+            ctx.now_us += 20_000;
+            mag_read(&mut c, &mut ctx).map(f64::from)
+        })
+        .collect();
+    let of = |i: usize| rms(&v.iter().map(|v| v[i]).collect::<Vec<_>>());
+    close(of(0), 2.0, 0.15);
+    close(of(2), 3.0, 0.2);
 }

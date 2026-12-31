@@ -18,6 +18,7 @@ mod cw2217;
 mod es8311;
 mod ktd2026;
 mod lra;
+mod noise;
 mod qmc5883p;
 mod qmi8658a;
 mod tca6408a;
@@ -210,6 +211,12 @@ pub struct Ctx {
     /// takes by itself, in mA.
     pub system_ma: f64,
     pub motion: Motion,
+    /// The motion sensors read what is there and nothing else: no noise, and no
+    /// magnets on the board. For the tests of everything else they do.
+    pub perfect: bool,
+    /// How the vibration motor shakes, whenever it changes, for the accelerometer
+    /// to take: from when, and [`lra::Shake`].
+    pub shakes: Vec<(u64, lra::Shake)>,
     /// What the chips raised, oldest first, for whoever drains it.
     pub events: Vec<Event>,
 }

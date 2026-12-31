@@ -220,6 +220,12 @@ impl Board {
         self.ctx.battery.usb || self.bq25896.boosts()
     }
 
+    /// Its motion sensors measure what is there and nothing else: see [`Ctx::perfect`].
+    pub fn perfect(mut self) -> Self {
+        self.ctx.perfect = true;
+        self
+    }
+
     /// What the motion sensors measure, as the page sets it.
     pub fn set_motion(&mut self, motion: Motion) {
         self.feel();

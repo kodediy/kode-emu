@@ -109,6 +109,8 @@ const BRIDGE_OHM: f64 = 0.63;
 
 /// How often what it does is told: five turns of the motor.
 const WINDOW_S: f64 = 5.0 / F0_HZ;
+/// How often the accelerometer hears of it while something drives it, in microseconds.
+const SHAKE_US: f64 = 250.0;
 /// Under this it is still.
 const STILL_G: f64 = 0.01;
 
@@ -193,6 +195,8 @@ pub struct Aw86233 {
     /// For how long it has driven since GO, in seconds.
     played: f64,
     shown: bool,
+    /// When the accelerometer last heard of it.
+    shaken: f64,
     /// When a measurement ends.
     detects: Option<u64>,
     said: Vec<&'static str>,
@@ -212,6 +216,7 @@ impl Default for Aw86233 {
             window: Window::default(),
             played: 0.0,
             shown: false,
+            shaken: 0.0,
             detects: None,
             said: vec![],
         };
@@ -554,6 +559,9 @@ impl Aw86233 {
                     w.driven += dt;
                     w.volts += v * dt;
                     w.square += v * v * dt;
+                    if self.at >= self.shaken + SHAKE_US {
+                        self.shakes(ctx);
+                    }
                     self.lasts(ctx, dt);
                 }
                 Out::Waits => {
@@ -581,6 +589,12 @@ impl Aw86233 {
         self.at = now;
     }
 
+    /// Tell the accelerometer how it goes.
+    fn shakes(&mut self, ctx: &mut Ctx) {
+        self.shaken = self.at;
+        ctx.shakes.push((self.at as u64, self.motor.shake()));
+    }
+
     fn lasts(&mut self, ctx: &mut Ctx, dt: f64) {
         let w = &mut self.window;
         w.s += dt;
@@ -605,6 +619,9 @@ impl Aw86233 {
         if w.driven == 0.0 && self.motor.g() < STILL_G {
             self.motor.still();
             g = 0.0;
+        }
+        if self.shown || w.driven > 0.0 {
+            self.shakes(ctx);
         }
         let on = w.driven > 0.0 || g > 0.0;
         if on || self.shown {

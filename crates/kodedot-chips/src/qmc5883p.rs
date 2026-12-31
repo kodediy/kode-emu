@@ -17,8 +17,9 @@
 //!   and the axes here are those; without it, that is told.
 //! - Its other registers: they read 0 and take nothing.
 //!
-//! It has no noise, and no offset that set and reset would take away.
+//! It has no offset that set and reset would take away.
 
+use crate::noise::Noise;
 use crate::{Chip, Ctx, Event};
 
 const CHIP_ID: u8 = 0x00;
@@ -41,6 +42,10 @@ const SOFT_RESET: u8 = 0x80;
 const OVER: i64 = 30_000;
 const FASTEST_HZ: u64 = 1500;
 const SELF_TEST_US: u64 = 4_000;
+/// What the magnets of the board add, milligauss: its speaker's and its back connector's.
+const MAGNETS_MG: [f64; 3] = [0.0; 3];
+/// Its noise, milligauss, rms: X, Y and Z.
+const NOISE_MG: [f64; 3] = [2.0, 2.0, 3.0];
 /// What the self-test adds, milligauss: the data sheet's arithmetic subtracts X the other way round.
 const STIMULUS_MG: [i32; 3] = [-1500, 1500, 1500];
 
@@ -50,7 +55,6 @@ const ODD_SELF_TEST: &str =
     "a self-test was asked for outside continuous mode, the only one that has it: nothing happens";
 const ODD_SIGN: &str = "it measures without 06h in register 29h, which every example of its data sheet writes first: the signs of the axes may be others";
 
-#[derive(Default)]
 pub struct Qmc5883p {
     ctrl1: u8,
     ctrl2: u8,
@@ -62,7 +66,25 @@ pub struct Qmc5883p {
     n: u64,
     /// When the self-test's data comes.
     test_at: Option<u64>,
+    noise: Noise,
     said: Vec<&'static str>,
+}
+
+impl Default for Qmc5883p {
+    fn default() -> Self {
+        Qmc5883p {
+            ctrl1: 0,
+            ctrl2: 0,
+            sign: 0,
+            status: 0,
+            data: [0; 3],
+            began: 0,
+            n: 0,
+            test_at: None,
+            noise: Noise::new(0x5883),
+            said: vec![],
+        }
+    }
 }
 
 impl Qmc5883p {
@@ -90,7 +112,12 @@ impl Qmc5883p {
     }
 
     fn measure(&mut self, ctx: &Ctx, add: [i32; 3]) {
-        let v = [0, 1, 2].map(|i| (ctx.motion.mag_mg[i] as i64 + add[i] as i64) * self.lsb_per_g() / 1000);
+        let n = self.noise.three();
+        let own = if ctx.perfect { [0.0; 3] } else { [0, 1, 2].map(|i| MAGNETS_MG[i] + n[i] * NOISE_MG[i]) };
+        let v = [0, 1, 2].map(|i| {
+            let mg = (ctx.motion.mag_mg[i] + add[i]) as f64 + own[i];
+            (mg * self.lsb_per_g() as f64 / 1000.0).round() as i64
+        });
         self.data = v.map(|v| v.clamp(i16::MIN as i64, i16::MAX as i64) as i16);
         self.status |= DRDY;
         if v.iter().any(|v| v.abs() > OVER) {

@@ -52,6 +52,19 @@ fn turned(dt: f64) -> (f64, f64) {
     (k * a.cos(), k * a.sin())
 }
 
+/// The motor at one instant, left to ring from then on.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Shake((f64, f64));
+
+impl Shake {
+    /// How fast its mass changes speed @dt seconds later, in g, on the
+    /// specification's jig.
+    pub fn g(&self, dt: f64) -> f64 {
+        let (c, s) = turned(dt);
+        (self.0 .0 * s + self.0 .1 * c) * G * SQRT_2
+    }
+}
+
 #[derive(Default)]
 pub struct Lra {
     z: (f64, f64),
@@ -80,6 +93,10 @@ impl Lra {
     /// How much it vibrates, in Grms on the specification's jig.
     pub fn g(&self) -> f64 {
         self.z.0.hypot(self.z.1) * G
+    }
+
+    pub fn shake(&self) -> Shake {
+        Shake(self.z)
     }
 
     /// Which way the voltage it gives back goes.

@@ -53,7 +53,8 @@ const OVER: i64 = 30_000;
 const FASTEST_HZ: u64 = 1500;
 const SELF_TEST_US: u64 = 4_000;
 /// What the magnets of the board add, milligauss.
-const MAGNETS_MG: [f64; 3] = [565.0, -614.0, 159.0];
+/// The same board has read another amount too: see tools/motion_bench.
+const MAGNETS_MG: [f64; 3] = [385.0, -385.0, -224.0];
 /// Its noise at the most of OSR1, milligauss, rms, and what each step less multiplies it by.
 const NOISE_MG: [f64; 3] = [4.3, 4.0, 6.8];
 const NOISIER: f64 = 1.3;

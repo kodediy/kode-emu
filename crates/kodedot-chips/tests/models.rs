@@ -1890,7 +1890,7 @@ fn qmc5883p_measures_the_boards_magnets_and_the_noise_of_a_real_one() {
     };
     // Its x looks to the bottom of a board whose top looks north.
     for ((mean, noise), (magnets, is)) in
-        of(0x0D).into_iter().zip([(565.0 - 250.0, 4.3), (-614.0, 4.0), (159.0 - 380.0, 6.8)])
+        of(0x0D).into_iter().zip([(385.0 - 250.0, 4.3), (-385.0, 4.0), (-224.0 - 380.0, 6.8)])
     {
         close(mean, magnets, 0.01);
         close(noise, is, 0.1);

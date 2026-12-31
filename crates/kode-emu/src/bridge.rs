@@ -1211,6 +1211,7 @@ impl Bridge {
         *self.j3_fed.lock().await = true;
         launch.outputs = crate::parts::heard(&j3);
         launch.sensed = crate::parts::sensed(&j3);
+        launch.j3 = !j3.is_empty();
         launch.serial = crate::parts::serial(&j3);
         {
             // A new boot: nothing drives the LEDs' pins yet.
@@ -2654,8 +2655,8 @@ impl Bridge {
                         break;
                     }
                 }
-                let (its, serial) = (emu.clone(), crate::parts::serial(&parts));
-                let joined = tokio::task::spawn_blocking(move || its.set_serial(&serial)).await;
+                let (its, any, serial) = (emu.clone(), !parts.is_empty(), crate::parts::serial(&parts));
+                let joined = tokio::task::spawn_blocking(move || its.set_j3(any, &serial)).await;
                 match failed {
                     None if matches!(joined, Ok(Ok(()))) => return,
                     None => "a serial part did not join".into(),

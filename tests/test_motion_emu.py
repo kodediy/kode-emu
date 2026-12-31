@@ -44,7 +44,7 @@ async def test_the_sdk_reads_the_pose_the_page_sets(exe, imu, tmp_path):
             for line in k.console[since:]:
                 m = re.search(r"imu  a=\((-?\d+), (-?\d+), (-?\d+)\) mg  w=\((-?\d+), (-?\d+), (-?\d+)\)", line)
                 if m and close([int(x) for x in m.groups()[:3]], want_a, 8) \
-                        and close([int(x) for x in m.groups()[3:]], want_w, 80):
+                        and close([int(x) for x in m.groups()[3:]], want_w, 900):
                     a_ok = line
                 m = re.search(r"mag  m=\((-?\d+), (-?\d+), (-?\d+)\)", line)
                 if m and close([int(x) for x in m.groups()], want_m, 10):

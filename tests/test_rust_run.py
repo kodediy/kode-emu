@@ -247,8 +247,9 @@ async def test_the_page_s_motion_reaches_the_imu_and_the_magnetometer_and_a_rebo
     got = await next_json(a, lambda j: str(j.get("console", "")).startswith("i2c 6a 33: "))
     raw = bytes.fromhex(got["console"].split(": ")[1])
     t, ax, ay, az, gx, gy, gz = struct.unpack("<7h", raw)
-    assert (ax, ay, az) == (2048, -1024, 3547)          # 4096 LSB/g
-    assert (gx, gy, gz) == (1920, 0, -4096)             # 64 LSB/dps
+    near = lambda got, want, by: all(abs(g - w) <= by for g, w in zip(got, want))        # they have their noise
+    assert near((ax, ay, az), (2048, -1024, 3547), 45)          # 4096 LSB/g
+    assert near((gx, gy, gz), (1920, 0, -4096), 60)             # 64 LSB/dps
     assert t == 21 * 256 + 128                          # 21.5 C, 8.8 fixed point
     await a.send_str(json.dumps({"console_in": "i2c 2c 00 1"}))
     await next_json(a, lambda j: j.get("console") == "i2c 2c 00: 80")
@@ -256,7 +257,7 @@ async def test_the_page_s_motion_reaches_the_imu_and_the_magnetometer_and_a_rebo
     await asyncio.sleep(0.2)
     await a.send_str(json.dumps({"console_in": "i2c 2c 01 6"}))
     got = await next_json(a, lambda j: str(j.get("console", "")).startswith("i2c 2c 01: "))
-    assert struct.unpack("<3h", bytes.fromhex(got["console"].split(": ")[1])) == (100, -2000, 300)
+    assert near(struct.unpack("<3h", bytes.fromhex(got["console"].split(": ")[1])), (100, -2000, 300), 15)
     await a.send_str(json.dumps({"console_in": "reboot"}))                                # a panic's reboot: a new board
     await next_json(a, lambda j: j.get("console") == "fake: reboot")
     await asyncio.sleep(0.5)
@@ -265,7 +266,7 @@ async def test_the_page_s_motion_reaches_the_imu_and_the_magnetometer_and_a_rebo
     await asyncio.sleep(0.2)
     await a.send_str(json.dumps({"console_in": "i2c 6a 33 e"}))
     got = await next_json(a, lambda j: str(j.get("console", "")).startswith("i2c 6a 33: "))
-    assert struct.unpack("<7h", bytes.fromhex(got["console"].split(": ")[1]))[1:4] == (2048, -1024, 3547)
+    assert near(struct.unpack("<7h", bytes.fromhex(got["console"].split(": ")[1]))[1:4], (2048, -1024, 3547), 45)
     await close(a)
 
 

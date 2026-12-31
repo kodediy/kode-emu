@@ -10,6 +10,7 @@ import { glaze, loader, UNLIT } from "./dot.js";
 import { finish } from "./finish.js";
 import { el, slider, toggle } from "./make.js";
 import { mat, sizeFor } from "./mat.js";
+import { nameOf } from "./own.js";
 import { Smoke } from "./smoke.js";
 import { Stage } from "./stage.js";
 import { tidy } from "./tidy.js";
@@ -19,18 +20,19 @@ import { SERVO_OUTSIDE } from "./world.js";
 const V = (...a) => new THREE.Vector3(...a);
 /** The trays, and the kinds of part that go in each. One with nothing in it is not there. */
 const TRAYS = [
-  { name: "Kode", kinds: ["board", "module", "accessory"] },
-  { name: "Objects", kinds: ["object"] },
+  { name: "Kode", kinds: ["board", "module", "accessory", "object"] },
   { name: "Motors", kinds: ["motor", "mechanical"] },
   { name: "Sensors", kinds: ["sensor"] },
   { name: "Electronics", kinds: ["input", "light", "passive"] },
 ];
 /** What goes in none of them. */
 const REST = { name: "More parts", kinds: [] };
+/** Whose they are, when not Kode's: a tray for the open project's own, and one for the person's. */
+const OWNED = { project: { name: "This invention" }, mine: { name: "My parts" } };
 /** The aerials, in mm: a part lies in line with the others by its case, and they go beyond it. */
 const AERIAL = { "kode:mesh": 50, "kode:fck": 50 };
-/** Between a part and the next, room for its name under it, and what the mat's own logo takes of a corner. */
-const GAP = 24, NAME = 26, LOGO = { w: 128, d: 44 }, EDGE = 14;
+/** Between a part and the next, room for its name under it, how wide a name can be, and what the mat's own logo takes of a corner. */
+const GAP = 24, NAME = 26, TAG = 46, LOGO = { w: 128, d: 44 }, EDGE = 14;
 /** How each lies, when not as its file has it: its label up. */
 const Q = Math.PI / 2, LIES = { "kode:servo": [0, -Q, Q], "kode:tt-motor": [0, 0, -Q] };
 /** How each is held out to be seen, when not as a board is. */
@@ -46,13 +48,14 @@ const CARD = 372;
 
 /** The parts in rows on the smallest mat they fit on, the last row beside the mat's logo. */
 function arrange(pieces) {
-  const deep = (p) => p.as.z - (AERIAL[p.about.part] ?? 0);
+  // One that is not Kode's may be tiny: its name is wider than it, and has its room.
+  const wide = (p) => (p.about.whose ? Math.max(p.as.x, TAG) : p.as.x), deep = (p) => p.as.z - (AERIAL[p.about.part] ?? 0);
   let best = null;
   for (let n = 1; n <= pieces.length; n++) {
     const each = Math.ceil(pieces.length / n), rows = [];
     for (let i = 0; i < pieces.length; i += each) rows.push(pieces.slice(i, i + each));
     const sizes = rows.map((row) => ({
-      w: row.reduce((sum, p) => sum + p.as.x, GAP * (row.length - 1)),
+      w: row.reduce((sum, p) => sum + wide(p), GAP * (row.length - 1)),
       back: Math.max(...row.map((p) => deep(p) / 2 + (AERIAL[p.about.part] ?? 0))), front: Math.max(...row.map(deep)) / 2,
     }));
     if (rows.length > 1) sizes.at(-1).w += LOGO.w;
@@ -66,14 +69,14 @@ function arrange(pieces) {
   rows.forEach((row, i) => {
     const s = sizes[i], beside = i && i === rows.length - 1 ? LOGO.w : 0;
     // What is left of the row goes between its parts, and at its ends.
-    const room = (size.w - beside - 2 * EDGE - row.reduce((sum, p) => sum + p.as.x, 0)) / row.length;
+    const room = (size.w - beside - 2 * EDGE - row.reduce((sum, p) => sum + wide(p), 0)) / row.length;
     let x = -size.w / 2 + EDGE + beside;
     z += spare + s.back;
     for (const p of row) {
-      p.rest.x = x + room / 2 + p.as.x / 2;
+      p.rest.x = x + room / 2 + wide(p) / 2;
       p.rest.z = z - (AERIAL[p.about.part] ?? 0) / 2;
       p.group.position.copy(p.rest);
-      x += room + p.as.x;
+      x += room + wide(p);
     }
     z += s.front + NAME;
   });
@@ -84,15 +87,17 @@ const small = () => innerWidth <= 760;
 const still = matchMedia("(prefers-reduced-motion: reduce)");
 
 export class Library {
-  /** @parts as kode-emu gives them, and things.js's; @under is the project's table; @leave is called to go back to the
-   *  project's table, and @onput with one of things.js's that goes to it. */
-  constructor(parts, under, leave, onput) {
+  /** @parts as kode-emu gives them, and things.js's and own.js's; @under is the project's table; @leave is called to go back to the
+   *  project's table, and @onput with one of things.js's that goes to it. @mine keeps the person's own. */
+  constructor(parts, under, leave, onput, mine) {
     // Those with a model that is the part's own, and not a stand-in for one still to be chosen.
     this.parts = parts.filter((p) => p.model && !p.provisional);
     this.box = document.getElementById("library");
     this.under = under;
     this.leave = leave;
     this.onput = onput;
+    this.mine = mine;
+    this.saved = new Set();   // the names of those saved while this page is open
     this.pieces = [];
     this.trays = [];
     this.tray = null;
@@ -127,7 +132,7 @@ export class Library {
     this.hands(host);
     addEventListener("resize", () => { if (this.open && !this.held && !stage.byHand) this.home(true); });
     try {
-      this.pieces = await Promise.all(this.parts.map((p) => this.piece(p)));
+      this.pieces = await this.all(this.parts);
       this.fill();
       this.home(true);
       await stage.warm();
@@ -144,23 +149,59 @@ export class Library {
   /** Each part to its tray, and each tray with its mat. */
   fill() {
     const known = TRAYS.flatMap((x) => x.kinds), { stage } = this;
-    for (const about of [...TRAYS, REST]) {
-      const pieces = this.pieces.filter((p) => (about === REST ? !known.includes(p.about.kind) : about.kinds.includes(p.about.kind)));
-      if (!pieces.length) continue;
-      const { size, box } = arrange(pieces), group = new THREE.Group();
-      const tray = { name: t(about.name), pieces, size, box, group, to: 0 };
-      tray.mat = mat(size, stage.renderer.capabilities.getMaxAnisotropy());
-      group.add(tray.mat, ...pieces.map((p) => p.group));
-      stage.scene.add(group);
-      tray.view = el("canvas", { width: SEEN.w * 2, height: SEEN.h * 2 });
-      tray.button = el("button", { onclick: () => this.choose(tray) }, tray.view, el("span", {}, tray.name));
-      for (const p of pieces) { p.tray = tray; this.tags.append(p.tag); }
-      this.trays.push(tray);
+    const kodes = this.pieces.filter((p) => !p.about.whose);
+    for (const about of [...TRAYS, REST, ...Object.values(OWNED)]) {
+      const pieces = about.kinds ? kodes.filter((p) => (about === REST ? !known.includes(p.about.kind) : about.kinds.includes(p.about.kind)))
+        : this.pieces.filter((p) => OWNED[p.about.whose] === about);
+      if (pieces.length) this.add(about, pieces);
     }
-    this.list.append(...this.trays.map((x) => x.button));
-    // The light reaches the corners of the biggest.
-    stage.reach(this.trays.reduce((a, b) => (b.size.w > a.size.w ? b : a)).size);
+    this.reach();
     this.tray = this.trays[0];
+  }
+
+  /** One more tray at the end, with @pieces on its mat. */
+  add(about, pieces) {
+    const { size, box } = arrange(pieces), group = new THREE.Group(), tray = { about, name: t(about.name), pieces, size, box, group, to: 0 };
+    tray.mat = mat(size, this.stage.renderer.capabilities.getMaxAnisotropy());
+    group.add(tray.mat, ...pieces.map((p) => p.group));
+    this.stage.scene.add(group);
+    tray.view = el("canvas", { width: SEEN.w * 2, height: SEEN.h * 2 });
+    tray.button = el("button", { onclick: () => this.choose(tray) }, tray.view, el("span", {}, tray.name));
+    for (const p of pieces) { p.tray = tray; this.tags.append(p.tag); }
+    this.trays.push(tray);
+    this.list.append(tray.button);
+    return tray;
+  }
+
+  /** The light reaches the corners of the biggest. */
+  reach() { this.stage.reach(this.trays.reduce((a, b) => (b.size.w > a.size.w ? b : a)).size); }
+
+  /** The person's own parts are @parts now; the one called @fresh is not as it was. */
+  async renew(parts, fresh) {
+    this.parts = [...this.parts.filter((p) => p.whose !== "mine"), ...parts];
+    await this.laid;
+    if (!this.trays.length) return;   // not open yet: they will be there
+    const is = (p) => p.about.whose === "mine", there = new Map(this.pieces.filter(is).map((p) => [p.about.part, p]));
+    const pieces = (await Promise.all(parts.map(async (a) => (nameOf(a) !== fresh && there.get(a.part)) || (await this.all([a]))[0]))).filter(Boolean);
+    const old = this.trays.find((x) => x.about === OWNED.mine), here = this.tray === old;
+    if (this.held && is(this.held)) this.drop();
+    if (old) {
+      this.stage.scene.remove(old.group);
+      old.button.remove();
+      for (const p of old.pieces) p.tag.remove();
+      this.trays.splice(this.trays.indexOf(old), 1);
+    }
+    this.pieces = [...this.pieces.filter((p) => !is(p)), ...pieces];
+    const tray = pieces.length ? this.add(OWNED.mine, pieces) : null;
+    this.reach();
+    if (here) this.choose(tray ?? this.trays[0], true);
+    if (!tray) return;
+    if (!here) { tray.group.visible = false; for (const p of pieces) p.tag.hidden = true; tray.button.setAttribute("aria-pressed", "false"); }
+    await tray.mat.drawn;
+    const seen = this.trays.map((x) => x.group.visible);
+    this.picture(tray);
+    this.trays.forEach((x, i) => { x.group.visible = seen[i]; });
+    this.stage.draw();
   }
 
   /** The tray as it is seen from above, small, for its button. */
@@ -195,6 +236,7 @@ export class Library {
       if (x !== tray && x !== from) x.group.visible = false;
     }
     this.tray = tray;
+    tray.button.scrollIntoView({ block: "nearest", inline: "nearest" });
     tray.group.visible = true;
     if (now) { for (const x of this.trays) { x.group.visible = x === tray; x.group.position.z = x.to = 0; } } else {
       if (Math.abs(tray.group.position.z) < 1) tray.group.position.z = down * AWAY;
@@ -204,8 +246,14 @@ export class Library {
     this.home(now);
   }
 
+  /** The pieces of @parts. One of the person's or the project's that cannot be read is not there, and the rest are. */
+  async all(parts) {
+    const got = await Promise.all(parts.map((p) => this.piece(p).catch((e) => { if (!p.whose) throw e; console.error(`${p.part}: ${e.message}`); return null; })));
+    return got.filter(Boolean);
+  }
+
   async piece(about) {
-    const model = about.make ? about.make() : (await loader.loadAsync(`../models/${about.model}`)).scene, inner = new THREE.Group(), group = new THREE.Group();
+    const model = about.make ? about.make() : about.whose ? await loader.one(about.model) : (await loader.loadAsync(`../models/${about.model}`)).scene, inner = new THREE.Group(), group = new THREE.Group();
     if (!about.make) model.scale.setScalar(1000);   // things.js draws in mm
     inner.add(model); group.add(inner);
     const box = new THREE.Box3().setFromObject(model), middle = box.getCenter(V()), size = box.getSize(V());
@@ -216,7 +264,7 @@ export class Library {
     const p = { about, lies, as, model, inner, group, size, middle, to: lies.clone(), rest: V(0, as.y / 2 + 0.3, 0) };
     const servo = about.part === "kode:servo";
     model.traverse((o) => { if (o.isMesh) { o.castShadow = o.receiveShadow = about.make ? !o.shy && !o.material.transparent : !servo || SERVO_OUTSIDE.test(o.name); o.userData.piece = p; } });
-    if (servo) this.smoke.add(model); else if (!about.make) await finish(model, about.model.replace(".glb", ""));
+    if (servo) this.smoke.add(model); else if (!about.make && !about.whose) await finish(model, about.model.replace(".glb", ""));
     if (about.part === "kode:dot") this.off(model);
     p.tag = el("button", { onclick: () => this.take(p) }, t(about.name));
     p.tag.onpointerenter = () => this.hover(p); p.tag.onpointerleave = () => this.hover(null);
@@ -371,7 +419,7 @@ export class Library {
   // ---- What is said of it ----
 
   card(p) {
-    const a = p.about, size = p.size.toArray().sort((x, y) => y - x).map((v) => num(v)).join(" × ");
+    const a = p.about, size = p.size.toArray().sort((x, y) => y - x).map((v) => num(v, v < 1 ? 1 : 0)).join(" × ");
     const groups = new Map();
     for (const pin of a.pins) { const g = pin.group ?? ""; groups.set(g, [...(groups.get(g) ?? []), pin]); }
     const pin = (x) => {
@@ -394,14 +442,37 @@ export class Library {
     if (a.part === "kode:tt-motor") { p.turns = p.model.getObjectByName("SHAFT"); play = toggle(t("Spin it"), false, (on) => { p.spin = on; }); }
     this.sheet.replaceChildren(...[
       el("header", {}, el("h2", {}, t(a.name)), el("button.shut", { onclick: () => this.drop(), "aria-label": t("Put it back") }, "✕")),
-      el("p", {}, t(a.summary)),
+      a.summary && el("p", {}, t(a.summary)),
       a.shown_only && el("div.aside", {}, t("For now you can only look at it: Kode Emu can't run it in a project yet.")),
       a.make && el("button.soft.wide.put", { onclick: () => this.onput(a.part) }, t("Put it on the table")),
+      ...this.toKeep(p),
       play, el("dl", {}, row(t("Size"), `${size} mm`)), ...figures(a), a.note && el("div.aside", {}, t(a.note)),
       ...(a.pins.length ? [el("h3", {}, t("Pins")), el("div.pins", {}, ...[...groups].flatMap(([g, all]) => [g && el("b", {}, title(g)), ...all.map(pin)].filter(Boolean)))] : []),
-      ...(a.make ? [] : [el("h3", {}, t("Its name in a project")), el("div.code", {}, el("span", {}, a.part), copy)])].filter(Boolean));
+      ...(a.make ? [] : [el("h3", {}, t("Its name in a project")), el("div.code", {}, el("span", {}, a.part), copy)]),
+      a.whose === "mine" && el("button.off", { disabled: !!p.busy, onclick: () => this.does(p, () => this.mine.forget(a)) }, t("Remove from My parts"))].filter(Boolean));
     this.sheet.hidden = false;
     this.sheet.scrollTop = 0;
+  }
+
+  /** What there is to say or do of @p, one that is not Kode's, with the person's own. */
+  toKeep(p) {
+    const wrong = p.wrong && el("p.wrong", { role: "alert" }, p.wrong), a = p.about, name = nameOf(a);
+    if (a.whose !== "project") return [wrong];
+    const there = this.mine.has(name);
+    if (there && this.saved.has(name)) return [el("div.aside", { role: "status" }, t("It's in My parts: you can use it in any project."))];
+    return [there && !p.busy && el("div.aside", {}, t("There is already one with this name in My parts.")), wrong,
+      el("button.soft.wide.put", { disabled: !!p.busy, onclick: () => this.does(p, async () => { this.saved.delete(name); await this.mine.keep(a); this.saved.add(name); }) },
+        p.busy ? t("Saving…") : there ? t("Replace it with this one") : t("Save to My parts"))];
+  }
+
+  /** @what, that takes a while, with @p; its card says how it goes, if it is still in the hand. */
+  async does(p, what) {
+    const card = () => { if (this.held === p) this.card(p); };
+    Object.assign(p, { busy: true, wrong: null });
+    card();
+    try { await what(); } catch (e) { p.wrong = e.message; }
+    p.busy = false;
+    card();
   }
 
   /** A label on each connector of the piece, and a dot on the pin that is pointed at. */
@@ -466,7 +537,7 @@ function figures(a) {
   for (const n of Object.keys(FIGURES)) {
     const f = a.figures[n];
     if (!f) continue;
-    const from = t(f.source);
+    const from = t(f.source ?? "");
     by.set(from, [...(by.get(from) ?? []), [n, f]]);
   }
   return [...by].map(([from, all]) => el(all[0][1].origin === "estimate" ? "dl.guess" : "dl", {}, el("small", {}, from), ...all.map(([n, f]) => figure(n, f, a))));

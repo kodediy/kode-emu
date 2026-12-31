@@ -5,7 +5,7 @@
 
 use serde_json::{json, Value};
 
-use crate::library::{self, Part};
+use crate::library::{self, Own, Part};
 use crate::open::{said, Said};
 
 /// The one written today. It goes up only when an earlier kode-emu would read
@@ -18,8 +18,8 @@ pub fn is(parts: &Value) -> bool {
 }
 
 /// @parts and @circuit as the rest of kode-emu takes them, with what there is
-/// to say of them. A project with no version comes back as it is.
-pub fn read(parts: Value, circuit: &Value) -> Result<(Value, Vec<Said>), Said> {
+/// to say of them. What is not in Kode's library is in @own. A project with no version comes back as it is.
+pub fn read(parts: Value, circuit: &Value, own: &Own) -> Result<(Value, Vec<Said>), Said> {
     let mut notes = vec![];
     let mut parts = parts;
     if parts["version"].is_null() {
@@ -47,11 +47,11 @@ pub fn read(parts: Value, circuit: &Value) -> Result<(Value, Vec<Said>), Said> {
         let asked = p["part"].as_str().map(str::to_string);
         match (asked, p["print"].is_object()) {
             (Some(asked), false) => {
-                let of = library::part(&asked).ok_or_else(|| {
+                let of = own.part(&asked).ok_or_else(|| {
                     let known: Vec<String> = library::all().iter().map(Part::name).collect();
-                    said!("{0} is a {1}, which is not in Kode's library. It has: {2}", id, asked, known.join(", "))
+                    said!("{0} is a {1}, which is not in Kode's library. It has: {2}. Another one is described in the project, as own:name in hardware/own-parts/name.json", id, asked, known.join(", "))
                 })?;
-                if !called_as(&id, of.short) {
+                if !called_as(&id, &of.short) {
                     notes.push(said!("{0} would be called {1}, or {1}- and which of them it is", id, of.short));
                 }
                 fill(p, &id, of, &mut notes);
@@ -60,11 +60,7 @@ pub fn read(parts: Value, circuit: &Value) -> Result<(Value, Vec<Said>), Said> {
                 if !tidy(&id) {
                     notes.push(said!("{0} would be written in lowercase, with hyphens", id));
                 }
-                let mut words = id.replace('-', " ");
-                if let Some(first) = words.get(..1).map(str::to_uppercase) {
-                    words.replace_range(..1, &first);
-                }
-                p["name"] = json!(words);
+                p["name"] = json!(words(&id));
                 p["kind"] = json!("accessory");
             }
             _ => return Err(said!("{0} has to say either part or print, and only one of them", id)),
@@ -109,8 +105,17 @@ fn lines<'a>(of: &'a Value, list: &str) -> impl Iterator<Item = &'a Value> {
     of[list].as_array().into_iter().flatten()
 }
 
+/// @id as a person reads it: lift-arm is Lift arm.
+pub fn words(id: &str) -> String {
+    let mut words = id.replace('-', " ");
+    if let Some(first) = words.get(..1).map(str::to_uppercase) {
+        words.replace_range(..1, &first);
+    }
+    words
+}
+
 /// What of @it is none of @known: said, for it does nothing.
-fn unknown(place: &str, it: &Value, known: &[&str], notes: &mut Vec<Said>) {
+pub fn unknown(place: &str, it: &Value, known: &[&str], notes: &mut Vec<Said>) {
     let odd: Vec<&str> =
         it.as_object().into_iter().flatten().map(|(k, _)| k.as_str()).filter(|k| !known.contains(k)).collect();
     if !odd.is_empty() {
@@ -119,7 +124,7 @@ fn unknown(place: &str, it: &Value, known: &[&str], notes: &mut Vec<Said>) {
 }
 
 /// Lowercase letters, digits, and hyphens between them.
-fn tidy(id: &str) -> bool {
+pub fn tidy(id: &str) -> bool {
     let word = |w: &str| !w.is_empty() && w.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit());
     id.split('-').all(word)
 }
@@ -134,7 +139,12 @@ mod tests {
     use super::*;
 
     fn notes(parts: Value) -> Vec<String> {
-        read(json!({"version": 1, "parts": parts}), &json!({})).unwrap().1.iter().map(ToString::to_string).collect()
+        read(json!({"version": 1, "parts": parts}), &json!({}), &Own::default())
+            .unwrap()
+            .1
+            .iter()
+            .map(ToString::to_string)
+            .collect()
     }
 
     #[test]
@@ -144,7 +154,7 @@ mod tests {
             {"id": "led", "part": "kode:led", "options": {"color": "green"}},
             {"id": "resistor", "part": "kode:resistor"},
             {"id": "lift-arm", "print": {"file": "print/lift-arm.3mf"}}]});
-        let (read, notes) = read(asked, &json!({})).unwrap();
+        let (read, notes) = read(asked, &json!({}), &Own::default()).unwrap();
         assert!(notes.is_empty(), "{notes:?}");
         let p = &read["parts"];
         assert_eq!((&p[0]["emulate"], &p[0]["name"]), (&json!("sg90"), &json!("Micro servo")));
@@ -167,7 +177,8 @@ mod tests {
             said(json!({"id": "led", "part": "kode:led", "options": {"color": "pink", "size": 5}})),
             "led cannot be color pink. It can be: red, green, blue, yellow, white; led has no option called size"
         );
-        let wrong = |p: Value| read(json!({"version": 1, "parts": [p]}), &json!({})).unwrap_err().to_string();
+        let wrong =
+            |p: Value| read(json!({"version": 1, "parts": [p]}), &json!({}), &Own::default()).unwrap_err().to_string();
         assert!(wrong(json!({"id": "x", "part": "kode:lidar"})).contains("kode:dot, kode:maker"));
         assert!(wrong(json!({"id": "x"})).contains("either"));
         assert!(wrong(json!({"id": "x", "part": "kode:led", "print": {}})).contains("either"));
@@ -175,14 +186,17 @@ mod tests {
 
     #[test]
     fn a_version_is_read_or_said() {
-        let v = |v: Value| read(json!({"version": v, "parts": []}), &json!({})).map(|_| ()).map_err(|e| e.to_string());
+        let v = |v: Value| {
+            read(json!({"version": v, "parts": []}), &json!({}), &Own::default()).map(|_| ()).map_err(|e| e.to_string())
+        };
         assert!(v(json!(1)).is_ok());
         assert!(v(json!(2)).unwrap_err().contains("newest Kode Emu"));
         assert!(v(json!("1")).is_err() && v(json!(1.5)).is_err() && v(json!(0)).is_err());
         let old = json!({"parts": [{"id": "x", "name": "x", "kind": "sensor", "notes": "x"}]});
-        let (same, notes) = read(old.clone(), &json!({})).unwrap();
+        let (same, notes) = read(old.clone(), &json!({}), &Own::default()).unwrap();
         assert!(same == old && notes.is_empty() && !is(&same));
-        let (new, notes) = read(json!({"parts": [{"id": "dot", "part": "kode:dot"}]}), &json!({})).unwrap();
+        let (new, notes) =
+            read(json!({"parts": [{"id": "dot", "part": "kode:dot"}]}), &json!({}), &Own::default()).unwrap();
         assert!(is(&new) && notes.len() == 1);
     }
 }

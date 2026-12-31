@@ -11,13 +11,13 @@ const MILKY = { transmission: 0, transparent: true, opacity: 0.82, color: new TH
 /** Kode's plastics are moulded with a fine grain. At their files' depth, a light that comes from one point makes bark of it. */
 export const GRAIN = 0.45;
 
-/** How much of the room each vertex of @model sees, as tools/shade_models.mjs left it beside its file. */
+/** How much of the room each vertex of @model sees, as tools/models/shade.mjs left it beside its file. */
 async function shades(model, file) {
   const r = await fetch(`../models/${file}.shade`), meshes = [];
   if (!r.ok) throw new Error(`${file}.shade: ${r.status}`);
   model.traverse((o) => { if (o.isMesh) meshes.push(o); });
   const all = new Uint8Array(await r.arrayBuffer());
-  if (all.length !== meshes.reduce((n, o) => n + o.geometry.attributes.position.count, 0)) throw new Error(`${file}.shade is of another model: run tools/shade_models.mjs`);
+  if (all.length !== meshes.reduce((n, o) => n + o.geometry.attributes.position.count, 0)) throw new Error(`${file}.shade is of another model: run tools/models/take.py`);
   let at = 0;
   for (const o of meshes) {
     const n = o.geometry.attributes.position.count;

@@ -1,0 +1,20 @@
+{
+ "piece": "ir-remote",
+ "fingerprint": "bbef57ff2a29ad0f",
+ "units": "m",
+ "size_mm": [
+  39.99,
+  7.92,
+  88.2
+ ],
+ "frame": "glTF: Y up; a point (x, y, z) of the .blend is (x, z, -y)",
+ "pins": {
+  "LED": [
+   [
+    0.0,
+    0.0035,
+    -0.0452
+   ]
+  ]
+ }
+}

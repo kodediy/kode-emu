@@ -17,13 +17,14 @@ import { Link } from "./link.js";
 import { KODE_DOT, el } from "./make.js";
 import { Objects } from "./objects.js";
 import { Opener } from "./open.js";
+import { Mine, ofPerson, ofProject } from "./own.js";
 import { Project } from "./project.js";
 import { Sound } from "./sound.js";
 import { Stage } from "./stage.js";
 import { Projects } from "./projects.js";
 import { Sheet } from "./sheet.js";
 import { settings } from "./settings.js";
-import { PARTS } from "./things.js";
+import { PARTS, load as things } from "./things.js";
 import { num, said, t } from "./words.js";
 import { tidy } from "./tidy.js";
 import { Tries } from "./tries.js";
@@ -84,7 +85,7 @@ Opener.follow(link, now);
 link.connect();
 await wired;
 const rides = world?.site("dot");   // on what the scene moves, not on the table
-await Promise.all([dot.load(world?.site("robotics") || now.opened?.parts?.some((p) => p.model === "kode:robotics") ? "robotics" : now.j3.length > 0 && "maker"), world?.load()]);
+await Promise.all([dot.load(world?.site("robotics") || now.opened?.parts?.some((p) => p.model === "kode:robotics") ? "robotics" : now.j3.length > 0 && "maker"), world?.load(), things()]);
 if (rides) (dot.seat = (group) => world.place(rides, group))(dot.group);
 // With no pose heard yet, the bodies are where the scene starts: the first pose comes with the clock.
 if (world) {
@@ -145,13 +146,14 @@ const ADVANCED = 434;
 const more = button("advanced", t("Advanced"), () => advanced.show(advanced.box.hidden));
 advanced.onshow = (on) => { more.setAttribute("aria-pressed", String(on)); document.body.classList.toggle("wide", on); stage.toAside = on ? ADVANCED : 0; };
 /** Kode's parts, on their own table; the project's goes on underneath, and is drawn when it is back. */
-const shelf = new Library([...library.parts, ...PARTS], stage, () => cover(null), (kind) => {
+const sheet = new Sheet(), mine = new Mine(sheet, library, (...now) => shelf.renew(...now));
+const shelf = new Library([...library.parts, ...PARTS, ...ofProject(about), ...ofPerson(library)], stage, () => cover(null), (kind) => {
   cover(null);
   objects.grew = false;
   const { id } = objects.put(kind), b = objects.box(), seen = (x, z) => { const p = stage.onPage(new THREE.Vector3(x, 0, z)); return p.x > 40 && p.x < stage.size.x - 90 && p.y > 40 && p.y < stage.size.y - 90; };
   if (objects.grew || !seen(b.min.x, b.min.z) || !seen(b.max.x, b.min.z) || !seen(b.min.x, b.max.z) || !seen(b.max.x, b.max.z)) look("all");
   setTimeout(() => objects.onopen(id), 420);   // once it is down
-});
+}, mine);
 const parts = button("library", t("Library"), () => cover(shelf));
 /** Its code; a .bin away from what it was built from has none. */
 const code = opened?.code ? new Code(() => fetch("../api/files").then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status)))), (path) => fetch(`../api/files/one?path=${encodeURIComponent(path)}`), () => cover(null)) : null;
@@ -278,10 +280,10 @@ async function put(file) {
 const opener = new Opener(now, show, put);
 opener.oncode = () => code && cover(code);
 new Project(now, opener);
-account = new Account(now, show, code, opener, () => settings(sound, connect.state(), () => { account.close(); connect.open(); }, placeName(account.is.compiles?.at, account.is.views), () => { account.close(); where.open(); }, (title, why) => opener.notice(title, [why], t("Got it"))));
+account = new Account(now, show, code, opener, () => settings(sound, connect.state(), () => { account.close(); connect.open(); }, placeName(account.is.compiles?.at, account.is.views), () => { account.close(); where.open(); }, { folder: mine.folder, open: () => { account.close(); mine.open(); } }, (title, why) => opener.notice(title, [why], t("Got it"))));
 account.oncode = async () => { cover(code); await code.shown; };
 new Kodes(now, account);
-const sheet = new Sheet(), where = new Where(sheet, account);
+const where = new Where(sheet, account);
 account.askWhere = () => where.ask();
 view.account = account;
 const projects = new Projects(sheet, account, opener, now);

@@ -1,0 +1,150 @@
+# Kode's models, which are made in the repository renders-3d and only brought here:
+# take.py goes by this. A part's model is `skin`, its outside alone, unless it says
+# `whole`: that is for what has no inside to keep to ourselves, and take.py refuses a
+# whole one that does not say so. `boards` has pictures of a printed board in it, for
+# pack_boards.py; `bare` has no shade, for ui/smoke.js lights it.
+#
+# `[PIECE.body."Name"]` is one solid of the .sc it is measured with (library/), made
+# from its STEP: close.py says with what. Nothing here may tell how a skin is inside.
+
+[kode-dot]
+
+[fck-module]
+
+[mesh-module]
+
+[charging-base]
+
+[camera-module]
+whole = true
+boards = true
+
+[maker-module]
+whole = true
+boards = true
+
+[robotics-module]
+whole = true
+boards = true
+
+[kode-servo]
+whole = true
+bare = true
+
+# case closed, up to 0.13 of its skin so that the joints are not slits
+[kode-servo.body."Servo case"]
+color = "#262626"
+parts = ["CASE_BOTTOM", "CASE_MIDDLE", "CASE_TOP", "GROMMET", "BUSH"]
+fill = [
+    { box = [-5.97, 5.97, -5.87, 16.67, 0.5, 22.4] },
+    { rod = [0.0, 0.0, 20.0, 0.0, 0.0, 25.3, 5.2] },
+    { rod = [0.0, 5.875, 20.0, 0.0, 5.875, 27.0, 2.2] },
+    { rod = [-1.25, -7.09, 6.0, -1.25, -5.0, 6.0, 0.63] },
+    { rod = [0.0, -7.09, 6.0, 0.0, -5.0, 6.0, 0.63] },
+    { rod = [1.25, -7.09, 6.0, 1.25, -5.0, 6.0, 0.63] },
+]
+
+[kode-servo.body."Servo shaft"]
+parts = ["OUTPUT"]
+above = 25.31
+
+# its wires, held together by the grommet
+[kode-servo.body."Servo cable"]
+look = "EXIT_WIRE_RED"
+cables = ["EXIT_WIRE"]
+add = [{ box = [-1.7, 1.7, -7.15, -7.11, 5.4, 6.6], look = "GROMMET" }]
+beside = "Servo case"
+
+[kode-dc-motor]
+whole = true
+
+[kode-dc-motor.body."Motor case"]
+parts = ["GEARBOX", "CLAMP", "CAN", "END_CAP", "NUB"]
+
+[kode-dc-motor.body."Motor shaft"]
+parts = ["SHAFT"]
+
+[kode-dc-motor.body."Motor wire A"]
+within = 0.4
+look = "LEAD_A_RED"
+parts = ["TERMINAL_A", "CORE_A"]
+cables = ["LEAD_A"]
+add = [{ stub = "SOLDER_A" }]
+
+[kode-dc-motor.body."Motor wire B"]
+within = 0.4
+look = "LEAD_B_BLACK"
+parts = ["TERMINAL_B", "CORE_B"]
+cables = ["LEAD_B"]
+add = [{ stub = "SOLDER_B" }]
+
+[tt-wheel]
+whole = true
+
+[tt-wheel.body."Wheel hub"]
+parts = ["HUB"]
+
+# with the 600 faces of the tread, seeing what touches the wheel took 12 s
+[tt-wheel.body."Wheel tyre"]
+within = 0.6
+add = [{ rolled = "TIRE" }]
+
+[kode-smart-servo]
+whole = true
+
+# the finger notches behind its sockets are open, and here they have a floor
+[kode-smart-servo.body."Smart servo case"]
+within = 0.35
+parts = ["CASE_BOTTOM", "CASE_MIDDLE", "CASE_TOP", "SOCKET_1", "SOCKET_2", "PIN_1", "PIN_2", "PIN_3", "PIN_4", "PIN_5", "PIN_6",
+    "CASE_SCREW_1", "CASE_SCREW_2", "CASE_SCREW_3", "CASE_SCREW_4", "FREE_HORN_SCREW"]
+fill = [
+    { up = [12.95, 31.7, [[-9.2, -9.5], [9.2, -9.5], [11.8, -7.0], [11.8, 33.0], [10.3, 34.5], [-10.3, 34.5], [-11.8, 33.0], [-11.8, -7.0]]] },
+    { box = [-11.5, 11.5, 13.0, 30.6, 31.0, 33.4] },
+    { box = [-7.8, 7.8, 30.0, 33.8, 31.0, 33.4] },
+    { box = [-6.5, 6.5, 14.6, 33.0, 33.0, 34.4] },
+    { up = [4.7, 13.5, [[-9.2, -9.5], [9.2, -9.5], [11.8, -7.0], [11.8, 11.3], [-11.8, 11.3], [-11.8, -7.0]]] },
+    { box = [-11.7, 11.7, 17.3, 33.0, 2.5, 13.5] },
+    { box = [-10.3, 10.3, 32.0, 34.4, 2.5, 13.5] },
+    { box = [-6.5, 6.5, 20.8, 28.6, 0.6, 3.0] },
+    { rod = [-9.3, -7.1, 8.0, -9.3, -7.1, 31.0, 1.2] },
+    { rod = [9.3, -7.1, 8.0, 9.3, -7.1, 31.0, 1.2] },
+    { rod = [-10.0, 32.8, 8.0, -10.0, 32.8, 31.0, 1.2] },
+    { rod = [10.0, 32.8, 8.0, 10.0, 32.8, 31.0, 1.2] },
+    { rod = [0.0, 0.0, -0.1, 0.0, 0.0, 6.5, 1.5] },
+]
+# the holes that it is held by, and those that the heads of its screws are in
+keep = [
+    { rod = [-9.3, -7.1, 30.95, -9.3, -7.1, 40.0, 1.75] },
+    { rod = [9.3, -7.1, 30.95, 9.3, -7.1, 40.0, 1.75] },
+    { rod = [-10.0, 32.8, 30.95, -10.0, 32.8, 40.0, 1.75] },
+    { rod = [10.0, 32.8, 30.95, 10.0, 32.8, 40.0, 1.75] },
+    { rod = [-10.3, 8.25, 0.0, -10.3, 8.25, 7.3, 1.2] },
+    { rod = [10.3, 8.25, 0.0, 10.3, 8.25, 7.3, 1.2] },
+    { rod = [-10.3, 32.8, 0.0, -10.3, 32.8, 7.3, 1.2] },
+    { rod = [10.3, 32.8, 0.0, 10.3, 32.8, 7.3, 1.2] },
+    { rod = [-10.3, 8.25, 29.1, -10.3, 8.25, 40.0, 1.2] },
+    { rod = [10.3, 8.25, 29.1, 10.3, 8.25, 40.0, 1.2] },
+    { rod = [-10.3, 29.0, 29.1, -10.3, 29.0, 40.0, 1.2] },
+    { rod = [10.3, 29.0, 29.1, 10.3, 29.0, 40.0, 1.2] },
+]
+add = [{ drawn = "LABEL", into = 0.3 }]
+
+[kode-smart-servo.body."Smart servo disc"]
+parts = ["HORN", "HORN_SCREW", "OUTPUT"]
+fill = [{ rod = [0.0, 0.0, 31.0, 0.0, 0.0, 38.0, 2.0] }]
+above = 31.71
+
+[kode-smart-servo.body."Smart servo free disc"]
+parts = ["FREE_HORN"]
+
+# What is put in front of the Kode Dot (ui/things.js): of nobody's make, drawn by Kode.
+# Nothing is designed around them, so they have no .sc.
+
+[nfc-tag]
+whole = true
+
+[rfid-card]
+whole = true
+
+[ir-remote]
+whole = true

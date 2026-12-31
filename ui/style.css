@@ -120,6 +120,10 @@ body:has(#code:not([hidden])) #status { top: auto; bottom: 92px; }
 .near .note { overflow-wrap: anywhere; }
 .near .off { width: 100%; margin-top: 8px; padding: 6px; color: var(--kode-text-muted); font-weight: 600; }
 .near .off:hover { color: var(--kode-text); }
+#library .sheet p.wrong { margin-top: 14px; color: #A33B3F; }
+#library .sheet .off { width: 100%; margin-top: 14px; padding: 6px; color: var(--kode-text-muted); font-weight: 600; }
+#library .sheet .off:hover { color: var(--kode-text); }
+#library .sheet button:disabled { opacity: .55; cursor: default; }
 #library .put { margin-top: 14px; padding: 11px; background: var(--kode-bold-yellow); font-weight: 700; }
 .near .two { display: grid; grid-template-columns: 1fr 1fr auto; gap: 6px; align-items: end; }
 .near .any { display: grid; grid-template-columns: 1fr auto; gap: 6px; align-items: end; }
@@ -503,6 +507,7 @@ body:has(#library.held) #corner { display: none; }
 #sheet .shut:hover { background: #1919190f; }
 #sheet p { margin: 0; color: var(--kode-text-muted); }
 #sheet p.wrong { margin-bottom: 14px; color: #A33B3F; }
+#sheet .path { margin: 10px 0; padding: 10px 14px; border-radius: 14px; background: #1919190a; color: var(--kode-text); font-weight: 600; overflow-wrap: anywhere; user-select: text; }
 #sheet .foot { margin-top: 18px; padding-top: 14px; border-top: 1px solid #19191914; }
 #sheet .pick { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 #sheet .pick button { display: flex; flex-direction: column; gap: 3px; padding: 14px 16px; text-align: left; border-radius: 18px; background: #1919190a; }

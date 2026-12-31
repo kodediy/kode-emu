@@ -284,6 +284,12 @@ bond for as long as kode-emu runs. If the Kode Dot forgets it (`ble_unpair`), th
 phone does too the next time it connects, as a phone does: kodeOS drops
 that link after 30 s, and the next connection pairs anew.
 
+That process runs only while it is needed, to save its memory: it starts when
+the C5 or the window's phone uses Bluetooth, and goes after 20 seconds with
+nobody using the phone. When it is wanted again it is told what the C5 had set
+up (its advertising, for one), so the Kode Dot does not notice. Once the phone
+has connected it stays, bond and all, until kode-emu ends.
+
 Bumble is installed the first time a Kode Dot with its C5 runs, from PyPI,
 into a venv in kode-emu's tools folder (`bumble/`), with the Python ESP-IDF
 brings; its log is `bumble/phone.log`. Without it the C5 keeps esp-emu's own

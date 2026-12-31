@@ -42,7 +42,10 @@ enum Said {
 
 pub struct Table {
     tx: Sender<Said>,
-    scene: Value,
+    /// What a page draws, as it is sent: thousands of shapes take ten times as much apart.
+    scene: String,
+    /// Of the same, what is asked here: no shapes but those of each body with a mesh.
+    knows: Value,
     meshes: Vec<Vec<u8>>,
     looks: Vec<Option<PathBuf>>,
     undriven: Vec<String>,
@@ -75,6 +78,14 @@ impl Table {
         }
         let meshes = (0..).map_while(|i| world.mesh(i)).collect();
         let undriven = world.undriven();
+        let mut knows = scene;
+        let scene = knows.to_string();
+        knows["meshes"].take();
+        if let Some(geoms) = knows["geoms"].as_array_mut() {
+            let mut on = std::collections::HashSet::new();
+            geoms.retain(|g| g["mesh"].is_u64() && on.insert(g["body"].as_u64()));
+            geoms.shrink_to_fit();
+        }
         let (tx, rx) = channel();
         std::thread::Builder::new()
             .name("table".into())
@@ -137,11 +148,11 @@ impl Table {
                 }
             })
             .map_err(|e| e.to_string())?;
-        Ok(Table { tx, scene, meshes, looks, undriven })
+        Ok(Table { tx, scene, knows, meshes, looks, undriven })
     }
 
-    /// What a page draws: see [`World::scene`].
-    pub fn scene(&self) -> &Value {
+    /// What a page draws, in JSON: see [`World::scene`].
+    pub fn scene(&self) -> &str {
         &self.scene
     }
 
@@ -163,7 +174,7 @@ impl Table {
     pub fn drawn(&self, part: &str) -> bool {
         // On J3 it is tt_motor_left, and in the project tt-motor-left.
         let same = |a: &str, b: &str| a.replace('-', "_") == b.replace('-', "_");
-        let list = |k: &str| self.scene[k].as_array().map(Vec::as_slice).unwrap_or_default();
+        let list = |k: &str| self.knows[k].as_array().map(Vec::as_slice).unwrap_or_default();
         let site = |what: &str| {
             list("sites")
                 .iter()
@@ -182,7 +193,7 @@ impl Table {
     /// A hand takes the middle of the body called @name to @to, in metres.
     /// False: nothing of that name can be moved.
     pub fn take(&self, name: &str, to: [f64; 3]) -> bool {
-        let Some(body) = self.scene["bodies"].as_array().and_then(|b| b.iter().position(|b| b["name"] == name)) else {
+        let Some(body) = self.knows["bodies"].as_array().and_then(|b| b.iter().position(|b| b["name"] == name)) else {
             return false;
         };
         body > 0 && self.tx.send(Said::Grab(Some(Grab { body, at: [0.0; 3], to }))).is_ok()
@@ -252,6 +263,10 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
+    fn scene(t: &Table) -> Value {
+        serde_json::from_str(t.scene()).unwrap()
+    }
+
     #[test]
     fn a_piece_is_drawn_from_the_glb_beside_its_mesh() {
         let dir = std::env::temp_dir().join(format!("kode-emu-look-{}", std::process::id()));
@@ -268,7 +283,7 @@ mod tests {
         )
         .unwrap();
         let t = Table::open(&dir.join("scene.xml"), &Wired::default(), |_| {}, |_| true, |_| {}).unwrap();
-        let looks: Vec<_> = t.scene()["meshes"].as_array().unwrap().iter().map(|m| m["look"] == true).collect();
+        let looks: Vec<_> = scene(&t)["meshes"].as_array().unwrap().iter().map(|m| m["look"] == true).collect();
         assert_eq!(looks, [true, false]);
         assert_eq!(t.look(0), Some(dir.join("with.glb").as_path()));
         assert_eq!([t.look(1), t.look(2)], [None, None]);
@@ -317,7 +332,7 @@ mod tests {
         }
         let times = || rx.recv_timeout(Duration::from_secs(5)).unwrap();
         assert_eq!([times(), times(), times()], [0.0, 15.0, 30.0]);
-        assert!(!t.scene()["servos"].as_array().unwrap().is_empty());
+        assert!(!scene(&t)["servos"].as_array().unwrap().is_empty());
         assert!(t.mesh(0).is_some());
         assert!(t.drawn("servo-shoulder") && t.drawn("servo-elbow"));
     }

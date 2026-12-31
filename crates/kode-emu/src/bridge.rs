@@ -500,6 +500,7 @@ impl State {
             all["mA"] = json!(p.cell_ma.round());
             all["charging"] = json!(p.charging);
             all["five_volts"] = json!(p.five_volts);
+            all["usb_mA"] = json!(p.usb_ma.round());
         }
         all
     }

@@ -277,7 +277,7 @@ const OF_MOTOR: [&str; 4] = ["rpm", "current_mA", "torque_mNm", "stalled_ms"];
 const OF_LED: [&str; 5] = ["on", "red_mA", "green_mA", "blue_mA", "most_mA"];
 
 /// …and of its battery: see [`Bridge::battery`].
-const OF_BATTERY: [&str; 7] = ["percent", "usb", "temp_c", "mV", "mA", "charging", "five_volts"];
+const OF_BATTERY: [&str; 8] = ["percent", "usb", "temp_c", "mV", "mA", "charging", "five_volts", "usb_mA"];
 /// What is so or not, and no measure.
 const YES_OR_NO: [&str; 4] = ["on", "usb", "charging", "five_volts"];
 

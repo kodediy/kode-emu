@@ -587,7 +587,8 @@ What is checked. The test ends at the first check that fails:
   `{"expect": {"dot": "led", "most_mA": {"below": 10}}}` at the end says that
   the app never went over 10 mA, whatever library it uses.
 - `"dot": "battery"`: `percent`, `usb`, `temp_c`, `mV`, `mA` (into the battery; out of
-  it, below 0), `charging` and `five_volts` (whether J3 has them). `mA` counts a board
+  it, below 0), `charging`, `five_volts` (whether J3 has them) and `usb_mA` (all that is
+  taken from the cable, J3's 5 V too). `mA` counts a board
   that does nothing, and the motors and servos: not the screen, the sound nor the radio.
 
 A measure is `{"above": a, "below": b}`, either or both. Pictures:

@@ -10,14 +10,16 @@
 //! How the Kode Dot wires it, by Kode's own documentation: the cable's
 //! presence holds the OTG pin low, so there is no 5 V from the cell with it
 //! in; 590 ohm on ILIM; the pack's thermistor on TS; the bottom button on
-//! QON; and INT, STAT and PG go nowhere. The cable is a computer's port here:
-//! 5 V, and 500 mA by PSEL.
+//! QON; and INT, STAT and PG go nowhere. PSEL is always low, so whatever
+//! is plugged in is an adapter of 3.25 A to it, a computer too, and ILIM is
+//! what limits it. J3's 5 V hang from the cable before it: they do not go
+//! through it nor count for its limit. The cable gives 5 V whatever is taken.
 //!
 //! Where the data sheet does not say, or says two things:
 //! - EN_ILIM comes up at 1, and REG14 as 06h, as read on real chips; the
 //!   data sheet's heads of those registers have 08h and 02h.
 //! - A conversion takes the longest of its range (8 ms to 1 s).
-//! - The converter gives 90 % of what it takes.
+//! - What its converter loses is Figures 1 to 3, read by eye, at 5 V and 3.8 V.
 //! - In high impedance VBUS_STAT and PG_STAT stay, and nothing else charges.
 //! - The charge is done after 250 ms under ITERM.
 //! - Its two pulse trains to the adapter (PUMPX), its search for the input's
@@ -41,8 +43,25 @@ const KEPT: [u8; COUNT] = [0x3F, 0x1F, 0x11, 0x0E, 0, 0, 0, 0, 0, 0x2C, 0x28, 0,
 const PULSES: [u8; COUNT] = [0, 0, 0x02, 0x40, 0, 0, 0, 0, 0, 0x83, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x80];
 
 const FAULTS: usize = 0x0C;
+/// What it gives of what it takes, against the mA that it gives: from the
+/// cable (Figures 2 and 1), and the 5 V from the cell (Figure 3).
+const BUCK: [(f64, f64); 9] = [
+    (125.0, 0.855),
+    (220.0, 0.882),
+    (320.0, 0.903),
+    (530.0, 0.928),
+    (730.0, 0.937),
+    (1130.0, 0.942),
+    (1500.0, 0.937),
+    (2000.0, 0.928),
+    (3000.0, 0.910),
+];
+const BOOST: [(f64, f64); 7] =
+    [(40.0, 0.85), (130.0, 0.912), (320.0, 0.92), (440.0, 0.938), (630.0, 0.94), (1250.0, 0.928), (2000.0, 0.906)];
 const VBUS_MV: f64 = 5000.0;
-const EFFICIENCY: f64 = 0.9;
+/// VBUS_STAT with PSEL low, and its IINLIM: 3.25 A.
+const ADAPTER: u8 = 2;
+const ADAPTER_IINLIM: u8 = 0x3F;
 /// KILIM / R58, 355 / 590.
 const ILIM_PIN_MA: f64 = 601.0;
 /// From the cable in to a good input: REGN, the poor source's test and PSEL.
@@ -94,12 +113,24 @@ struct Flow {
     /// The input's current is at its limit; its voltage is.
     idpm: bool,
     vdpm: bool,
+    /// What it takes from the cable.
+    in_ma: f64,
+}
+
+fn efficiency(curve: &[(f64, f64)], ma: f64) -> f64 {
+    let i = curve.partition_point(|&(at, _)| at < ma).clamp(1, curve.len() - 1);
+    let ((from, low), (to, high)) = (curve[i - 1], curve[i]);
+    low + ((ma - from) / (to - from)).clamp(0.0, 1.0) * (high - low)
 }
 
 pub struct Bq25896 {
     reg: [u8; COUNT],
     /// With a cable in, when its input is good.
     good_at: Option<u64>,
+    /// The input is good.
+    good: bool,
+    /// VBUS_STAT as it was found.
+    found: u8,
     /// Since when its watchdog counts, once something has been written to it.
     host: Option<u64>,
     /// REG0C's faults since it was read.
@@ -129,6 +160,8 @@ impl Default for Bq25896 {
         Bq25896 {
             reg: DEFAULTS,
             good_at: Some(0),
+            good: false,
+            found: 0,
             host: None,
             latched: 0,
             converts: None,
@@ -168,13 +201,17 @@ impl Bq25896 {
         self.flow(ctx).charges
     }
 
-    fn good(&self, ctx: &Ctx) -> bool {
-        self.good_at.is_some_and(|at| ctx.cell.clock_us >= at)
+    /// All that is taken from the cable.
+    pub fn usb_ma(&self, ctx: &Ctx) -> f64 {
+        if self.good_at.is_none() {
+            return 0.0;
+        }
+        self.flow(ctx).in_ma + ctx.five_volts_ma
     }
 
     /// It takes current from the cable.
-    fn fed(&self, ctx: &Ctx) -> bool {
-        self.good(ctx) && !self.on(0x00, 7)
+    fn fed(&self) -> bool {
+        self.good && !self.on(0x00, 7)
     }
 
     /// The input's limit: the lower of the register's and the ILIM pin's.
@@ -188,15 +225,31 @@ impl Bq25896 {
     }
 
     /// REG0D as it reads: relative to the cable's voltage, or as written.
-    fn vindpm(&self, ctx: &Ctx) -> u8 {
+    fn vindpm(&self) -> u8 {
         let mv = if self.on(0x0D, 7) {
             self.value(0x0D, 0, 7, 2600.0, 100.0)
-        } else if self.good(ctx) {
+        } else if self.good {
             VBUS_MV - self.value(0x01, 0, 5, 0.0, 100.0)
         } else {
             return self.reg[0x0D];
         };
         self.reg[0x0D] & 0x80 | ((mv.max(3900.0) - 2600.0) / 100.0) as u8
+    }
+
+    /// The cable has been in for long enough: it looks at what it is.
+    fn look_at_input(&mut self, ctx: &Ctx) {
+        if self.good || self.good_at.is_none_or(|at| ctx.cell.clock_us < at) {
+            return;
+        }
+        self.good = true;
+        if self.on(0x02, 0) {
+            self.is_an_adapter();
+        }
+    }
+
+    fn is_an_adapter(&mut self) {
+        self.found = ADAPTER;
+        self.reg[0x00] = self.reg[0x00] & 0xC0 | ADAPTER_IINLIM;
     }
 
     fn vreg_mv(&self) -> f64 {
@@ -223,7 +276,7 @@ impl Bq25896 {
 
     /// Charging is asked for and there is what to charge from.
     fn may_charge(&self, ctx: &Ctx) -> bool {
-        self.fed(ctx) && self.on(0x03, 4) && self.reg[0x04] & 0x7F != 0 && !self.open(ctx)
+        self.fed() && self.on(0x03, 4) && self.reg[0x04] & 0x7F != 0 && !self.open(ctx)
     }
 
     fn held(&self) -> bool {
@@ -263,22 +316,34 @@ impl Bq25896 {
     }
 
     fn flow(&self, ctx: &Ctx) -> Flow {
-        let mut f = Flow { cell_ma: 0.0, charges: false, idpm: false, vdpm: false };
+        let mut f = Flow { cell_ma: 0.0, charges: false, idpm: false, vdpm: false, in_ma: 0.0 };
         let test = if self.on(0x03, 7) { LOAD_TEST_MA } else { 0.0 };
-        if !self.fed(ctx) {
-            let boost =
-                if self.boosting { ctx.five_volts_ma * self.boost_mv() / ctx.cell.mv() / EFFICIENCY } else { 0.0 };
+        if !self.fed() {
+            let boost = if self.boosting {
+                let ma = ctx.five_volts_ma;
+                ma * self.boost_mv() / ctx.cell.mv() / efficiency(&BOOST, ma)
+            } else {
+                0.0
+            };
             if !self.open(ctx) {
                 f.cell_ma = -(BOARD_MA + ctx.system_ma + boost + test);
             }
             return f;
         }
-        f.vdpm = 2600.0 + (self.vindpm(ctx) & 0x7F) as f64 * 100.0 >= VBUS_MV;
-        let gives = if f.vdpm { 0.0 } else { self.limit_ma() * VBUS_MV * EFFICIENCY / self.sys_mv(ctx) };
-        let room = gives - BOARD_MA - ctx.system_ma;
+        f.vdpm = 2600.0 + (self.vindpm() & 0x7F) as f64 * 100.0 >= VBUS_MV;
+        let most = if f.vdpm { 0.0 } else { self.limit_ma() };
+        // What the most from the cable is for the board and the cell.
+        let full = most * VBUS_MV / self.sys_mv(ctx);
+        let board = BOARD_MA + ctx.system_ma;
+        let room = full * efficiency(&BUCK, full) - board;
         f.charges = self.charge != Charge::Idle && self.charge != Charge::Done && !self.held();
         let wants = if f.charges { self.wants_ma(ctx) } else { 0.0 };
         f.idpm = !f.vdpm && wants > room;
+        f.in_ma = if wants > room {
+            most
+        } else {
+            (wants + board) * self.sys_mv(ctx) / VBUS_MV / efficiency(&BUCK, wants + board)
+        };
         // The board goes first; what the input lacks for it comes from the cell.
         f.cell_ma = wants.min(room) - test;
         if self.open(ctx) {
@@ -289,7 +354,7 @@ impl Bq25896 {
 
     fn sys_mv(&self, ctx: &Ctx) -> f64 {
         let cell = ctx.cell.mv();
-        if !self.fed(ctx) {
+        if !self.fed() {
             cell
         } else if cell < self.sys_min_mv() {
             self.sys_min_mv() + 150.0
@@ -346,6 +411,7 @@ impl Bq25896 {
         if usb == self.good_at.is_some() {
             return;
         }
+        (self.good, self.found) = (false, 0);
         self.good_at = usb.then_some(ctx.cell.clock_us + DETECTS_US);
         if usb {
             // Plugging it in leaves ship mode, and the input is looked at anew.
@@ -353,9 +419,6 @@ impl Bq25896 {
             self.reg[0x09] &= !0x20;
             self.reg[0x0D] = DEFAULTS[0x0D];
             self.reg[0x14] &= !0x40;
-            if self.on(0x02, 0) {
-                self.reg[0x00] = self.reg[0x00] & 0xC0 | 8;
-            }
         }
         self.settle(ctx);
     }
@@ -395,7 +458,8 @@ impl Bq25896 {
     /// What follows from its registers, the cable and the cell as they are.
     fn settle(&mut self, ctx: &mut Ctx) {
         let now = ctx.cell.clock_us;
-        let fed = self.fed(ctx);
+        self.look_at_input(ctx);
+        let fed = self.fed();
         let asked = self.on(0x03, 5) && self.good_at.is_none();
         self.ntc = if fed || asked { self.thermistor(ctx, asked) } else { 0 };
 
@@ -489,7 +553,7 @@ impl Bq25896 {
     fn measure(&mut self, ctx: &Ctx) {
         let cell = ctx.cell.mv();
         // On the battery alone it measures only over SYS_MIN.
-        if !self.fed(ctx) && !self.boosting && cell <= self.sys_min_mv() {
+        if !self.fed() && !self.boosting && cell <= self.sys_min_mv() {
             return;
         }
         let code = |v: f64, from: f64, step: f64| ((v - from) / step).clamp(0.0, 127.0) as u8;
@@ -511,22 +575,21 @@ impl Bq25896 {
         let f = self.flow(ctx);
         match reg {
             0x0B => {
-                let good = self.good(ctx);
-                let vbus = if self.boosting { 7 } else { good as u8 };
+                let vbus = if self.boosting { 7 } else { self.found };
                 let charge = match self.charge {
                     Charge::Done => 3,
                     _ if !f.charges => 0,
                     _ if ctx.cell.ocv_mv() < self.batlow_mv() => 1,
                     _ => 2,
                 };
-                let short = self.fed(ctx) && ctx.cell.mv() < self.sys_min_mv();
-                vbus << 5 | charge << 3 | (good as u8) << 2 | 0x02 | short as u8
+                let short = self.fed() && ctx.cell.mv() < self.sys_min_mv();
+                vbus << 5 | charge << 3 | (self.good as u8) << 2 | 0x02 | short as u8
             }
             FAULTS => self.latched | self.faults(ctx),
-            0x0D => self.vindpm(ctx),
-            0x11 => (self.good(ctx) as u8) << 7 | self.reg[reg],
+            0x0D => self.vindpm(),
+            0x11 => (self.good as u8) << 7 | self.reg[reg],
             0x13 => {
-                let limit = if self.good(ctx) { ((self.limit_ma() - 100.0) / 50.0) as u8 } else { 0 };
+                let limit = if self.good { ((self.limit_ma() - 100.0) / 50.0) as u8 } else { 0 };
                 (f.vdpm as u8) << 7 | (f.idpm as u8) << 6 | limit
             }
             _ => self.reg[reg],
@@ -552,8 +615,15 @@ impl Bq25896 {
             _ => self.reg[reg] = v & !PULSES[reg],
         }
         match reg {
-            // A conversion under way goes on, whatever is written.
-            0x02 if was & 0xC0 != 0 && self.converts.is_some() => self.reg[reg] |= was & 0x80,
+            0x02 => {
+                // A conversion under way goes on, whatever is written.
+                if was & 0xC0 != 0 && self.converts.is_some() {
+                    self.reg[reg] |= was & 0x80;
+                }
+                if v & 0x02 != 0 && self.good {
+                    self.is_an_adapter(); // FORCE_DPDM
+                }
+            }
             0x03 if v & 0x40 != 0 => self.host = Some(now),
             0x03 if v & 0x20 != 0 && self.good_at.is_some() => self.odd(ctx, CABLE),
             0x06 if v >> 2 > DEFAULTS[0x06] >> 2 => self.odd(ctx, OVER),
@@ -566,7 +636,7 @@ impl Bq25896 {
                 }
             }
             0x09 => {
-                if v & 0x80 != 0 && self.fed(ctx) {
+                if v & 0x80 != 0 && self.fed() {
                     self.reg[0x14] |= 0x40; // ICO: the limit it finds is the one it had
                 }
                 let delay = if v & 0x08 != 0 { SHIP_DELAY_US } else { 0 };

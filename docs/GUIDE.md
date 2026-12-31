@@ -759,7 +759,11 @@ What is not in it, or is a guess:
   off, plus what the motors and servos on the table take from J3's 5 V. The screen,
   the sound, the LED, the radio at work and other parts on J3 are not counted: how long a
   battery lasts here is not a measure of an app.
-- The cable is a computer's port: 5 V and 500 mA.
+- The cable gives 5 V whatever is taken from it, be it a computer or a wall charger. The
+  limits are the Kode Dot's own: R58 leaves about 600 mA to the charger, for the board and
+  the battery, and J3's 5 V come straight from the cable, apart from those. `usb_mA` in
+  `look` is all of it. The charger takes whatever is plugged in for an adapter, a computer
+  too, as on the Kode Dot (its PSEL pin is always low): an app cannot tell which it is.
 - The gauge has no profile of the cell on the Kode Dot, nor here, so its percentage says
   nothing (`0xFEB3`), and kodeOS works it out of the voltage. An app that loads one is
   given the cell's own percentage, and told.

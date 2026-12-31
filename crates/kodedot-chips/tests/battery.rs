@@ -92,9 +92,10 @@ impl Bench {
 fn it_comes_up_as_its_data_sheet_has_it() {
     let mut b = Bench::new(50, true);
     let regs: Vec<u8> = (0..=0x0A).map(|r| b.get(BQ, r)).collect();
-    assert_eq!(regs, [0x48, 0x06, 0x11, 0x1A, 0x20, 0x13, 0x5E, 0x9D, 0x03, 0x44, 0x73]);
+    // IINLIM is 3.25 A: PSEL is low on the Kode Dot.
+    assert_eq!(regs, [0x7F, 0x06, 0x11, 0x1A, 0x20, 0x13, 0x5E, 0x9D, 0x03, 0x44, 0x73]);
     assert_eq!(b.get(BQ, 0x14) >> 3 & 7, 0, "PN: a BQ25896");
-    assert_eq!(b.get(BQ, 0x0B), 0x36, "a computer's port, fast charge, good power");
+    assert_eq!(b.get(BQ, 0x0B), 0x56, "an adapter, fast charge, good power");
     assert_eq!(b.board.i2c(BQ, &[0x15], 1, false), None, "no register there");
 }
 
@@ -106,7 +107,7 @@ fn its_status_follows_the_cable() {
     b.set(80, true, 25);
     assert_eq!(b.get(BQ, 0x0B) >> 5, 0, "it looks at the adapter first");
     b.wait(0.3);
-    assert_eq!(b.get(BQ, 0x0B) >> 5, 1);
+    assert_eq!(b.get(BQ, 0x0B) >> 5, 2, "an adapter, a computer too");
     assert_eq!(b.get(BQ, 0x11) & 0x80, 0x80);
 }
 
@@ -211,17 +212,36 @@ fn at_the_end_it_holds_the_voltage_and_the_current_falls() {
 fn the_input_s_limit_is_shared_with_the_board() {
     let mut b = Bench::new(50, true).ready();
     b.wait(1.0);
-    assert!((470.0..510.0).contains(&b.ma()), "of 500 mA of a port, at 5 V: {}", b.ma());
-    assert_eq!(b.get(BQ, 0x13), 0x40 | 8, "IDPM, at 500 mA");
+    assert!((590.0..640.0).contains(&b.ma()), "of the 600 mA of R58, at 5 V: {}", b.ma());
+    assert_eq!(b.get(BQ, 0x13), 0x40 | 10, "IDPM, at 600 mA, though IINLIM has 3.25 A");
+    b.put(BQ, 0x00, 0x48); // 500 mA
+    b.wait(0.1);
+    assert!((470.0..530.0).contains(&b.ma()), "{}", b.ma());
     b.put(BQ, 0x00, 0x40); // 100 mA
     b.wait(0.1);
     assert!((0.0..60.0).contains(&b.ma()), "{}", b.ma());
-    b.put(BQ, 0x00, 0x7F); // 3.25 A, but the ILIM pin has the last word
-    b.wait(0.1);
-    assert_eq!(b.get(BQ, 0x13) & 0x3F, 10, "600 mA");
     b.put(BQ, 0x00, 0x80 | 0x48); // high impedance: all from the cell
     b.wait(0.1);
     assert_eq!((b.charge(), b.ma().round()), (0, -75.0));
+}
+
+#[test]
+fn what_j3_takes_from_the_cable_goes_by_the_charger() {
+    let mut b = Bench::new(50, true).ready();
+    b.wait(1.0);
+    let (alone, charged) = (b.board.power().usb_ma, b.ma());
+    assert!((600.0..602.0).contains(&alone), "R58: {alone}");
+    b.board.set_five_volts_ma(1500.0);
+    b.wait(0.1);
+    assert_eq!(b.board.power().usb_ma, alone + 1500.0);
+    assert!((b.ma() - charged).abs() < 1.0, "and it charges the same");
+    // Full, only the board is left.
+    b.bits(0x03, 0x10, 0);
+    b.board.set_five_volts_ma(0.0);
+    b.wait(0.1);
+    assert!((50.0..90.0).contains(&b.board.power().usb_ma), "{}", b.board.power().usb_ma);
+    b.set(50, false, 25);
+    assert_eq!(b.board.power().usb_ma, 0.0);
 }
 
 #[test]
@@ -294,7 +314,7 @@ fn five_volts_come_from_the_cell_when_asked_and_not_with_the_cable_in() {
     b.board.set_five_volts_ma(0.0);
     b.set(80, true, 25);
     b.wait(0.5);
-    assert_eq!(b.get(BQ, 0x0B) >> 5, 1);
+    assert_eq!(b.get(BQ, 0x0B) >> 5, 2, "an adapter, a computer too");
     b.bits(0x03, 0x20, 0x20);
     assert!(b.odd().iter().any(|w| w.contains("OTG")));
 }

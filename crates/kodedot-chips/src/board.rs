@@ -166,6 +166,7 @@ impl Board {
             cell_ma: self.ctx.cell.ma,
             charging: self.bq25896.charges(&self.ctx),
             five_volts: self.five_volts(),
+            usb_ma: self.bq25896.usb_ma(&self.ctx),
         }
     }
 

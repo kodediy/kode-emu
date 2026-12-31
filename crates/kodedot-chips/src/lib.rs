@@ -97,6 +97,9 @@ pub struct Power {
     pub charging: bool,
     /// J3's 5 V are there: from the cable, or made from the cell.
     pub five_volts: bool,
+    /// All that is taken from the USB cable: by the charger, and by J3's 5 V,
+    /// which hang from the cable itself. 0 without it.
+    pub usb_ma: f64,
 }
 
 /// What the motion sensors measure, in the board's own axes (x right, y toward the

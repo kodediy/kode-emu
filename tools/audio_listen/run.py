@@ -70,7 +70,7 @@ try:
     if len(sys.argv) > 4:
         s.write(b"m")
         for _ in range(9):
-            print(until(rb"M [0-9. -]+\s", 20)[0].decode(), end="", flush=True)
+            print(until(rb"M [0-9. -]+\r?\n", 20)[0].decode(), end="", flush=True)
     print("It plays. Its top button changes the equalizer.", flush=True)
     end = time.monotonic() + minutes * 60
     while time.monotonic() < end:

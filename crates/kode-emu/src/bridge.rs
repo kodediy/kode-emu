@@ -1212,6 +1212,10 @@ impl Bridge {
         launch.outputs = crate::parts::heard(&j3);
         launch.sensed = crate::parts::sensed(&j3);
         launch.serial = crate::parts::serial(&j3);
+        // The 5 V go and come back with the Kode Dot.
+        for on in [false, true] {
+            j3.iter().filter_map(|p| p.smart.as_ref()).for_each(|s| s.power(on));
+        }
         {
             // A new boot: nothing drives the LEDs' pins yet.
             let mut st = self.lock();
@@ -1808,6 +1812,7 @@ impl Bridge {
                         if let Some(t) = me.table() {
                             t.power(on);
                         }
+                        me.lock().j3.iter().filter_map(|p| p.smart.as_ref()).for_each(|s| s.power(on));
                         continue;
                     }
                     Out::Link(link) => {
@@ -2291,14 +2296,14 @@ impl Bridge {
         }
         if let Some(t) = self.table() {
             let has = |p: &str| table["servos"].get(p).is_some();
-            for p in st.j3.iter().filter(|p| crate::parts::is_servo(p) && !has(&p.name)) {
+            for p in st.j3.iter().filter(|p| (crate::parts::is_servo(p) || p.smart.is_some()) && !has(&p.name)) {
                 wrong.push(format!(
                     "the servo {} moves nothing: the scene has no actuator called {0} that turns a hinge",
                     p.name
                 ));
             }
             for p in st.j3.iter().filter(|p| !t.drawn(&p.name)) {
-                let model = if crate::parts::is_servo(p) { "servo" } else { "tt-motor" };
+                let model = crate::parts::model(p);
                 wrong.push(format!(
                     "{0} is not drawn as it is: put a <site name=\"kode:{model}/{0}\"> on the body that carries it, where its shaft is",
                     p.name.replace('_', "-")
@@ -2308,7 +2313,7 @@ impl Bridge {
                 wrong.push(format!("the scene's actuator {a} is driven by no servo of the circuit"));
             }
             for (name, s) in table["servos"].as_object().into_iter().flatten() {
-                if st.app.is_some() && s["sent_deg"].is_null() {
+                if st.app.is_some() && s["sent_deg"].is_null() && s["id"].is_null() {
                     wrong.push(format!("the servo {name} has had no pulse from the app yet"));
                 }
             }
@@ -2602,7 +2607,7 @@ impl Bridge {
     /// now is, as one would plug a sensor in with the board off.
     async fn set_j3(self: &Arc<Self>, asked: &Value) {
         let _one = self.rebuilding.lock().await;
-        let parts = match crate::parts::plan(asked) {
+        let mut parts = match crate::parts::plan(asked) {
             Ok(p) => p,
             Err(e) => {
                 self.line(&format!("[kode-emu] {e}"));
@@ -2614,6 +2619,7 @@ impl Bridge {
             if st.j3 == parts {
                 return;
             }
+            crate::parts::same_servos(&st.j3, &mut parts);
             let old = std::mem::replace(&mut st.j3, parts.clone());
             st.part_state.retain(|name, _| parts.iter().any(|p| &p.name == name));
             st.part_set.retain(|(name, _), _| parts.iter().any(|p| &p.name == name));

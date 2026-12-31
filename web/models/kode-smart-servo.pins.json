@@ -1,0 +1,41 @@
+{
+ "piece": "kode-smart-servo",
+ "fingerprint": "9b2d22d2bac511eb",
+ "units": "m",
+ "size_mm": [
+  24.72,
+  40.9,
+  45.22
+ ],
+ "frame": "glTF: Y up; a point (x, y, z) of the .blend is (x, z, -y)",
+ "pins": {
+  "SHAFT_TOP": [
+   [
+    0.0,
+    0.0371,
+    -0.0
+   ]
+  ],
+  "SHAFT_BOTTOM": [
+   [
+    0.0,
+    -0.00015,
+    -0.0
+   ]
+  ],
+  "CABLE_1": [
+   [
+    -0.00502,
+    0.007,
+    -0.01395
+   ]
+  ],
+  "CABLE_2": [
+   [
+    0.00502,
+    0.007,
+    -0.01395
+   ]
+  ]
+ }
+}

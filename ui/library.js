@@ -387,6 +387,10 @@ export class Library {
       to(90);
       play = slider(t("Move it"), 0, 180, 90, (v) => `${v}°`, to);
     }
+    if (a.part === "kode:smart-servo") {
+      const turn = ["HORN", "HORN_SCREW", "OUTPUT"].map((n) => p.model.getObjectByName(n)).filter(Boolean);
+      play = slider(t("Move it"), -180, 180, 0, (v) => `${v}°`, (v) => turn.forEach((o) => { o.rotation.y = THREE.MathUtils.degToRad(v); }));
+    }
     if (a.part === "kode:tt-motor") { p.turns = p.model.getObjectByName("SHAFT"); play = toggle(t("Spin it"), false, (on) => { p.spin = on; }); }
     this.sheet.replaceChildren(...[
       el("header", {}, el("h2", {}, t(a.name)), el("button.shut", { onclick: () => this.drop(), "aria-label": t("Put it back") }, "✕")),
@@ -452,7 +456,7 @@ const row = (name, value) => el("div", {}, el("dt", {}, name), el("dd", {}, valu
 function figure(name, f, a) {
   // Whoever buys a servo reads kg·cm, and how long it takes to turn 60°: 1 N·m is 10.2 kg·cm.
   const [v, unit] = f.unit === "N m" ? [num(f.value * 10.197, 1, 0), "kg·cm"]
-    : a.part === "kode:servo" && f.unit === "rpm" ? [num(10 / f.value, 2, 0), t("s per 60°")] : [num(f.value, 2, 0), f.unit];
+    : /^kode:(smart-)?servo$/.test(a.part) && f.unit === "rpm" ? [num(10 / f.value, 2, 0), t("s per 60°")] : [num(f.value, 2, 0), f.unit];
   return row(t(FIGURES[name]), `${f.origin === "estimate" ? "≈ " : ""}${v} ${unit}`);
 }
 

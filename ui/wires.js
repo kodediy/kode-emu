@@ -6,7 +6,7 @@
 
 import * as THREE from "three";
 import { apart, crossings, even, Grid, hang, inside, knots, long, PITCH, R, strands } from "./route.js";
-import { RoundedBoxGeometry } from "./vendor/RoundedBoxGeometry.js";
+import { plug } from "./plug.js";
 
 const V = (...a) => new THREE.Vector3(...a), M = () => new THREE.Matrix4();
 const MM = M().makeScale(1000, 1000, 1000);
@@ -20,7 +20,7 @@ const SIDES = 12;
 /** The pieces it is drawn in between two points of its way. */
 const FINE = 3;
 const ROUND = Array.from({ length: SIDES }, (_, i) => [Math.cos(i / SIDES * 2 * Math.PI), Math.sin(i / SIDES * 2 * Math.PI)]);
-const COLOURS = { power: "#D8262C", ground: "#2A2523", servo: "#FF9A1F", brown: "#5A3A22", more: ["#F4C430", "#3FA65A", "#2F7DD1", "#EDEBE4", "#8E5BB5", "#FF9A1F"] };
+const COLOURS = { power: "#CE2C27", ground: "#2A2523", servo: "#E07A1F", brown: "#5A3A22", more: ["#F4C430", "#3FA65A", "#2F7DD1", "#EDEBE4", "#8E5BB5", "#FF9A1F"] };
 const POWER = /^(5V|3V3|3\.3V|VCC|VDD|VIN|V\+|\+)$/i, GROUND = /^(GND|VSS|-)$/i;
 
 /** A board's pin as the models call it: IO12 and 12 are GPIO12. */
@@ -30,19 +30,21 @@ export class Wires {
   /** @said takes what a person should know: [text, part…]. Call once all is loaded and in its place. */
   constructor(world, dot, said) {
     Object.assign(this, { world, dot, said, ribbons: [], notDrawn: [], shown: true });
+    /** Once they are there, or there is nothing more to wait for. */
+    this.ready = new Promise((done) => { this.done = done; });
     const ride = world.site("dot");
     // What the wires are drawn in: what the Dot rides on, or the table.
     this.on = ride ? ride.body : 0;
     this.frame = ride ? world.bodies[ride.body] : world.group;
-    this.material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.48 });
+    this.material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42 });
     this.black = new THREE.MeshStandardMaterial({ color: "#1b1b1d", roughness: 0.55 });
+    this.metal = new THREE.MeshStandardMaterial({ color: "#cfcabb", roughness: 0.35, metalness: 0.85 });
     this.boxes = {};   // the plugs, one shape for all those as big
     this.group = new THREE.Group();
     this.group.scale.setScalar(0.001);
     this.frame.add(this.group);
-    if (!dot.maker) return;
-    this.read();
-    if (this.ribbons.length) this.lay();
+    if (dot.maker) this.read();
+    if (this.ribbons.length) this.lay(); else this.done();
   }
 
   /** What the library says of @part, such as kode:servo. */
@@ -117,7 +119,7 @@ export class Wires {
     const seat = world.seats?.find((s) => s.name.endsWith(`/${part.id}`) && /^kode:(servo|tt-motor|dc-motor)\//.test(s.name));
     if (seat) {
       const pins = seat.pins, servo = seat.name.startsWith("kode:servo");
-      const at = servo ? [["GND", -0.0011], ["5V", 0], ["SIG", 0.0011]].map(([n, x]) => [n, V(...pins.CABLE[0]).add(V(x, 0, 0))]) : [["1", pins.A[0]], ["2", pins.B[0]]].map(([n, p]) => [n, V(...p)]);
+      const at = servo ? [["GND", -PITCH / 1000], ["5V", 0], ["SIG", PITCH / 1000]].map(([n, x]) => [n, V(...pins.CABLE[0]).add(V(x, 0, 0))]) : [["1", pins.A[0]], ["2", pins.B[0]]].map(([n, p]) => [n, V(...p)]);
       return { kind: servo ? "servo" : "motor", on: seat.model, body: seat.body, out: V(0, 0, 1), long: 0, pins: Object.fromEntries(at) };
     }
     const piece = [...world.pieces.values()].find((p) => p.servo !== undefined && p.part?.id === part.id);
@@ -221,17 +223,59 @@ export class Wires {
     // In front of the module and of the screen, only if there is no other way.
     const box = new THREE.Box3().setFromObject(dot.maker).applyMatrix4(M().copy(dot.maker.matrixWorld).invert());
     const front = { m: this.into(dot.maker).invert().premultiply(MM).elements, min: [box.min.x * 1000, 0, box.min.z * 1000], max: [box.max.x * 1000, 40, box.max.z * 1000 + 85] };
-    const t = performance.now(), worker = new Worker(new URL("route.js", import.meta.url), { type: "module" });
-    worker.onerror = (e) => console.error(`the wires: ${e.message}`);
-    worker.onmessage = ({ data }) => {
-      worker.terminate();
+    this.search({ fixed, moving, ribbons, front, floor: this.floor });
+  }
+
+  /** The way of each, as it was found the last time if nothing has changed since; or it is looked for, and kept. */
+  async search(ask) {
+    const t = performance.now(), key = await this.key(ask).catch(() => null), at = `../api/wires/${key}`;
+    const last = key && await fetch(at).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    const known = last?.paths?.length === ask.ribbons.length ? last : null;
+    const lie = (ways, then) => {
+      ways.paths.forEach((p, i) => this.draw(this.ribbons[i], p, ways.rolls[i], ask.ribbons[i], ways.rounds[i], ways.looses[i]));
       this.ms = Math.round(performance.now() - t);
-      this.still = new Grid(data.fixed);
-      this.moving.forEach((m, i) => { m.grid = data.moving[i] && new Grid(data.moving[i]); });
-      data.paths.forEach((p, i) => this.draw(this.ribbons[i], p, data.rolls[i], ribbons[i], data.rounds[i], data.looses[i]));
-      this.unsaid = true;
+      then?.();
+      this.done();
     };
-    worker.postMessage({ fixed, moving, ribbons, front, floor: this.floor }, [...fixed, ...moving.flatMap((m) => m.meshes)].map((m) => m.pos.buffer));
+    if (known) lie({ ...known, looses: known.looses.map(({ by, leaves, pulls }) => Object.assign(by, { leaves, pulls })) });
+    this.kept = !!known;
+    const worker = new Worker(new URL("route.js", import.meta.url), { type: "module" });
+    worker.onerror = (e) => { console.error(`the wires: ${e.message}`); worker.terminate(); this.failed = true; this.done(); };
+    worker.onmessage = ({ data: { fixed, moving, ...ways } }) => {
+      worker.terminate();
+      this.still = new Grid(fixed);
+      this.moving.forEach((m, i) => { m.grid = moving[i] && new Grid(moving[i]); });
+      this.unsaid = true;
+      if (known) return;
+      const keep = () => key && JSON.stringify({ ...ways, rolls: ways.rolls.map((r) => r && [...r]), looses: ways.looses.map((o) => ({ by: [...o].map((l) => [...l]), leaves: o.leaves, pulls: o.pulls })) }, (_, v) => (typeof v === "number" ? Math.round(v * 1e4) / 1e4 : v));
+      const found = keep();   // before they are drawn, for from then on they move
+      lie(ways, () => {
+        this.rest();
+        // As they rest, if all is still where it starts.
+        const same = this.ribbons.every((r, i) => !r.path || (r.was.a.distanceTo(V(...ask.ribbons[i].a)) < 1 && r.was.b.distanceTo(V(...ask.ribbons[i].b)) < 1));
+        if (same) ways.paths = this.ribbons.map((r) => r.path ?? null);
+        if (key) fetch(at, { method: "PUT", body: same ? keep() : found }).catch(() => {});
+      });
+    };
+    worker.postMessage({ ...ask, known: !!known }, [...ask.fixed, ...ask.moving.flatMap((m) => m.meshes)].map((m) => m.pos.buffer));
+  }
+
+  /** What their ways depend on, in 16 letters: the shapes, the scene, what goes where, and how they are looked for. */
+  async key({ ribbons, front }) {
+    const { about, bodies } = this.world, all = [], text = new TextEncoder();
+    const say = (x) => all.push(text.encode(JSON.stringify(x)));
+    say(await fetch(new URL("route.js", import.meta.url)).then((r) => r.text()));
+    say(about.bodies.map(({ starts, joint, parent, loose }) => [starts, joint, parent, loose]));
+    say(about.sites);
+    // To a tenth of a millimetre, for these come from where things are now.
+    const near = (x) => (typeof x === "number" ? Math.round(x * 10) : Array.isArray(x) ? x.map(near) : x && typeof x === "object" ? Object.values(x).map(near) : x);
+    say(near([ribbons, front]));
+    for (const root of [...bodies, this.dot.model]) root.traverseVisible((o) => {
+      if (!o.isMesh || o.material.wireframe) return;
+      const { array } = o.geometry.attributes.position, index = o.geometry.index?.array;
+      for (const a of [array, index]) if (a) all.push(new Uint8Array(a.buffer, a.byteOffset, a.byteLength));
+    });
+    return sum(all);
   }
 
   // ---- Drawing it ----
@@ -256,11 +300,22 @@ export class Wires {
     r.mesh = new THREE.Mesh(g, this.material);
     Object.assign(r.mesh, { castShadow: true, receiveShadow: true, frustumCulled: false, raycast: () => {} });
     this.group.add(r.mesh);
-    const box = (w, h) => { const o = new THREE.Mesh(this.boxes[`${w} ${h}`] ??= new RoundedBoxGeometry(w, h, 2.5, 2, 0.35), this.black); Object.assign(o, { castShadow: true, receiveShadow: true, raycast: () => {} }); this.group.add(o); return o; };
-    r.plugs = r.end.plug === "row" ? [box(PITCH + 2.54 * k - 1.25, PLUG)] : r.end.plug ? r.wires.map(() => box(2.46, PLUG)) : [];
-    if (r.start.long) r.head = box(r.wires[0].a.distanceTo(r.wires[k - 1].a) * 1000 + 2.4, r.start.long);
+    // Into the Maker's sockets go pins; over the Robotics' pins, plugs with none.
+    const box = (ways, how) => { const o = new THREE.Mesh(this.boxes[`${ways} ${JSON.stringify(how)}`] ??= plug(ways, how), [this.black, this.metal]); Object.assign(o, { castShadow: true, receiveShadow: true, raycast: () => {} }); this.group.add(o); return o; };
+    const how = { long: PLUG, pin: this.dot.module === "robotics" ? 0 : 3 };
+    r.plugs = r.end.plug === "row" ? [box(k, how)] : r.end.plug ? r.wires.map(() => box(1, how)) : [];
+    r.rows = r.plugs.map((_, i) => this.along(r.end.plug === "row" ? r.wires.reduce((q, w) => q.add(w.b), V()).divideScalar(k) : r.wires[i].b, r.end.out));
+    if (r.start.long) { const pitch = r.wires[0].a.distanceTo(r.wires[k - 1].a) * 1000 / Math.max(1, k - 1); r.head = box(k, { pitch, wide: pitch * (k - 1) + 2.4, long: r.start.long, windows: false }); }
     r.s = strands(r.path, this.pins(r, this.ends(r)), r.roll, r.loose, 40);
     this.place(r);
+  }
+
+  /** Which way the row of pins goes that @at is in, in the module's frame: a plug's window is on a side of the row, the one away from the module's middle. */
+  along(at, out) {
+    const pins = this.dot.module === "robotics" ? (this.library("kode:robotics")?.pins ?? []).flatMap((p) => p.at) : Object.values(this.dot.pins).flat();
+    const next = pins.map((p) => V(...p).sub(at)).filter((d) => d.length() > 0.001).sort((a, b) => a.length() - b.length())[0] ?? V(1, 0, 0);
+    const row = next.addScaledVector(out, -next.dot(out)).normalize(), side = row.clone().cross(out);
+    return side.dot(at) < 0 ? row.negate() : row;
   }
 
   /** Where the two ends of @r are now. */
@@ -299,14 +354,14 @@ export class Wires {
   }
 
   /** Is their way still being looked for? */
-  get laying() { return this.ms === undefined && this.ribbons.length > 0; }
+  get laying() { return this.ms === undefined && !this.failed && this.ribbons.length > 0; }
 
   /** Lets them fall to where they rest, all at once: a page that draws only when it is asked has no pictures for that. */
   rest() { for (let i = 0; i < 100 && this.unsaid; i++) this.follow(); }
 
   /** What the wires go round, where it is now. */
   grids() {
-    return [{ grid: this.still }, ...this.moving.filter((m) => m.grid).map(({ b, grid }) => { const from = this.into(b).multiply(M().copy(MM).invert()); return { b, grid, from: from.elements, to: from.clone().invert().elements }; })];
+    return [...(this.still ? [{ grid: this.still }] : []), ...this.moving.filter((m) => m.grid).map(({ b, grid }) => { const from = this.into(b).multiply(M().copy(MM).invert()); return { b, grid, from: from.elements, to: from.clone().invert().elements }; })];
   }
 
   /** The two ends of @r's wires, one by one, as strands takes them. */
@@ -340,9 +395,7 @@ export class Wires {
       box.quaternion.setFromRotationMatrix(M().makeBasis(x, out, x.clone().cross(out)));
       box.position.copy(at).addScaledVector(out, h / 2);
     };
-    const B = r.wires.map((w) => w.b.clone().applyMatrix4(e.e)), across = V(1, 0, 0).transformDirection(e.e);
-    if (r.end.plug === "row") seat(r.plugs[0], e.b, e.outB, B.at(-1).clone().sub(B[0]), PLUG);
-    else r.plugs.forEach((x, i) => seat(x, B[i], e.outB, across, PLUG));
+    r.plugs.forEach((x, i) => seat(x, r.end.plug === "row" ? e.b : r.wires[i].b.clone().applyMatrix4(e.e), e.outB, r.rows[i].clone().transformDirection(e.e), PLUG));
     if (r.head) seat(r.head, e.a, e.outA, r.wires.at(-1).a.clone().sub(r.wires[0].a).transformDirection(e.s), r.start.long);
   }
 
@@ -370,7 +423,7 @@ export class Wires {
   /** For whoever looks from outside: mm, the points of each that are inside something, and whose wires go through whose. */
   figures() {
     this.rest();
-    return { ms: this.ms ?? null, laying: this.laying, not_drawn: [...this.notDrawn, ...(this.ms === undefined ? [] : this.ribbons.filter((r) => !r.path)).map((r) => ({ part: r.id, why: "there is no way that does not go through a piece: it needs an opening" }))], crossed: this.crossed(), ribbons: Object.fromEntries(this.ribbons.map((r) => [r.id, r.path ? { mm: Math.round(r.long), wires: r.wires.length, inside: this.touching(r), tightest_mm: Math.round(Math.min(...r.s.lines.map(tightest))) } : null])) };
+    return { ms: this.ms ?? null, kept: this.kept ?? false, laying: this.laying, not_drawn: [...this.notDrawn, ...(this.ms === undefined ? [] : this.ribbons.filter((r) => !r.path)).map((r) => ({ part: r.id, why: "there is no way that does not go through a piece: it needs an opening" }))], crossed: this.crossed(), ribbons: Object.fromEntries(this.ribbons.map((r) => [r.id, r.path ? { mm: Math.round(r.long), wires: r.wires.length, inside: this.touching(r), tightest_mm: Math.round(Math.min(...r.s.lines.map(tightest))) } : null])) };
   }
 }
 
@@ -382,7 +435,23 @@ function fine(p) {
     const A = i ? p[i - 1] : ends[0], B = p[i], C = p[i + 1], D = i < n - 2 ? p[i + 2] : ends[1];
     out.push([a * A[0] + b * B[0] + c * C[0] + d * D[0], a * A[1] + b * B[1] + c * C[1] + d * D[1], a * A[2] + b * B[2] + c * C[2] + d * D[2]]);
   }
+  // A hair into what it comes out of, or a line of light is seen between the two.
+  const u = V(...out[1]).sub(V(...out[0])).normalize();
+  out[0] = V(...out[0]).addScaledVector(u, -0.15).toArray();
   return out;
+}
+
+/** 16 letters that all the bytes of @all make, and others would not. Not the browser's own sums: some pages are not given those. */
+function sum(all) {
+  let a = 0x811c9dc5, b = 0x9e3779b9;
+  const add = (v) => { a = Math.imul(a ^ v, 0x01000193); a ^= a >>> 15; b = Math.imul(b + v ^ b >>> 13, 0x5bd1e995); };
+  for (const bytes of all) {
+    const whole = bytes.length >> 2, words = bytes.byteOffset % 4 ? new Uint32Array(bytes.slice(0, whole * 4).buffer) : new Uint32Array(bytes.buffer, bytes.byteOffset, whole);
+    add(bytes.length);
+    for (let i = 0; i < whole; i++) add(words[i]);
+    for (let i = whole * 4; i < bytes.length; i++) add(bytes[i]);
+  }
+  return [a, b].map((v) => (v >>> 0).toString(16).padStart(8, "0")).join("");
 }
 
 /** The radius of the tightest bend of @p. */

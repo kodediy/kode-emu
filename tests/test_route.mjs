@@ -1,7 +1,7 @@
 // ui/route.js in node: where the wires go. node --test tests/test_route.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { crossings, even, hang, inside, long, route, strands } from "../ui/route.js";
+import { crossings, even, hang, inside, knots, long, route, strands } from "../ui/route.js";
 
 /** A box's six sides, or those not in @open, as a mesh. */
 function box([x0, y0, z0], [x1, y1, z1], open = []) {
@@ -94,4 +94,34 @@ test("wires that go through each other are counted, a place each", () => {
   assert.deepEqual(crossings([]), {});   // asked before any is laid; first, while there is nothing kept
   assert.deepEqual(crossings([line((t) => [t, 0, 0]), line((t) => [0, t, 0])]), { "0 1": 1 });
   assert.deepEqual(crossings([line((t) => [t, 0, 0]), line((t) => [0, t, 1.3])]), {});
+});
+
+/** The tightest that @p bends, over 4 mm of it: its radius. */
+function tightest(p) {
+  const q = even(p, Math.max(6, Math.round(long(p) / 2)));
+  let least = Infinity;
+  for (let i = 1; i < q.length - 1; i++) {
+    const u = q[i].map((v, k) => v - q[i - 1][k]), w = q[i + 1].map((v, k) => v - q[i][k]), a = Math.hypot(...u), b = Math.hypot(...w);
+    least = Math.min(least, (a + b) / 2 / (Math.acos(Math.min(1, u.reduce((s, v, k) => s + v * w[k], 0) / a / b)) || 1e-9));
+  }
+  return least;
+}
+
+test("a wire has no corners, not even round a piece", () => {
+  const { paths: [p] } = run([ribbon([-50, 0, 20], [1, 0, 0], [50, 0, 20], [-1, 0, 0])], [box([-8, -30, 0], [8, 30, 60])]);
+  assert.ok(tightest(p) > 8, `${tightest(p)}`);
+});
+
+test("to pins far from each other, or a row of them, each wire bends little and none goes through another", () => {
+  const up = { longA: 0, longB: 14 };
+  const to = { far: [[60, -14, 10], [66, 12, 10], [90, 4, 10]], row: [0, 1, 2, 4].map((i) => [60, -5 + i * 2.54, 10]) };
+  for (const [name, B] of Object.entries(to)) {
+    const mid = B.reduce((m, q) => m.map((v, k) => v + q[k] / B.length), [0, 0, 0]);
+    const r = ribbon([-50, 0, 12], [1, 0, 0], mid, [0, 0, 1], { ...up, wires: B.length });
+    r.ends = { ...r.ends, B, ...up };
+    const [{ s }] = drawn([r], run([r], []));
+    assert.equal(knots(s.lines), 0, name);
+    for (const l of s.lines) assert.ok(tightest(l) > 4, `${name}: ${tightest(l)}`);
+    s.lines.forEach((l, i) => assert.ok(least(l, B[i]) < 0.1, `${name}: each to its own pin`));
+  }
 });

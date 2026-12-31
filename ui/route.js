@@ -16,6 +16,10 @@ const PLUG_R = 1.2;
 const BEND = 11, AIR = 4;
 /** How much a hanging one is pulled straight. */
 const TIGHT = 0.1;
+/** The tightest one wire bends where it goes on its own. */
+const WIRE = { a: 5, b: 5, all: 5 };
+/** How far a wire that leaves its ribbon keeps going the way it goes, for each mm there is to its pin. */
+const PULLS = [0.8, 1.1, 1.5, 2, 2.6];
 
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -273,7 +277,7 @@ export function strands(p, { A, B, outA, outB, longA, longB }, roll, loose, roun
   const fan = Math.min(Math.max(15, Math.sqrt(6 * far * BEND) * 1.25), Math.max(15, (all - longA - longB) * 0.6)), free = new Float32Array(n);
   const lines = A.map(() => []), S = (i) => all - at[i];
   // To pins all over the place, each leaves the ribbon where that bends it least.
-  const apiece = far > 7 && all > longA + longB + 40, off = [];
+  const apiece = far > 7 && all > longA + longB + 40, off = [], pulls = [];
   // Where the pins are, seen from the way as it gets there: across it, up from it and along it.
   const seen = (pins, i, w) => { const m = pins.reduce((v, q) => along(v, q, 1 / k), [0, 0, 0]), u = cross(T[i], w); return pins.map((q) => { const d = sub(q, m); return [dot(d, w), dot(d, u), dot(d, T[i])]; }); };
   const atA = seen(A, 0, W[0]), atB = seen(B, n - 1, last);
@@ -290,32 +294,46 @@ export function strands(p, { A, B, outA, outB, longA, longB }, roll, loose, roun
   }
   if (apiece) for (let j = 0; j < k; j++) {
     const end = longB + 2, to = along(B[j], outB, end), into = outB.map((v) => -v);
-    const from = (i) => [lines[j][i], T[i]];
-    const was = loose?.leaves?.[j];
-    let best = Infinity, leaves = was ?? n - 2;
-    // Looked for now and then: it moves little from one picture to the next.
-    if (was === undefined || rounds > 3 || (loose.turn + j) % 4 === 0) for (let i = n - 2; i > 0 && at[i] > longA + 12; i -= 2) {
-      if (S(i) < end + 12) continue;
-      if (S(i) > end + (all - longA - end) * 0.6) break;
-      const [p0, t0] = from(i), chord = len(sub(to, p0));
-      // How much it bends, and that a wire on its own is not for nothing.
+    const was = loose?.leaves?.[j], pull = loose?.pulls?.[j] ?? 1.1;
+    let best = Infinity, leaves = was ?? n - 2, draw = pull;
+    // How much it bends if it leaves at @i and holds each end's direction for so long; a wire on its own is not for nothing.
+    const cost = (i, pull) => {
+      const p0 = lines[j][i], t0 = T[i], chord = len(sub(to, p0));
       let bends = chord * 0.003, a = p0, b = null;
-      for (let q = 1; q <= 8; q++) {
-        const c = curve(p0, t0, to, into, chord * 1.1, q / 8), e = sub(c, a), l = len(e) || 1e-3;
+      for (let q = 1; q <= 12; q++) {
+        const c = curve(p0, t0, to, into, chord * pull, q / 12), e = sub(c, a), l = len(e) || 1e-3;
         if (b) { const v = Math.max(0, 2 - 2 * dot(b, e) / (len(b) || 1e-3) / l) / l; bends += v + 3 * Math.max(0, Math.sqrt(v / l) - 1 / BEND); }
         a = c; b = e;
       }
-      if (bends < best) { best = bends; leaves = i; }
+      // Another than the usual one only when it is much better, or neighbours go their own ways and cross.
+      return bends * (pull === 1.1 ? 1 : 1.25);
+    };
+    // Looked for now and then: it moves little from one picture to the next.
+    if (was === undefined || rounds > 3 || (loose.turn + j) % 4 === 0) {
+      for (let i = n - 2; i > 0 && at[i] > longA + 12; i -= 2) {
+        if (S(i) < end + 12) continue;
+        if (S(i) > end + (all - longA - end) * 0.6) break;
+        for (const k of was === undefined ? PULLS : [pull]) { const v = cost(i, k); if (v < best) { best = v; leaves = i; draw = k; } }
+      }
+      if (was !== undefined && best < Infinity) for (const k of PULLS) { const v = cost(leaves, k); if (v < best * 0.98) { best = v; draw = k; } }
     }
     // It does not jump from one place to another as they move.
     const place = was === undefined ? leaves : was + Math.max(-1, Math.min(1, leaves - was));
+    const held = was === undefined ? draw : pull + Math.max(-0.05, Math.min(0.05, draw - pull));
     off.push(place);
+    pulls.push(held);
     const i0 = Math.max(1, Math.floor(place)), f = place - i0, p0 = lines[j][i0].map((v, x) => v + (lines[j][Math.min(n - 1, i0 + 1)][x] - v) * f), t0 = unit(T[i0].map((v, x) => v + (T[Math.min(n - 1, i0 + 1)][x] - v) * f));
     const s0 = S(i0) + (S(Math.min(n - 1, i0 + 1)) - S(i0)) * f, chord = len(sub(to, p0));
-    for (let i = i0 + 1; i < n; i++) lines[j][i] = S(i) <= end ? along(B[j], outB, S(i)) : curve(p0, t0, to, into, chord * 1.1, (s0 - S(i)) / (s0 - end));
+    for (let i = i0 + 1; i < n; i++) lines[j][i] = S(i) <= end ? along(B[j], outB, S(i)) : curve(p0, t0, to, into, chord * held, (s0 - S(i)) / (s0 - end));
     for (let i = i0; i < n; i++) free[i] = 0;
   }
-  if (loose && apiece) { loose.leaves = off; loose.turn = (loose.turn ?? 0) + 1; }
+  if (loose && apiece) { loose.leaves = off; loose.pulls = pulls; loose.turn = (loose.turn ?? 0) + 1; }
+  // On the inside of a bend a wire has less room than the way in the middle does: it takes a little more.
+  const bare = n - 1 - at.findIndex((v) => all - v < longB + 0.5), opens = Math.max(1, at.findIndex((v) => all - v < longB + fan * 1.15));
+  if (k > 1 && opens < n - 6 - bare) for (const l of lines) {
+    l.splice(opens, n - bare - opens, ...even(l.slice(opens, n - bare), n - bare - opens));   // its points were bunched up there
+    for (let r = 0; r < 8; r++) limber(l, opens, n - 1 - bare, () => true, () => true, WIRE);
+  }
   if (loose && k > 1) part(lines, loose, rounds, n - 1 - at.findIndex((v) => all - v < longB + 2), apiece ? Math.max(1, Math.floor(Math.min(...off))) : Math.max(1, at.findIndex((v) => all - v < longB + fan * 1.15)), apiece ? 14 : 5);
   return { lines, wide: W, along: T, free };
 }
@@ -494,10 +512,12 @@ const TAUT = 2;   // mm between the points of a way
  *             ends, as strands takes them
  *   floor     how high the table is: a wire lies on it, and falls to it
  *   front     { m, min, max }: a box, in the frame @m takes a point to, with wires only if they must
- * Gives { paths, rolls, fixed, moving }: a line for each, or null where there is no way
- * but through something, and the grids, to follow what moves later.
+ *   known     the ways are known already: only the grids are wanted
+ * Gives { paths, rolls, rounds, looses, fixed, moving }: a line for each, or null where there is no way
+ * but through something, how it is turned, bent and
+ * parted (as strands and hang take them), and the grids, to follow what moves later.
  */
-export function route({ fixed, moving, ribbons, front, floor }) {
+export function route({ fixed, moving, ribbons, front, floor, known }) {
   const lies = floor + 0.8;
   // Room for them all, with some around.
   const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity], round = 45;
@@ -532,6 +552,7 @@ export function route({ fixed, moving, ribbons, front, floor }) {
     g.close().measure();
   });
   still.close().measure();
+  if (known) return { fixed: still, moving: bodies };
   all.close().measure();
   const room = Grid.over(min, max);
   for (let i = 0; i < swept.length; i++) if (swept[i]) room.d[i] = 0;
@@ -592,7 +613,7 @@ export function route({ fixed, moving, ribbons, front, floor }) {
     settle(laid, lies);
     const met = crossings(laid), hits = laid.map((o) => inside([{ grid: all }], o.s.lines, [o.ends.longA + 9, o.ends.longB + 16].map((v) => Math.ceil(v / o.each))));
     const n = Object.values(met).reduce((q, v) => q + v, 0) * 3 + hits.reduce((q, v) => q + v, 0);
-    if (!best || n < best.n) best = { n, laid: laid.map((o) => ({ ...o, p: o.p.slice(), roll: o.roll.slice(), loose: Object.assign(o.loose.map((l) => l.slice()), { leaves: o.loose.leaves }) })) };
+    if (!best || n < best.n) best = { n, laid: laid.map((o) => ({ ...o, p: o.p.slice(), roll: o.roll.slice(), loose: Object.assign(o.loose.map((l) => l.slice()), { leaves: o.loose.leaves, pulls: o.loose.pulls }) })) };
     const bad = new Set(Object.keys(met).flatMap((k) => k.split(" ").map((i) => laid[i].r)));
     hits.forEach((v, i) => { if (v) bad.add(laid[i].r); });
     for (const r of bad) bends.set(r, bends.get(r) > 5 ? 5 : 0);

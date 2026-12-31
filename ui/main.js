@@ -110,6 +110,8 @@ const look = (what, at_once) => { $("about").classList.toggle("away", what !== "
 look("all", true);
 // Moved by hand, the table may be under what the project says of itself: it is there again with all in view.
 stage.controls.addEventListener("change", () => { if (stage.byHand) $("about").classList.add("away"); });
+// It shows whole, with its wires; but a search that takes long keeps nobody waiting.
+await Promise.race([world?.wires.ready, new Promise((r) => setTimeout(r, 6000))]);
 await stage.warm();
 stage.host.classList.add("laid");
 

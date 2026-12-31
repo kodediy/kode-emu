@@ -20,21 +20,23 @@ cp -R ../build/esp-wifi-remote/components/esp_wifi_remote . && cd ..
 
 export IDF_COMPONENT_MANAGER=0
 idf.py -B build/ram -D SDKCONFIG=build/ram.sdk -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.ram" build
-python run.py /dev/cu.usbmodemXXXX build/ram/ir_bench.bin 1000 | tee bench.log
+python run.py /dev/cu.usbmodemXXXX build/ram/ir_bench.bin | tee bench.log
 python read.py bench.log
 ```
 
-It runs in the Kode Dot's RAM, with nothing written in its flash. The light says
-what to do, and blinks green with each signal that it hears:
+It runs in the Kode Dot's RAM, with nothing written in its flash. The glass says,
+in Spanish, what to do, how many are left and when each one is written down. The
+receiver is on the right edge. The top button skips a step:
 
-- White: nothing. It listens to itself for some 15 s, best with nothing in front of it.
-- Blue: the remote from a hand's width away. A few different keys, one at a time,
-  and then one held for some 3 s.
-- Violet: the same keys from some metres away.
-- Yellow: a strong light on the Kode Dot (the sun, or a lamp close to it). First
-  some 5 s with no key, and then the same keys from near.
+- First it hears itself for some 15 s, best with nothing beside that edge, and
+  then nothing, with the glass black and all white.
+1. 5 keys of the remote from a hand's width away
+2. 2 times one key held for 3 s
+3. 5 keys from 4 metres
+4. A strong light on that edge (the sun, or a lamp with a filament); the top
+   button once it is there, and then 5 s with no key
+5. 5 keys with that light
 
-The top button goes on to the next one, and ends it after the last. Then the Kode
-Dot starts again.
+Then the Kode Dot starts again. `main/words.py` draws the texts into `main/words.h`.
 
 Kode Emu runs it too, as any merged image (without `sdkconfig.ram`).

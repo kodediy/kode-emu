@@ -11,6 +11,10 @@ import sys
 from collections import Counter, defaultdict
 from statistics import median
 
+ROUNDS = {"dark": "No remote", "white": "No remote, the glass white and at its brightest", "near": "Remote, near",
+          "hold": "Remote, a key held", "far": "Remote, far", "lamp": "No remote, a strong light",
+          "light": "Remote, a strong light"}
+
 
 def near(us, of, by=0.25):
     return abs(us - of) <= max(of * by, 200)
@@ -87,7 +91,7 @@ def main():
             own[m[1], int(m[2])].append([] if m[3] == "nothing" else [int(t) for t in m[3].split()])
         elif m := re.search(r"BENCH round (\w+) at (\d+)", line):
             starts[m[1]] = int(m[2])
-        elif m := re.search(r"BENCH (near|far|light) at (\d+):(.*)", line):
+        elif m := re.search(r"BENCH (dark|white|near|hold|far|lamp|light) at (\d+):(.*)", line):
             rounds[m[1]].append((int(m[2]), [int(t) for t in m[3].split()]))
 
     print("What it hears of its own light")
@@ -102,11 +106,11 @@ def main():
                 n = int(what.partition("=")[2])
                 print(f"  {n:4} cycles, {n * 1000 // 38} us  heard {len(marks)} of 8: {spread(marks)}")
 
-    for name in ("near", "far", "light"):
+    for name, what in ROUNDS.items():
         if name not in starts:
             continue
         heard = rounds[name]
-        print(f"\nRemote, {name}: {len(heard)} signals")
+        print(f"\n{what}: {len(heard)} signals")
         kinds, raw, last = Counter(), {}, None
         parts, gaps = defaultdict(list), []
         for at, us in heard:

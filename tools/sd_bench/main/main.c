@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 /* The Kode Dot's microSD by every road its pins allow: 4 lines, 1 line, SPI,
  * each at every clock. Works through files of its own, in a folder of its own,
- * and removes them. Never formats, never writes a raw sector. */
+ * and removes them. Never writes a raw sector, and never formats, but for the one
+ * card BENCH_FORMAT names, and only if it has no file system that mounts. */
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -38,6 +39,7 @@
 
 static sd_pwr_ctrl_handle_t s_ldo;
 static uint8_t *s_buf;
+static bool s_format; /* this very card may be formatted */
 static int s_mb = BENCH_MB, s_div = 1; /* 400 kHz takes a sixteenth of it */
 
 typedef enum { SDIO4, SDIO1, SPI } road_t;
@@ -144,8 +146,9 @@ static bool files(sdmmc_card_t *card)
 }
 
 /* Who the card says it is, and what it promises. Only read. */
-static void identify(void)
+static void identify(bool look)
 {
+    s_format = false;
     sdmmc_host_t h = SDMMC_HOST_DEFAULT();
     h.slot = SDMMC_HOST_SLOT_0; h.pwr_ctrl_handle = s_ldo;
     sdmmc_slot_config_t s = SDMMC_SLOT_CONFIG_DEFAULT();
@@ -161,6 +164,14 @@ static void identify(void)
         printf("BENCH   maker 0x%02x, oem 0x%04x, name '%.7s', revision 0x%02x, made %d-%02d, %" PRIu64 " MB, asks for UHS-I %d\n",
                c.cid.mfg_id, c.cid.oem_id, c.cid.name, c.cid.revision, 2000 + ((c.cid.date >> 4) & 0xff), c.cid.date & 15,
                (uint64_t)c.csd.capacity * c.csd.sector_size >> 20, (int)((c.ocr >> 24) & 1));
+        char who[48];
+        snprintf(who, sizeof who, "%02x-%.7s-%d-%02d-%" PRIu64, c.cid.mfg_id, c.cid.name, 2000 + ((c.cid.date >> 4) & 0xff),
+                 c.cid.date & 15, (uint64_t)c.csd.capacity * c.csd.sector_size >> 20);
+#ifdef BENCH_FORMAT
+        s_format = !strcmp(who, BENCH_FORMAT);
+#endif
+        printf("BENCH   it is %s, %s be formatted\n", who, s_format ? "MAY" : "will not");
+        if (!look) { sdmmc_host_deinit(); return; }
         sdmmc_command_t app = {.opcode = 55, .arg = (uint32_t)c.rca << 16, .flags = SCF_CMD_AC | SCF_RSP_R1, .timeout_ms = 1000};
         sdmmc_command_t st = {.opcode = 13, .flags = SCF_CMD_ADTC | SCF_CMD_READ | SCF_RSP_R1, .data = s_buf, .datalen = 64,
                               .blklen = 64, .buflen = 512, .timeout_ms = 1000};
@@ -196,8 +207,10 @@ static bool one(road_t road, int khz, bool cycle, bool first)
     esp_err_t e;
     bool ok = false;
     s_div = khz <= 400 ? 16 : 1;
+    if (s_format) identify(false); /* still the same card? */
     if (cycle) power_cycle();
-    esp_vfs_fat_sdmmc_mount_config_t m = {.format_if_mount_failed = false, .max_files = 4};
+    esp_vfs_fat_sdmmc_mount_config_t m = {.format_if_mount_failed = s_format, .max_files = 4,
+                                          .allocation_unit_size = 32 * 1024};
     spi_host_device_t bus = SPI2_HOST;
     if (road == SPI) {
         sdmmc_host_t h = SDSPI_HOST_DEFAULT();
@@ -228,6 +241,7 @@ static bool one(road_t road, int khz, bool cycle, bool first)
             printf("BENCH volume %" PRIu64 " MB, free %" PRIu64 " MB, AU %d KB\n", total >> 20, avail >> 20, (int)card->ssr.alloc_unit_kb);
         }
         ok = files(card);
+        if (ok) s_format = false; /* once is enough */
         printf("BENCH   -> %s\n", ok ? "OK" : "FAILED");
         esp_vfs_fat_sdcard_unmount("/sdcard", card);
     } else printf("\n");
@@ -244,7 +258,7 @@ void app_main(void)
     sd_pwr_ctrl_ldo_config_t l = {.ldo_chan_id = 4};
     ESP_ERROR_CHECK(sd_pwr_ctrl_new_on_chip_ldo(&l, &s_ldo));
     printf("BENCH start, %d MB a file\n", BENCH_MB);
-    identify();
+    identify(true);
     /* Some counterfeit cards read on four lines and take no write there. They
      * are asked once more, slowly, and then left alone: each miss may cost. */
     bool four = one(SDIO4, 40000, true, true);

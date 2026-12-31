@@ -17,10 +17,10 @@ use crate::parts::{self, Kind};
 
 const PREFIX: &str = "kode:";
 /// Where a project has the parts that are its own, one file each.
-const OWNS: &str = "hardware/own-parts";
-const OWN: &str = "own:";
+pub const OWNS: &str = "hardware/own-parts";
+pub const OWN: &str = "own:";
 /// What its file may say: the same as Kode's, but what only Kode's need.
-const FIELDS: [&str; 7] = ["name", "summary", "kind", "acts_as", "pins", "options", "figures"];
+const FIELDS: [&str; 8] = ["name", "summary", "kind", "acts_as", "pins", "options", "figures", "print"];
 /// What it may be. A board or a module is not its own: the Kode Dot takes them whole.
 const SORTS: [&str; 8] = ["sensor", "motor", "light", "input", "passive", "mechanical", "power", "accessory"];
 
@@ -78,19 +78,28 @@ pub fn part(part: &str) -> Option<&'static Part> {
 pub struct Own(Vec<Part>);
 
 impl Own {
-    /// Those that @parts, a parts.json, asks for, of the project in @root.
-    pub fn read(root: &Path, parts: &Value, notes: &mut Vec<Said>) -> Result<Own, Said> {
+    /// Those that @parts, a parts.json, asks for, of the project in @root. One
+    /// it does not have is copied from @mine, the person's own ([`crate::mine`]).
+    pub fn read(root: &Path, parts: &Value, mine: &Path, notes: &mut Vec<Said>) -> Result<Own, Said> {
         let mut own = Own::default();
         for asked in parts["parts"].as_array().into_iter().flatten().filter_map(|p| p["part"].as_str()) {
             let Some(short) = asked.strip_prefix(OWN).filter(|_| own.part(asked).is_none()) else { continue };
             let at = format!("{OWNS}/{short}.json");
+            if crate::format::tidy(short) && !root.join(&at).is_file() {
+                notes.extend(crate::mine::lend(mine, short, root));
+            }
             if !crate::format::tidy(short) || !root.join(&at).is_file() {
                 return Err(said!("{0} is not described in the project: it needs its file, {1}", asked, at));
             }
-            let file = crate::kode_project::read(root, &at)?;
-            own.0.push(Part { short: short.to_string(), prefix: OWN, file: checked(file, short, &at, notes)? });
+            own.0.push(Own::one(root, short, &at, notes)?);
         }
         Ok(own)
+    }
+
+    /// The one called @short, whose file is @at in @root.
+    pub fn one(root: &Path, short: &str, at: &str, notes: &mut Vec<Said>) -> Result<Part, Said> {
+        let file = checked(crate::kode_project::read(root, at)?, short, at, notes)?;
+        Ok(Part { short: short.to_string(), prefix: OWN, file })
     }
 
     /// The part called @name, the project's or Kode's.
@@ -217,7 +226,7 @@ impl Part {
 
     /// Its file, with where each pin is in its 3D model, in metres: @models is
     /// the folder of the models, which know it for some.
-    fn said(&self, models: &Path) -> Value {
+    pub fn said(&self, models: &Path) -> Value {
         let mut said = self.file.clone();
         if let Some(o) = said.as_object_mut() {
             o.remove("shapes");

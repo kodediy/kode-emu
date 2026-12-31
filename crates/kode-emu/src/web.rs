@@ -50,6 +50,8 @@ pub fn app(bridge: Arc<Bridge>) -> Router {
         .route("/api/scene/look/{i}", get(scene_look))
         .route("/api/project", get(project))
         .route("/api/library", get(library))
+        .route("/api/library/mine", post(my_parts))
+        .route("/api/library/mine/{part}", get(my_part))
         .route("/api/language", post(choose_language))
         .route("/api/sound", post(sound))
         .route("/api/reveal", post(reveal))
@@ -257,12 +259,74 @@ async fn scene(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Respons
     }
 }
 
-/// Kode's parts, each as `library/` has it, with where its pins are.
+/// Kode's parts, each as `library/` has it, with where its pins are; and as
+/// `mine`, the person's own, in their `folder` ([`crate::mine`]).
 async fn library(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Response {
     if !bridge.origin_ok(origin(&headers)) {
         return forbidden();
     }
-    Json(crate::library::catalogue(&web_dir().join("models"))).into_response()
+    let mut all = crate::library::catalogue(&web_dir().join("models"));
+    let folder = crate::mine::folder();
+    all["mine"] = json!(crate::mine::catalogue(&folder));
+    all["folder"] = json!(folder);
+    Json(all).into_response()
+}
+
+/// How one of the person's own parts is seen: its GLB.
+async fn my_part(
+    State(bridge): State<Arc<Bridge>>,
+    headers: HeaderMap,
+    axum::extract::Path(part): axum::extract::Path<String>,
+) -> Response {
+    if !bridge.origin_ok(origin(&headers)) {
+        return forbidden();
+    }
+    match crate::mine::file(&crate::mine::folder(), &part, "glb").and_then(|f| std::fs::read(f).ok()) {
+        Some(glb) => glb.into_response(),
+        None => refuse(StatusCode::NOT_FOUND, "there is no such part"),
+    }
+}
+
+/// POST `{"keep": "gripper"}`, the part of the open project with that id, into the
+/// person's own library, with `"again": true` in the place of the one there;
+/// `{"forget": "gripper"}`, out of it; `{"folder": "/a/folder"}`, where it is from
+/// now on, or null for the usual one.
+async fn my_parts(
+    State(bridge): State<Arc<Bridge>>,
+    headers: HeaderMap,
+    Json(asked): Json<serde_json::Value>,
+) -> Response {
+    if !bridge.origin_ok(origin(&headers)) {
+        return forbidden();
+    }
+    let about = bridge.cfg.about.as_ref().filter(|a| a["kind"] == "project");
+    let root = about.and_then(|a| a["path"].as_str()).map(PathBuf::from);
+    // The CAD takes some seconds.
+    let done = tokio::task::spawn_blocking(move || {
+        let folder = crate::mine::folder();
+        if let Some(id) = asked["keep"].as_str() {
+            let root = root.ok_or_else(|| crate::open::said!("There is no project open"))?;
+            return crate::mine::keep(&folder, &root, id, asked["again"] == true)
+                .map(|name| json!({"ok": true, "name": name}));
+        }
+        if let Some(name) = asked["forget"].as_str() {
+            return crate::mine::forget(&folder, name).map(|()| json!({"ok": true}));
+        }
+        let to = asked["folder"].as_str().map(std::path::Path::new);
+        if let Some(to) = to.filter(|to| !to.is_absolute() || !to.is_dir()) {
+            return Err(crate::open::said!("{0} is not a folder", to.display()));
+        }
+        crate::remember::keep_parts(to).map_err(|e| crate::open::said!("My parts could not be moved there: {0}", e))?;
+        Ok(json!({"ok": true, "folder": crate::mine::folder()}))
+    });
+    match done.await {
+        Ok(Ok(said)) => Json(said).into_response(),
+        Ok(Err(e)) => {
+            let said = json!({"ok": false, "error": e.to_string(), "said": e.json()});
+            (StatusCode::UNPROCESSABLE_ENTITY, Json(said)).into_response()
+        }
+        Err(e) => refuse(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    }
 }
 
 /// The folder with the code of what is open, if it has it: [`crate::open::Opened::about`].

@@ -63,7 +63,7 @@ impl KodeProject {
             let parts = read(&root, PARTS)?;
             let circuit = if root.join(CIRCUIT).is_file() { read(&root, CIRCUIT)? } else { json!({}) };
             let mut notes = vec![];
-            let own = library::Own::read(&root, &parts, &mut notes)?;
+            let own = library::Own::read(&root, &parts, &crate::mine::folder(), &mut notes)?;
             let (parts, more) = format::read(parts, &circuit, &own)?;
             let wired = wire(&parts, &circuit, &own)?;
             notes.extend(more.into_iter().chain(wired.notes));

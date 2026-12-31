@@ -155,6 +155,22 @@ part of the library in its place.
   (`body.mass`). If its maker gives a STEP file, bring it in with the CAD.
 - The example `line-follower` has two.
 
+#### The person's own library
+
+A part they have finished can be kept in **My parts**, a folder of theirs, to be used
+in any invention. Look there too before describing a new one:
+
+<!-- MINE -->
+
+- Ask for one by its name, `"part": "own:gripper"`: as the project opens it gets its
+  own copy of the file, which is the one that counts from then on.
+- Put its shape in the design with `component.insert_design {"path": "own:gripper",
+  "name": "gripper"}`, the `name` being the part's `id`. Measure it first, with
+  `"in": "own:gripper"`: it is where it was drawn in its first invention. If you turn
+  it, turn the `at` of its pins in the project's copy too.
+- One that is printed is listed as any printed piece, with `print`.
+- Whether a part goes there is the person's to say, with a button in the library.
+
 ### How it goes together
 
 `assembly.json` has the steps for the person who builds it, in order. kode-emu

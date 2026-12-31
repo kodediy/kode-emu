@@ -1,19 +1,36 @@
 #!/usr/bin/env python3
-"""The listening test on a real Kode Dot: `python run.py PORT IMAGE.bin sounds.pcm [MINUTES]`.
+"""The listening test on a real Kode Dot: `python run.py PORT IMAGE.bin [MINUTES]`.
 
 The image goes to its RAM and the sounds to its PSRAM: nothing to its flash. It
 stays for the minutes (30), or until Ctrl+C, and the Kode Dot starts again, into
 kodeOS."""
+import lzma
 import re
 import subprocess
 import sys
 import time
+from array import array
 from pathlib import Path
 
 import serial
 
-port, image, sounds = sys.argv[1:4]
-minutes = float(sys.argv[4]) if len(sys.argv) > 4 else 30
+port, image = sys.argv[1:3]
+minutes = float(sys.argv[3]) if len(sys.argv) > 3 else 30
+
+
+def sounds():
+    """What sounds.py packed: second differences, the low bytes and then the high."""
+    d = lzma.decompress(Path(__file__).with_name("sounds.xz").read_bytes())
+    n = len(d) // 2
+    out, step, v = array("H"), 0, 0
+    for i in range(n):
+        step = (step + d[i] + (d[n + i] << 8)) & 0xFFFF
+        v = (v + step) & 0xFFFF
+        out.append(v)
+    return out.tobytes()
+
+
+pcm = sounds()
 esptool = [sys.executable, "-m", "esptool", "--chip", "esp32p4", "-p", port]
 # With no stub: esptool's lives where the program goes.
 subprocess.run([*esptool, "--no-stub", "--after", "no-reset", "load-ram", image], check=True)
@@ -37,10 +54,9 @@ def until(word, seconds):
 
 
 try:
-    pcm = Path(sounds).read_bytes()
     wants = int(until(rb"LISTEN wants (\d+)\s", 30)[1])
     if wants != len(pcm):
-        sys.exit(f"it wants {wants} bytes and {sounds} has {len(pcm)}: made by another sounds.py")
+        sys.exit(f"it wants {wants} bytes and there are {len(pcm)}: the image is of other sounds")
     total = 0
     for i in range(0, len(pcm), 4096):
         s.write(pcm[i:i + 4096])

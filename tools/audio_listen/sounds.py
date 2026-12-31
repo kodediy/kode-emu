@@ -6,8 +6,9 @@ made from recordings given away under CC0). The music and the interface's sounds
 are made here. It fits both equalizers to the speaker in its case, as measured
 (crates/kodedot-board/src/audio.rs), and the gains that make each piece as loud
 the three ways, and writes sounds.pcm (16 bits, 48 kHz, one channel, the pieces
-one after another), main/sounds.h and what each would sound like at the speaker,
+one after another), the same in sounds.xz for run.py, main/sounds.h and what each would sound like at the speaker,
 as WAV files. Needs numpy, scipy and sherpa-onnx 1.12.40."""
+import lzma
 import sys
 import wave
 from pathlib import Path
@@ -222,7 +223,11 @@ if __name__ == "__main__":
         pcm.append((x * 32767).astype("<i2"))
         for (way, _), w, g in zip(ways, went, gains[-1]):
             save(folder / f"{name}_{way}.wav", 0.7 * sosfilt(HEARD, g * w))
-    (folder / "sounds.pcm").write_bytes(np.concatenate(pcm).tobytes())
+    x = np.concatenate(pcm)
+    (folder / "sounds.pcm").write_bytes(x.tobytes())
+    # Its second differences, the low bytes and then the high: half as long. run.py undoes it.
+    d = np.diff(x.astype(int), 2, prepend=[0, 0]).astype("<i2").tobytes()
+    (Path(__file__).parent / "sounds.xz").write_bytes(lzma.compress(d[::2] + d[1::2], preset=9))
     f = lambda v: f"{v:.8g}f" if "." in f"{v:.8g}" or "e" in f"{v:.8g}" else f"{v:.8g}.0f"
     out = ["// Made by sounds.py.", "#pragma once", "#include <stdint.h>",
            "// Samples of each piece in sounds.pcm.", f"static const int LONG[] = {{{', '.join(str(len(p)) for p in pcm)}}};",

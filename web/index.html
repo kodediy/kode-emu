@@ -366,24 +366,29 @@
         <input id="iraddr" value="0x00FF" size="7" title="The NEC address, 16 bits (0x... or decimal)" aria-label="NEC address">
         <input id="ircmd" value="0x40BF" size="7" title="The NEC command, 16 bits (0x... or decimal)" aria-label="NEC command">
         <button id="irsend" title="Points a remote at the Kode Dot and presses it: the frame into its receiver">Send</button></div>
+      <div class="row"><span class="muted">Any signal:</span>
+        <input id="irany" style="flex:1" placeholder="raw 40000 2400 600 1200 ..." title="nec ADDRESS COMMAND, raw HZ and its microseconds on and off, or a Pronto code" aria-label="Any infrared signal">
+        <button id="iranysend" title="Sends it to the Kode Dot's receiver">Send</button></div>
     </div>
     <div class="card" id="rfidcard">
       <h2>125 kHz card</h2>
       <div class="row muted" id="rfidst">No card at the antenna.</div>
-      <div class="row"><span class="muted">EM4100 ID:</span><span style="flex:1"></span>
-        <input id="rfidid" value="0102030405" size="12" title="The card's ID: 10 hex digits" aria-label="EM4100 ID">
+      <div class="row"><select id="rfidkind" aria-label="Kind of card"><option value="em4100">EM4100</option><option value="hid">HID (site card)</option><option value="fdx_b">Pet microchip</option><option value="blank">Blank card</option><option value="reader">A reader</option></select><span style="flex:1"></span>
+        <input id="rfidid" value="0102030405" size="12" title="EM4100: 10 hex digits. HID: its site and its card. A pet microchip: 15 digits" aria-label="Card number">
         <button id="rfidhold" title="Holds the card to the Kode Dot's 125 kHz antenna">Hold</button>
         <button id="rfidaway" title="Takes the card away">Take away</button></div>
     </div>
     <div class="card" id="nfccard">
       <h2>NFC tag</h2>
       <div class="row muted" id="nfcst">No tag at the antenna.</div>
+      <div class="row"><span class="muted">Kind:</span><span style="flex:1"></span>
+        <select id="nfckind" aria-label="Kind of tag"><option value="ntag213">NTAG213</option><option value="ntag215">NTAG215</option><option value="ntag216">NTAG216</option><option value="ultralight">Mifare Ultralight</option><option value="classic1k">Mifare Classic 1K</option><option value="classic4k">Mifare Classic 4K</option><option value="type4a">Type 4A</option><option value="type4b">Type 4B</option><option value="felica">FeliCa</option><option value="iso15693">ISO 15693</option><option value="topaz">Topaz</option><option value="phone">A phone</option></select></div>
       <div class="row"><span class="muted">UID:</span><span style="flex:1"></span>
-        <input id="nfcuid" value="04A1B2C3D4E5F6" size="16" title="The tag's UID: 4 or 7 bytes in hex" aria-label="NFC UID"></div>
+        <input id="nfcuid" value="04A1B2C3D4E5F6" size="16" title="The tag's UID in hex: 4 or 7 bytes; 8 for FeliCa and ISO 15693, 4 for Type 4B and Topaz" aria-label="NFC UID"></div>
       <div class="row"><span class="muted">Text (NDEF):</span><span style="flex:1"></span>
         <input id="nfctext" value="Hello from kode-emu" size="20" title="An NDEF text record in the tag, or nothing" aria-label="NDEF text"></div>
       <div class="row"><span style="flex:1"></span>
-        <button id="nfchold" title="Holds the tag (a Type 2, NTAG-like) to the Kode Dot's NFC antenna">Hold</button>
+        <button id="nfchold" title="Holds the tag or the phone to the Kode Dot's NFC antenna">Hold</button>
         <button id="nfcaway" title="Takes the tag away">Take away</button></div>
     </div>
     <div class="card" id="j3card">

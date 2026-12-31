@@ -54,13 +54,15 @@ pub fn button_names(mask: u8) -> Vec<&'static str> {
     BUTTONS.iter().filter(|(name, bit)| mask & bit != 0 && *name != "bot").map(|(name, _)| *name).collect()
 }
 
-const SCENARIO_KEYS: [&str; 8] = ["timeout_s", "settle_s", "network", "wifi", "sd", "home_reset", "forbid", "steps"];
+const SCENARIO_KEYS: [&str; 9] =
+    ["timeout_s", "settle_s", "network", "wifi", "sd", "home_reset", "forbid", "steps", "measure"];
 /// Each step's kind, in the order a step is recognised by, and the other
 /// keys it may have. Any of them may also "say" what it is for, to a person.
-const STEP_KEYS: [(&str, &[&str]); 15] = [
+const STEP_KEYS: [(&str, &[&str]); 21] = [
     ("wait", &[]),
     ("button", &["hold_ms"]),
-    ("tap", &[]),
+    ("tap", &["hold_ms"]),
+    ("slide", &["ms", "second"]),
     ("console", &[]),
     ("expect_console", &["timeout_s"]),
     ("screenshot", &[]),
@@ -71,23 +73,23 @@ const STEP_KEYS: [(&str, &[&str]); 15] = [
     ("hand", &["to_mm", "for_s"]),
     ("put", &["to_mm", "turn_deg"]),
     ("tilt", &[]),
+    ("battery", &[]),
+    ("knock", &["times"]),
+    ("walk", &[]),
     ("nfc", &[]),
     ("rfid", &[]),
     ("ir", &[]),
+    ("usb_c", &[]),
+    ("memory", &["most_bytes", "timeout_s"]),
 ];
 
-/// The screen - RGB565, little-endian, as the firmware sends it - as a PNG.
+/// The screen, a byte of red, green and blue a pixel, as a PNG.
 pub fn png(fb: &[u8], w: usize, h: usize) -> Vec<u8> {
     use std::io::Write;
     let mut rows = Vec::with_capacity(h * (1 + w * 3));
-    for y in 0..h {
+    for row in fb.chunks_exact(w * 3) {
         rows.push(0); // no filter
-        for x in 0..w {
-            let at = (y * w + x) * 2;
-            let v = u16::from_le_bytes([fb[at], fb[at + 1]]);
-            let (r, g, b) = ((v >> 11) as u8, ((v >> 5) & 63) as u8, (v & 31) as u8);
-            rows.extend_from_slice(&[(r << 3) | (r >> 2), (g << 2) | (g >> 4), (b << 3) | (b >> 2)]);
-        }
+        rows.extend_from_slice(row);
     }
     let mut z = flate2::write::ZlibEncoder::new(vec![], flate2::Compression::new(6));
     z.write_all(&rows).expect("compressing into memory");
@@ -166,6 +168,16 @@ fn in_range(v: &Value, max: f64, what: &str) -> Result<f64, String> {
     }
 }
 
+/// A place on the screen, [x, y].
+fn place(v: &Value) -> Option<[u16; 2]> {
+    match v.as_array()?[..] {
+        [ref x, ref y] => {
+            Some([x.as_u64().filter(|x| *x < W as u64)? as u16, y.as_u64().filter(|y| *y < H as u64)? as u16])
+        }
+        _ => None,
+    }
+}
+
 /// A screenshot's name: a file in the out folder, nowhere else.
 fn shot_name(v: &Value) -> Result<String, String> {
     let name = text(v);
@@ -191,7 +203,12 @@ pub enum Step {
         mask: u8,
         hold_s: f64,
     },
-    Tap(u16, u16),
+    /// A finger that goes from a place to another, and a second one with it.
+    Finger {
+        path: [[u16; 2]; 2],
+        second: Option<[[u16; 2]; 2]>,
+        for_s: f64,
+    },
     Console(String),
     ExpectConsole {
         pattern: String,
@@ -206,6 +223,13 @@ pub enum Step {
     },
     /// The 3D table, as it is drawn.
     Picture(String),
+    /// The memory the app asks for is counted from here.
+    MemoryMark,
+    /// Of what it has asked for since, no more than this is left within `timeout_s`.
+    MemoryLeft {
+        most: u64,
+        timeout_s: f64,
+    },
     /// A person's hand on one of J3's parts.
     Part {
         name: String,
@@ -227,6 +251,10 @@ pub enum Step {
     },
     /// The Kode Dot held at this pitch and roll, in degrees.
     Tilt(f64, f64),
+    /// What is set of the battery: the rest stays.
+    Battery(Value),
+    /// Knocks on it, or steps with it: MOVE's three bytes.
+    Move([u8; 3]),
     /// What a page would send as it is: a tag, a card or a remote near it.
     Near(Value),
 }
@@ -251,7 +279,7 @@ enum Thing {
     Servo,
     Motor,
     Part,
-    /// Something of the Kode Dot itself: its LED.
+    /// Something of the Kode Dot itself: its LED, what is at its antennas...
     Dot,
     /// Two bodies, and how far they are from each other.
     Pair,
@@ -270,8 +298,19 @@ const OF_BODY: [&str; 7] = ["x_mm", "y_mm", "z_mm", "moved_mm", "tilt_deg", "des
 const OF_SERVO: [&str; 5] = ["angle_deg", "sent_deg", "off_deg", "torque_mNm", "overcome_ms"];
 const OF_MOTOR: [&str; 4] = ["rpm", "current_mA", "torque_mNm", "stalled_ms"];
 
-/// …and of the Kode Dot's LED: see [`Bridge::led`].
-const OF_LED: [&str; 5] = ["on", "red_mA", "green_mA", "blue_mA", "most_mA"];
+/// …and of what the Kode Dot itself has: see [`Bridge::dot_figures`].
+const OF_DOT: [(&str, &[&str]); 8] = [
+    ("led", &["on", "red_mA", "green_mA", "blue_mA", "most_mA"]),
+    ("battery", &["percent", "usb", "temp_c", "mV", "mA", "charging", "five_volts"]),
+    ("haptic", &["on", "V", "mA", "vibration_g", "most_V", "most_g", "buzzes"]),
+    ("speaker", &["on", "amplifier", "level_dB", "mW", "most_mW"]),
+    ("microphone", &["on", "level_dB"]),
+    ("ir", &["sent", "said", "carrier_kHz", "marks", "lasts_ms"]),
+    ("nfc", &["says", "uid"]),
+    ("rfid", &["says", "uid"]),
+];
+/// What is no measure: so or not, or a text.
+const SAYS: [&str; 9] = ["touches", "on", "amplifier", "usb", "charging", "five_volts", "said", "says", "uid"];
 
 const OF_PAIR: [&str; 2] = ["mm", "closest_mm"];
 /// Between the two names of a pair, in one.
@@ -300,8 +339,10 @@ impl Expect {
                     .into(),
             );
         };
-        if kind == Thing::Dot && name != "led" {
-            return Err(format!("of the \"dot\" itself, \"led\" can be asked for, not {name:?}"));
+        let of_dot = OF_DOT.iter().find(|(n, _)| *n == name).map(|(_, has)| *has);
+        if kind == Thing::Dot && of_dot.is_none() {
+            let names = OF_DOT.map(|(n, _)| n).join(", ");
+            return Err(format!("the \"dot\" itself has {names} to ask for, not {name:?}"));
         }
         let mut wants = vec![];
         for (k, v) in o.iter().filter(|(k, _)| *k != key) {
@@ -310,7 +351,7 @@ impl Expect {
                 Thing::Servo => &OF_SERVO,
                 Thing::Motor => &OF_MOTOR,
                 Thing::Part => &[],
-                Thing::Dot => &OF_LED,
+                Thing::Dot => of_dot.unwrap_or_default(),
                 Thing::Pair => &OF_PAIR,
             };
             if !known.is_empty() && !known.contains(&k.as_str()) {
@@ -327,7 +368,7 @@ impl Expect {
                 Value::Object(_) | Value::Array(_) | Value::Null => {
                     return Err(format!("{k:?} is a value, or {{\"above\": .., \"below\": ..}} with numbers ({v})"))
                 }
-                v if kind != Thing::Part && k != "touches" && k != "on" => {
+                v if kind != Thing::Part && !SAYS.contains(&k.as_str()) => {
                     return Err(format!("{k:?} is a measure: {{\"above\": .., \"below\": ..}}, not {v}"))
                 }
                 v => Want::Is(text(v)),
@@ -439,8 +480,16 @@ pub struct Scenario {
     /// Each pattern, and what it says.
     pub forbid: Vec<(String, Pattern)>,
     pub steps: Vec<Step>,
+    /// Say what the processor's time goes in while they are played.
+    pub measure: bool,
     /// The same steps as they were written, for who watches.
     pub written: Vec<Value>,
+}
+
+impl Scenario {
+    fn counts_memory(&self) -> bool {
+        self.steps.contains(&Step::MemoryMark)
+    }
 }
 
 /// The scenario with its defaults, or what is wrong with it.
@@ -485,6 +534,13 @@ pub fn check_scenario(s: &Value) -> Result<Scenario, ReviewError> {
         let o = o.unwrap();
         let v = &o[*kind];
         let number = |v: &Value| in_range(v, MAX_S, "seconds").map_err(|e| ReviewError(format!("step {n}: {e}")));
+        let held = |key: &str, or: f64| match o.get(key) {
+            None => Ok(or / 1000.0),
+            Some(h) => match in_range(h, MAX_HOLD_MS, key) {
+                Ok(ms) => Ok(ms / 1000.0),
+                Err(e) => Err(ReviewError(format!("step {n}: {e}"))),
+            },
+        };
         steps.push(match *kind {
             "wait" => Step::Wait(number(v)?),
             "button" => {
@@ -492,23 +548,26 @@ pub fn check_scenario(s: &Value) -> Result<Scenario, ReviewError> {
                     let names: Vec<&str> = BUTTONS.iter().map(|(b, _)| *b).collect();
                     return err(format!("step {n}: no button {v} ({})", names.join(", ")));
                 };
-                let hold_ms = match o.get("hold_ms") {
-                    None => 150.0,
-                    Some(h) => {
-                        in_range(h, MAX_HOLD_MS, "hold_ms").map_err(|e| ReviewError(format!("step {n}: {e}")))?
-                    }
-                };
-                Step::Button { mask, hold_s: hold_ms / 1000.0 }
+                Step::Button { mask, hold_s: held("hold_ms", 150.0)? }
             }
             "tap" => {
-                let at: Vec<u64> =
-                    v.as_array().map(|a| a.iter().filter_map(Value::as_u64).collect()).unwrap_or_default();
-                match at[..] {
-                    [x, y] if v.as_array().is_some_and(|a| a.len() == 2) && (x as usize) < W && (y as usize) < H => {
-                        Step::Tap(x as u16, y as u16)
-                    }
-                    _ => return err(format!("step {n}: a tap is [x, y] on the {W}x{H} screen")),
+                let Some(at) = place(v) else {
+                    return err(format!("step {n}: a tap is [x, y] on the {W}x{H} screen"));
+                };
+                Step::Finger { path: [at, at], second: None, for_s: held("hold_ms", 100.0)? }
+            }
+            "slide" => {
+                let path = |v: &Value| match v.as_array().map(Vec::as_slice) {
+                    Some([from, to]) => Some([place(from)?, place(to)?]),
+                    _ => None,
+                };
+                let (Some(first), second) = (path(v), o.get("second").map(path)) else {
+                    return err(format!("step {n}: a slide is [[x, y], [x, y]] on the {W}x{H} screen, from and to"));
+                };
+                if second == Some(None) {
+                    return err(format!("step {n}: the \"second\" finger is [[x, y], [x, y]] too"));
                 }
+                Step::Finger { path: first, second: second.flatten(), for_s: held("ms", 300.0)? }
             }
             "console" => Step::Console(text(v)),
             "expect_console" => {
@@ -566,6 +625,60 @@ pub fn check_scenario(s: &Value) -> Result<Scenario, ReviewError> {
                     _ => return err(format!("step {n}: a tilt is [pitch, roll], in degrees")),
                 }
             }
+            "battery" => {
+                let known = |(k, v): (&String, &Value)| match k.as_str() {
+                    "percent" => v.as_u64().is_some_and(|p| p <= 100),
+                    "usb" => v.is_boolean(),
+                    "temp_c" => v.as_i64().is_some_and(|t| (-40..=85).contains(&t)),
+                    _ => false,
+                };
+                match v.as_object() {
+                    Some(b) if !b.is_empty() && b.iter().all(known) => Step::Battery(v.clone()),
+                    _ => {
+                        return err(format!(
+                            "step {n}: a battery has its \"percent\" (0 to 100), its \"usb\" cable (true or false) or its \"temp_c\" (-40 to 85)"
+                        ))
+                    }
+                }
+            }
+            "knock" => {
+                let side = kodedot_chips::SIDES.iter().position(|(name, ..)| Some(*name) == v.as_str());
+                let times = o.get("times").map_or(Some(1), Value::as_u64).filter(|n| (1..=10).contains(n));
+                match (side, times) {
+                    (Some(side), Some(times)) => Step::Move([0, side as u8, times as u8]),
+                    _ => {
+                        return err(format!(
+                            "step {n}: a knock is on its \"glass\", \"back\", \"left\", \"right\", \"top\" or \"bottom\", 1 to 10 \"times\""
+                        ))
+                    }
+                }
+            }
+            "walk" => match v.as_u64() {
+                Some(steps @ 1..=200) => Step::Move([1, 0, steps as u8]),
+                _ => return err(format!("step {n}: a walk is how many steps, 1 to 200")),
+            },
+            "ir" => {
+                crate::ir::asked(v).map_err(|e| ReviewError(format!("step {n}: {e}")))?;
+                Step::Near(json!({ "ir": v }))
+            }
+            "memory" => match v.as_str() {
+                Some("mark") if o.keys().all(|k| k == "memory" || k == "say") => Step::MemoryMark,
+                Some("left") if !steps.contains(&Step::MemoryMark) => {
+                    return err(format!(
+                        "step {n}: what is left is counted from a step {{\"memory\": \"mark\"}} before it"
+                    ))
+                }
+                Some("left") => Step::MemoryLeft {
+                    most: match o.get("most_bytes") {
+                        None => 0,
+                        Some(m) => {
+                            m.as_u64().ok_or_else(|| ReviewError(format!("step {n}: most_bytes is a number")))?
+                        }
+                    },
+                    timeout_s: o.get("timeout_s").map_or(Ok(5.0), number)?,
+                },
+                _ => return err(format!("step {n}: the memory's step is \"mark\" or \"left\" ({step})")),
+            },
             near => Step::Near(json!({ near: v })),
         });
     }
@@ -578,6 +691,7 @@ pub fn check_scenario(s: &Value) -> Result<Scenario, ReviewError> {
         sd: flag("sd"),
         home_reset: flag("home_reset"),
         forbid,
+        measure: s.get("measure").is_some_and(truthy),
         steps,
         written,
     })
@@ -599,7 +713,8 @@ pub fn project_in(line: &str) -> Option<String> {
 
 /// What a crash looks like on the console: a panic, a watchdog, an abort, a
 /// failed assert, QP's error handler.
-const CRASH: &str = r"task_wdt|Guru Meditation|abort\(\)|Firmware abort|assertion|Q_onError|failed assert";
+const CRASH: &str =
+    r"task_wdt|Guru Meditation|abort\(\)|Firmware abort|assertion|assert failed|Q_onError|failed assert";
 /// The firmware a boot runs, by its project name, in whichever line says it
 /// first: ESP-IDF's app_init (at info level, which KodeOS keeps quiet),
 /// kode-sdk's boot line ("kode kodeos 0.1.1 (...), the OS" / "kode audio 1
@@ -611,10 +726,6 @@ pub const KODEOS: &str = "kodeos";
 const BOOT_S: f64 = 60.0;
 /// The app booted after its install.
 const START_S: f64 = 60.0;
-/// A tap: down this long, then up.
-const TAP_S: f64 = 0.1;
-const CARD_MB: u64 = 64;
-
 /// Seconds as Python's `{t:g}` shows them, near enough: 10, 1.5.
 fn secs(t: f64) -> String {
     if t.fract() == 0.0 && t.abs() < 1e15 {
@@ -770,6 +881,8 @@ struct Run {
     project: Regex,
     /// How many steps were played to their end.
     played: usize,
+    /// From when to when they were, in the emulator's ns.
+    during: Option<(u64, u64)>,
 }
 
 impl Run {
@@ -783,6 +896,7 @@ impl Run {
             shots: vec![],
             project: Regex::new(PROJECT).unwrap(),
             played: 0,
+            during: None,
         }
     }
 
@@ -858,21 +972,70 @@ impl Run {
         self.bridge.from_page(proto::BUTTONS, &[0]).await;
     }
 
-    async fn tap(&self, x: u16, y: u16) {
-        let touch = |pressed: u8| {
-            let mut p = vec![pressed];
-            p.extend_from_slice(&x.to_le_bytes());
-            p.extend_from_slice(&y.to_le_bytes());
-            p
+    /// A finger, or two, from one place to another in @for_s.
+    async fn finger(&self, path: [[u16; 2]; 2], second: Option<[[u16; 2]; 2]>, for_s: f64) {
+        const EACH_S: f64 = 0.01;
+        let at = |[from, to]: [[u16; 2]; 2], part: f64| {
+            [0, 1].map(|i| (from[i] as f64 + (to[i] as f64 - from[i] as f64) * part).round() as u16)
         };
-        self.bridge.from_page(proto::TOUCH, &touch(1)).await;
-        self.held(TAP_S).await;
-        self.bridge.from_page(proto::TOUCH, &touch(0)).await;
+        let touch = |down: u8, part: f64| {
+            let places = [Some(path), second].into_iter().flatten().flat_map(|p| at(p, part));
+            [down].into_iter().chain(places.flat_map(u16::to_le_bytes)).collect::<Vec<u8>>()
+        };
+        let still = [Some(path), second].into_iter().flatten().all(|[from, to]| from == to);
+        self.bridge.from_page(proto::TOUCH, &touch(1, 0.0)).await;
+        if still {
+            self.held(for_s).await;
+        } else {
+            let steps = (for_s / EACH_S).ceil().max(1.0);
+            for n in 1..=steps as u32 {
+                self.held(for_s / steps).await;
+                self.bridge.from_page(proto::TOUCH, &touch(1, n as f64 / steps)).await;
+            }
+            // Seen there before it goes.
+            self.held(2.0 * EACH_S).await;
+        }
+        self.bridge.from_page(proto::TOUCH, &touch(0, 1.0)).await;
+    }
+
+    /// The scenario's steps, and from when to when they were played.
+    async fn steps(&mut self, s: &Scenario) -> bool {
+        let from = sim_now(&self.bridge);
+        self.during = from.map(|f| (f, f));
+        let ok = self.each_step(s).await;
+        self.ended();
+        ok
+    }
+
+    /// The steps end here, if they were cut short.
+    fn ended(&mut self) {
+        if let (Some(d), Some(now)) = (&mut self.during, self.bridge.last_ns()) {
+            d.1 = d.1.max(now);
+        }
+    }
+
+    /// What the processor's time went in during the steps, out of @trace, that
+    /// ends at @stopped. Its functions, only if nothing ran before the app:
+    /// what did would be counted as the app's.
+    fn processor(&self, trace: &Path, stopped: Option<u64>, alone: bool) -> Value {
+        let read = || {
+            let (from, to) = self.during?;
+            let before_end = |t: u64| stopped.unwrap_or(to).saturating_sub(t) as f64 / 1000.0;
+            crate::measure::processor(&std::fs::read(trace).ok()?, before_end(from), before_end(to))
+        };
+        match read() {
+            Some(mut is) if !alone => {
+                is.as_object_mut().map(|is| is.remove("functions"));
+                is
+            }
+            Some(is) => is,
+            None => json!({"wrong": "the emulator did not leave its measures"}),
+        }
     }
 
     /// The scenario's steps, one after another; false once one fails, or the
     /// Kode Dot stops. Whoever has the page open sees each as it goes.
-    async fn steps(&mut self, s: &Scenario) -> bool {
+    async fn each_step(&mut self, s: &Scenario) -> bool {
         for (i, step) in s.steps.iter().enumerate() {
             if !self.running() {
                 return false;
@@ -899,7 +1062,7 @@ impl Run {
         match step {
             Step::Wait(t) => self.held(*t).await,
             Step::Button { mask, hold_s } => self.buttons(*mask, *hold_s).await,
-            Step::Tap(x, y) => self.tap(*x, *y).await,
+            Step::Finger { path, second, for_s } => self.finger(*path, *second, *for_s).await,
             Step::Console(line) => b.console_in(line),
             Step::ExpectConsole { pattern, timeout_s } => {
                 let re = Pattern::new(pattern).expect("checked with the scenario");
@@ -950,10 +1113,50 @@ impl Run {
                     return self.check(&format!("put: {body}"), false, "there is no such loose thing on the table");
                 }
             }
+            Step::MemoryMark => {
+                if let Err(e) = b.memory_mark().await {
+                    return self.check("memory: mark", false, &e);
+                }
+            }
+            Step::MemoryLeft { most, timeout_s } => {
+                let (ok, detail) = self.memory_left(*most, *timeout_s).await;
+                return self.check("memory: left", ok, &detail);
+            }
             Step::Tilt(pitch, roll) => b.from_page(proto::MOTION, &tilted(*pitch, *roll)).await,
+            Step::Battery(what) => {
+                let is = b.battery();
+                let now = |k: &str| if what[k].is_null() { &is[k] } else { &what[k] };
+                let temp = now("temp_c").as_i64().unwrap_or(25) as i8;
+                let set = [now("percent").as_u64().unwrap_or(0) as u8, (now("usb") == true) as u8, temp as u8];
+                b.from_page(proto::BATTERY, &set).await;
+            }
+            Step::Move(what) => b.from_page(proto::MOVE, what).await,
             Step::Near(what) => b.from_page_json(what).await,
         }
         true
+    }
+
+    /// Has the app given back all but @most of the memory it has asked for
+    /// since the mark, within `timeout_s`? What is left, and who asked for it.
+    async fn memory_left(&self, most: u64, timeout_s: f64) -> (bool, String) {
+        let b = self.bridge.clone();
+        let clock = move || sim_now(&b);
+        let mut ran = Ran::new(&clock);
+        loop {
+            let over = ran.past(duration(timeout_s), slack(timeout_s));
+            let (bytes, blocks, places) = match self.bridge.memory_left().await {
+                Ok(left) => left,
+                Err(e) => return (false, e),
+            };
+            if bytes <= most || over {
+                let said = match blocks {
+                    0 => "all of it given back".into(),
+                    _ => format!("{bytes} bytes in {blocks} blocks not given back\n{}", places.join("\n")),
+                };
+                return (bytes <= most, said);
+            }
+            sleep(0.1).await;
+        }
     }
 
     /// The first line of the Kode Dot, of all said so far and within `timeout_s` more of the
@@ -1026,7 +1229,7 @@ impl Run {
                 });
                 json!({"parts": parts.collect::<serde_json::Map<_, _>>()})
             }
-            (Thing::Dot, _) => json!({"dot": {"led": self.bridge.led()}}),
+            (Thing::Dot, _) => json!({"dot": self.bridge.dot_figures()}),
             (_, Some(t)) => json!({"table": t.state(false).await}),
             (_, None) => {
                 return Err("there is nothing on the table: the project has no scene, or it does not load".into())
@@ -1114,6 +1317,8 @@ pub struct Bench {
     pub table: Option<PathBuf>,
     /// What it says of itself.
     pub about: Option<Value>,
+    /// The app's own, for where a crash was.
+    pub elf: Option<PathBuf>,
 }
 
 /// How a review that gave no verdict ended.
@@ -1177,12 +1382,15 @@ async fn review_in(
     t0: Instant,
     running: &Mutex<Option<Arc<Bridge>>>,
 ) -> Result<Value, ReviewError> {
+    if s.counts_memory() && bench.elf.is_none() {
+        return Err(ReviewError(crate::bridge::NO_ELF.into()));
+    }
     let flash = tmp.join("flash.bin");
     std::fs::copy(&kodeos.merged_bin, &flash)
         .map_err(|e| ReviewError(format!("{}: {e}", kodeos.merged_bin.display())))?;
     let card = if s.sd {
         let card = tmp.join("card.img");
-        crate::sdcard::make_card(&card, CARD_MB, crate::sdcard::LABEL).map_err(ReviewError)?;
+        crate::sdcard::make_card(&card).map_err(ReviewError)?;
         Some(card)
     } else {
         None
@@ -1197,7 +1405,7 @@ async fn review_in(
     let bridge = Bridge::new(Config {
         launch: Launch {
             firmware: flash,
-            elf: kodeos.elf.clone(),
+            elf: bench.elf.or(kodeos.elf.clone()),
             forwards: vec![],
             restrict: s.network == "none",
             save_state: false,
@@ -1205,6 +1413,7 @@ async fn review_in(
             board: None,
             outputs: vec![],
             sensed: Default::default(),
+            measured: crate::emu::Measured { memory: s.counts_memory(), processor: None },
             wifi: s.wifi,
             phone: true,
         },
@@ -1254,6 +1463,7 @@ async fn review_in(
         return Err(ReviewError(e));
     }
     if tokio::time::timeout(duration(s.timeout_s), play(&mut r, image, s)).await.is_err() {
+        r.ended();
         r.check("in_time", false, &format!("the scenario took more than {}s", secs(s.timeout_s)));
     }
     if r.running() {
@@ -1267,14 +1477,17 @@ async fn review_in(
         Some(t) => t.state(false).await,
         None => Value::Null,
     };
-    let led = bridge.led();
+    let dot = bridge.dot_figures();
     bridge.close().await;
 
     let said: Vec<(f64, String)> = r.lines.lock().unwrap().clone();
     let crash = Regex::new(CRASH).unwrap();
     let mut crashes: Vec<String> = said.iter().filter(|(_, l)| crash.is_match(l)).map(|(_, l)| l.clone()).collect();
     let (state, detail) = bridge.state();
-    if state == "crashed" {
+    let why = bridge.crash();
+    if let Some(c) = &why {
+        crashes.insert(0, c.to_string());
+    } else if state == "crashed" {
         crashes.push(detail.lines().next().unwrap_or("").to_string());
     }
     let first: Vec<String> = crashes.iter().take(10).cloned().collect();
@@ -1291,12 +1504,20 @@ async fn review_in(
         "ok": ok,
         "checks": r.checks,
         "screenshots": r.shots,
-        "led": led,
-        "log": "console.log",
-        "duration_s": (t0.elapsed().as_secs_f64() * 10.0).round() / 10.0,
     });
+    crate::bridge::all_of(&mut verdict, dot);
+    verdict["log"] = json!("console.log");
+    verdict["duration_s"] = json!((t0.elapsed().as_secs_f64() * 10.0).round() / 10.0);
     if !table.is_null() {
         verdict["table"] = table;
+    }
+    if let Some(c) = why {
+        verdict["crash"] = c.json();
+    }
+    if s.measure {
+        // esp-emu follows whatever runs first, and here that is kodeOS: it would name its tasks for the app's.
+        let why = "a review does not measure the processor: play this test with `kode-emu test`, or an AI's `test`";
+        verdict["measured"] = json!({"wrong": why});
     }
     let text = serde_json::to_string_pretty(&verdict).expect("a verdict is JSON") + "\n";
     std::fs::write(out.join("verdict.json"), text)
@@ -1324,7 +1545,8 @@ pub async fn try_on(bridge: &Arc<Bridge>, scenario: &Value, on: bool, out: &Path
     let s = check_scenario(scenario)?;
     std::fs::create_dir_all(out).map_err(|e| ReviewError(format!("cannot write {}: {e}", out.display())))?;
     if !bridge.is_running() {
-        return Err(ReviewError("the Kode Dot is off".into()));
+        let why = bridge.crash().map_or(String::new(), |c| format!(", as the app crashed: {c}"));
+        return Err(ReviewError(format!("the Kode Dot is off{why}")));
     }
     let t0 = Instant::now();
     let mut r = Run::new(bridge.clone(), out);
@@ -1342,8 +1564,23 @@ pub async fn try_on(bridge: &Arc<Bridge>, scenario: &Value, on: bool, out: &Path
     }
     r.tell(json!({"of": s.steps.len(), "begins": true}));
     let mut ready = true;
+    bridge.crash_is_past();
+    // Its file goes with it.
+    let measured = match s.measure || s.counts_memory() {
+        true if on => {
+            return Err(ReviewError("what is measured needs the app to start again: leave \"go_on\" out".into()))
+        }
+        true => Some(bridge.temp_dir("measured").map_err(ReviewError)?),
+        false => None,
+    };
+    let trace = measured.as_ref().filter(|_| s.measure).map(|dir| dir.0.join("trace.json"));
     if !on {
-        bridge.again().await;
+        if measured.is_some() {
+            let what = crate::emu::Measured { memory: s.counts_memory(), processor: trace.clone() };
+            bridge.measure(what).await.map_err(ReviewError)?;
+        } else {
+            bridge.again().await;
+        }
         let app = r.until(|l| r.app_named(l).filter(|n| n != KODEOS), AGAIN_S, 0).await;
         let detail = app.as_ref().map_or(format!("no app booted in {}s", secs(AGAIN_S)), |n| format!("booted {n}"));
         ready = r.check("app_starts", app.is_some(), &detail);
@@ -1363,6 +1600,7 @@ pub async fn try_on(bridge: &Arc<Bridge>, scenario: &Value, on: bool, out: &Path
             t.let_go(); // a hand that was cut short
         }
         let _ = bridge.from_page(proto::BUTTONS, &[0]).await;
+        r.ended();
         r.check("in_time", false, &format!("the scenario took more than {}s", secs(s.timeout_s)));
     }
     let (sim_s, wall_s) = (ran.so_far().as_secs_f64(), began.elapsed().as_secs_f64());
@@ -1371,7 +1609,9 @@ pub async fn try_on(bridge: &Arc<Bridge>, scenario: &Value, on: bool, out: &Path
     let crash = Regex::new(CRASH).unwrap();
     let mut crashes: Vec<String> = said.iter().filter(|l| crash.is_match(l)).take(10).cloned().collect();
     let (state, detail) = bridge.state();
-    if state != "running" {
+    if let Some(c) = bridge.crash() {
+        crashes.insert(0, c.to_string());
+    } else if state != "running" {
         crashes.push(format!("the Kode Dot is {state}: {}", detail.lines().next().unwrap_or("")));
     }
     r.check("no_crash", crashes.is_empty(), &crashes.join("\n"));
@@ -1388,11 +1628,17 @@ pub async fn try_on(bridge: &Arc<Bridge>, scenario: &Value, on: bool, out: &Path
     let is = ["touch", "apart", "closest", "goes", "stops", "tips", "upright", "slow", "state"].map(String::from);
     let wanted = crate::journal::Wanted { since: Some(from), is: is.to_vec(), last: Some(80) };
     let happened = bridge.cfg.journal.read(&wanted)["events"].take();
-    Ok(json!({
+    let mut verdict = json!({
         "ok": ok, "checks": r.checks, "steps_played": r.played, "steps": s.steps.len(),
         "happened": happened, "screenshots": r.shots, "out": out, "emulated_s": round(sim_s), "pace": round(sim_s / wall_s.max(0.001)),
         "how": how,
-    }))
+    });
+    if let Some(trace) = trace {
+        let (stopped, alone) = (bridge.last_ns(), bridge.straight());
+        bridge.measured().await;
+        verdict["measured"] = r.processor(&trace, stopped, alone);
+    }
+    Ok(verdict)
 }
 
 /// The official kodeOS, for who does not say which.
@@ -1470,13 +1716,18 @@ async fn one(app: &Path, scenario: Option<&Path>, out: &Path, kodeos_at: Option<
             for n in &o.notes {
                 eprintln!("kode-emu:   {n}");
             }
+            bench.elf = crate::crash::elf_of(&built);
             std::fs::read(&built).map_err(|e| io(&built, e))?
         } else if app.is_dir() {
             eprintln!("kode-emu: building {} ...", app.display());
             let fw = crate::build::build(app, None).map_err(|e| ReviewError(e.0))?;
             let bin = fw.app_bin.expect("a build leaves its app");
+            bench.elf = Some(fw.elf);
+            bench.about = crate::open::Opened::built(&bin);
             std::fs::read(&bin).map_err(|e| io(&bin, e))?
         } else {
+            bench.elf = crate::crash::elf_of(app);
+            bench.about = crate::open::Opened::built(app);
             std::fs::read(app).map_err(|e| io(app, e))?
         };
         // What is wrong with the app or the scenario is said before kodeOS is built.
@@ -1567,6 +1818,19 @@ mod tests {
     }
 
     #[test]
+    fn a_knock_and_a_walk_are_the_boards_own_moves() {
+        let one = |step: Value| check_scenario(&json!({"steps": [step]})).map(|s| s.steps[0].clone());
+        assert_eq!(one(json!({"knock": "back", "times": 2})), Ok(Step::Move([0, 1, 2])));
+        assert_eq!(one(json!({"knock": "glass"})), Ok(Step::Move([0, 0, 1])));
+        assert_eq!(one(json!({"walk": 12})), Ok(Step::Move([1, 0, 12])));
+        let back = kodedot_chips::Move::Knock { axis: 2, back: false, times: 2 };
+        assert_eq!(kodedot_chips::Move::of(&[0, 1, 2]), Some(back));
+        for wrong in [json!({"knock": "corner"}), json!({"knock": "back", "times": 0}), json!({"walk": 0})] {
+            assert!(one(wrong.clone()).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
     fn the_current_of_the_led_is_asked_for() {
         let read = |what: Value| Expect::read(&what);
         let how =
@@ -1578,7 +1842,45 @@ mod tests {
         assert_eq!(met(json!({"dot": "led", "on": true, "green_mA": {"above": 4.9, "below": 5.1}})), Ok(true));
         assert_eq!(met(json!({"dot": "led", "most_mA": {"below": 10}})), Ok(false));
         assert!(read(json!({"dot": "screen", "on": true})).is_err());
+        assert!(read(json!({"dot": "speaker", "on": true, "most_mW": {"below": 100}})).is_ok());
+        assert!(read(json!({"dot": "speaker", "amplifier": false})).is_ok());
+        assert!(read(json!({"dot": "microphone", "most_mA": {"below": 100}})).is_err());
+        let how = json!({"dot": {"ir": {"sent": 2, "said": "NEC addr=0x0004 cmd=0x0008", "carrier_kHz": 38.0}}});
+        let e = read(json!({"dot": "ir", "said": "NEC addr=0x0004 cmd=0x0008", "sent": {"above": 1}})).unwrap();
+        assert!(e.met(&e.among(&how).unwrap()).0);
+        assert!(read(json!({"dot": "ir", "on": true})).is_err());
         assert!(read(json!({"dot": "led", "volts": {"below": 3}})).is_err());
+        assert!(read(json!({"dot": "haptic", "most_V": {"below": 1.9}, "buzzes": {"above": 0}})).is_ok());
+        assert!(read(json!({"dot": "haptic", "red_mA": {"below": 3}})).is_err());
+    }
+
+    #[test]
+    fn the_battery_is_set_and_asked_for() {
+        let how = json!({"dot": {"battery": {"percent": 9, "usb": false, "temp_c": 25, "mV": 3570, "mA": -75, "charging": false}}});
+        let met =
+            |what: Value| Expect::read(&what).unwrap().among(&how).map(|it| Expect::read(&what).unwrap().met(&it).0);
+        assert_eq!(met(json!({"dot": "battery", "percent": {"below": 10}, "charging": false})), Ok(true));
+        assert_eq!(met(json!({"dot": "battery", "mA": {"above": 0}})), Ok(false));
+        assert!(Expect::read(&json!({"dot": "battery", "red_mA": {"below": 1}})).is_err());
+
+        let step = |b: Value| check_scenario(&json!({"steps": [{"battery": b}]}));
+        assert!(step(json!({"percent": 10, "usb": false, "temp_c": -5})).is_ok());
+        for wrong in [json!({}), json!(10), json!({"percent": 101}), json!({"usb": 1}), json!({"volts": 3})] {
+            assert!(step(wrong.clone()).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn what_a_card_says_is_asked_for() {
+        let how = json!({"dot": {"nfc": {"uid": "04A1B2C3", "says": "hello"}, "rfid": {"says": null}}});
+        let met = |what: Value| {
+            let e = Expect::read(&what).unwrap();
+            e.among(&how).map(|it| e.met(&it).0)
+        };
+        assert_eq!(met(json!({"dot": "nfc", "says": "hello", "uid": "04A1B2C3"})), Ok(true));
+        assert_eq!(met(json!({"dot": "nfc", "says": "hola"})), Ok(false));
+        assert_eq!(met(json!({"dot": "rfid", "says": "0102030405"})), Ok(false));
+        assert!(Expect::read(&json!({"dot": "nfc", "most_mA": {"below": 3}})).is_err());
     }
 
     #[test]
@@ -1607,10 +1909,10 @@ mod tests {
     #[test]
     fn a_screenshot_is_a_png_of_the_screen() {
         let (w, h) = (3, 2);
-        let mut fb = vec![0u8; w * h * 2];
-        fb[0..2].copy_from_slice(&0xF800u16.to_le_bytes()); // red
-        fb[2..4].copy_from_slice(&0x07E0u16.to_le_bytes()); // green
-        fb[8..10].copy_from_slice(&0xFFFFu16.to_le_bytes()); // white, second row
+        let mut fb = vec![0u8; w * h * 3];
+        fb[0..3].copy_from_slice(&[255, 0, 0]);
+        fb[3..6].copy_from_slice(&[0, 255, 0]);
+        fb[12..15].copy_from_slice(&[255; 3]); // white, second row
         let png = png(&fb, w, h);
         assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
         let ihdr = &png[16..29];
@@ -1666,7 +1968,7 @@ mod tests {
                 Step::Wait(0.2),
                 Step::Button { mask: kodedot_chips::BTN_RIGHT, hold_s: 0.1 },
                 Step::Button { mask: kodedot_chips::BTN_BOT, hold_s: 0.15 },
-                Step::Tap(10, 20),
+                Step::Finger { path: [[10, 20]; 2], second: None, for_s: 0.1 },
                 Step::Console("hola".into()),
                 Step::ExpectConsole { pattern: "echo: hola".into(), timeout_s: 5.0 },
                 Step::ExpectConsole { pattern: "x".into(), timeout_s: 10.0 },
@@ -1685,6 +1987,8 @@ mod tests {
         assert!(bad(json!({"steps": [{"button": "middle"}]})).contains("step 1: no button \"middle\""));
         assert!(bad(json!({"steps": [{"tap": [410, 0]}]})).contains("a tap is [x, y] on the 410x502 screen"));
         assert!(bad(json!({"steps": [{"tap": [1]}]})).contains("a tap is [x, y]"));
+        assert!(bad(json!({"steps": [{"slide": [[1, 2]]}]})).contains("from and to"));
+        assert!(bad(json!({"steps": [{"slide": [[1, 2], [3, 4]], "second": [1, 2]}]})).contains("\"second\""));
         assert!(bad(json!({"steps": [{"wait": "a while"}]})).contains("seconds are a number"));
         assert!(bad(json!({"steps": [{"expect_console": "x", "timeout_s": "5"}]})).contains("seconds are a number"));
     }

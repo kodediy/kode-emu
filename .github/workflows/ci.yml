@@ -42,10 +42,6 @@ jobs:
         with:
           node-version: "22"
 
-      - name: mtools (formats the microSD image; the Mac falls back on diskutil)
-        if: runner.os == 'Linux'
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq mtools
-
       - name: MuJoCo (the physics links it)
         run: tools/get_mujoco.sh
 

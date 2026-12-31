@@ -10,9 +10,14 @@
 //! `{"console_in": line}`, `{"power": "on"|"reset"|"again"}`
 //! (`again`: the last app put in starts over, and the table with it), `{"sd": bool}`,
 //! `{"mic": bool}` (the Mac's microphone on or off, for every page),
-//! `{"ir": {"nec": {"addr": n, "cmd": n}}}` (a remote pointed at the Kode Dot),
-//! `{"rfid": {"em4100": "0102030405" | null}}` (a 125 kHz card held to it, or taken away),
+//! `{"ir": {"nec": {"addr": n, "cmd": n}}}` or `{"ir": {"signal": "raw 38000 9000 4500 ..."}}`
+//! (a remote pointed at the Kode Dot, from so many `"metres"`),
+//! `{"rfid": {"em4100": "0102030405" | null}}` (a 125 kHz card held to it, or taken away;
+//! the other kinds of both antennas are in [`kodedot_board::near`]),
 //! `{"nfc": {"uid": "04A1B2C3D4E5F6", "text": "..."} | null}` (an NFC tag held to it, or taken away),
+//! `{"usb_c": {"plug": "keyboard" | "mouse" | "drive" | "serial", "own_power": bool} | null}`
+//! (what is plugged into the USB-C for an app that is the USB host, or taken
+//! out) and a hand on it, `{"usb_c": {"type": "..."}}` ([`crate::usbc`]),
 //! `{"ble": {"cmd": "scan" | "connect" | ...}}` (the Bluetooth phone, [`crate::ble`]),
 //! `{"j3": [{"name", "kind", "pins": {PIN: position}}]}` (what is plugged into
 //! the expansion header, [`crate::parts`]) and `{"part": {"name", "input"}}`
@@ -23,8 +28,10 @@
 //! Bridge to page: the firmware's frames as they come - the chips' LED,
 //! HAPTIC and POWER_OFF, the speaker's PCM_OUT, MIC_START and MIC_STOP among
 //! them - and JSON `{"console": line}`,
-//! `{"state": ..., "detail": ...}`, `{"battery": {...}}`, `{"sd": bool}`,
+//! `{"state": ..., "detail": ..., "crash": ...}`, `{"crash": {...}}` (crash.rs), `{"battery": {...}}`, `{"sd": bool}`,
 //! `{"ir": {"sent": {...}}}` (what an app sent through the infrared),
+//! `{"ir": {"came": {"heard": true} | {"wrong": "..."}}}` (what came of a remote's),
+//! `{"usb_c": {"plug", "own_power", "in_use"} | null}`,
 //! `{"j3_catalogue": {...}}`, `{"j3": [...]}`, `{"part_state": {NAME: {...}}}`
 //! and `{"part_render": {"name", "hex"}}` (what J3's parts show and draw).
 //!
@@ -39,15 +46,18 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
+use kodedot_board::audio::Levels;
 use kodedot_chips::{Battery, Event, Motion};
 
 use crate::chips::Out;
-use kodedot_board::page::{em4100_id, from_page_len, hex_bytes, picture_of};
+use kodedot_board::near::Held;
+use kodedot_board::page::{from_page_len, picture_of};
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
-use crate::emu::{self, Emu, Input, Launch};
+use crate::crash::Crash;
+use crate::emu::{self, Emu, Input, Launch, Measured};
 use crate::install::{self, InstallError};
 use crate::installed::{self, Places, Request};
 use crate::proto;
@@ -66,7 +76,7 @@ const RESET_COMBO: u8 = kodedot_chips::BTN_BOT | kodedot_chips::BTN_LEFT;
 const CONSOLE_KEPT: usize = 500;
 /// Screen and sound waiting for one page before it skips them: some 20
 /// whole screens.
-const MEDIA_BYTES: usize = 8 << 20;
+const MEDIA_BYTES: usize = 12 << 20;
 /// Everything else waiting for one page - the console, mostly - before
 /// it is let go: tens of thousands of lines, far more than a page that is
 /// only slow ever has waiting.
@@ -262,6 +272,8 @@ pub struct Config {
 const NOT_IN: &str = "the app did not install: ";
 /// How [`Bridge::how`] says that a project has no app to put in.
 pub const NO_APP: &str = "the app is not compiled yet";
+/// Why nothing can be measured of an app.
+pub const NO_ELF: &str = "nothing can be measured of this app: its .elf, which is left beside its .bin as it is compiled with ESP-IDF, is not there or is of another build (Kode's cloud does not give it)";
 /// How often what the app saves is looked at: under 2 ms each time.
 const SAVED_EVERY: Duration = Duration::from_secs(2);
 /// How often J3's parts are asked what they show.
@@ -270,17 +282,20 @@ const PART_POLL: Duration = Duration::from_millis(200);
 const PART_WAIT: Duration = Duration::from_secs(2);
 
 /// A 125 kHz card's ID, as people write it.
-fn card_hex(id: [u8; 5]) -> String {
-    id.iter().map(|b| format!("{b:02X}")).collect()
-}
-
 fn j3_json(parts: &[crate::parts::Plugged]) -> Value {
     Value::Array(parts.iter().map(crate::parts::Plugged::json).collect())
 }
 
+/// @more's own, in @to too.
+pub fn all_of(to: &mut Value, more: Value) {
+    if let (Value::Object(to), Value::Object(more)) = (to, more) {
+        to.extend(more);
+    }
+}
+
 /// The battery as the pages hear it.
 fn battery_json(b: &Battery) -> Value {
-    json!({"percent": b.percent, "usb": b.usb})
+    json!({"percent": b.percent, "usb": b.usb, "temp_c": b.temp_c})
 }
 
 /// The Kode Dot's LED: the current through each of its dies, in microamperes.
@@ -334,6 +349,98 @@ impl Light {
     }
 }
 
+/// The Kode Dot's vibration motor, each of its figures rms.
+#[derive(Default)]
+struct Shake {
+    mv: u16,
+    ma: u16,
+    mg: u16,
+    /// For how long it is being driven, 0 when it is not.
+    ms: u16,
+    /// The most since the Kode Dot was turned on, and how many times it was driven.
+    most: (u16, u16),
+    buzzes: u32,
+    /// The most of this time.
+    peak: (u16, u16),
+}
+
+impl Shake {
+    /// It is so now, at @at; and how it was driven, once that is over, for the journal.
+    fn now(&mut self, (mv, ma, mg, ms): (u16, u16, u16, u16), at: u64) -> Option<Value> {
+        // It may be over and driven again before anyone is told.
+        let over = (self.ms > 0 && ms < self.ms).then(|| {
+            let (v, g) = self.peak;
+            json!({"is": "haptic", "ms": at, "lasted_ms": self.ms, "most_V": of_1000(v), "most_g": of_1000(g)})
+        });
+        if ms > 0 && (self.ms == 0 || over.is_some()) {
+            self.buzzes += 1;
+            self.peak = (0, 0);
+        }
+        (self.mv, self.ma, self.mg, self.ms) = (mv, ma, mg, ms);
+        for most in [&mut self.peak, &mut self.most] {
+            *most = (most.0.max(mv), most.1.max(mg));
+        }
+        over
+    }
+
+    fn figures(&self) -> Value {
+        json!({"on": self.ms > 0, "V": of_1000(self.mv), "mA": self.ma, "vibration_g": of_1000(self.mg),
+               "most_V": of_1000(self.most.0), "most_g": of_1000(self.most.1), "buzzes": self.buzzes})
+    }
+}
+
+fn of_1000(v: u16) -> f64 {
+    v as f64 / 1000.0
+}
+
+/// The Kode Dot's speaker, microphone, infrared and antennas, in figures.
+#[derive(Default)]
+struct Loud {
+    now: Levels,
+    /// The most power that the speaker took since the Kode Dot was turned on.
+    most_mw: f64,
+    /// What the journal was told last.
+    told: Levels,
+}
+
+impl Loud {
+    /// The journal is told of what changes by this much, not of each word.
+    const CHANGE_DB: f64 = 3.0;
+
+    /// They are so from now on; and what to tell the journal, if it is news.
+    fn now(&mut self, now: Levels, ms: u64) -> Option<Value> {
+        self.most_mw = self.most_mw.max(now.speaker_mw);
+        self.now = now;
+        let near = |a: Option<f64>, b: Option<f64>| match (a, b) {
+            (Some(a), Some(b)) => (a - b).abs() < Loud::CHANGE_DB,
+            (a, b) => a.is_none() && b.is_none(),
+        };
+        let t = self.told;
+        if near(t.speaker_db, now.speaker_db)
+            && t.amp_off == now.amp_off
+            && t.listens == now.listens
+            && near(t.mic_db, now.mic_db)
+        {
+            return None;
+        }
+        self.told = now;
+        Some(json!({"is": "sound", "ms": ms, "speaker": self.speaker(), "microphone": self.microphone()}))
+    }
+
+    fn speaker(&self) -> Value {
+        json!({"on": self.now.speaker_db.is_some(), "amplifier": !self.now.amp_off, "level_dB": self.now.speaker_db.map(tenths),
+               "mW": tenths(self.now.speaker_mw), "most_mW": tenths(self.most_mw)})
+    }
+
+    fn microphone(&self) -> Value {
+        json!({"on": self.now.listens, "level_dB": self.now.mic_db.map(tenths)})
+    }
+}
+
+fn tenths(v: f64) -> f64 {
+    (v * 10.0).round() / 10.0
+}
+
 struct State {
     state: String,
     detail: String,
@@ -342,6 +449,11 @@ struct State {
     led: Option<Vec<u8>>,
     /// How the LED is, in figures, and has been.
     light: Light,
+    shake: Shake,
+    /// …and its speaker and its microphone.
+    loud: Loud,
+    /// How many times the app has sent by infrared since it was turned on, and the last one.
+    ir: (u32, Option<crate::ir::Sent>),
     /// What a data sheet warns of in how the app uses its chip.
     odd: Vec<String>,
     /// The Mac's microphone (MIC_START's rate and channels), while a page
@@ -352,10 +464,15 @@ struct State {
     battery: Battery,
     /// What the page last said the motion sensors measure: a new board is told it at boot.
     motion: Motion,
-    /// The 125 kHz card held to the antenna: a new board is told it at boot.
-    rfid: Option<[u8; 5]>,
-    /// The NFC tag held to the antenna, and what the page said it is.
-    nfc: Option<(crate::nfc::Tag, Value)>,
+    /// What is held to the two antennas: a new board is told it at boot.
+    held: Held,
+    /// What is plugged into the USB-C: a new board boots with it. And what
+    /// it is doing, for the pages.
+    usb_c: Option<(crate::usbc::Thing, crate::usbc::Shown)>,
+    /// …in the running board's port; None while it is off or has no supply.
+    in_port: Option<crate::usbc::Plugged>,
+    /// A person has been told what of it only a real Kode Dot shows.
+    usb_c_pads_said: bool,
     pages: HashMap<u64, Page>,
     recent: VecDeque<String>,
     join: AutoJoin,
@@ -374,6 +491,10 @@ struct State {
     outputs: HashMap<u8, Output>,
     /// The app that is running, by its name; None, kodeOS or nothing yet.
     app: Option<String>,
+    /// Why the app crashed, until somebody starts it again.
+    crash: Option<Crash>,
+    /// It booted straight into the app, with no kodeOS before it.
+    straight: bool,
     /// Why what the servos move is not on the table, or the app not in it.
     wrong: Vec<String>,
 }
@@ -493,12 +614,60 @@ impl State {
         self.broadcast(Msg::Bin(proto::encode(proto::PANEL, &[0; 2]).into()));
     }
 
+    /// The Kode Dot's infrared, in figures: how many times it has sent, and
+    /// the last one.
+    fn ir_figures(&self) -> Value {
+        let (times, last) = &self.ir;
+        let mut all = json!({"sent": times});
+        if let Some(last) = last {
+            all["said"] = json!(last.said());
+            all["carrier_kHz"] = json!(last.carrier_hz as f64 / 1000.0);
+            all["marks"] = json!(last.symbols.len());
+            all["lasts_ms"] = json!(last.lasts_us() as f64 / 1000.0);
+        }
+        all
+    }
+
+    /// The Kode Dot's LED, battery, vibration motor, speaker, microphone, infrared and antennas, in figures.
+    fn dot_figures(&self) -> Value {
+        json!({
+            "led": self.light.figures(), "battery": self.battery_figures(), "haptic": self.shake.figures(),
+            "speaker": self.loud.speaker(), "microphone": self.loud.microphone(), "ir": self.ir_figures(),
+            "nfc": self.held.figures("nfc"), "rfid": self.held.figures("rfid"),
+        })
+    }
+
+    fn battery_figures(&self) -> Value {
+        let mut all = battery_json(&self.battery);
+        if let Some(p) = self.running_emu().and_then(|e| e.board()).map(|b| b.power()) {
+            all["mV"] = json!(p.cell_mv.round());
+            all["mA"] = json!(p.cell_ma.round());
+            all["charging"] = json!(p.charging);
+            all["five_volts"] = json!(p.five_volts);
+        }
+        all
+    }
+
+    /// What is in the USB-C, to every page.
+    fn say_usb_c(&mut self) {
+        let j = json!({"usb_c": self.usb_c.as_ref().map(|(_, s)| s.json())});
+        self.broadcast_json(j);
+    }
+
+    /// Whatever is in the USB-C, out.
+    fn usb_c_out(&mut self) {
+        self.in_port = None;
+        if self.usb_c.take().is_some() {
+            self.say_usb_c();
+        }
+    }
+
     fn send_battery(&self) {
         if let Some(emu) = &self.emu {
             emu.input(Input::Battery(self.battery));
             emu.input(Input::Motion(self.motion));
-            emu.input(Input::Rfid(self.rfid));
-            emu.input(Input::Nfc(self.nfc.as_ref().map(|(t, _)| t.clone())));
+            emu.input(Input::Rfid(self.held.rfid.0.clone()));
+            emu.input(Input::Nfc(self.held.nfc.0.clone()));
         }
     }
 
@@ -508,13 +677,13 @@ impl State {
         }
         let v = |i: usize| u16::from_le_bytes([p[i], p[i + 1]]) as usize;
         let (x, y, w, h) = (v(0), v(2), v(4), v(6));
-        if x + w > W || y + h > H || p.len() < 8 + w * h * 2 {
+        if x + w > W || y + h > H || p.len() < 8 + w * h * 3 {
             return;
         }
         let body = &p[8..];
         for row in 0..h {
-            let dst = ((y + row) * W + x) * 2;
-            self.fb[dst..dst + w * 2].copy_from_slice(&body[row * w * 2..(row + 1) * w * 2]);
+            let dst = ((y + row) * W + x) * 3;
+            self.fb[dst..dst + w * 3].copy_from_slice(&body[row * w * 3..(row + 1) * w * 3]);
         }
     }
 }
@@ -679,6 +848,10 @@ pub struct Bridge {
     /// One install at a time, held by the work itself (not by the request
     /// that asked for it, which may go before the work does).
     installing: Arc<tokio::sync::Mutex<()>>,
+    /// What the next boot measures of the app; None, what was asked for from the start.
+    measured: Mutex<Option<Measured>>,
+    /// esp-emu's last table of who has memory, as it comes.
+    heap: Mutex<Vec<String>>,
     /// What was kept last of what the app saves.
     saving: tokio::sync::Mutex<installed::Pieces>,
     /// The app has something saved, that could be forgotten.
@@ -738,17 +911,24 @@ impl Bridge {
             st: Mutex::new(State {
                 state: "off".into(),
                 detail: String::new(),
-                fb: vec![0; W * H * 2],
+                crash: None,
+                straight: false,
+                fb: vec![0; W * H * 3],
                 panel: None,
                 led: None,
                 light: Light::default(),
+                shake: Shake::default(),
+                loud: Loud::default(),
+                ir: (0, None),
                 odd: vec![],
                 mic: None,
                 mic_rate: 48000,
-                battery: Battery { percent: 80, usb: true },
+                battery: Battery::default(),
                 motion: Motion::default(),
-                rfid: None,
-                nfc: None,
+                held: Held::default(),
+                usb_c: None,
+                in_port: None,
+                usb_c_pads_said: false,
                 pages: HashMap::new(),
                 recent: VecDeque::new(),
                 join: AutoJoin::default(),
@@ -772,6 +952,8 @@ impl Bridge {
             phone_link: Mutex::new((false, false)),
             closing: tokio::sync::watch::Sender::new(false),
             installing: Arc::new(tokio::sync::Mutex::new(())),
+            measured: Mutex::new(None),
+            heap: Mutex::new(vec![]),
             saving: Default::default(),
             has_saved: AtomicBool::new(false),
             serial: Mutex::new(None),
@@ -803,9 +985,19 @@ impl Bridge {
         self.sim_time_ns().unwrap_or(0) / 1_000_000
     }
 
-    /// The Kode Dot's LED, in figures.
-    pub fn led(&self) -> Value {
-        self.lock().light.figures()
+    /// How the battery is; with the Kode Dot on, how its current goes too.
+    pub fn battery(&self) -> Value {
+        self.lock().battery_figures()
+    }
+
+    /// The Kode Dot's time, or when it stopped, in ns.
+    pub fn last_ns(&self) -> Option<u64> {
+        self.lock().emu.as_ref().map(|e| e.now_ns())
+    }
+
+    /// What the Kode Dot itself has, in figures: see [`State::dot_figures`].
+    pub fn dot_figures(&self) -> Value {
+        self.lock().dot_figures()
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
@@ -913,10 +1105,14 @@ impl Bridge {
             st.panel = None;
             st.led = None;
             st.light = Light::default();
+            st.shake = Shake::default();
+            st.loud = Loud::default();
+            st.ir = (0, None);
             st.odd.clear();
             st.mic = None;
             st.powering_off = false;
             st.app = None;
+            st.crash = None;
             st.recent.clear();
             let app = self.app.lock().unwrap_or_else(PoisonError::into_inner).is_some();
             // A flash of its own (`--save-state`) is not kept as an install.
@@ -925,9 +1121,14 @@ impl Bridge {
         // The card in the slot at power-on; later, set_card_in.
         let mut launch = self.cfg.launch.clone();
         (launch.firmware, launch.elf) = self.firmware.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        launch.elf = self.elf().await;
+        if let Some(m) = self.measured.lock().unwrap_or_else(PoisonError::into_inner).clone() {
+            launch.measured = m;
+        }
         launch.sd = self.cfg.sd.clone().filter(|_| self.lock().sd_in);
         let kept = self.kept_install(&launch).await;
         let installed = kept.is_some();
+        self.lock().straight = installed;
         // What the app saved the last time, back in its flash.
         let flash = self.with_saved(kept, &launch.firmware).await;
         if let Some(flash) = &flash {
@@ -961,14 +1162,19 @@ impl Bridge {
         let (emu, wiring) = tokio::select! {
             launched = emu::launch(&launch, Arc::new(move |l| {
                 // esp-emu tells of each piece of flash it hands over: no news to anybody.
-                if !l.contains("cli::run] control: read ") {
-                    me.line(&l);
+                if l.contains("cli::run] control: read ") {
+                    return;
                 }
+                if crate::measure::of_heap(&l) {
+                    return me.heap.lock().unwrap_or_else(PoisonError::into_inner).push(l);
+                }
+                me.line(&l);
             })) => launched?,
             _ = closing.wait_for(|c| *c) => return Err("kode-emu is stopping".into()),
         };
         self.lock().emu = Some(emu.clone());
         self.start_usb();
+        self.plug_usb_c().await;
         self.spawn_chips(emu.clone(), wiring.chips);
         self.spawn_parts(emu.clone());
         let me = self.clone();
@@ -982,6 +1188,80 @@ impl Bridge {
         self.keep_saving(emu.clone());
         self.install_project_app(emu, flash, installed);
         Ok(())
+    }
+
+    /// The ELF of what runs: given with it, or the app's own if it is where it was built.
+    async fn elf(&self) -> Option<PathBuf> {
+        let given = self.firmware.lock().unwrap_or_else(PoisonError::into_inner).1.clone();
+        if given.is_some() {
+            return given;
+        }
+        let app = self.app.lock().unwrap_or_else(PoisonError::into_inner).clone()?;
+        tokio::task::spawn_blocking(move || crate::crash::elf_of(&app)).await.ok()?
+    }
+
+    /// The Kode Dot turned off and on again, with @what measured of its app
+    /// from its first instruction on, and all on the table back in its place.
+    pub async fn measure(self: &Arc<Self>, what: Measured) -> Result<(), String> {
+        let _one = self.rebuilding.lock().await;
+        if self.app.lock().unwrap_or_else(PoisonError::into_inner).is_none() || self.elf().await.is_none() {
+            return Err(NO_ELF.into());
+        }
+        self.turned(what).await;
+        if let Some(t) = self.table() {
+            t.asked(&json!({"reset": true}));
+        }
+        Ok(())
+    }
+
+    /// Off and on again, measuring @what in that boot and in no other.
+    async fn turned(self: &Arc<Self>, what: Measured) {
+        *self.measured.lock().unwrap_or_else(PoisonError::into_inner) = Some(what);
+        let running = self.lock().running_emu().cloned();
+        match running {
+            Some(emu) => {
+                self.lock().powering_off = true;
+                self.restart(&emu).await;
+            }
+            None => self.power_on_from_page().await,
+        }
+        *self.measured.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
+    /// Whether the app has run alone since the Kode Dot was turned on, and not after kodeOS.
+    pub fn straight(&self) -> bool {
+        self.lock().straight
+    }
+
+    /// The measuring is over: turned off, which writes what was measured, and
+    /// on again as it was. One that crashed has written it, and stays so.
+    pub async fn measured(self: &Arc<Self>) {
+        let _one = self.rebuilding.lock().await;
+        if self.is_running() {
+            self.turned(Measured::default()).await;
+        }
+    }
+
+    /// The memory that is counted is what the app asks for from now on.
+    pub async fn memory_mark(&self) -> Result<(), String> {
+        let emu = self.lock().running_emu().cloned().ok_or("the Kode Dot is off")?;
+        emu.control("heap mark", PART_WAIT).await.map(drop).map_err(|e| e.to_string())
+    }
+
+    /// What it has not given back since: its bytes, its blocks, and who asked for them.
+    pub async fn memory_left(&self) -> Result<(u64, u64, Vec<String>), String> {
+        let emu = self.lock().running_emu().cloned().ok_or("the Kode Dot is off")?;
+        let table = || self.heap.lock().unwrap_or_else(PoisonError::into_inner);
+        table().clear();
+        let answer = emu.control("heap diff", PART_WAIT).await.map_err(|e| e.to_string())?;
+        let (bytes, blocks) = crate::measure::left(&answer).ok_or(answer)?;
+        // The table comes by the console, and the answer by the control port.
+        let until = std::time::Instant::now() + Duration::from_secs(1);
+        while !crate::measure::whole(&table(), blocks) && std::time::Instant::now() < until {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let places = crate::measure::places(&table());
+        Ok((bytes, blocks, places))
     }
 
     /// A project's app into the kodeOS just booted, through its mailbox, as
@@ -1286,7 +1566,7 @@ impl Bridge {
         self.lock().app.is_some()
     }
 
-    fn temp_dir(&self, what: &str) -> Result<TempDir, String> {
+    pub fn temp_dir(&self, what: &str) -> Result<TempDir, String> {
         let n = self.next_id.fetch_add(1, Ordering::SeqCst);
         TempDir::new(&format!("kode-emu-{what}-{}-{n}", std::process::id()))
     }
@@ -1356,14 +1636,36 @@ impl Bridge {
                         me.lock().odd.push(format!("{chip}: {what}"));
                         continue;
                     }
-                    Out::Chip(Event::Haptic { strength, ms }) => {
-                        let mut p = vec![strength];
-                        p.extend_from_slice(&ms.to_le_bytes());
-                        (proto::HAPTIC, p)
+                    Out::Chip(e @ Event::Haptic { mv, ma, mg, ms }) => {
+                        let at = me.sim_ms();
+                        let was = me.lock().shake.now((mv, ma, mg, ms), at);
+                        was.into_iter().for_each(|w| me.cfg.journal.put(w));
+                        kodedot_board::page::to_page(&kodedot_board::Out::Chip(e)).expect("the page shakes")
+                    }
+                    Out::Chip(Event::Battery(b)) => {
+                        let how = {
+                            let mut st = me.lock();
+                            st.battery.percent = b.percent;
+                            st.broadcast_json(json!({"battery": battery_json(&st.battery)}));
+                            st.battery_figures()
+                        };
+                        me.note("battery", how);
+                        continue;
+                    }
+                    Out::Chip(Event::PowerCycle) => {
+                        let me = me.clone();
+                        tokio::spawn(async move { me.reset().await });
+                        continue;
                     }
                     Out::Chip(Event::PowerOff) => (proto::POWER_OFF, vec![]),
                     Out::Chip(_) => continue,
                     Out::Sound(p) => (proto::PCM_OUT, p),
+                    Out::Levels(l) => {
+                        let ms = me.sim_ms();
+                        let news = me.lock().loud.now(l, ms);
+                        news.into_iter().for_each(|w| me.cfg.journal.put(w));
+                        continue;
+                    }
                     Out::MicRate(rate) => {
                         me.mic_rate(rate);
                         continue;
@@ -1418,6 +1720,16 @@ impl Bridge {
                         me.motor_input(pin, Some(at_ns));
                         continue;
                     }
+                    Out::Near(o) => {
+                        let mut st = me.lock();
+                        let Some((what, line)) = st.held.heard(&o) else { continue };
+                        let said = st.held.said(what);
+                        st.broadcast_json(said.clone());
+                        drop(st);
+                        me.line(&format!("[kode-emu] {line}"));
+                        me.note(what, said);
+                        continue;
+                    }
                     Out::FiveVolts(on) => {
                         if let Some(t) = me.table() {
                             t.power(on);
@@ -1449,6 +1761,36 @@ impl Bridge {
         }
     }
 
+    /// Why what was running crashed, by the console since it started; None, it does not say.
+    fn why_crashed(&self, recent: &VecDeque<String>) -> Option<Crash> {
+        let started = recent.iter().rposition(|l| crate::review::project_in(l).is_some()).unwrap_or(0);
+        let lines: Vec<&str> = recent.iter().skip(started).map(String::as_str).collect();
+        let own = || {
+            let about = self.cfg.about.as_ref();
+            let code = about.and_then(|a| a["code"].as_str()).map(PathBuf::from);
+            let code = code.or_else(|| self.cfg.project.as_ref().map(|p| p.app.clone()))?;
+            let of = |k: &str| {
+                about.filter(|a| a["kind"] == "project").and_then(|a| a[k].as_str()).map(std::path::Path::new)
+            };
+            let app = of("path").zip(of("app")).and_then(|(root, app)| crate::kode_project::app_of(root, app));
+            Some(crate::crash::Own::of(&code, app.as_deref()))
+        };
+        crate::crash::read(&lines, &own().unwrap_or_default())
+    }
+
+    /// Why the app crashed, if nobody has started it again since.
+    pub fn crash(&self) -> Option<Crash> {
+        self.lock().crash.clone()
+    }
+
+    /// From now on, only a new crash counts.
+    pub fn crash_is_past(&self) {
+        let mut st = self.lock();
+        if st.crash.take().is_some() {
+            st.broadcast_json(json!({"crash": null}));
+        }
+    }
+
     fn exited(&self, emu: &Arc<Emu>, rc: i32) {
         let (state, detail) = {
             let mut st = self.lock();
@@ -1456,6 +1798,11 @@ impl Bridge {
                 return;
             }
             st.mic = None;
+            st.in_port = None;
+            if let Some((_, s)) = &mut st.usb_c {
+                s.in_use = false;
+            }
+            st.say_usb_c();
             if let Some(u) = self.usb.get() {
                 u.rebooted();
             }
@@ -1464,7 +1811,10 @@ impl Bridge {
             } else {
                 let skip = st.recent.len().saturating_sub(CRASH_LINES);
                 let last: Vec<&str> = st.recent.iter().skip(skip).map(String::as_str).collect();
-                ("crashed", format!("esp-emu exited with {rc}\n{}", last.join("\n")))
+                let last = last.join("\n");
+                st.crash = self.why_crashed(&st.recent);
+                let why = st.crash.as_ref().map_or(String::new(), |c| format!("{c}\n"));
+                ("crashed", format!("{why}esp-emu exited with {rc}\n{last}"))
             }
         };
         self.set_state(state, &detail);
@@ -1512,15 +1862,26 @@ impl Bridge {
     /// serial port, to the terminal, to installs under way, to every page.
     pub fn line(&self, line: &str) {
         let join;
+        let mut crashed = None;
         {
             let mut st = self.lock();
             if line.contains("into the mailbox") {
                 st.app = None;
+                if st.crash.take().is_some() {
+                    st.broadcast_json(json!({"crash": null}));
+                }
                 st.wrong.retain(|w| !w.starts_with(NOT_IN));
             } else if let Some(name) = crate::review::project_in(line) {
                 st.app = (name != crate::review::KODEOS).then_some(name);
                 let app = st.app.is_some();
                 st.join.runs(app);
+            } else if line.trim() == "Rebooting..." && st.app.is_some() {
+                // With no ELF, a crash is as on the board: the chip starts again.
+                st.crash = self.why_crashed(&st.recent);
+                if let Some(c) = &st.crash {
+                    st.broadcast_json(json!({"crash": c.json()}));
+                    crashed = Some(c.to_string());
+                }
             }
             join = st.join.heard(line);
             st.recent.push_back(line.to_string());
@@ -1533,6 +1894,9 @@ impl Bridge {
             st.broadcast_json(json!({"console": line}));
         }
         self.note("console", json!({"text": line}));
+        if let Some(why) = crashed {
+            self.note("crash", json!({"why": why}));
+        }
         if let Some(f) = &*self.on_line.lock().unwrap_or_else(PoisonError::into_inner) {
             f(line);
         }
@@ -1552,7 +1916,7 @@ impl Bridge {
             let mut st = self.lock();
             st.state = state.into();
             st.detail = detail.into();
-            st.broadcast_json(json!({"state": state, "detail": detail}));
+            st.broadcast_json(json!({"state": state, "detail": detail, "crash": st.crash.as_ref().map(Crash::json)}));
         }
         self.note("state", json!({"state": state, "detail": detail.lines().next()}));
         if let Some(tx) = &*self.on_state.lock().unwrap_or_else(PoisonError::into_inner) {
@@ -1568,13 +1932,16 @@ impl Bridge {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         self.joined.fetch_add(1, Ordering::SeqCst);
         let mut st = self.lock();
-        page.put(Msg::Text(json!({"state": st.state, "detail": st.detail}).to_string()));
+        page.put(Msg::Text(
+            json!({"state": st.state, "detail": st.detail, "crash": st.crash.as_ref().map(Crash::json)}).to_string(),
+        ));
         page.put(Msg::Text(json!({"battery": battery_json(&st.battery)}).to_string()));
         page.put(Msg::Text(json!({"sd": st.sd_in}).to_string()));
         page.put(Msg::Text(json!({"j3_catalogue": crate::parts::catalogue()}).to_string()));
         page.put(Msg::Text(json!({"j3": j3_json(&st.j3)}).to_string()));
-        page.put(Msg::Text(json!({"nfc": st.nfc.as_ref().map(|(_, said)| said)}).to_string()));
-        page.put(Msg::Text(json!({"rfid": {"em4100": st.rfid.map(card_hex)}}).to_string()));
+        page.put(Msg::Text(st.held.said("nfc").to_string()));
+        page.put(Msg::Text(st.held.said("rfid").to_string()));
+        page.put(Msg::Text(json!({"usb_c": st.usb_c.as_ref().map(|(_, s)| s.json())}).to_string()));
         if !st.part_state.is_empty() {
             page.put(Msg::Text(json!({"part_state": st.part_state}).to_string()));
         }
@@ -1629,25 +1996,31 @@ impl Bridge {
         // The board's own inputs, for its chips, decoded as a tab decodes them.
         let input = kodedot_board::page::input_of(t, p).map(|i| match i {
             kodedot_board::page::Input::Buttons(m) => Input::Buttons(m),
-            kodedot_board::page::Input::Touch { pressed, x, y } => Input::Touch { pressed, x, y },
+            kodedot_board::page::Input::Touch { pressed, x, y, second } => Input::Touch { pressed, x, y, second },
             kodedot_board::page::Input::Battery(b) => Input::Battery(b),
             kodedot_board::page::Input::Mic(pcm) => Input::Mic(pcm),
             kodedot_board::page::Input::Motion(m) => Input::Motion(m),
+            kodedot_board::page::Input::Move(m) => Input::Move(m),
         });
-        let running = {
+        let (running, plugged) = {
             let mut st = self.lock();
+            let had = st.battery.usb;
             if let Some(Input::Battery(b)) = input {
                 st.battery = b;
+                if b.usb {
+                    // A cable goes in: what was in the port is out.
+                    st.usb_c_out();
+                }
                 st.broadcast_json(json!({"battery": battery_json(&b)}));
             }
             if let Some(Input::Motion(m)) = input {
                 st.motion = m;
             }
-            st.state == "running"
+            (st.state == "running", st.battery.usb && !had)
         };
         if !running {
-            // The bottom button is the charger's QON: pressing it powers the board on.
-            if matches!(input, Some(Input::Buttons(m)) if m & kodedot_chips::BTN_BOT != 0) {
+            // The bottom button is the charger's QON: pressing it powers the board on, and so does the cable.
+            if plugged || matches!(input, Some(Input::Buttons(m)) if m & kodedot_chips::BTN_BOT != 0) {
                 self.power_on_from_page().await;
             }
             return;
@@ -1660,7 +2033,7 @@ impl Bridge {
                 }
             }
             // Not each place of a finger that slides: where it goes down, and up.
-            Some(Input::Touch { pressed, x, y }) if self.finger.swap(pressed, Ordering::SeqCst) != pressed => {
+            Some(Input::Touch { pressed, x, y, .. }) if self.finger.swap(pressed, Ordering::SeqCst) != pressed => {
                 self.note("finger", json!({"down": pressed, "x": x, "y": y}));
             }
             _ => {}
@@ -1701,6 +2074,7 @@ impl Bridge {
     }
 
     pub async fn reset(&self) {
+        self.crash_is_past();
         let emu = self.lock().running_emu().cloned();
         if let Some(emu) = emu {
             if let Err(e) = emu.reset().await {
@@ -1841,6 +2215,8 @@ impl Bridge {
         }
         if st.state == "crashed" {
             wrong.push(format!("the Kode Dot crashed: {}", st.detail.lines().next().unwrap_or("")));
+        } else if let Some(c) = &st.crash {
+            wrong.push(format!("the app crashed: {c}. The Kode Dot started again by itself, as a real one does"));
         }
         let parts: serde_json::Map<String, Value> = st
             .j3
@@ -1866,13 +2242,15 @@ impl Bridge {
             }
         }
         let tail = st.recent.len().saturating_sub(30);
-        json!({
+        let mut how = json!({
             "version": env!("CARGO_PKG_VERSION"),
-            "dot": st.state, "app": st.app, "sim_ms": sim_ms,
+            "dot": st.state, "app": st.app, "sim_ms": sim_ms, "crash": st.crash.as_ref().map(Crash::json),
             "project": self.cfg.about.as_ref().map(|about| about["title"].clone()),
-            "led": st.light.figures(), "parts": parts, "table": table, "wrong": wrong,
+            "parts": parts, "table": table, "wrong": wrong,
             "console": st.recent.iter().skip(tail).collect::<Vec<_>>(),
-        })
+        });
+        all_of(&mut how, st.dot_figures());
+        how
     }
 
     /// A page's answer to the look @id. False: nobody waits for it any more.
@@ -1888,6 +2266,7 @@ impl Bridge {
     /// All as it started: the last app put in, again (a reset alone goes back
     /// to kodeOS), and what is on the table back in its place.
     pub async fn again(self: &Arc<Self>) {
+        self.crash_is_past();
         let image = self.put_in.lock().unwrap_or_else(PoisonError::into_inner).clone();
         match image {
             Some(image) if self.app_again(&image).await.unwrap_or(false) => {}
@@ -1905,41 +2284,153 @@ impl Bridge {
 
     /// What an app sent through the infrared: said on the console and to
     /// every page.
-    fn ir_sent(&self, frame: &[crate::ir::Symbol]) {
-        let said = crate::ir::describe(frame);
+    fn ir_sent(&self, sent: &crate::ir::Sent) {
+        let said = sent.said();
         self.line(&format!("[kode-emu] IR out: {said}"));
-        let nec = crate::ir::nec(frame).map(|(addr, cmd)| json!({"addr": addr, "cmd": cmd}));
-        let symbols: Vec<_> = frame.iter().map(|s| [s.mark_us, s.space_us]).collect();
-        self.lock().broadcast_json(json!({"ir": {"sent": {"nec": nec, "said": said, "symbols": symbols}}}));
+        self.note("infrared", json!({"sent": said, "signal": sent.text()}));
+        let mut st = self.lock();
+        st.ir = (st.ir.0 + 1, Some(sent.clone()));
+        st.broadcast_json(json!({"ir": {"sent": crate::ir::sent_json(sent)}}));
     }
 
-    /// A remote pointed at the Kode Dot: its NEC frame into the receiver.
-    pub fn ir_send_nec(&self, addr: u16, cmd: u16) -> Result<(), String> {
+    /// A remote pointed at the Kode Dot ([`crate::ir::asked`]): whether its
+    /// receiver hears it.
+    fn ir_asked(&self, ir: &Value) -> Result<bool, String> {
+        let (signals, metres) = crate::ir::asked(ir)?;
+        let said = signals.iter().map(|s| crate::ir::Sent::of(s).said()).collect::<Vec<_>>().join("; ");
+        let heard = crate::ir::hears(&signals, metres) > 0;
         match self.lock().running_emu() {
-            Some(emu) => emu.ir_send_nec(addr, cmd),
-            None => Err("the Kode Dot is off".into()),
+            Some(emu) => emu.ir_play(signals, metres)?,
+            None => return Err("the Kode Dot is off".into()),
+        }
+        let deaf = if heard { String::new() } else { format!(", which its receiver does not hear from {metres} m") };
+        self.line(&format!("[kode-emu] IR in: {said}{deaf}"));
+        Ok(heard)
+    }
+
+    /// Something held to one of the antennas, `nfc` or `rfid`, or taken away:
+    /// every page is told.
+    fn hold(&self, what: &str, j: &Value) {
+        let mut st = self.lock();
+        if let Err(e) = st.held.hold(what, j) {
+            drop(st);
+            return self.line(&format!("[kode-emu] {}: {e}", what.to_uppercase()));
+        }
+        if let Some(emu) = &st.emu {
+            emu.input(match what {
+                "nfc" => Input::Nfc(st.held.nfc.0.clone()),
+                _ => Input::Rfid(st.held.rfid.0.clone()),
+            });
+        }
+        let said = st.held.said(what);
+        st.broadcast_json(said);
+    }
+
+    /// Something into the USB-C, out of it, or a hand on what is in.
+    async fn usb_c(self: &Arc<Self>, asked: crate::usbc::Asked) {
+        use crate::usbc::{Asked, Shown};
+        match asked {
+            Asked::Out => self.lock().usb_c_out(),
+            Asked::Do(act) => {
+                let done = self.lock().in_port.as_ref().map(|p| p.act(act));
+                if done.is_none() {
+                    self.line("[kode-emu] USB-C: there is nothing in it that is on");
+                }
+            }
+            Asked::In(thing) => {
+                // One port: the cable to a computer or a charger is out.
+                if let Some(u) = self.usb.get() {
+                    u.command(UsbCmd::Unplug);
+                }
+                {
+                    let mut st = self.lock();
+                    st.usb_c_out();
+                    if st.battery.usb {
+                        st.battery.usb = false;
+                        let b = st.battery;
+                        st.broadcast_json(json!({"battery": battery_json(&b)}));
+                        if let Some(emu) = &st.emu {
+                            emu.input(Input::Battery(b));
+                        }
+                    }
+                    let shown = Shown::of(&thing);
+                    st.usb_c = Some((thing, shown));
+                    st.say_usb_c();
+                }
+                self.plug_usb_c().await;
+            }
         }
     }
 
-    /// A 125 kHz card held to the antenna, or taken away: every page is told.
-    fn set_rfid_card(&self, card: Option<[u8; 5]>) {
-        let mut st = self.lock();
-        st.rfid = card;
-        if let Some(emu) = &st.emu {
-            emu.input(Input::Rfid(card));
+    /// What is to be in the USB-C, into the running board's port, if it has
+    /// a supply of its own.
+    async fn plug_usb_c(self: &Arc<Self>) {
+        let (thing, emu) = {
+            let st = self.lock();
+            match (&st.usb_c, &st.emu) {
+                (Some((t, _)), Some(e)) => (t.clone(), e.clone()),
+                _ => return,
+            }
+        };
+        let name = thing.name();
+        if !thing.own_power {
+            self.line(&format!(
+                "[kode-emu] USB-C: the {name} stays off: the Kode Dot's USB-C gives no 5 V, and it has no supply of its own"
+            ));
+            return;
         }
-        st.broadcast_json(json!({"rfid": {"em4100": card.map(card_hex)}}));
+        let me = Arc::downgrade(self);
+        let sink: crate::usbc::Sink = Arc::new(move |n| {
+            if let Some(me) = me.upgrade() {
+                me.usb_c_said(&n);
+            }
+        });
+        let (cosim, what) = (emu.cosim.clone(), thing.what.clone());
+        let done = tokio::task::spawn_blocking(move || crate::usbc::Plugged::plug(&cosim, &what, sink)).await;
+        match done {
+            Ok(Ok(p)) => {
+                let mut st = self.lock();
+                // Unless it was taken out, or the board went, meanwhile.
+                if st.usb_c.as_ref().is_some_and(|(t, _)| *t == thing)
+                    && st.emu.as_ref().is_some_and(|e| Arc::ptr_eq(e, &emu))
+                {
+                    st.in_port = Some(p);
+                }
+            }
+            Ok(Err(e)) => self.line(&format!("[kode-emu] USB-C: the {name} did not go in: {e}")),
+            Err(e) => self.line(&format!("[kode-emu] USB-C: {e}")),
+        }
     }
 
-    /// An NFC tag held to the antenna, or taken away: every page is told.
-    fn set_nfc_tag(&self, tag: Option<(crate::nfc::Tag, Value)>) {
-        let mut st = self.lock();
-        if let Some(emu) = &st.emu {
-            emu.input(Input::Nfc(tag.as_ref().map(|(t, _)| t.clone())));
+    /// What is in the USB-C did something.
+    fn usb_c_said(&self, n: &kodedot_usb::gadget::News) {
+        use kodedot_usb::gadget::News;
+        let (name, first) = {
+            let mut st = self.lock();
+            let Some((_, shown)) = &mut st.usb_c else { return };
+            shown.heard(n);
+            let name = shown.name;
+            st.say_usb_c();
+            let first = matches!(n, News::InUse(true)) && !std::mem::replace(&mut st.usb_c_pads_said, true);
+            (name, first)
+        };
+        match n {
+            News::InUse(on) => {
+                self.line(&format!(
+                    "[kode-emu] USB-C: the {name} is {}",
+                    if *on { "in use" } else { "no longer in use" }
+                ));
+                if first {
+                    // esp-emu's host finds it whichever pads it is on.
+                    self.line(
+                        "[kode-emu] USB-C: on a real Kode Dot the app also has to move the USB host from the magnetic pads to the USB-C (GPIO24/25); Kode Emu cannot see whether it does",
+                    );
+                }
+            }
+            News::Serial(b) => {
+                self.note("usb_serial", json!({"said": String::from_utf8_lossy(b)}));
+            }
         }
-        let said = tag.as_ref().map_or(Value::Null, |(_, j)| j.clone());
-        st.nfc = tag;
-        st.broadcast_json(json!({"nfc": said}));
     }
 
     /// What is plugged into J3 now. On a Kode Dot that is on, esp-emu takes
@@ -2348,36 +2839,20 @@ impl Bridge {
                 self.line(&format!("[kode-emu] BLE: {e}"));
             }
         }
-        if let Some(n) = j.get("nfc") {
-            if n.is_null() {
-                self.set_nfc_tag(None);
-            } else {
-                let uid = n.get("uid").and_then(Value::as_str).and_then(hex_bytes);
-                let text = n.get("text").and_then(Value::as_str).filter(|t| !t.is_empty());
-                match uid.and_then(|u| crate::nfc::Tag::new(u, text)) {
-                    Some(tag) => self.set_nfc_tag(Some((tag, n.clone()))),
-                    None => self.line("[kode-emu] NFC: a tag's UID is 4 or 7 bytes, in hex"),
-                }
+        for what in ["nfc", "rfid"] {
+            if let Some(held) = j.get(what) {
+                self.hold(what, held);
             }
         }
-        if let Some(card) = j.get("rfid").and_then(|r| r.get("em4100")) {
-            match card {
-                Value::Null => self.set_rfid_card(None),
-                Value::String(hex) => match em4100_id(hex) {
-                    Some(id) => self.set_rfid_card(Some(id)),
-                    None => self.line(&format!("[kode-emu] RFID: {hex:?} is not an EM4100 ID (10 hex digits)")),
-                },
-                _ => {}
-            }
-        }
-        if let Some(nec) = j.get("ir").and_then(|i| i.get("nec")) {
-            let field = |k| nec.get(k).and_then(Value::as_u64).and_then(|v| u16::try_from(v).ok());
-            if let (Some(addr), Some(cmd)) = (field("addr"), field("cmd")) {
-                match self.ir_send_nec(addr, cmd) {
-                    Ok(()) => self.line(&format!("[kode-emu] IR in: NEC addr=0x{addr:04x} cmd=0x{cmd:04x}")),
-                    Err(e) => self.line(&format!("[kode-emu] IR in: {e}")),
+        if let Some(ir) = j.get("ir") {
+            let came = match self.ir_asked(ir) {
+                Ok(heard) => json!({"heard": heard}),
+                Err(e) => {
+                    self.line(&format!("[kode-emu] IR in: {e}"));
+                    json!({"wrong": e})
                 }
-            }
+            };
+            self.lock().broadcast_json(json!({"ir": {"came": came}}));
         }
         if let Some(sd) = j.get("sd") {
             self.set_card_in(truthy(sd)).await;
@@ -2387,7 +2862,16 @@ impl Bridge {
             let on = truthy(on) && st.state == "running";
             st.set_mic(on);
         }
+        if let Some(c) = j.get("usb_c") {
+            match crate::usbc::Asked::from_json(c) {
+                Ok(asked) => self.usb_c(asked).await,
+                Err(e) => self.line(&format!("[kode-emu] USB-C: {e}")),
+            }
+        }
         if let Some(c) = j.get("usb").and_then(UsbCmd::from_json) {
+            if matches!(c, UsbCmd::Plug) {
+                self.lock().usb_c_out();
+            }
             if let Some(u) = self.usb.get() {
                 u.command(c);
             }
@@ -2427,11 +2911,7 @@ impl Bridge {
             (self.cfg.sd.clone(), st.running_emu().cloned())
         };
         let Some(emu) = running else { return };
-        let cmd = match (&card, sd_in) {
-            (Some(img), true) => format!("sd insert {}", emu::sd_arg(img)),
-            _ => "sd eject".to_string(),
-        };
-        let Err(e) = emu.control(&cmd, Duration::from_secs(5)).await else { return };
+        let Err(e) = emu.put_card(card.as_deref().filter(|_| sd_in)).await else { return };
         self.lock().powering_off = true;
         self.line(&format!(
             "[kode-emu] the card {}: the Kode Dot restarts with it ({e})",
@@ -2535,7 +3015,7 @@ impl Bridge {
         self.lock().running_emu().map(|e| e.now_ns())
     }
 
-    /// The screen as it is now: RGB565, little-endian, W x H.
+    /// The screen as it is now: a byte of red, green and blue a pixel, W x H.
     pub fn framebuffer(&self) -> Vec<u8> {
         self.lock().fb.clone()
     }
@@ -2646,7 +3126,7 @@ pub type Installing = tokio::sync::OwnedMutexGuard<()>;
 
 /// A folder of the system's temporary one, gone with whatever is in it once
 /// this is dropped.
-struct TempDir(PathBuf);
+pub struct TempDir(pub PathBuf);
 
 impl TempDir {
     fn new(name: &str) -> Result<TempDir, String> {
@@ -2699,12 +3179,38 @@ mod tests {
     }
 
     #[test]
-    fn an_em4100_id_is_ten_hex_digits_as_a_person_types_them() {
-        assert_eq!(em4100_id("0102030405"), Some([1, 2, 3, 4, 5]));
-        assert_eq!(em4100_id("ab:cd:ef 01-23"), Some([0xAB, 0xCD, 0xEF, 0x01, 0x23]));
-        assert_eq!(em4100_id("01020304"), None, "too short");
-        assert_eq!(em4100_id("010203040G"), None, "not hex");
-        assert_eq!(em4100_id("01020304050"), None, "too long");
+    fn the_buzzes_are_counted_and_each_is_told_once_over() {
+        let mut m = Shake::default();
+        assert_eq!(m.now((1500, 69, 200, 21), 100), None);
+        assert_eq!(m.now((2000, 92, 400, 40), 120), None);
+        let said = m.now((0, 0, 300, 0), 141).unwrap();
+        assert_eq!(said, json!({"is": "haptic", "ms": 141, "lasted_ms": 40, "most_V": 2.0, "most_g": 0.4}),);
+        assert_eq!(m.now((0, 0, 0, 0), 300), None);
+        m.now((1000, 46, 100, 21), 400);
+        assert!(m.now((1000, 46, 200, 9), 430).is_some(), "driven again at once");
+        let how = m.figures();
+        assert_eq!(
+            (how["buzzes"].as_u64(), how["most_V"].as_f64(), how["on"].as_bool()),
+            (Some(3), Some(2.0), Some(true))
+        );
+    }
+
+    #[test]
+    fn the_sound_is_told_as_it_changes_and_its_most_is_kept() {
+        let mut loud = Loud::default();
+        let at =
+            |db: f64| Levels { speaker_db: Some(db), speaker_mw: 352.0 * 10f64.powf(db / 10.0), ..Default::default() };
+        let said = loud.now(at(-10.0), 100).unwrap();
+        assert_eq!((said["speaker"]["level_dB"].as_f64(), said["speaker"]["mW"].as_f64()), (Some(-10.0), Some(35.2)));
+        assert_eq!(loud.now(at(-12.0), 200), None, "near what it was");
+        assert!(loud.now(Levels::default(), 300).is_some(), "silent");
+        let how = loud.speaker();
+        assert_eq!(
+            (how["on"].as_bool(), how["mW"].as_f64(), how["most_mW"].as_f64()),
+            (Some(false), Some(0.0), Some(35.2))
+        );
+        assert!(loud.now(Levels { listens: true, ..Default::default() }, 400).is_some());
+        assert_eq!(loud.microphone(), json!({"on": true, "level_dB": null}));
     }
 
     #[test]
@@ -2839,9 +3345,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_page_that_falls_behind_loses_only_screen_and_sound_and_is_owed_the_picture() {
-        // Bounded in bytes: whole screens, 411 KB each, as many as fit.
-        let screen = screen_of(proto::HEADER + 8 + W * H * 2);
-        let fit = MEDIA_BYTES / (proto::HEADER + 8 + W * H * 2);
+        // Bounded in bytes: whole screens, 617 KB each, as many as fit.
+        let screen = screen_of(proto::HEADER + 8 + W * H * 3);
+        let fit = MEDIA_BYTES / (proto::HEADER + 8 + W * H * 3);
         let (page, mut q) = Page::new();
         for _ in 0..fit + 10 {
             page.put(screen.clone());
@@ -2909,7 +3415,7 @@ mod tests {
 
     #[test]
     fn only_the_page_s_own_frames_of_their_own_sizes_pass() {
-        assert_eq!(from_page_len(proto::TOUCH), Some((5, 5)));
+        assert_eq!(from_page_len(proto::TOUCH), Some((5, 9)));
         assert_eq!(from_page_len(proto::PCM_IN), Some((2, 8185)));
         assert_eq!(from_page_len(proto::MOTION), Some((40, 40)));
         assert_eq!(from_page_len(proto::PICTURE), Some((3, proto::MAX_LEN)));

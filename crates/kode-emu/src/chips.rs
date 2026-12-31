@@ -10,10 +10,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use cosim::{Client, Payload};
+use kodedot_board::audio::Levels;
 use kodedot_board::Dot;
-use kodedot_chips::{Battery, Event, Motion};
+use kodedot_chips::{Battery, Event, Motion, Move, Power};
 
-use crate::nfc;
 use crate::parts::Sensed;
 
 use crate::panel::Shown;
@@ -25,6 +25,8 @@ pub enum Out {
     Chip(Event),
     /// The speaker: a PCM_OUT payload (rate u32, one channel, i16 samples).
     Sound(Vec<u8>),
+    /// How loud the speaker and the microphone are, each time it changes.
+    Levels(Levels),
     /// The microphone's rate, once the firmware started the receiver at it.
     MicRate(u32),
     /// What the panel shows: a band of the picture, or its state.
@@ -33,8 +35,8 @@ pub enum Out {
     Reset,
     /// The USB host's port: a UsbLink or a UsbResult, for [`crate::usblink`].
     Usb(cosim::Payload),
-    /// A frame the app sent through the infrared (the C5's, [`crate::ir`]).
-    Ir(Vec<crate::ir::Symbol>),
+    /// What the app sent through the infrared (the C5's, [`crate::ir`]).
+    Ir(crate::ir::Sent),
     /// Something the Bluetooth phone did or heard ([`crate::ble`]).
     Ble(serde_json::Value),
     /// One of the pins kode-emu reads for its own parts (a LED's): its level.
@@ -44,6 +46,8 @@ pub enum Out {
     Pwm { pin: u8, at_ns: u64, period_ns: u64, high_ns: u64 },
     /// J3 has its 5 V, or no longer has them.
     FiveVolts(bool),
+    /// The app read or wrote with one of the antennas: for [`kodedot_board::near::Held::heard`].
+    Near(kodedot_board::Out),
     /// The emulated time went on to this many ns, said every [`CLOCK_NS`]
     /// after everything that happened before it: what a physics engine
     /// outside may run up to.
@@ -56,6 +60,7 @@ impl From<kodedot_board::Out> for Out {
         match o {
             B::Chip(e) => Out::Chip(e),
             B::Sound(p) => Out::Sound(p),
+            B::Levels(l) => Out::Levels(l),
             B::MicRate(r) => Out::MicRate(r),
             B::Screen(s) => Out::Screen(s),
             B::Reset => Out::Reset,
@@ -63,6 +68,7 @@ impl From<kodedot_board::Out> for Out {
             B::Pin { pin, level } => Out::Pin { pin, level },
             B::FiveVolts(on) => Out::FiveVolts(on),
             B::Pwm { pin, at_ns, period_ns, high_ns } => Out::Pwm { pin, at_ns, period_ns, high_ns },
+            o @ (B::NfcWritten { .. } | B::NfcRead(_) | B::RfidWritten(_) | B::RfidRead(_)) => Out::Near(o),
         }
     }
 }
@@ -196,12 +202,12 @@ impl Handle {
         self.shared.with(|d| d.set_buttons(mask))
     }
 
-    pub fn set_touch(&self, pressed: bool, x: u16, y: u16) -> io::Result<()> {
-        self.shared.with(|d| d.set_touch(pressed, x, y))
+    pub fn set_fingers(&self, first: Option<(u16, u16)>, second: Option<(u16, u16)>) -> io::Result<()> {
+        self.shared.with(|d| d.set_fingers(first, second))
     }
 
     pub fn set_battery(&self, battery: Battery) -> io::Result<()> {
-        self.shared.with(|d| d.set_battery(battery.percent, battery.usb))
+        self.shared.with(|d| d.set_battery(battery))
     }
 
     /// What kode-emu's own sensors on J3 see now.
@@ -209,22 +215,38 @@ impl Handle {
         self.shared.with(|d| {
             s.eyes.iter().for_each(|(pin, mv)| d.set_analog(*pin, *mv));
             d.set_range(s.ranges.first().copied().flatten());
+            d.set_five_volts_ma(s.five_volts_ma as f64);
         })
     }
 
-    /// An NFC tag held to the antenna, or taken away.
-    pub fn set_nfc_tag(&self, tag: Option<nfc::Tag>) {
-        self.shared.dot().set_nfc_tag(tag);
+    /// How the power goes, now.
+    pub fn power(&self) -> Power {
+        self.shared.dot().power()
     }
 
-    /// A 125 kHz card held to the antenna (its EM4100 ID), or taken away.
-    pub fn set_rfid_card(&self, card: Option<[u8; 5]>) {
-        self.shared.dot().set_rfid_card(card);
+    /// What is held to the NFC antenna.
+    pub fn set_nfc(&self, near: kodedot_board::Near) {
+        self.shared.dot().set_nfc(near);
+    }
+
+    /// What is held to the 125 kHz antenna.
+    pub fn set_rfid(&self, front: kodedot_board::rfid::Front) {
+        self.shared.dot().set_rfid(front);
+    }
+
+    /// The speaker's amplifier, which the C5 turns on and off.
+    pub fn set_amp(&self, on: bool) {
+        self.shared.dot().set_amp(on);
     }
 
     /// What the motion sensors measure.
     pub fn set_motion(&self, motion: Motion) -> io::Result<()> {
         self.shared.with(|d| d.set_motion(motion))
+    }
+
+    /// Something done with the board.
+    pub fn make(&self, m: Move) -> io::Result<()> {
+        self.shared.with(|d| d.make(m))
     }
 
     /// What the Mac's microphone heard: mono i16 samples, little-endian, at

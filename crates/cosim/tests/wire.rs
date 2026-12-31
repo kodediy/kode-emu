@@ -153,6 +153,34 @@ fn a_usb_link_and_a_usb_result_are_read_back() {
     assert_eq!(m.payload, Payload::UsbResult { id: 8, status: UsbStatus::Stall, data: vec![], sent: 0 });
 }
 
+// What is plugged into a port the firmware is the host of (esp-emu 1.7.0),
+// byte for byte as esp-emulator's tools/cosim_tcp/wire.py encodes it.
+
+#[test]
+fn a_usb_device_claims_a_port_and_answers() {
+    assert_eq!(
+        hex(&register("kodedot-usb-c", &[Claim::UsbDevice { port: 1 }])),
+        "221a0801120d6b6f6465646f742d7573622d631a07ea010408011001"
+    );
+    assert_eq!(hex(&usb_reply(5, 7, &UsbReply::Ack(b"abc".to_vec()))), "0805c20309080710011a03616263");
+    assert_eq!(hex(&usb_reply(5, 8, &UsbReply::Stall)), "0805c2030408081003");
+    assert_eq!(hex(&usb_reply(5, 9, &UsbReply::Silence)), "0805c2030408091004");
+}
+
+#[test]
+fn a_usb_port_and_its_tokens_are_read_back() {
+    let unhex =
+        |s: &str| (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect::<Vec<u8>>();
+    let m = decode(&unhex("0809b20306080110021801")).unwrap();
+    assert_eq!((m.sim_time_ns, m.payload), (9, Payload::UsbPort { powered: true, resets: 2 }));
+    let m = decode(&unhex("0809ba030c08ac02100118810130403840")).unwrap();
+    let asked = UsbToken { id: 300, address: 1, endpoint: 0x81, length: 64, ..UsbToken::default() };
+    assert_eq!(m.payload, Payload::UsbToken(asked));
+    let m = decode(&unhex("0809ba030c080322088006000100001200")).unwrap();
+    let setup = UsbToken { id: 3, setup: vec![0x80, 6, 0, 1, 0, 0, 18, 0], ..UsbToken::default() };
+    assert_eq!(m.payload, Payload::UsbToken(setup));
+}
+
 #[test]
 fn a_gpio_claim_asks_for_a_pin_s_edges_in_runs() {
     let claims = vec![Claim::Gpio { drive: 1 << 23, watch: 0, edge: 1 << 24, pwm: 0 }];

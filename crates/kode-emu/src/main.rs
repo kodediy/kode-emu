@@ -16,6 +16,7 @@ mod c5;
 mod chips;
 mod cloud;
 mod connect;
+mod crash;
 mod design;
 mod emu;
 mod engine;
@@ -31,14 +32,16 @@ mod kodeos;
 mod language;
 mod library;
 mod mcp;
+mod measure;
 mod open;
 mod panel;
-use kodedot_board::{nfc, proto};
+use kodedot_board::proto;
 use kodedot_usb::{usbhost, usblink};
 mod parts;
 mod pcb;
 mod pins;
 mod project;
+mod registers;
 mod remember;
 mod review;
 mod room;
@@ -50,6 +53,7 @@ mod table;
 mod touch;
 mod tree;
 mod uninstall;
+mod usbc;
 mod web;
 mod window;
 
@@ -268,7 +272,7 @@ enum Cmd {
         /// "none"): nothing to ask the time of, so the clock stays unset
         #[arg(long)]
         no_internet: bool,
-        /// The microSD's card image, made (1 GB, FAT32) if it does not exist
+        /// The microSD's card image, made (32 GB, FAT32) if it does not exist
         /// [default: sd/card.img in ~/Library/Application Support/Kode Emu]
         #[arg(long, value_name = "CARD.img")]
         sd: Option<PathBuf>,

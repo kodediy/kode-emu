@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-import mmap
 import re
 import os
 import shutil
@@ -116,12 +115,13 @@ async def test_kodeos_battery_and_power_off(exe, kodeos, tmp_path):
     k = await boot(exe, tmp_path, kodeos)
     try:
         await frame_where(k, lambda t, p: t == kd.PANEL and p[0] == 1, 60)   # the panel lit: it booted
+        await joined_and_ready(k)                   # its console takes one command at a time
         await k.send(kd.BATTERY, bytes([15, 0]))
         k.backlog.clear()
         await asyncio.sleep(8)
         await k.console_in("bat_info")
-        line = await console_line(k, r"soc_x256=\d+", 20)
-        assert int(re.search(r"soc_x256=(\d+)", line).group(1)) // 256 == 15, line
+        line = await console_line(k, r"vbat_mv=\d+", 20)      # its soc follows, a point at a time
+        assert 3600 <= int(re.search(r"vbat_mv=(\d+)", line).group(1)) <= 3650, line
         # The charger's ship mode, as the board's off: KodeOS's `sleep` and
         # `power_off` are AO_LowPower's, which the simulator's build has not.
         await k.console_in("ship_mode")
@@ -306,8 +306,8 @@ async def test_kodeos_mounts_the_card_image_and_a_file_lands_in_it(exe, kodeos, 
         await put_file(k, until, "/sdcard/hello.txt", data)
     finally:
         await k.stop()
-    with open(img, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
-        assert m.find(data) >= 0, "the file is not in the card image"
+    with open(img, "rb") as f:
+        assert data in f.read(64 << 20), "the file is not in the card image"   # its first files are at its start
 
 
 async def test_an_app_that_waits_for_the_radio_finds_its_card_mounted(exe, radio, tmp_path):
@@ -462,15 +462,21 @@ async def test_kodeos_finds_the_c5_running_kode_c5_s_pinned_release(exe, kodeos,
         await k.stop()
 
 
-async def test_what_kodeos_sends_through_the_infrared_comes_back_decoded(exe, kodeos, tmp_path):
+async def test_kodeos_s_infrared_goes_out_comes_back_and_is_deaf_from_afar(exe, kodeos, tmp_path):
     """The emitters are on the C5 (its own firmware's RMT, a 38 kHz carrier
-    on IO24): kode-emu reads them as a remote's receiver would, and says the
-    NEC frame kodeOS sent."""
+    on IO24): kode-emu says the NEC frame kodeOS sent, with its carrier.
+    kodeOS's own test, which listens to its own light, passes. And what
+    somebody sends at another carrier is not heard from far."""
     k = await boot(exe, tmp_path, kodeos)
     try:
         await joined_and_ready(k)
         await k.console_in("ir_send addr=4 cmd=8")
-        await console_line(k, r"\[kode-emu\] IR out: NEC addr=0x0004 cmd=0x0008", 30)
+        await console_line(k, r"\[kode-emu\] IR out: NEC addr=0x0004 cmd=0x0008$", 30)
+        await asyncio.sleep(1)                      # its receiver still hears the end of it
+        await k.console_in("test component=ir")
+        await console_line(k, r"came back exactly", 60)
+        await k.send_json({"ir": {"signal": "raw 56000 2400 600 1200", "metres": 15}})
+        await console_line(k, r"IR in: .* at 56\.0 kHz, which its receiver does not hear from 15 m", 30)
         no_panic(k)
     finally:
         await k.stop()

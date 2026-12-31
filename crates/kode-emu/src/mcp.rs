@@ -112,6 +112,8 @@ struct Test {
     timeout_s: Option<f64>,
     /// Regular expressions that no console line may match.
     forbid: Option<Vec<String>>,
+    /// Say in `measured` what the processor's time goes in while the steps are played: each task and the busiest functions. Use it when the app is slow or jerky. It needs the app compiled with ESP-IDF on this computer.
+    measure: Option<bool>,
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
@@ -270,7 +272,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Check that the invention does what it should: play steps (press, tap, wait, move something by hand) and expectations (where a thing must end up, what a servo or a part must do, what the console must say) on the emulator, in front of the person. Answers ok true or false, each check with what was measured, how hard each servo worked, and the pictures asked for. If it fails, find why, fix the project, open it again and repeat.",
+        description = "Check that the invention does what it should: play steps (press, tap, wait, move something by hand) and expectations (where a thing must end up, what a servo or a part must do, what the console must say) on the emulator, in front of the person. Answers ok true or false, each check with what was measured, how hard each servo worked, why the app crashed if it did, and the pictures asked for. It can also find memory that the app never gives back, and measure its processor. If it fails, find why, fix the project, open it again and repeat.",
         annotations(title = "Test it", read_only_hint = false, destructive_hint = false)
     )]
     async fn test(&self, Parameters(t): Parameters<Test>) -> CallToolResult {
@@ -286,6 +288,9 @@ impl Server {
             }
             if let Some(f) = t.forbid {
                 scenario["forbid"] = json!(f);
+            }
+            if let Some(m) = t.measure {
+                scenario["measure"] = json!(m);
             }
             let said = agent::test(&url, &scenario)?;
             let out = PathBuf::from(said["out"].as_str().unwrap_or(""));

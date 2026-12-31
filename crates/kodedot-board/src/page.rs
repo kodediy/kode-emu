@@ -2,7 +2,7 @@
 //! page's frames: kode-emu's WebSocket, or a browser tab's worker. The
 //! frames themselves are [`crate::proto`]'s; this is what they mean.
 
-use kodedot_chips::{Battery, Event, Motion};
+use kodedot_chips::{Battery, Event, Motion, Move};
 
 use crate::dot::Out;
 use crate::panel::Shown;
@@ -12,10 +12,11 @@ use crate::proto;
 /// else is dropped.
 pub fn from_page_len(t: u8) -> Option<(usize, usize)> {
     match t {
-        proto::TOUCH => Some((5, 5)),
+        proto::TOUCH => Some((5, 9)),
         proto::BUTTONS => Some((1, 1)),
-        proto::BATTERY => Some((2, 2)),
+        proto::BATTERY => Some((2, 3)),
         proto::MOTION => Some((40, 40)),
+        proto::MOVE => Some((3, 3)),
         proto::PCM_IN => Some((2, 8192 - 7)),
         proto::PICTURE => Some((3, proto::MAX_LEN)),
         _ => None,
@@ -30,12 +31,15 @@ pub enum Input {
         pressed: bool,
         x: u16,
         y: u16,
+        second: Option<(u16, u16)>,
     },
     Battery(Battery),
     /// What the computer's microphone heard: mono i16 LE at the receiver's rate.
     Mic(Vec<u8>),
     /// What the IMU and the magnetometer measure.
     Motion(Motion),
+    /// Something done with the board: a knock, some steps.
+    Move(Move),
 }
 
 /// A page's frame as one of the board's inputs; None for one that is not
@@ -47,14 +51,18 @@ pub fn input_of(t: u8, p: &[u8]) -> Option<Input> {
     }
     match t {
         proto::BUTTONS => Some(Input::Buttons(p[0])),
-        proto::TOUCH => Some(Input::Touch {
-            pressed: p[0] != 0,
-            x: u16::from_le_bytes([p[1], p[2]]),
-            y: u16::from_le_bytes([p[3], p[4]]),
-        }),
-        proto::BATTERY => Some(Input::Battery(Battery { percent: p[0].min(100), usb: p[1] != 0 })),
+        proto::TOUCH => {
+            let v = |i: usize| Some(u16::from_le_bytes([*p.get(i)?, *p.get(i + 1)?]));
+            Some(Input::Touch { pressed: p[0] != 0, x: v(1)?, y: v(3)?, second: v(5).zip(v(7)) })
+        }
+        proto::BATTERY => Some(Input::Battery(Battery {
+            percent: p[0].min(100),
+            usb: p[1] != 0,
+            temp_c: p.get(2).map_or(Battery::default().temp_c, |c| *c as i8),
+        })),
         proto::PCM_IN => Some(Input::Mic(p.to_vec())),
         proto::MOTION => Some(Input::Motion(motion_of(p))),
+        proto::MOVE => Move::of(p).map(Input::Move),
         _ => None,
     }
 }
@@ -95,10 +103,10 @@ pub fn em4100_id(text: &str) -> Option<[u8; 5]> {
 pub fn to_page(o: &Out) -> Option<(u8, Vec<u8>)> {
     Some(match o {
         Out::Chip(Event::Led { ua, .. }) => (proto::LED, ua.iter().flat_map(|v| v.to_le_bytes()).collect()),
-        Out::Chip(Event::Haptic { strength, ms }) => {
-            let mut p = vec![*strength];
-            p.extend_from_slice(&ms.to_le_bytes());
-            (proto::HAPTIC, p)
+        // Told again well before that time is over, while it lasts.
+        Out::Chip(Event::Haptic { mg, .. }) => {
+            let strength = (mg / 10).min(255) as u8;
+            (proto::HAPTIC, vec![strength.max((*mg > 0) as u8), if *mg > 0 { 60 } else { 0 }, 0])
         }
         Out::Chip(Event::PowerOff) => (proto::POWER_OFF, vec![]),
         Out::Sound(p) => (proto::PCM_OUT, p.clone()),
@@ -123,7 +131,10 @@ mod tests {
     fn a_frame_of_the_wrong_length_is_no_input() {
         assert_eq!(input_of(proto::BUTTONS, &[1]), Some(Input::Buttons(1)));
         assert_eq!(input_of(proto::BUTTONS, &[1, 2]), None);
-        assert_eq!(input_of(proto::TOUCH, &[1, 10, 0, 20, 0]), Some(Input::Touch { pressed: true, x: 10, y: 20 }));
+        let one = Input::Touch { pressed: true, x: 10, y: 20, second: None };
+        assert_eq!(input_of(proto::TOUCH, &[1, 10, 0, 20, 0]), Some(one));
+        let two = Input::Touch { pressed: true, x: 10, y: 20, second: Some((300, 40)) };
+        assert_eq!(input_of(proto::TOUCH, &[1, 10, 0, 20, 0, 44, 1, 40, 0]), Some(two));
         assert_eq!(input_of(proto::PICTURE, &[1, b'c', 0xff]), None);
     }
 

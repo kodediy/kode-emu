@@ -127,10 +127,19 @@ const WINDOW_GONE: std::time::Duration = std::time::Duration::from_secs(3);
 /// firmware crashed under `--exit-on-crash`, 1 when it could not start.
 pub async fn run(a: Args) -> i32 {
     if !a.sd.exists() {
-        eprintln!("kode-emu: making a card image at {} (1 GB, FAT32) ...", a.sd.display());
-        if let Err(e) = sdcard::make_card(&a.sd, sdcard::DEFAULT_MB, sdcard::LABEL) {
+        eprintln!("kode-emu: making a card image at {} (32 GB, FAT32) ...", a.sd.display());
+        if let Err(e) = sdcard::make_card(&a.sd) {
             eprintln!("kode-emu: {e}");
             return 1;
+        }
+    } else if a.sd == sdcard::default_path() {
+        match sdcard::enlarge(&a.sd) {
+            Ok(None) => {}
+            Ok(Some(old)) => eprintln!(
+                "kode-emu: the microSD card is now one of 32 GB, with the same files. The 1 GB one is kept in {}",
+                old.display()
+            ),
+            Err(e) => eprintln!("kode-emu: the microSD card stays at 1 GB: {e}"),
         }
     }
     let listener = match tokio::net::TcpListener::bind(("127.0.0.1", a.port)).await {
@@ -153,6 +162,7 @@ pub async fn run(a: Args) -> i32 {
             board: None,
             outputs: vec![],
             sensed: Default::default(),
+            measured: Default::default(),
             wifi: a.wifi,
             phone: a.phone,
         },

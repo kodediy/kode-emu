@@ -15,10 +15,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use cosim::{decode, Payload};
-use kodedot_board::nfc::Tag;
-use kodedot_board::page::{self, em4100_id, hex_bytes};
+use kodedot_board::near::Held;
+use kodedot_board::page;
 use kodedot_board::panel::{H, W};
 use kodedot_board::{proto, Dot, Out};
+use kodedot_chips::Event;
 use kodedot_usb::usbhost::{self, Cmd as UsbCmd, Machine, UsbHost};
 use kodedot_usb::usblink::{Do, Link};
 
@@ -57,6 +58,8 @@ impl Usb {
 
 struct State {
     dot: Dot,
+    /// What is at the antennas.
+    held: Held,
     usb: Usb,
     /// The page's JSON messages, each a line: the USB host's snapshots.
     json: Vec<u8>,
@@ -70,6 +73,7 @@ struct State {
     mic_rate: u32,
     resets: u32,
     power_off: bool,
+    power_cycle: bool,
 }
 
 thread_local! {
@@ -155,19 +159,18 @@ impl State {
                         self.set_mic(true);
                     }
                 }
-                // As kode-emu's bridge: the glass dark, the LED off, until
-                // the firmware draws again.
+                // As kode-emu's bridge: the glass dark until the firmware
+                // draws again. The LED's driver does not hear of it.
                 Out::Reset => {
                     self.resets += 1;
                     self.usb.host.rebooted();
-                    let mut p = Vec::with_capacity(8 + W * H * 2);
+                    let mut p = Vec::with_capacity(8 + W * H * 3);
                     for v in [0u16, 0, W as u16, H as u16] {
                         p.extend_from_slice(&v.to_le_bytes());
                     }
-                    p.resize(8 + W * H * 2, 0);
+                    p.resize(8 + W * H * 3, 0);
                     self.send_page(proto::FB_RECT, &p);
                     self.send_page(proto::PANEL, &[0, 0]);
-                    self.send_page(proto::LED, &[0, 0, 0]);
                 }
                 Out::Usb(p) => {
                     let todo = self.usb.link.emu_said(&p);
@@ -175,8 +178,19 @@ impl State {
                 }
                 Out::Pin { pin, level } => self.pin(pin, Some(level), None),
                 Out::FiveVolts(_) => {}
+                Out::Chip(Event::Battery(b)) => {
+                    let line = serde_json::json!({"battery": {"percent": b.percent, "usb": b.usb}});
+                    self.json.extend_from_slice(format!("{line}\n").as_bytes());
+                }
+                Out::Chip(Event::PowerCycle) => self.power_cycle = true,
                 Out::Pwm { pin, period_ns, high_ns, .. } => self.pin(pin, None, Some((period_ns, high_ns))),
-                _ => {}
+                o => {
+                    if let Some((what, line)) = self.held.heard(&o) {
+                        let said = self.held.said(what);
+                        self.say(&said);
+                        self.say(&serde_json::json!({"console": format!("[kode-emu] {line}")}));
+                    }
+                }
             }
         }
     }
@@ -191,6 +205,11 @@ impl State {
         let (period, high) = pwm.unwrap_or((u64::MAX, 0));
         self.pins.extend_from_slice(&period.to_le_bytes());
         self.pins.extend_from_slice(&high.to_le_bytes());
+    }
+
+    fn say(&mut self, j: &serde_json::Value) {
+        self.json.extend_from_slice(j.to_string().as_bytes());
+        self.json.push(b'\n');
     }
 
     fn text(&self, len: usize) -> String {
@@ -209,6 +228,7 @@ pub extern "C" fn kd_new(outputs_lo: u32, outputs_hi: u32) {
     dot.start("kodedot");
     let mut st = State {
         dot,
+        held: Held::default(),
         usb: Usb::new(),
         json: Vec::new(),
         input: Vec::new(),
@@ -220,6 +240,7 @@ pub extern "C" fn kd_new(outputs_lo: u32, outputs_hi: u32) {
         mic_rate: 16000,
         resets: 0,
         power_off: false,
+        power_cycle: false,
     };
     st.drain();
     ST.with(|s| *s.borrow_mut() = Some(st));
@@ -334,50 +355,39 @@ pub extern "C" fn kd_power_off() -> u32 {
     with(|s| std::mem::replace(&mut s.power_off, false) as u32)
 }
 
+/// Whether the board lost its power for a moment (the bottom button, 16 s), once.
+#[no_mangle]
+pub extern "C" fn kd_power_cycle() -> u32 {
+    with(|s| std::mem::replace(&mut s.power_cycle, false) as u32)
+}
+
 /// The computer's microphone on or off.
 #[no_mangle]
 pub extern "C" fn kd_mic(on: u32) {
     with(|s| s.set_mic(on != 0))
 }
 
-/// An NFC tag held to the antenna: its UID in hex (`uid_len` bytes of the
-/// input buffer), then its text (`text_len` bytes). 1 when it is a tag, 0
-/// when the UID is not 4 or 7 bytes of hex.
+/// What is held to the antennas, as [`kodedot_board::near`] says it: `{"nfc":
+/// ..}` or `{"rfid": ..}`, `len` bytes of the input buffer. The page is told
+/// what is there, or what is wrong with it, by its JSON messages.
 #[no_mangle]
-pub extern "C" fn kd_nfc(uid_len: usize, text_len: usize) -> u32 {
+pub extern "C" fn kd_hold(len: usize) {
     with(|s| {
-        let all = s.text(uid_len + text_len);
-        let (uid, text) = all.split_at(uid_len.min(all.len()));
-        let tag = hex_bytes(uid).and_then(|u| Tag::new(u, Some(text).filter(|t| !t.is_empty())));
-        match tag {
-            Some(t) => {
-                s.dot.set_nfc_tag(Some(t));
-                1
+        let j: serde_json::Value = serde_json::from_str(&s.text(len)).unwrap_or_default();
+        for what in ["nfc", "rfid"] {
+            let Some(it) = j.get(what) else { continue };
+            match s.held.hold(what, it) {
+                Ok(()) if what == "nfc" => s.dot.set_nfc(s.held.nfc.0.clone()),
+                Ok(()) => s.dot.set_rfid(s.held.rfid.0.clone()),
+                Err(e) => {
+                    s.say(&serde_json::json!({"console": format!("[kode-emu] {}: {e}", what.to_uppercase())}));
+                    continue;
+                }
             }
-            None => 0,
+            let said = s.held.said(what);
+            s.say(&said);
         }
     })
-}
-#[no_mangle]
-pub extern "C" fn kd_nfc_clear() {
-    with(|s| s.dot.set_nfc_tag(None))
-}
-
-/// A 125 kHz card held to the antenna: its EM4100 ID in hex (`len` bytes of
-/// the input buffer). 1 when it is one, 0 when not 10 hex digits.
-#[no_mangle]
-pub extern "C" fn kd_rfid(len: usize) -> u32 {
-    with(|s| match em4100_id(&s.text(len)) {
-        Some(id) => {
-            s.dot.set_rfid_card(Some(id));
-            1
-        }
-        None => 0,
-    })
-}
-#[no_mangle]
-pub extern "C" fn kd_rfid_clear() {
-    with(|s| s.dot.set_rfid_card(None))
 }
 
 /// The page's clock: `now_ms` (performance.now()) for the USB host's waits,

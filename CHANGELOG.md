@@ -6,58 +6,20 @@ change how kode-emu is used, and says so here.
 
 ## [Unreleased]
 
-### Changed
-
-- **The Kode Dot's LED is its driver's data sheet**, and not only what kode-sdk
-  uses of it: any library, or code that writes its registers, gets the
-  currents, the flashes and the fades that the KTD2026 makes by itself. A test
-  can ask for the current of each colour (`{"expect": {"dot": "led", "most_mA":
-  {"below": 10}}}`), a review's verdict has it, and so have `look` and
-  `kode-emu log --is led`. The LED also stays as it is when the Kode Dot
-  restarts, since its driver has no reset line.
-- **The bar at the bottom has only the places**: the table, the board, the code and the
-  library. The rest is where it belongs: the project's name, at the top left
-  beside Kode's logo, opens another one or a recent one; your Kode Dot and the account are at the
-  top right, with the AI agents, the sound and the language in the account's menu; and the table's
-  own, which look at the Kode Dot or at everything, start again and open
-  Advanced, are in a column at its side. Where a new button goes is in
-  [docs/WINDOW.md](docs/WINDOW.md).
-- **The table slides aside for Advanced**: it was seen stretched for a moment as it
-  opened and closed.
-- **The Mac app remembers whether it sounds**: it forgot it each time it was
-  closed.
-- **Runs on esp-emu 1.7.0.** With 1.6.0 the link to the C5 could hang when an
-  app started right after it was installed, and the app had no WiFi.
-- **An app that uses the network is on WiFi some 4 s after it starts**, also when
-  it was opened before; it took 12.
-- **The parts look as in Kode's pictures.** The table has the same light as
-  them, clear glass only shines, and holes and what is between pins are dark.
-- **The microSD card and what `--save-state` keeps are no longer in the
-  caches**, which the system may empty: on a Mac they are in
-  `~/Library/Application Support/Kode Emu`, and moved there the first time. The
-  C5's console is with the logs.
-- **"Back" does not leave the table** in the Mac app: it went to the page that
-  waits for the Kode Dot, and stayed there.
-- **A table on which nothing moves is drawn once a second**, and not sixty
-  times: less battery and less memory. `GET /api/look` says how many pictures
-  had something new, `drawn_per_second`.
-- **The window takes much less memory**: the project's table and the library are
-  drawn by the same graphics, and a picture that the graphics card has is not
-  kept twice. The
-  wires find their way in two thirds of the time, and with a tenth of the
-  memory.
-
-- **Wires no longer go through a hollow piece whose walls slope**, nor through
-  one that stands apart from what carries the Kode Dot.
-- **A Robotics that no scene places is drawn as what it is**, not as the Maker,
-  and `look` says why a wire is not drawn.
-- **A test's `expect_console` only hears the Kode Dot**, not the emulator's own
-  lines, and `look` calls each part by its `id`.
-- **What stands on something that turns stays where it is**, if its friction is
-  enough: it crept outwards.
-
 ### Added
 
+- **Why an app crashed**, in the window and to an AI, and no longer only that it
+  did: it used memory that is not there, a check of its own failed, it ran out of
+  stack... With the app compiled on this computer, the line too, and a press on it
+  opens the code there. `look`, a test and a review say the same (`crash`).
+- **A test finds memory that is never given back**: `{"memory": "mark"}`, what the
+  app does, and `{"memory": "left"}`. It names the function that asked for it.
+- **A test measures the processor**: `"measure": true` says how much of each core each
+  task takes, and the busiest functions.
+- **An app can be the USB host.** A keyboard, a mouse, a USB drive or a serial
+  port goes into the Kode Dot's USB-C, from a test (`{"usb_c": {"plug":
+  "keyboard", "own_power": true}}`) or `/ws`. As on the board, the USB-C gives
+  no 5 V: what has no supply of its own stays off.
 - **The open app goes into your own Kode Dot**, over Wi-Fi: "My Kode Dot", at the
   top right, says which Kodes your Kode account has and which are online, and
   sends it to the one you choose. An app that Kode's cloud did not compile is
@@ -140,6 +102,118 @@ change how kode-emu is used, and says so here.
 
 ### Changed
 
+- **The microSD is a 32 GB card**, the size people buy, laid out as one comes
+  from its shop, and it still takes only the room of what is in it. Whoever had the 1 GB one
+  finds its files in the new one, and the old one kept beside it as `card-1gb.img`.
+  Making a card needs neither mtools nor `diskutil`.
+- **The microSD answers over SPI too**, besides SDMMC with four lines or one, for
+  the apps that bring a driver of their own. All three find the same files.
+- **The Kode Dot's LED is its driver's data sheet**, and not only what kode-sdk
+  uses of it: any library, or code that writes its registers, gets the
+  currents, the flashes and the fades that the KTD2026 makes by itself. A test
+  can ask for the current of each colour (`{"expect": {"dot": "led", "most_mA":
+  {"below": 10}}}`), a review's verdict has it, and so have `look` and
+  `kode-emu log --is led`. The LED also stays as it is when the Kode Dot
+  restarts, since its driver has no reset line.
+- **The battery charges and empties, and its two chips are their data sheets**: the
+  charger (BQ25896) and the gauge (CW2217) do what theirs say for any library or
+  code of one's own, and not only what kode-sdk uses. The cell goes up and down with
+  the emulated time, too much from J3's 5 V turns them off, and an app that
+  goes over the battery's limits is told. A test can set it
+  (`{"battery": {"percent": 10, "usb": false}}`) and ask for it
+  (`{"expect": {"dot": "battery", "charging": true}}`). The gauge's own percentage now says
+  nothing until a profile is loaded, as on the Kode Dot: work it out of the
+  voltage, as kodeOS does.
+- **The Kode Dot's vibration is its driver's data sheet too**, with the motor
+  behind it: the AW86233 plays samples, the waves of its memory and its own
+  wave that follows the motor, and brakes it, for any library. The motor takes
+  its time to start and to stop, and hardly moves away from 235 Hz. Its
+  voltage, current and vibration are in `look`, in a review's verdict and for
+  tests (`{"expect": {"dot": "haptic", "most_V": {"below": 1.9}}}`), and each
+  buzz is in `kode-emu log --is haptic`.
+- **So are the motion sensor and the compass**: the QMI8658A and the QMC5883P
+  have every register and mode of theirs, and the motion sensor finds
+  taps, steps, motion and stillness by itself, wakes the app through the expander,
+  and keeps its samples in its FIFO. Their data comes when the real one's
+  does: the gyroscope has none for 150 ms after it is turned on. A test can
+  knock on the Kode Dot and walk with it (`{"knock": "back", "times": 2}`, `{"walk": 12}`),
+  and its card has **Knock on it**.
+- **The screen, the touch and the buttons are their data sheets too** (CO5300,
+  CST820 and TCA6408A). The screen has its own memory and window, so writing
+  into it without video works, and one set up wrong looks as wrong as on the
+  Kode Dot; its 16.7 million colours reach the window, the screenshots and the web; it is dark until the expander's P7 gives it its supply, and GPIO7
+  resets it, and the touch. The touch tells gestures, sleeps and answers after
+  its reset as the real one. What an app asks that the real chip would not do is
+  said in `look` and in a review. Back and Left held for a second restart the
+  Kode Dot, whatever it runs.
+  The bottom button rings when it is let go after a hold, as a real one
+  measured with `tools/button_bench`. The touch does what one was
+  seen to do with `tools/touch_bench`, two fingers included, and a test can
+  slide them (`slide`) or hold one (`tap` with `hold_ms`).
+- **The Kode Dot's sound is its codec's data sheet, its speaker and its
+  microphone.** Any library, or code that writes the ES8311's registers, gets
+  what they do: which slot plays, the gains and volumes with their ramps, the
+  level controls, the filters, and what the microphone's data comes with. The
+  speaker sounds as small as it is: a bass is not heard, and an A (440 Hz) is
+  faint. With the amplifier off, which an app asks the C5 for, nothing is
+  heard. Tests, a review's verdict and `look` have the level and the power of
+  the speaker and the level of the microphone, `kode-emu log --is sound` too;
+  and `wrong` says it when an app sends sound to a codec that is not set for it.
+- **The infrared is its circuit**, and not a list of protocols: any signal goes in and
+  out. What an app sends is seen with its carrier, and what is in front of the
+  Kode Dot (a NEC key, one learned from a real remote, a Pronto code or something
+  made up) goes through a receiver that works as the TSOP75338's data sheet
+  says. The Kode Dot hears its own light too, so kodeOS's own test of it passes. In a test,
+  `{"ir": {"signal": "...", "metres": 3}}` and `{"expect": {"dot": "ir", ...}}`.
+- **The NFC reader is the whole ST25R3916B**, and not only what kode-sdk uses
+  of it. It reads and writes eleven kinds of tag (NTAG213, 215 and 216,
+  Ultralight, Mifare Classic, Type 4, FeliCa, ISO 15693 and Topaz), several at
+  once, and a phone can read the card that the Kode Dot is being.
+- **The 125 kHz RFID is its circuit**, so it is not a list of cards: any signal
+  can be in front, such as an EM4100, a HID card, a pet's microchip or a
+  recording. The app can write a blank card, and a reader can read the Kode
+  Dot. A test can ask what a tag or a card says (`{"expect": {"dot": "rfid",
+  "says": "0102030405"}}`).
+- **The bar at the bottom has only the places**: the table, the board, the code and the
+  library. The rest is where it belongs: the project's name, at the top left
+  beside Kode's logo, opens another one or a recent one; your Kode Dot and the account are at the
+  top right, with the AI agents, the sound and the language in the account's menu; and the table's
+  own, which look at the Kode Dot or at everything, start again and open
+  Advanced, are in a column at its side. Where a new button goes is in
+  [docs/WINDOW.md](docs/WINDOW.md).
+- **The table slides aside for Advanced**: it was seen stretched for a moment as it
+  opened and closed.
+- **The Mac app remembers whether it sounds**: it forgot it each time it was
+  closed.
+- **Runs on esp-emu 1.7.0.** With 1.6.0 the link to the C5 could hang when an
+  app started right after it was installed, and the app had no WiFi.
+- **An app that uses the network is on WiFi some 4 s after it starts**, also when
+  it was opened before; it took 12.
+- **The parts look as in Kode's pictures.** The table has the same light as
+  them, clear glass only shines, and holes and what is between pins are dark.
+- **The microSD card and what `--save-state` keeps are no longer in the
+  caches**, which the system may empty: on a Mac they are in
+  `~/Library/Application Support/Kode Emu`, and moved there the first time. The
+  C5's console is with the logs.
+- **"Back" does not leave the table** in the Mac app: it went to the page that
+  waits for the Kode Dot, and stayed there.
+- **A table on which nothing moves is drawn once a second**, and not sixty
+  times: less battery and less memory. `GET /api/look` says how many pictures
+  had something new, `drawn_per_second`.
+- **The window takes much less memory**: the project's table and the library are
+  drawn by the same graphics, and a picture that the graphics card has is not
+  kept twice. The
+  wires find their way in two thirds of the time, and with a tenth of the
+  memory.
+
+- **Wires no longer go through a hollow piece whose walls slope**, nor through
+  one that stands apart from what carries the Kode Dot.
+- **A Robotics that no scene places is drawn as what it is**, not as the Maker,
+  and `look` says why a wire is not drawn.
+- **A test's `expect_console` only hears the Kode Dot**, not the emulator's own
+  lines, and `look` calls each part by its `id`.
+- **What stands on something that turns stays where it is**, if its friction is
+  enough: it crept outwards.
 - **A scenario's `wait` and `timeout_s` are the Kode Dot's time**, not the
   computer's: the same test gives the same on a slow one.
 - **A page over plain http from another machine says it has no sound**

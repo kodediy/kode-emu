@@ -11,20 +11,26 @@
 
 mod aw86233;
 mod board;
+mod bottom;
+mod bq25896;
+mod cell;
 mod cst820;
+mod cw2217;
 mod es8311;
 mod ktd2026;
-mod power;
+mod lra;
 mod qmc5883p;
 mod qmi8658a;
 mod tca6408a;
 
 pub use aw86233::Aw86233;
 pub use board::Board;
+pub use bq25896::Bq25896;
+pub use cell::{Cell, CELL_OCV_MV, CELL_OCV_PCT};
 pub use cst820::Cst820;
+pub use cw2217::Cw2217;
 pub use es8311::Es8311;
 pub use ktd2026::Ktd2026;
-pub use power::{Bq25896, Cw2217};
 pub use qmc5883p::Qmc5883p;
 pub use qmi8658a::Qmi8658a;
 pub use tca6408a::Tca6408a;
@@ -42,10 +48,6 @@ pub const BTN_RIGHT: u8 = 1 << 3;
 pub const BTN_UP: u8 = 1 << 4;
 pub const BTN_DOWN: u8 = 1 << 5;
 
-/// The cell's open-circuit voltage against its charge (kbsp_cell.h).
-pub const CELL_OCV_MV: [u16; 13] = [3300, 3500, 3600, 3680, 3740, 3800, 3850, 3920, 3980, 4040, 4100, 4150, 4200];
-pub const CELL_OCV_PCT: [u8; 13] = [0, 5, 11, 19, 30, 42, 53, 65, 75, 84, 90, 96, 100];
-
 /// What a chip makes happen outside the bus.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
@@ -55,48 +57,48 @@ pub enum Event {
     Led { ua: [u16; 3], most_ua: u16 },
     /// A chip used in a way its data sheet warns of, said once.
     Odd { chip: &'static str, what: &'static str },
-    /// How hard the motor is driven (0-100) and for how long it has samples.
-    Haptic { strength: u8, ms: u16 },
+    /// How the vibration motor has been in the last moment, while it is driven
+    /// or rings: the voltage on it (mV) and its current (mA), both rms, how
+    /// much it vibrates (thousandths of g, rms, on its maker's 100 g jig), and
+    /// for how long it has been driven since it was told to play, 0 once it is not.
+    Haptic { mv: u16, ma: u16, mg: u16, ms: u16 },
     /// A pin a chip drives on the P4, such as the expander's INT.
     Pin { pin: u8, level: bool },
-    /// The BATFET opened on battery: the board is off.
+    /// The BATFET opened on battery, or the cell ran flat: the board is off.
     PowerOff,
-    /// The codec's DAC volume and mute as a gain, 256 = 0 dB, 0 = muted,
-    /// whenever it changes.
-    Gain(i32),
+    /// The bottom button, held 16 s with no cable, took the power away for a
+    /// moment: the board starts again.
+    PowerCycle,
+    /// The battery's percentage has changed by itself.
+    Battery(Battery),
 }
 
-/// The battery the charger and the gauge share, as the page sets it.
+/// The battery the charger and the gauge share, as a person sets it. The
+/// percentage goes on from there by itself: see [`cell`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Battery {
     pub percent: u8,
     pub usb: bool,
+    /// The cell's temperature.
+    pub temp_c: i8,
 }
 
 impl Default for Battery {
     fn default() -> Self {
-        Battery { percent: 80, usb: true }
+        Battery { percent: 80, usb: true, temp_c: 25 }
     }
 }
 
-impl Battery {
-    /// The cell's voltage for this percentage, on the board's own curve, at
-    /// the middle of the voltages that read as it: kodeOS shows what the
-    /// slider says once its smoothing has caught up.
-    pub fn mv(&self) -> u32 {
-        let pct = self.percent.min(100) as u32;
-        if pct <= CELL_OCV_PCT[0] as u32 {
-            return CELL_OCV_MV[0] as u32;
-        }
-        for i in 1..CELL_OCV_PCT.len() {
-            if pct <= CELL_OCV_PCT[i] as u32 {
-                let span = (CELL_OCV_MV[i] - CELL_OCV_MV[i - 1]) as u32;
-                let rise = (CELL_OCV_PCT[i] - CELL_OCV_PCT[i - 1]) as u32;
-                return CELL_OCV_MV[i - 1] as u32 + ((pct - CELL_OCV_PCT[i - 1] as u32) * span + rise / 2) / rise;
-            }
-        }
-        CELL_OCV_MV[CELL_OCV_MV.len() - 1] as u32
-    }
+/// How the power goes, for whoever shows it or tests it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Power {
+    pub battery: Battery,
+    /// The cell's voltage, and the current into it; out of it, negative.
+    pub cell_mv: f64,
+    pub cell_ma: f64,
+    pub charging: bool,
+    /// J3's 5 V are there: from the cable, or made from the cell.
+    pub five_volts: bool,
 }
 
 /// What the motion sensors measure, in the board's own axes (x right, y toward the
@@ -122,12 +124,92 @@ impl Default for Motion {
     }
 }
 
+/// Something done with the board, that its accelerometer feels on top of
+/// [`Motion`]: too quick, or too long, to be told as one pose after another.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Move {
+    /// Knocks, a quarter of a second apart, that push it along an axis (0 x,
+    /// 1 y, 2 z), one way or the other: on its left side it goes to the
+    /// right, on its glass, back.
+    Knock { axis: u8, back: bool, times: u8 },
+    /// So many steps with it in the hand, two a second.
+    Walk { steps: u8 },
+}
+
+const KNOCK_US: u64 = 6_000;
+const KNOCK_EVERY_US: u64 = 250_000;
+const KNOCK_MG: f64 = 3_000.0;
+const STEP_US: u64 = 500_000;
+const STEP_MG: f64 = 350.0;
+
+/// The sides of the Kode Dot that a knock may come on, as a person names
+/// them, and the way each pushes it.
+pub const SIDES: [(&str, u8, bool); 6] = [
+    ("glass", 2, true),
+    ("back", 2, false),
+    ("left", 0, false),
+    ("right", 0, true),
+    ("top", 1, true),
+    ("bottom", 1, false),
+];
+
+impl Move {
+    /// A frame's [what, of what, how many]: 0, a side of [`SIDES`] and the
+    /// knocks on it; 1, any, and the steps.
+    pub fn of(b: &[u8]) -> Option<Move> {
+        match *b {
+            [0, side, times] => {
+                let (_, axis, back) = *SIDES.get(side as usize)?;
+                Some(Move::Knock { axis, back, times })
+            }
+            [1, _, steps] => Some(Move::Walk { steps }),
+            _ => None,
+        }
+    }
+
+    fn lasts_us(&self) -> u64 {
+        match self {
+            Move::Knock { times, .. } => *times as u64 * KNOCK_EVERY_US,
+            Move::Walk { steps } => *steps as u64 * STEP_US,
+        }
+    }
+
+    /// Its part in @accel, in mg, this long after it began.
+    fn add(&self, us: u64, accel: &mut [f64; 3]) {
+        if us >= self.lasts_us() {
+            return;
+        }
+        match self {
+            Move::Knock { axis, back, .. } => {
+                let us = us % KNOCK_EVERY_US;
+                if us >= KNOCK_US {
+                    return;
+                }
+                let push = KNOCK_MG * (std::f64::consts::PI * us as f64 / KNOCK_US as f64).sin();
+                accel[(*axis as usize).min(2)] += if *back { -push } else { push };
+            }
+            Move::Walk { .. } => {
+                // Up and down, whichever way it is held.
+                let bob = STEP_MG * (std::f64::consts::TAU * us as f64 / STEP_US as f64).sin();
+                let g = accel.iter().map(|v| v * v).sum::<f64>().sqrt().max(1.0);
+                *accel = accel.map(|v| v * (1.0 + bob / g));
+            }
+        }
+    }
+}
+
 /// The world as a chip sees it.
 #[derive(Debug, Default)]
 pub struct Ctx {
     /// The emulated time, in microseconds.
     pub now_us: u64,
     pub battery: Battery,
+    pub cell: Cell,
+    /// What J3 takes from its 5 V, in mA.
+    pub five_volts_ma: f64,
+    /// What is taken from the board's own supply (SYS), over what the board
+    /// takes by itself, in mA.
+    pub system_ma: f64,
     pub motion: Motion,
     /// What the chips raised, oldest first, for whoever drains it.
     pub events: Vec<Event>,
@@ -141,4 +223,14 @@ pub trait Chip {
     fn write(&mut self, ctx: &mut Ctx, reg: u8, v: &[u8]) -> bool;
     /// Read `v.len()` bytes from `reg` on.
     fn read(&mut self, ctx: &mut Ctx, reg: u8, v: &mut [u8]) -> bool;
+    /// The register where a read that goes on starts, @n bytes after @reg:
+    /// a FIFO's address does not go on to the next one.
+    fn after(&self, reg: u8, n: usize) -> u8 {
+        reg.wrapping_add(n as u8)
+    }
+
+    /// Whether it acknowledges its address now.
+    fn answers(&mut self, _ctx: &mut Ctx) -> bool {
+        true
+    }
 }

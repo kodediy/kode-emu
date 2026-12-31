@@ -22,21 +22,22 @@ Everything the [README](../README.md) leaves out: how the emulator is put togeth
 
 The board's chips are esp-emu's virtual parts: kode-emu answers the P4's
 I2C and drives its GPIOs over esp-emu's `--cosim-tcp`, in-process, as the
-real chips do - the KTD2026 LED, whole, by its data sheet, and as far as the
-kode-sdk drivers use them the TCA6408A with
-five buttons and the touch IRQ, the CST820 touch, the AW86233 haptic, the
-BQ25896 charger and the CW2217 gauge sharing one battery, and the ES8311
-codec, and the QMI8658A IMU and the QMC5883P magnetometer, which measure
-what the page's "Motion" card poses. The codec's sound is esp-emu's I2S
+real chips do, whole, by their data sheets: the KTD2026 LED, the TCA6408A
+with five buttons and the touch IRQ, the CST820 touch, the CO5300 screen, the
+BQ25896 charger and the CW2217 gauge sharing one battery, the AW86233 haptic,
+the ES8311 codec, the ST25R3916B NFC reader, and the QMI8658A IMU and the
+QMC5883P magnetometer, which measure what the page's "Motion" card poses. The
+codec's sound is esp-emu's I2S
 too: kode-emu is the codec's end of the data pads, so what the firmware plays
 reaches the Mac's speaker and the Mac's microphone reaches the firmware's
-recordings, under the stock I2S driver. Chips that are not simulated (the NFC
-reader) do not answer, so the drivers see them absent, as on a board without them.
+recordings, under the stock I2S driver. A chip that is not simulated does not
+answer, so the drivers see it absent, as on a board without it.
 
 The rest is esp-emu's too, since 1.1.0. The AMOLED is the panel on the P4's
 MIPI-DSI link: the firmware's own `esp_lcd` DSI bus, DBI commands and DPI
-panel run, and kode-emu takes the rows of each frame that changed, and the
-DCS commands that light it, dim it and put it to sleep, over `--cosim-tcp`.
+panel run, and kode-emu is the CO5300 at the other end of `--cosim-tcp`: its
+memory, which the video and the memory writes fill through its window, and the
+DCS commands that light it, dim it, turn it about and put it to sleep.
 The microSD is esp-emu's SDMMC host with a card image in slot 0 (`--sd`).
 The ESP32-C5 is a second esp-emu running Kode's own C5 firmware,
 [kode_slave_c5](https://github.com/kodediy/kode_slave_c5), bridged to the
@@ -89,9 +90,7 @@ configures nor solves its dependencies again.
 
 kode-emu is made for the Mac (Apple silicon). Its host suites also run on
 Linux, where the cache is `$XDG_CACHE_HOME/kode-emu` (or
-`~/.cache/kode-emu`) and a card image is formatted with mtools' `mformat`
-(on the Mac, `diskutil` when mtools is not installed). `$KODE_EMU_CACHE` moves it all to one
-folder.
+`~/.cache/kode-emu`). `$KODE_EMU_CACHE` moves it all to one folder.
 
 Each thing is where a Mac's programs keep it, and nothing is written among
 your own files:
@@ -118,12 +117,11 @@ in the cache.
 Tried on Debian 12 (12.12), x86_64, with kode-sim 0.3.1 (now kode-emu) on esp-emu 1.2.0. What a fresh machine needs besides Rust:
 
 ```bash
-sudo apt install build-essential rsync mtools
+sudo apt install build-essential rsync
 ```
 
 - `build-essential`: the C linker `cargo build` uses.
 - `rsync`: `kode-emu build` copies the project into its cache with it.
-- `mtools`: `mformat` makes the microSD image.
 
 ESP-IDF v6.1 can stay where it is: without `~/.espressif/tools/activate_idf_v6.1.sh`,
 kode-emu sources `$IDF_PATH/export.sh`, so `export IDF_PATH=/path/to/esp-idf` is enough.
@@ -154,7 +152,8 @@ kode-emu run --sd my-card.img <project> # another microSD (made if it does not e
 kode-emu run --no-sd <project>         # the slot empty at start
 ```
 
-Without `--exit-on-crash` a crash is printed and the page offers a restart.
+Without `--exit-on-crash` a crash is printed and the page says why, with the line
+of the app if its `.elf` is there, and offers a restart.
 
 **The window.** `kode-emu run` opens the Kode Dot in a window of its own:
 Chrome or Edge (or another Chromium) in app mode, with a profile kept in
@@ -256,23 +255,42 @@ controller: it advertises, and nothing connects.
 
 ## The infrared
 
-The Kode Dot's infrared is its C5's: the C5's own firmware drives the
-emitters on its IO24 with RMT (a 38 kHz carrier) and reads a TSOP75338 on
-its IO23. kode-emu is what is in front of it, over the C5's own
-`--cosim-tcp`:
+The Kode Dot's infrared is its C5's: IO24 lights two emitters (SFH 4045N)
+through a transistor, and IO23 reads a TSOP75338. kode-emu emulates that
+circuit and no protocol: light that is on and off in time, over the C5's own
+`--cosim-tcp`. Any signal goes in and out, of a remote that anyone knows, copied
+from a real one or made up.
 
-- **What an app sends** (`ir_send addr=4 cmd=8` at kodeOS's console, or
-  an app's `kode_ir_send`) comes back as IO24's edges. kode-emu turns the
-  carrier back into marks and spaces, reads a NEC frame out of them as
-  kode-sdk's `knec.c` writes one, and says it on the console
-  (`[kode-emu] IR out: NEC addr=0x0004 cmd=0x0008`) and in the window's
-  **Infrared** card. A frame that is not NEC is said as its marks.
-- **A remote pointed at the Kode Dot**: the card's **Send** plays a NEC
-  frame into IO23, as the TSOP gives it (low through each mark). An app
-  that listens (`kode_ir_receive()`, the IR remote app) hears it: kode-sdk's
-  `ir_remote` example learns the key with TOP and sends it back with BOT.
-  The console's `ir_rx` only reports what the receiver hears while it is
-  armed, and it does not arm it itself: an app's listen does.
+- **What an app sends** (`ir_send addr=4 cmd=8` at kodeOS's console, or an
+  app's `kode_ir_send`) is said on the console, with its carrier when it is not 38 kHz,
+  and in the window's **Infrared** card: `[kode-emu] IR out: NEC
+  addr=0x0004 cmd=0x0008`, or how many marks, in how long. NEC is only the one
+  that gets a name.
+- **A remote pointed at the Kode Dot**: the card sends a NEC key, or **any
+  signal**, written in one of these ways:
+  - what the Kode Dot learned from a real remote, as it saves it: `nec 0x00FF 0x45`,
+    or `raw 40000 2400 600 1200 600`, the carrier in Hz and then the
+    microseconds on, off, on...
+  - a learned Pronto code: `0000 006D 0022 0002 ...`
+  - only the microseconds, with a 38 kHz carrier.
+- **The receiver is the TSOP75338's data sheet**, which hears what is near
+  38 kHz and not the carrier itself. So a 40 kHz remote is heard from near, as
+  it is by a real one, and one at 56 kHz only from very near. It misses
+  bursts of under 6 cycles, gives each mark a little longer or shorter than it
+  was sent, goes deaf to a light that does not stop, and hears less from further
+  away: a test says how far with `"metres"`.
+- **The Kode Dot hears itself**, as its emitters are beside its receiver:
+  kodeOS's own `test component=ir` passes.
+
+The console's `ir_rx` only reports what the receiver hears while it is
+armed, and it does not arm it itself: an app's listen does.
+
+What is a guess: how strongly the Kode Dot's light comes back to its own receiver, and
+how strong a remote is (as one that a TSOP75338 hears from 24 m, the distance its data sheet
+gives). The receiver's curves are not copied point by point: a filter of the width that the data sheet gives
+makes them. Sunlight and lamps are not emulated. esp-emu does not blink IO24 at the carrier, so
+kode-emu reads the carrier out of the C5's registers as each signal starts:
+an app that makes its own with something other than the RMT is seen without one.
 
 The clock is set as on a board: from the network, once kodeOS is on one.
 With no network (`--no-internet`, a review's), the clock stays unset and
@@ -280,40 +298,81 @@ kodeOS asks for the time, as a new board would.
 
 ## A 125 kHz card
 
-The Kode Dot's 125 kHz front end drives its carrier out of GPIO47 (an LEDC
-PWM) and reads the demodulated envelope on GPIO54, ADC2, at 80 kSPS.
-kode-emu hears the carrier as the PWM's state and, while it is on and a card
-is held to the antenna, plays that card's envelope into the ADC: an EM4100
-tag loading the field in Manchester at RF/64, a 64-bit frame (nine ones, ten
-rows of four ID bits with their parity, four column parities, a zero) every
-32.8 ms, kept some 200 ms ahead of the chip's clock. kode-sdk's own decoder
-reads it, as it does a card on the board.
+The Kode Dot has no RFID chip: a pin drives the carrier, another one the
+antenna's load, and the ADC hears what the front end makes of the field. So
+kode-emu emulates the circuit, not a list of cards. The carrier that the app
+puts on GPIO47 excites the antenna, at any frequency; whatever is in front
+loads it; and the voltage that comes out of the envelope detector, the filter
+and the amplifier goes to GPIO54. An app decodes it with kode-sdk, another
+library or its own code.
 
-The window's **125 kHz card** holds one: type its 10-hex-digit ID and
-**Hold**, **Take away** to remove it. kode-sdk's `rfid_read` example reads it
-with TOP. Writing a T5577 and playing an ID as a tag are not modelled.
+What can be in front, as the page, a test's step or an AI says it:
+
+| `"rfid"` | what it is |
+|---|---|
+| `{"em4100": "0102030405"}` | an EM4100 card, by its 10 hex digits |
+| `{"hid": {"site": 118, "card": 1603}}` | a HID card of 26 bits; or its 44 bits in hex |
+| `{"fdx_b": "724098100123456"}` | a pet's microchip (ISO 11784/5), by its 15 digits |
+| `{"blank": true}` | a T5577, to write on; or a list of its first blocks in hex |
+| `{"load_us": [256, 512, 256]}` | any signal, recorded or made up: how many µs it loads the field, then how many it does not, and so on, over and over |
+| `{"reader_khz": 125}` | a reader, which gives the field and reads what the Kode Dot's antenna says |
+| `null` | nothing |
+
+The T5577 is the whole chip: its two pages, its password and its locks, the
+gaps in the field that write it, and what its configuration makes it send
+(direct, Manchester, biphase, FSK or PSK, at any rate). When the app writes
+it, the console says what it says from then on, and so does the page.
+
+Limits:
+
+- The antenna's quality and how strongly a card loads it are typical values,
+  not measured on a board. So how far a card is read from is not emulated.
+- The Kode Dot plays a card by loading its antenna with GPIO45, from any
+  peripheral that esp-emu has, such as the RMT. esp-emu 1.7.0 has no PARLIO,
+  and kode-sdk's `kdrv_rfid` plays cards with it: that job waits forever there.
+- With a reader in front, the emulation runs about five times slower: its
+  field is a square wave on GPIO46 for as long as it is there.
+- GPIO46 does not follow the Kode Dot's own carrier, only a reader's.
+- Of the T5577, the sequence terminator and the analog settings are missing.
+
+kode-sdk's `rfid_read` example reads a card with TOP.
+
+## An NFC tag
+
+The Kode Dot's NFC reader is an ST25R3916B on SPI, and kode-emu is the chip:
+its registers in both spaces, its commands, the FIFO, the interrupts and their
+line, the timers, the field and the regulators. So it answers whatever drives
+it: kode-sdk, ST's RFAL, another library or an app that writes its registers.
+It is a reader of ISO 14443 A and B, FeliCa, ISO 15693 and Topaz, and a card
+to a phone.
+
+| `"nfc"` | what it is |
+|---|---|
+| `{"uid": "04A1B2C3D4E5F6", "text": "hello"}` | an NTAG213 that says a text, or a link |
+| `{"kind": "classic1k", "uid": "04A1B2C3"}` | another kind: `ntag213`, `ntag215`, `ntag216`, `ultralight`, `classic1k`, `classic4k`, `type4a`, `type4b`, `felica`, `iso15693` or `topaz` |
+| `[{"uid": …}, {"uid": …}]` | up to 8 at once |
+| `{"phone": true}` | a phone, which reads the card that the Kode Dot is being |
+| `null` | nothing |
+
+A UID has 4 or 7 bytes; 10 too in a Type 4A, 8 in FeliCa and ISO 15693, and 4
+in Type 4B and Topaz. Tags are written as the real ones are, with their
+passwords, locks and keys (a new Classic has the factory's). When the app
+writes one, the console and the page say what it says from then on. When the
+phone reads the Kode Dot, they say what it read.
+
+Limits:
+
+- Every tag is well placed: the antenna's tuning and the levels that the chip
+  measures are those of a good one, and an app's settings do not change them.
+- Missing: the transparent and stream modes other than ISO 15693's, BPSK for
+  VHBR, active peer to peer, the test registers, and the NTAG's mirror of its
+  UID in its text.
+
+kode-sdk's `nfc_read` reads the UID with TOP and the text with BOT.
 
 On the new table (`/ui/`) the tag, the card and the remote are on the Kode
 Dot's own card, and so is **It can hear you**, which gives it the computer's
 microphone; it is off until you turn it on.
-
-## An NFC tag
-
-The Kode Dot's NFC reader is an ST25R3916B on SPI, which kode-sdk drives
-through ST's RFAL. kode-emu is that chip, as far as RFAL goes to read a tag:
-its identity, oscillator, regulators and field, the interrupt registers and
-the IRQ line, the FIFO, and the transmit commands. The chip select is a GPIO
-the driver drives by hand, so kode-emu watches it for where each access
-begins and ends. A transmission reaches an ISO 14443-3A Type 2 tag (an
-NTAG-like one): REQA and WUPA, anticollision and select at one or two
-cascade levels, HLTA, and READ of its pages, with an NDEF text record in
-them.
-
-The window's **NFC tag** holds one: a UID of 4 or 7 bytes in hex, a text if
-you want one, and **Hold**; **Take away** removes it. kode-sdk's `nfc_read`
-reads the UID with TOP and the text with BOT. Other tag types (Mifare
-Classic, Type 4), writing, and the reader emulating a card are not
-modelled.
 
 ## A project
 
@@ -413,16 +472,48 @@ push button and a potentiometer there are what it reads.
 ## The microSD
 
 The slot holds a card: a card image on the Mac, by default
-`~/Library/Application Support/Kode Emu/sd/card.img` (1 GB, made on the first run as a
-Mac formats a card - MBR, one FAT32 volume called KODEDOT; sparse, so it
-takes a few MB). `--sd my-card.img` uses another, making it if it is not
-there; `--no-sd` starts with the slot empty.
+`~/Library/Application Support/Kode Emu/sd/card.img` (32 GB, made on the first run
+as a card of that size comes from its shop - MBR, one FAT32 volume of 32 KB
+clusters, called KODEDOT; sparse, so it takes only what is written in it).
+`--sd my-card.img` uses another, making it if it is not there; `--no-sd` starts
+with the slot empty. Until 1.0.0-alpha.49 the card was one of 1 GB: it is changed
+for a large one with the same files, and kept beside it as `card-1gb.img`.
 A card image is in one emulator at a time: a second `kode-emu run` on the
 same image stops and says so (give it `--sd OTHER.img`).
 
-The card is esp-emu's: its SDMMC host has the image in slot 0, the Kode
-Dot's slot, and the firmware's own driver mounts it, 4-bit at 40 MHz, as
-on the board - khal_sdmmc, FATFS, kdrv_sd, AO_Storage. The page's **SD
+The card is esp-emu's, and the firmware's own driver mounts it by whichever way
+it takes. kode-sdk's goes 4-bit at 40 MHz, as on the board - khal_sdmmc, FATFS,
+kdrv_sd, AO_Storage. An app with a driver of its own finds the same files on:
+
+| | Pins | Tried at |
+|---|---|---|
+| SDMMC slot 0, 4 data lines | CLK 43, CMD 44, D0 to D3 39 to 42 | 400 kHz, 10, 20, 40 and 50 MHz |
+| SDMMC slot 0, 1 data line | CLK 43, CMD 44, D0 39 | 400 kHz, 20 and 40 MHz |
+| SPI | SCLK 43, MOSI 44, MISO 39, CS 42 | 400 kHz, 10, 20, 26.7 and 40 MHz |
+
+What takes time is the bus, by its clock and its lines: 18.6 MB/s at 4 bits and
+40 MHz, 4.8 with one line, 3.4 over SPI. The card itself takes none, so a real
+one is slower, above all writing, and stops now and then. It is no UHS-I card:
+asked for 100 or 200 MHz it stays at 20 MHz. And it answers without its supply:
+on the board an app of its own has to drive GPIO22 low first.
+`tools/sd_bench` tries and times all of it, here and on a Kode Dot.
+
+Two cards timed on a Kode Dot, in MB/s, write / read, to plan an app with:
+
+| | 8 GB, class 10, from 2016 | 32 GB, a poor one |
+|---|---|---|
+| 4 lines, 40 MHz | 3.3 / 11 to 13 | takes no write |
+| 1 line, 40 MHz | 2.2 / 4.4 | 3.8 / 4.5 |
+| SPI, 20 MHz | 0.9 / 1.6 | 1.4 / 1.8 |
+
+Keeping one line of 512 bytes took the first card 8 ms, and the longest pause in
+128 MB was 89 ms: an app that cannot wait that long needs a buffer. Three things
+the board does and the emulator does not show: SPI above 20 MHz mounted neither
+card there (ESP-IDF v6.1 fails as it moves the card to high speed), some poor
+cards take no write on 4 lines (kode-sdk moves those to one line by itself), and
+a card whose supply is not driven may not answer.
+
+The page's **SD
 card in** takes the card out and puts it back while the Kode Dot runs
 (esp-emu's `sd eject` and `sd insert`), as one would pull it from the slot.
 
@@ -566,7 +657,8 @@ kode-emu review <app> [scenario.json] --out review/ [--kodeos <kodeOS>]
 
 `--kodeos` (or `$KODE_EMU_KODEOS`) is kodeOS built - a folder with
 `merged-binary.bin` and `kodeos.elf` - or a KodeOS checkout to build; without
-it, the official one is used, and a crash is told without its lines of code.
+it, the official one is used. A crash is told with the app's line of code when
+the app's `.elf` is where it was built.
 The app is what `kode-emu build` prints (`.../out/<app>.bin`), an app from the
 store, or its project. With a Kode project's folder it is the app already
 built in it, with what the project wires to J3 and what its servos move, and
@@ -626,11 +718,30 @@ from its back, and a shake of 1.2 s. The page works out what the chips would
 measure in the board's own axes (1 g on z flat and face up; the Earth's field
 at Madrid, 25 uT north and 38 uT down) and sends it as one `MOTION` frame
 (0x8D: accelerometer in mg, gyroscope in mdps, magnetometer in mG, three each,
-and the temperature in tenths of a degree). The QMI8658A and the QMC5883P
-(`kodedot-chips`) turn that into register reads in the full scale, output rate
-and mode the driver set, with the 16-bit saturation and the magnetometer's
-overflow flag; the FIFO and the IMU's tap, motion and wake events are not
-modelled. A board that reboots is told the pose again.
+and the temperature in tenths of a degree). A knock and a walk, which are too
+quick or too long for poses, go as a `MOVE` frame (0x8F). A board that reboots
+is told the pose again.
+
+The QMI8658A and the QMC5883P (`kodedot-chips`) are their data sheets, whoever
+writes their registers: an app gets the same with kode-sdk, another library or
+its own code. Their data comes at the rate chosen and once the sensor has
+turned on (the gyroscope takes 150 ms), and stays between one sample and the
+next. The motion sensor has its filters, its FIFO, the SyncSample lock, the
+self-tests, every CTRL9 command, and its engines: any, no and significant
+motion, tap and double tap, steps, and wake on motion. Its INT1 is on P5 of
+the expander, which calls the P4 on GPIO6; its INT2 is on no net of the board. The
+magnetometer has its four modes, rates and ranges, and its self-test.
+
+What a data sheet warns of is told once, with the chip's name, as the LED's
+is: a rate marked N/A, an engine turned on with no settings, a self-test with
+the sensors on, or the steps and wake on motion, which the newer revision of its
+data sheet no longer has. Where one does not say, the choice made is at the head of
+`qmi8658a.rs` and `qmc5883p.rs`. Neither has noise: a real one is never this
+still, so leave room in a threshold.
+
+```json
+{"steps": [{"knock": "back", "times": 2}, {"expect_console": "double tap"}, {"walk": 12}]}
+```
 
 kode-app-compass (after the sweep of its calibration), kode-app-level and
 kode-app-metal_detector run on it. `tests/test_page.mjs` checks the page's
@@ -671,29 +782,62 @@ video is not shown); and pulling the cable out is the computer's side only,
 since esp-emu does not model VBUS on the port: the firmware sees the host
 stop talking, not the cable go.
 
+## The Kode Dot as the USB host
+
+An app can also be the host, and read what is plugged into the USB-C
+(esp-emu 1.7.0; `usbc.rs`, `kodedot-usb`'s `gadget.rs`). Say what goes in
+with `{"usb_c": ...}`, on `/ws` or as a step of a test:
+
+- `{"plug": "keyboard", "own_power": true}`, then `{"type": "hello"}`;
+- `{"plug": "mouse", "own_power": true}`, then `{"move": [20, -5],
+  "buttons": 1, "wheel": 0}`;
+- `{"plug": "drive", "own_power": true, "files": {"hello.txt": "hi"}}`: 1 GB,
+  FAT32, kept from one time to the next in `usb/drive.img`, beside the
+  microSD card;
+- `{"plug": "serial", "own_power": true, "echo": false}`, a CDC-ACM port, then
+  `{"send": "text"}`;
+- `null` takes it out.
+
+As on the board:
+
+- the USB-C gives no 5 V. What has no supply of its own (`own_power`, false
+  unless you say so) stays off, and the console says so;
+- it is full speed, 12 Mbit/s, on the P4's peripheral 1. The host library
+  takes peripheral 0 unless told, which has no pins on the Kode Dot, and
+  finds nothing;
+- it is one port: what goes in takes the computer's cable out, and the cable
+  takes it out.
+
+What Kode Emu cannot see: the P4 starts with that controller on the magnetic
+pads (GPIO26/27), and the app has to move it to the USB-C (GPIO24/25), which
+takes the USB-Serial/JTAG console off it. esp-emu finds the device either way,
+so the console reminds you the first time. `tools/usb_host_bench` shows how it
+is done. No hubs, no webcams nor USB audio (isochronous). It has not been tried
+against a real Kode Dot.
+
 ## What is simulated, and what is not
 
 | Part | State |
 |---|---|
 | ESP32-P4, PSRAM 32 MB, flash 32 MB | esp-emu |
-| Panel 410×502 (MIPI-DSI), brightness, on/off | ✓ esp-emu's DSI host, the firmware's own `esp_lcd` |
-| Touch (CST820 via the expander's P6) | ✓ |
-| Six buttons (GPIO35 + TCA6408A) | ✓ |
+| Panel 410×502 (CO5300, MIPI-DSI) | ✓ esp-emu's DSI host, the firmware's own `esp_lcd`; every command of its data sheet that changes what is seen, its memory, its supply and its reset (below) |
+| Touch (CST820 via the expander's P6) | ✓ all of its registers: coordinates, gestures, interrupts, sleep (below) |
+| Six buttons (GPIO35 + TCA6408A) | ✓ the expander whole, by its data sheet; Back and Left held for a second restart the Kode Dot, as its circuit does |
 | RGB LED (KTD2026) | ✓ all of its registers, by its data sheet: currents, flashes, fades, sleep (below) |
-| Haptic (AW86233, RTP) | ✓ shake on the page |
-| Speaker / microphone (ES8311) | ✓ through the Mac, on esp-emu's I2S; your computer's microphone with "Computer's microphone" |
-| Charger + gauge, ship mode | ✓ slider and USB switch |
+| Haptic (AW86233) | ✓ RTP, auto sine, its memory, CONT, brake and measurements, by its data sheet, and the motor behind it (below); shake on the page |
+| Speaker / microphone (ES8311) | ✓ all of the codec's registers that touch the sound, by its data sheet, on esp-emu's I2S (below); your computer's microphone with "Computer's microphone" |
+| Charger (BQ25896), gauge (CW2217) and battery | ✓ all of their registers, by their data sheets, on a cell that charges and empties with the emulated time (below); slider and USB switch |
 | Storage (FAT on flash) | ✓ within one run |
 | microSD | ✓ esp-emu's SDMMC, a card image on the Mac kept across runs; "SD card in" on the page takes it out and in while it runs |
 | ESP32-C5: WiFi, scans and joins, the vault | ✓ Kode's C5 firmware in a second esp-emu, over ESP-Hosted; one open network, `kode-emu`, joined for you the first time; `--forward` for inbound ports |
 | ESP32-C5: BLE | ✓ a phone in the window (below) |
-| The C5's infrared | ✓ what an app sends is decoded, and a remote's keys reach the receiver (below) |
+| The C5's infrared | ✓ as its circuit: any signal in and out, with its carrier, through the receiver of its data sheet (above) |
 | The C5's 32 kHz crystal | ✗ |
 | JPEG and PPA | ~ esp-emu's (not decoding to YUV); not yet tried by kode-emu's tests |
 | Light sleep | ~ the P4's is in esp-emu (woken by the timer or a GPIO), not yet tried by kode-emu's tests; ✗ the C5's |
-| IMU (QMI8658A), magnetometer (QMC5883P) | ✓ the page poses the board (pitch, roll, heading), shakes it and brings a magnet near; the chips answer in the scales the driver asked for (below) |
-| 125 kHz RFID | ✓ an EM4100 card held to the antenna (below) |
-| NFC | ✓ a Type 2 tag held to the reader (below) |
+| IMU (QMI8658A), magnetometer (QMC5883P) | ✓ the page poses the board (pitch, roll, heading), shakes it, knocks on it and brings a magnet near; the chips are their data sheets, events included (below) |
+| 125 kHz RFID | ✓ the front end as a circuit: any card or signal is read, a blank one is written, a reader reads the Kode Dot (below) |
+| NFC | ✓ the ST25R3916B whole, eleven kinds of tag read and written, a phone that reads the Kode Dot (below) |
 | Console (USB-Serial/JTAG) | ✓ the terminal, the page and a serial port for kcli.py |
 | Wall clock (the P4's RTC) | ✓ set from the network, as on a board |
 | USB-OTG (dock port) | ✓ a device on a cable to a simulated computer: an app's TinyUSB runs as is, the page's "Computer (USB)" mounts its disk or reads its keyboard (below) |
@@ -736,6 +880,145 @@ What is not in the data sheets, and so is not modelled or is a guess:
   bus's traffic. Here it stays lit, and `wrong` says so: write `0x18`, always on.
 - How long a "one shot" flash lasts. It is said too when an app uses it.
 
+## The battery and its charge
+
+The charger (BQ25896, revision C of its data sheet) and the gauge (CW2217,
+V1.0) are modelled whole, so they do the same for kode-sdk, for another library
+and for an app that writes their registers: the charge in its phases, the
+cable's limit shared with the board, the watchdog that puts it all back after 40 s,
+the timers, the thermistor, the 5 V made for J3 with their limit, the measures,
+the switch that turns the board off, by itself too over 9 A, and the bottom button held 16 s.
+
+The slider says where the battery starts from. From there it charges and empties
+by itself, in the emulated time: the cell is one of 1000 mAh, on the curve that
+kode-sdk has of it. `wrong` says so when an app charges it over 4.2 V, at over 1 A,
+or outside 10 to 45 °C, or takes over 2 A from it: its maker's limits. The current,
+the voltage and the rest are in `look`, in a review's verdict and in
+`kode-emu log --is battery`, and a test can set the battery and ask for them
+([MAKING.md](MAKING.md#a-test)).
+
+What is not in it, or is a guess:
+
+- **What the board takes.** 75 mA, measured with an app that does nothing and the screen
+  off, plus what the motors and servos on the table take from J3's 5 V. The screen,
+  the sound, the LED, the radio at work and other parts on J3 are not counted: how long a
+  battery lasts here is not a measure of an app.
+- The cable is a computer's port: 5 V and 500 mA.
+- The gauge has no profile of the cell on the Kode Dot, nor here, so its percentage says
+  nothing (`0xFEB3`), and kodeOS works it out of the voltage. An app that loads one is
+  given the cell's own percentage, and told.
+- The gauge's thermistor pin is in the air on the Kode Dot: it reads −40 °C. The
+  charger's is wired, and a test can set the temperature.
+- The charger's own heat, so it neither charges slower at 120 °C nor stops at 160 °C: how
+  hot it gets depends on the board and its case, and would have to be measured on one.
+- A cell that ages or is weaker in the cold.
+- Nothing on the table takes the 9 A that make the charger cut the battery off: J3's 5 V
+  have their own limit long before. `wrong` speaks from 2 A on.
+- With the Kode Dot off, the chips forget their registers and the battery stays as it was.
+
+## The vibration
+
+The AW86233 is modelled whole, by its data sheet (Awinic, AW8623X V1.4), for
+kode-sdk, another library or an app that writes its registers. Behind it is
+the motor, an LD0832BC, by its maker's (Leader) specification: 235 Hz, 21 ohm, 1.8 V rms rated and 1.9 at most,
+and 1 g rms there on a 100 g jig, the least that a good one gives.
+
+A full scale sample at a gain of 128 is the whole supply, some 4 V of peak, so
+**it can give the motor more than its 1.9 V**. `most_V` says how much an app
+gives it. It is not in `wrong`, since a short push over the rating is how these
+motors are often started; how long one stands it is not in its specification.
+
+What is not in the data sheets, and so is a guess or is not modelled:
+
+- How fast the motor starts and stops. The specification only has limits, and
+  here it takes the slowest start it allows: half the vibration in 50 ms. So a
+  click of 12 ms is weaker here than on a motor that is quicker than that.
+- How much the Kode Dot itself shakes in a hand: the g are those of the jig.
+- How hard the chip brakes the motor for each of its gains.
+- What the motor gives back is not taken off its current, which is the most it can be.
+- Its trigger and PWM pins are not modelled, since nothing on the board uses them.
+
+`wrong` says so when an app plays with the chip in standby, writes more
+samples than fit or when it is not playing, uses its memory without opening it,
+asks for a wave that is not there, or holds the motor with a steady voltage.
+
+## The screen, its touch and the buttons
+
+The CO5300, the CST820 and the TCA6408A are modelled whole, so kode-sdk, another
+library and an app that writes to them itself all see what a Kode Dot gives. What an
+app without kode-sdk has to do, here as there:
+
+- Give the screen its supply: P7 of the expander (0x20) driven high. Without it
+  the glass is dark.
+- Let go of GPIO7, the reset of the screen and of its touch. The touch answers
+  26 ms after, and has its registers at 100.
+- Put the window on the glass: columns 22 to 431, rows 0 to 501 (`2Ah`, `2Bh`).
+  The panel's memory is wider than the glass, and video goes through the window
+  too: left as it comes up, the picture is folded.
+- Wake it (`11h`), give it a brightness (`51h`; it comes up at 0) and turn it on
+  (`29h`). What it shows before anything is drawn is noise.
+
+A restart of the P4 resets neither the expander nor, by itself, the screen: the picture
+stays until something pulls GPIO7 low.
+
+The buttons are as measured on a Kode Dot: their contacts do not bounce, but the
+bottom one's line rings when it is let go after a third of a second or more, up and down some
+fifteen times in up to 7 ms. An app that reads the expander itself has to wait for
+it to stay still; kode-sdk does. Each release rings as the next of eight recorded ones,
+so a test is the same in every run. The left one was not
+measured. The expander's INT tells of the ringing up to 1 ms late, and of fewer changes than a real one.
+
+The touch is as measured too (`tools/touch_bench`), for its data sheet gives no
+registers. It reports each 15 ms, slower with a wider pulse of its INT. A slide is told
+once, 31 pixels from where it began. A click is told by the report after the finger goes, and
+after 330 ms if double clicks are on. A long press is told as a click. With two fingers there is
+no gesture, and the second is at `09h` to `0Ch`. The one measured also stopped answering
+twice in four minutes and lost its settings, for no reason found; this one never does.
+
+The pins that the Kode Dot leaves unconnected are in the models too, for another board: the
+expander's RESET and ADDR, the screen's tearing effect line and its QSPI interface.
+
+What an app asks of them that the real ones do not do, or that is not modelled,
+is said once in `wrong` and in a review. The notes at the top of each chip's file
+have every choice made where a data sheet does not say. Not modelled, or a guess:
+
+- What the panel answers to a read: the emulator gives zeros. The app is told if
+  it reads anything but its ID or its state.
+- The maker's own registers (pages of `FEh` other than 0), its current limit and
+  its sunlight mode, which change how the picture looks and not what it is.
+- Dimming, which is a jump here.
+
+## The sound
+
+The codec, an ES8311, is modelled whole, by its data sheet (Everest, revision 10)
+and its user guide, so it does the same for kode-sdk, for another library and for
+an app that writes its registers: power, clocks, formats, gains, volumes and their
+ramps, ALC and DRC, automute, high-pass filters, and what goes in each slot that
+the P4 reads. After it come the board's output filter (390 Hz) and the
+speaker, which resonates at 1.3 kHz: under it the sound falls away, as on
+the Kode Dot. The power is what the speaker takes, 352 mW at full scale:
+the board's resistors hold the amplifier there, under the speaker's 0.5 W, and no
+app gets a louder tone out of it.
+The amplifier is off until the C5 turns it on, as it starts, and an app that
+asks the C5 to turn it off is not heard; without the C5 (`--no-wifi`) it is
+always on. Before the codec is the microphone, with its noise.
+
+`wrong` says when an app sends or reads sound with the codec set in a way that
+gives none, or that the data sheet does not allow.
+
+What is not in the data sheets, and so is not modelled or is a guess:
+
+- What the case does to the sound, how much of the speaker reaches the
+  microphone (20 dB less, here), and how loud a sound has to be at your computer to
+  be as loud at the Kode Dot's microphone.
+- The equalizers: nobody publishes how their coefficients are written. The sound goes
+  through one as it is, and `wrong` says so.
+- The codec as master of the I2S clocks: esp-emu's P4 always is. `wrong` says so.
+- Whether the data has the format that the codec was told: esp-emu gives whole
+  samples and not the wires, so a left-justified one is not heard as noise.
+- The microphone's and the P4's own samples, where an app reads them together to
+  cancel the echo, come some 11 ms late with respect to what was sent.
+
 ## Adding a chip
 
 
@@ -743,7 +1026,7 @@ A chip is a file in `crates/kodedot-chips/src/`: a `Chip` with its
 address and `reset`/`read`/`write`, pure logic with no I/O, tested on the
 Mac (`crates/kodedot-chips/tests/models.rs`). Model its data sheet and not only
 what kode-sdk's driver does with it, since an app may bring another library or its
-own code: `ktd2026.rs` is the example. Where the data sheet does not say, write down
+own code: `ktd2026.rs` and `es8311.rs` are the examples. Where the data sheet does not say, write down
 what you chose, and tell with `Event::Odd` when an app gets there. Add it to the `Board`; if the page has to see or
 drive it, give it an `Event` and a frame type in `crates/kodedot-board/src/proto.rs`.
 

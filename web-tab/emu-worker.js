@@ -33,7 +33,7 @@ let sdIn = false;
 let j3 = [];             // what is plugged in: [{name, kind, pins: {PIN: pos}}]
 let state = 'off', detail = '';
 let battery = { percent: 80, usb: true };
-let nfc = null, rfid = null; // what is held to the antennas, as the page last said
+let held = {}; // what is held to the antennas, as the page last said it
 let mic = false;
 // The USB cable, as the page last left it: plugged in again after a boot, as
 // kode-emu's computer keeps it across the Kode Dot's restarts.
@@ -110,7 +110,12 @@ function boardOut() {
     const p = kd.kd_json_ptr();
     const text = new TextDecoder().decode(mem().slice(p, p + n));
     kd.kd_json_clear();
-    for (const l of text.split('\n')) if (l) json(JSON.parse(l));
+    for (const l of text.split('\n')) {
+      if (!l) continue;
+      const said = JSON.parse(l);
+      if (said.battery) battery = said.battery; // it charges and empties by itself
+      json(said);
+    }
   }
   n = kd.kd_pins_len();
   if (n) {
@@ -121,6 +126,7 @@ function boardOut() {
   }
   // Not here: this runs inside the pump's drain, which still holds the emulator.
   if (kd.kd_power_off()) setTimeout(powerOff, 0);
+  if (kd.kd_power_cycle()) setTimeout(() => emu?.restart(), 0);
 }
 
 // ---- LEDs on J3: kode-emu reads their pins itself (bridge.rs Output) ---------
@@ -316,8 +322,7 @@ async function boot(flash = baseFlash) {
     if (!ok) { await stop(); setState('crashed', 'the board or a part did not attach'); return; }
     // What is held to the antennas and the battery, as the page last set them.
     applyBattery();
-    if (nfc) setNfc(nfc, false);
-    if (rfid) setRfid(rfid, false);
+    hold(held);
     setState('running');
     // The page's clock, the parts' states and screens, at most every 50 ms.
     // Run from the pump's own loop, after each batch: in WebKit the loop's
@@ -372,31 +377,14 @@ function usbCommand(c) {
 
 // ---- What is held to the antennas ---------------------------------------------
 
-function setNfc(n, echo = true) {
-  nfc = n;
-  if (kd) {
-    if (!n) kd.kd_nfc_clear();
-    else {
-      const uid = enc.encode(n.uid ?? ''), text = enc.encode(n.text ?? '');
-      const both = new Uint8Array(uid.length + text.length); both.set(uid); both.set(text, uid.length);
-      give(both);
-      if (!kd.kd_nfc(uid.length, text.length)) { line("[kode-emu] NFC: a tag's UID is 4 or 7 bytes, in hex"); nfc = null; return; }
-    }
-  }
-  if (echo) json({ nfc: n ?? null });
-}
-
-function setRfid(hex, echo = true) {
-  rfid = hex;
-  if (kd) {
-    if (!hex) kd.kd_rfid_clear();
-    else {
-      const b = enc.encode(hex); give(b);
-      if (!kd.kd_rfid(b.length)) { line(`[kode-emu] RFID: "${hex}" is not an EM4100 ID (10 hex digits)`); rfid = null; return; }
-    }
-  }
-  const id = hex ? hex.replace(/[ :-]/g, '').toUpperCase() : null;
-  if (echo) json({ rfid: { em4100: id } });
+// As the board's own code reads them (kodedot-board's near.rs), which says back what is there.
+function hold(j) {
+  held = { ...held, ...j };
+  if (!kd) return json(j);
+  const b = enc.encode(JSON.stringify(j));
+  give(b);
+  kd.kd_hold(b.length);
+  boardOut();
 }
 
 // ---- kodeOS's mailbox ----------------------------------------------------------
@@ -457,8 +445,7 @@ async function fromJson(j) {
     }
   }
   if (j.part && parts[j.part.name]) parts[j.part.name].worker.postMessage({ type: 'input', kind: String(j.part.input) });
-  if ('nfc' in j) setNfc(j.nfc);
-  if (j.rfid && 'em4100' in j.rfid) setRfid(j.rfid.em4100);
+  for (const k of ['nfc', 'rfid']) if (k in j) hold({ [k]: j[k] });
   if ('sd' in j) {
     const want = !!j.sd && !!sdImage;
     if (want !== sdIn) setCard(want);
@@ -482,14 +469,10 @@ async function fromJson(j) {
     if (c5) c5.postMessage({ type: 'ble', cmd: j.ble });
     else line('[kode-emu] BLE: there is no Bluetooth phone: the C5 is not running');
   }
-  if (j.ir?.nec) {
-    const { addr, cmd } = j.ir.nec;
-    const hex4 = (v) => '0x' + Number(v).toString(16).padStart(4, '0');
+  if (j.ir) {
+    const { nec, signal = `nec ${nec?.addr} ${nec?.cmd}`, metres = 1 } = j.ir;
     if (!c5) line('[kode-emu] IR in: the infrared is on the C5, which is not running');
-    else if (Number.isInteger(addr) && Number.isInteger(cmd) && addr >= 0 && addr < 65536 && cmd >= 0 && cmd < 65536) {
-      c5.postMessage({ type: 'ir', addr, cmd });
-      line(`[kode-emu] IR in: NEC addr=${hex4(addr)} cmd=${hex4(cmd)}`);
-    }
+    else c5.postMessage({ type: 'ir', signal, metres });
   }
   if (j.power === 'on' && state !== 'running') await boot();
   if (j.power === 'reset' && emu) { emu.restart(); }

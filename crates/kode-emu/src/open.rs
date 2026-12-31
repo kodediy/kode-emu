@@ -77,6 +77,18 @@ impl Opened {
         build.parent().filter(|p| made && p.join("CMakeLists.txt").is_file()).map(Path::to_path_buf)
     }
 
+    /// The app in @bin with its code, if it is still where it was built, and nothing read of it.
+    pub fn built(bin: &Path) -> Option<Value> {
+        let bin = bin.canonicalize().ok()?;
+        if let Some(root) = bin.ancestors().find(|p| KodeProject::is(p)) {
+            return Some(
+                json!({"title": name(&bin), "kind": "project", "path": root, "app": bin, "code": root.join("firmware")}),
+            );
+        }
+        let by_itself = Opened { kode: None, title: name(&bin), notes: vec![], details: vec![], app: Some(bin) };
+        Some(by_itself.about())
+    }
+
     /// What it is, for a page: see `GET /api/open`.
     pub fn about(&self) -> Value {
         let mut about = match &self.kode {

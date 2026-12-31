@@ -8,7 +8,7 @@
 
 pub const MAGIC: &[u8; 2] = b"KD";
 pub const HEADER: usize = 7;
-pub const MAX_LEN: usize = 600_000;
+pub const MAX_LEN: usize = 700_000;
 
 // 0x01, 0x12, 0x84 and 0x88 were kemu's (HELLO, FB_PACKED, CONSOLE_IN,
 // TIME), which is gone: the numbers stay taken.
@@ -17,6 +17,8 @@ pub const PANEL: u8 = 0x11;
 /// Three u16 LE: the current through the LED's red, green and blue die, in
 /// microamperes (24 000 at most).
 pub const LED: u8 = 0x20;
+/// strength u8, ms u16 LE: how much the motor vibrates, 100 at the voltage it
+/// is rated for (it can be driven harder), and for how long that is good.
 pub const HAPTIC: u8 = 0x21;
 /// rate u32, ch u8, then s16le: the speaker, kode-emu to the page.
 pub const PCM_OUT: u8 = 0x30;
@@ -42,6 +44,9 @@ pub const MOTION: u8 = 0x8D;
 /// A picture for a camera part on J3, page to kode-emu: the part's name's
 /// length u8, its name, then the picture (a JPEG: the page's webcam).
 pub const PICTURE: u8 = 0x8E;
+/// what u8, of what u8, how many u8: something done with the board, as
+/// kodedot-chips' Move::of reads it.
+pub const MOVE: u8 = 0x8F;
 
 /// ep u8 (the address, direction bit included), then one whole IN transfer
 /// the app armed: what the Kode Dot sends the computer.

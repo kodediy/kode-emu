@@ -1,7 +1,9 @@
 """A stand-in for esp-emu running a Kode Dot's board binary: the same flags, a console.
 
 Its console is the USB-Serial/JTAG's, esp-emu's stdin and stdout: bytes on
-stdin are taken as they come. "crash" dies like a panic, "spam N" prints N
+stdin are taken as they come. "crash" dies like a panic, "fault" as
+esp-emu does with the app's ELF (it says where), "keep N" keeps N bytes
+that "heap diff" then tells of, "spam N" prints N
 long lines, "reboot" boots again as a panic's reboot does, "poweroff" asks
 the charger to cut the battery (BQ25896 BATFET_DIS, which powers the board
 off only with no USB in), "flood N" sends N whole screens over DSI, "count N"
@@ -28,7 +30,7 @@ format (48 kHz, 2 slots, 16 bits) and N frames of 1000 left, -1 right;
 every 10 ms; "i2sstat" prints "i2s_in frames F peak P", what the chips fed
 the receiver and its left slot's loudest sample. Every boot with the chips
 attached tells them of the reset (ChipReset), and paints the panel over DSI:
-its format, sleep out and display on, and a white 2x2 square at (0,0).
+its window, sleep out, display on, its format, and a white 2x2 square at (0,0).
 --control-tcp answers "ping" and "reset" with "ok"; a reset prints
 "fake: reset" and boots kodeOS again, as the board does. Its
 "read-region OFFSET LENGTH FILE" reads the flash's partition table (the
@@ -41,7 +43,8 @@ kodeOS, a boot that finds an app image in app_pending adopts it ("... adopted
 from the mailbox") and boots it.
 With --chip esp32c5 it is the C5 instead: it listens on the socket its
 --hosted bridge:slave:PATH names (as esp-emu's slave does, for the P4 to
-connect to), prints "fake c5: up" and waits to be stopped; its launches
+connect to), turns the speaker's amplifier on (its IO4) for whoever takes its
+--cosim-tcp, prints "fake c5: up" and waits to be stopped; its launches
 are lines in $FAKE_LAUNCH_LOG.c5.
 Each launch appends a line to $FAKE_LAUNCH_LOG. It exits once the chips'
 client has gone, unless $FAKE_OUTLIVE_UART (then it runs on, as esp-emu
@@ -60,11 +63,21 @@ import kd
 
 
 async def c5(args) -> int:
-    """The C5's esp-emu: its SDIO socket open, nothing on it."""
+    """The C5's esp-emu: its SDIO socket open, nothing on it, and its IO4 high."""
+    async def on_pins(r, w):
+        await r.readexactly(struct.unpack("<I", await r.readexactly(4))[0])        # Register
+        for msg in b"\x2a\x0d\x08\x01\x12\x07esp32c5\x28\x01", b"\x1a\x04\x08\x04\x10\x01":  # its ack, GpioLevel
+            frame = struct.pack("<H", 6) + b"@tcp:1" + msg
+            w.write(struct.pack("<I", len(frame)) + frame)
+        await w.drain()
+        await r.read()
+
+    host, port = args[args.index("--cosim-tcp") + 1].rsplit(":", 1)
+    pins = await asyncio.start_server(on_pins, host, int(port))
     path = args[args.index("--hosted") + 1].removeprefix("bridge:slave:")
     server = await asyncio.start_unix_server(lambda r, w: None, path)
     print("fake c5: up", flush=True)
-    async with server:
+    async with server, pins:
         await asyncio.sleep(3600)
     return 0
 
@@ -132,12 +145,14 @@ async def main() -> int:
             print("I (700) kcli console up", flush=True)
         if chips["writer"] is None:
             return
-        to_chips(ld(9, b""))                                   # ChipReset
+        to_chips(ld(9, vf(1, (1 << 55) - 1)))                  # ChipReset, every pin released
         paint()
         await chips["writer"].drain()
 
     if "--control-tcp" in args:
         chost, cport = args[args.index("--control-tcp") + 1].rsplit(":", 1)
+
+        kept = []
 
         async def on_control(creader, cwriter):
             while line := await creader.readline():
@@ -156,6 +171,17 @@ async def main() -> int:
                         data = f.read()
                     written[int(rest[0], 0)] = data
                     print(f"fake: write-region 0x{int(rest[0], 0):x} {len(data)}", flush=True)
+                elif cmd == "sd" and rest[-1].endswith(",cs=42"):   # the card on SPI, before the boot
+                    print(f"fake: sd {' '.join(rest)}", flush=True)
+                elif cmd == "heap" and "--heap-trace" in args and "--elf" in args:
+                    if rest == ["mark"]:
+                        kept.clear()
+                    else:
+                        print(f"Heap diff: {len(kept)} blocks live, {sum(kept)} bytes since the mark")
+                        print("     BYTES   BLOCKS  ALLOCATED AT", flush=True)
+                        if kept:
+                            print(f"{sum(kept):10} {len(kept):8}  valloc (heap.c:24) < save_note < app_main", flush=True)
+                        answer = f"ok leaked={sum(kept)} blocks={len(kept)}"
                 elif cmd not in ("ping", "reset"):
                     answer = f"err: unknown command {cmd}"
                 cwriter.write(f"{answer}\n".encode())
@@ -236,11 +262,15 @@ async def main() -> int:
         return out
 
     def paint():
-        """The panel over DSI: its format (410x502 RGB565), sleep out, display
-        on, and two rows whose first two pixels are white."""
+        """The panel's supply (the expander's P7), and over DSI its window on
+        the glass, sleep out, display on, its format (410x502 RGB565) and two
+        rows whose first two pixels are white."""
+        now = sim_ns()
+        to_chips(vf(1, now) + ld(7, ld(2, vf(2, 0x20) + ld(3, b"\x03\x7f"))))
         to_chips(ld(36, ld(2, vf(1, 1) + vf(2, 410) + vf(3, 502) + vf(4, 1))))
-        for dcs in (0x11, 0x29):
-            to_chips(ld(36, ld(1, vf(1, 0x05) + ld(2, bytes([dcs, 0])))))
+        for ms, dt, dcs in ((0, 0x39, (0x2A, 0, 22, 1, 0xAF)), (0, 0x39, (0x2B, 0, 0, 1, 0xF5)),
+                            (0, 0x05, (0x11, 0)), (20, 0x05, (0x29, 0))):
+            to_chips(vf(1, now + ms * 1_000_000) + ld(36, ld(1, vf(1, dt) + ld(2, bytes(dcs)))))
         rows = bytearray(410 * 2 * 2)
         for y in range(2):
             rows[y * 820:y * 820 + 4] = b"\xff\xff\xff\xff"
@@ -264,7 +294,7 @@ async def main() -> int:
         done = loop.create_future()
         chips["waiting"][cid] = done
         t = vf(2, addr) + ld(3, bytes(write)) + vf(4, n)
-        to_chips(vf(1, int(loop.time() * 1e9)) + ld(7, vf(1, cid) + ld(2, t)))
+        to_chips(vf(1, sim_ns()) + ld(7, vf(1, cid) + ld(2, t)))
         await chips["writer"].drain()
         ack, data = await asyncio.wait_for(done, 5)
         return data if ack else None
@@ -281,12 +311,48 @@ async def main() -> int:
             if held >= 0.6 and mode[0] != "kodeos":
                 await go("kodeos")
 
+    async def message(creader):
+        head = await creader.readexactly(4)
+        return fields(await creader.readexactly(struct.unpack("<I", head)[0]))
+
+    async def on_usb_device(creader, cwriter):
+        """Something plugged into the USB-C (esp-emu 1.7.0): the firmware's
+        host asks what it is, gives it an address and sets it up."""
+        def send(msg):
+            frame = struct.pack("<H", 6) + b"@tcp:2" + msg
+            cwriter.write(struct.pack("<I", len(frame)) + frame)
+
+        async def ask(token, address, endpoint, setup=b""):
+            t = vf(1, token) + vf(2, address) + vf(3, endpoint) + vf(6, 64)
+            send(vf(1, sim_ns()) + ld(55, t + (ld(4, setup) if setup else b"")))
+            while 56 not in (m := await message(creader)):
+                pass
+            r = fields(m[56])
+            assert r[1] == token
+            return r
+
+        send(ld(5, vf(1, 1) + ld(2, b"esp32p4") + vf(3, 55) + vf(5, 1)))
+        send(ld(54, vf(1, 1) + vf(2, 1)))                 # UsbPort: on, one reset
+        await ask(1, 0, 0x00, bytes([0x80, 6, 0, 1, 0, 0, 18, 0]))
+        d = bytes((await ask(2, 0, 0x80))[3])
+        await ask(3, 0, 0x00, bytes([0, 5, 1, 0, 0, 0, 0, 0]))
+        await ask(4, 0, 0x80)
+        await ask(5, 1, 0x00, bytes([0, 9, 1, 0, 0, 0, 0, 0]))
+        await ask(6, 1, 0x80)
+        print(f"fake: found {d[8] | d[9] << 8:04x}:{d[10] | d[11] << 8:04x}", flush=True)
+        try:
+            while True:
+                await message(creader)
+        finally:
+            print("fake: unplugged", flush=True)
+
     async def on_chips(creader, cwriter):
-        chips["writer"] = cwriter
         while True:
-            head = await creader.readexactly(4) if True else b""
-            msg = await creader.readexactly(struct.unpack("<I", head)[0])
-            m = fields(msg)
+            m = await message(creader)
+            if 4 in m and any(29 in fields(c) for c in repeated(m[4], 3)):
+                await on_usb_device(creader, cwriter)
+            if 4 in m:
+                chips["writer"] = cwriter
             if 4 in m:                                    # Register
                 print("fake: chips registered", flush=True)
                 for c in repeated(m[4], 3):               # Register.claims
@@ -334,6 +400,8 @@ async def main() -> int:
         try:
             await on_chips(creader, cwriter)
         except (asyncio.IncompleteReadError, ConnectionError):
+            if chips["writer"] not in (None, cwriter):    # what was in the USB-C
+                return
             chips["writer"] = None
         if not gone.done():
             gone.set_result(None)
@@ -461,6 +529,12 @@ async def main() -> int:
             if line == "crash":
                 print("Guru Meditation Error: Core 0 panic'ed", flush=True)
                 os._exit(1)     # now: asyncio.run would wait for the thread reading stdin
+            if line == "fault":
+                print("Firmware abort: Load access fault\nCPU fault at PC=0x4000D610 after 7343963 cycles\nBacktrace:\n"
+                      "  #0  0x4000d610 in why () at main/main.c:26", flush=True)
+                os._exit(1)
+            if line.startswith("keep "):
+                kept.append(int(line.split()[1]))
             if line == "poweroff":                         # the BQ25896's BATFET_DIS
                 loop.create_task(i2c(0x6B, [0x09, 0x20], 0))
             elif line.startswith("play ") and chips["writer"]:   # N frames to the speaker
@@ -484,6 +558,7 @@ async def main() -> int:
                     loop.create_task(heartbeat())
             elif line == "i2sstat":
                 print(f"i2s_in frames {i2s['frames']} peak {i2s['peak']}", flush=True)
+                i2s["peak"] = 0                           # the next one's is since this
             elif line.startswith("spam "):                   # N console lines, as fast as they go
                 for i in range(int(line.split()[1])):
                     print(f"spam {i} {'x' * 100}")

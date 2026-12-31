@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
-use kodedot_chips::{Battery, Motion};
+use kodedot_chips::{Battery, Motion, Move};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::process::Command;
@@ -133,6 +133,7 @@ pub fn home() -> PathBuf {
 }
 
 /// Is `exe` on PATH?
+#[cfg(test)]
 pub fn which(exe: &str) -> bool {
     std::env::var_os("PATH").map(|p| std::env::split_paths(&p).any(|d| d.join(exe).is_file())).unwrap_or(false)
 }
@@ -233,10 +234,21 @@ pub struct Launch {
     pub outputs: Vec<u8>,
     /// What kode-emu's own sensors put on J3.
     pub sensed: crate::parts::Sensed,
+    /// What is measured of the app meanwhile; it needs its ELF.
+    pub measured: Measured,
+}
+
+/// What esp-emu follows of the app as it runs ([`crate::measure`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Measured {
+    /// Each block of memory, for [`Emu::control`]'s `heap mark` and `heap diff`.
+    pub memory: bool,
+    /// The processor's time, into this file as it stops.
+    pub processor: Option<PathBuf>,
 }
 
 /// What the page changes on the board itself, for its chips.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub enum Input {
     /// BTN_* bits.
     Buttons(u8),
@@ -244,21 +256,26 @@ pub enum Input {
         pressed: bool,
         x: u16,
         y: u16,
+        second: Option<(u16, u16)>,
     },
     Battery(Battery),
     /// What the Mac's microphone heard: mono i16 LE at the receiver's rate.
     Mic(Vec<u8>),
     /// What the IMU and the magnetometer measure.
     Motion(Motion),
-    /// The 125 kHz card held to the antenna: its EM4100 ID, or none.
-    Rfid(Option<[u8; 5]>),
-    /// The NFC tag held to the antenna, or none.
-    Nfc(Option<crate::nfc::Tag>),
+    /// Something done with the board: a knock, some steps.
+    Move(Move),
+    /// What is held to the 125 kHz antenna.
+    Rfid(kodedot_board::rfid::Front),
+    /// What is held to the NFC antenna.
+    Nfc(kodedot_board::Near),
 }
 
 /// One running esp-emu: its process, its console, its control port and the
 /// board's chips beside it.
 pub struct Emu {
+    /// Its `--cosim-tcp`: what is plugged into the USB-C joins there.
+    pub cosim: String,
     pid: i32,
     control: String,
     /// The board's inputs, applied in order on a thread of their own: the
@@ -285,6 +302,8 @@ struct C5 {
     exit: watch::Receiver<Option<i32>>,
     /// Its `--cosim-tcp`: the infrared's pins.
     cosim: String,
+    /// Its `--gdb`, where its registers are read.
+    registers: std::net::SocketAddr,
     /// The socket and the run's flash.
     scratch: Vec<PathBuf>,
 }
@@ -322,14 +341,27 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
     // The infrared, in front of the C5 from its start: what an app sends
     // comes back as frames, and a remote's can be played into it.
     let ir: Arc<OnceLock<crate::ir::Ir>> = Arc::new(OnceLock::new());
+    let clock: Arc<OnceLock<chips::Handle>> = Arc::new(OnceLock::new());
+    // The C5 turns the speaker's amplifier on; with no C5, it is on.
+    let amp = Arc::new(Mutex::new(c5.is_none()));
     if let Some(c5) = &c5 {
-        let (cosim, ir, tx) = (c5.cosim.clone(), ir.clone(), ev_tx.clone());
+        let (cosim, registers, ir, tx) = (c5.cosim.clone(), c5.registers, ir.clone(), ev_tx.clone());
+        let (amp, board) = (amp.clone(), clock.clone());
         tokio::task::spawn_blocking(move || {
             let sink: crate::ir::Sink = Arc::new(move |frame| {
                 let _ = tx.send(chips::Out::Ir(frame));
             });
-            if let Ok(i) = crate::ir::Ir::attach(&cosim, sink) {
-                let _ = ir.set(i);
+            let turn = Arc::new(move |on| {
+                let mut amp = amp.lock().unwrap_or_else(PoisonError::into_inner);
+                *amp = on;
+                if let Some(b) = board.get() {
+                    b.set_amp(on);
+                }
+            });
+            let turned = turn.clone();
+            match crate::ir::Ir::attach(&cosim, registers, sink, Box::new(move |on| turned(on))) {
+                Ok(i) => drop(ir.set(i)),
+                Err(_) => turn(true), // nobody to say how the amplifier is
             }
         });
     }
@@ -339,6 +371,12 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
     cmd.args(["--chip", "esp32p4"]).arg("--firmware").arg(&cfg.firmware);
     if let Some(elf) = &cfg.elf {
         cmd.arg("--elf").arg(elf);
+        if cfg.measured.memory {
+            cmd.arg("--heap-trace");
+        }
+        if let Some(file) = &cfg.measured.processor {
+            cmd.arg("--trace").arg(file);
+        }
     }
     cmd.args(["--psram-size", PSRAM])
         .args(["--control-tcp", &control])
@@ -349,7 +387,7 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
         // The Kode Dot's console is its USB-Serial/JTAG.
         .args(["--console", "usb-jtag"]);
     if let Some(sd) = &cfg.sd {
-        cmd.arg("--sd").arg(sd_arg(sd));
+        cmd.arg("--sd").arg(format!("{},{}", sd.display(), CARD_WAYS[0].1));
     }
     if let Some(board) = &cfg.board {
         cmd.arg("--cosim-board").arg(board);
@@ -378,7 +416,6 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
     drop(cmd); // our copies of the pipe's write end, or its reader never sees EOF
     let pid = child.id().unwrap_or(0) as i32;
     LIVE.lock().unwrap_or_else(PoisonError::into_inner).push(pid);
-    let clock: Arc<OnceLock<chips::Handle>> = Arc::new(OnceLock::new());
     let stdin = child.stdin.take().map(|mut w| {
         let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
         // Whole: esp-emu holds what the RX FIFO has no room for and hands it
@@ -430,6 +467,7 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
 
     let emu_stub = Emu {
         pid,
+        cosim: cosim.clone(),
         control: control.clone(),
         inputs: Mutex::new(None),
         clock: clock.clone(),
@@ -464,11 +502,23 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
         Ok(Err(e)) => return fail(emu_stub, chips_failed(&e.to_string())).await,
         Err(_) => return fail(emu_stub, chips_failed("no answer")).await,
     };
-    let _ = emu_stub.clock.set(attached.board());
+    {
+        // …and as the C5 has had it since before there was a board to tell.
+        let amp = amp.lock().unwrap_or_else(PoisonError::into_inner);
+        attached.board().set_amp(*amp);
+        let _ = emu_stub.clock.set(attached.board());
+    }
     let board = attached.board();
     std::thread::spawn(move || {
         let _ = attached.run(); // until esp-emu goes
     });
+    if let Some(sd) = &cfg.sd {
+        // `--sd` takes one way to the card: the other goes in here.
+        let spi = format!("sd insert {},{}", sd.display(), CARD_WAYS[1].1);
+        if let Err(e) = emu_stub.control(&spi, Duration::from_secs(5)).await {
+            return fail(emu_stub, format!("esp-emu did not take the microSD card on SPI: {e}")).await;
+        }
+    }
     if let Err(e) = emu_stub.reset().await {
         return fail(emu_stub, format!("esp-emu did not reset with the chips attached: {e}")).await;
     }
@@ -477,19 +527,20 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
         for i in in_rx {
             let _ = match i {
                 Input::Buttons(m) => board.set_buttons(m),
-                Input::Touch { pressed, x, y } => board.set_touch(pressed, x, y),
+                Input::Touch { pressed, x, y, second } => board.set_fingers(pressed.then_some((x, y)), second),
                 Input::Battery(b) => board.set_battery(b),
                 Input::Mic(pcm) => {
                     board.heard(&pcm);
                     Ok(())
                 }
                 Input::Motion(m) => board.set_motion(m),
+                Input::Move(m) => board.make(m),
                 Input::Rfid(card) => {
-                    board.set_rfid_card(card);
+                    board.set_rfid(card);
                     Ok(())
                 }
                 Input::Nfc(tag) => {
-                    board.set_nfc_tag(tag);
+                    board.set_nfc(tag);
                     Ok(())
                 }
             };
@@ -530,10 +581,11 @@ fn sleep_to_the_microsecond(cmd: &mut Command) {
     let _ = cmd;
 }
 
-/// `--sd`: the image in the Kode Dot's slot, SDMMC slot 0.
-pub fn sd_arg(image: &std::path::Path) -> String {
-    format!("{},slot=0", image.display())
-}
+/// The two ways an app can reach the card in the Kode Dot's slot, by the same
+/// pins: SDMMC slot 0, with four data lines or one, and SPI, with the card's D3
+/// (GPIO42) as its chip select. To esp-emu they are two cards; here, both with
+/// the one image: an app uses one at a time, and finds what it wrote by the other.
+const CARD_WAYS: [(&str, &str); 2] = [("slot", "slot=0"), ("cs", "cs=42")];
 
 /// Where the C5's socket and run flash go: short, as a Unix socket's path
 /// must be (104 bytes on the Mac), and this run's alone.
@@ -592,9 +644,14 @@ async fn start_c5(exe: &std::path::Path, cfg: &Launch, ble_port: Option<u16>) ->
     let log2 = log.try_clone().map_err(|e| e.to_string())?;
     let cosim_socket = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
     let cosim = cosim_socket.local_addr().map_err(|e| e.to_string())?.to_string();
+    let registers_socket = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+    let registers = registers_socket.local_addr().map_err(|e| e.to_string())?;
     let mut cmd = Command::new(exe);
     cmd.args(["--chip", "esp32c5"]).arg("--firmware").arg(&flash).arg("--elf").arg(&img.elf);
     cmd.args(["--cosim-tcp", &cosim]);
+    // esp-emu takes no address for it, and it is open to the network. It serves
+    // one at a time, though: kode-emu is on it at once, and stays.
+    cmd.args(["--gdb", &registers.port().to_string()]);
     cmd.arg("--hosted").arg(format!("bridge:slave:{}", sock.display()));
     cmd.args(["--net", &net_arg(&cfg.forwards, cfg.restrict)]);
     cmd.args(["--wifi-ssid", crate::c5::SSID, "--wifi-password", ""]);
@@ -606,7 +663,7 @@ async fn start_c5(exe: &std::path::Path, cfg: &Launch, ble_port: Option<u16>) ->
         cmd.arg("--save-state");
     }
     cmd.stdin(Stdio::null()).stdout(log).stderr(log2).kill_on_drop(true);
-    drop(cosim_socket);
+    drop((cosim_socket, registers_socket));
     let mut child = cmd.spawn().map_err(|e| format!("could not start the C5's {}: {e}", exe.display()))?;
     let pid = child.id().unwrap_or(0) as i32;
     LIVE.lock().unwrap_or_else(PoisonError::into_inner).push(pid);
@@ -623,7 +680,7 @@ async fn start_c5(exe: &std::path::Path, cfg: &Launch, ble_port: Option<u16>) ->
     if kept.is_none() {
         scratch.push(run);
     }
-    let c5 = C5 { pid, exit, cosim, scratch };
+    let c5 = C5 { pid, exit, cosim, registers, scratch };
     let deadline = tokio::time::Instant::now() + C5_WAIT;
     while !sock.exists() {
         let exited = *c5.exit.borrow();
@@ -688,6 +745,19 @@ impl Emu {
         self.control("reset", Duration::from_secs(5)).await.map(|_| ())
     }
 
+    /// The microSD card with this image goes into the slot while it runs, or
+    /// with None comes out.
+    pub async fn put_card(&self, image: Option<&std::path::Path>) -> io::Result<()> {
+        for (way, at) in CARD_WAYS {
+            let cmd = match image {
+                Some(image) => format!("sd insert {},{at}", image.display()),
+                None => format!("sd eject {way}"),
+            };
+            self.control(&cmd, Duration::from_secs(5)).await?;
+        }
+        Ok(())
+    }
+
     /// A transfer for the USB host's port ([`crate::usblink`]), once the
     /// chips are attached.
     pub fn usb_transfer(&self, t: &cosim::UsbTransfer) {
@@ -698,8 +768,6 @@ impl Emu {
 
     /// The emulated time, in ns since the chip's last reset, as the board's
     /// chips last heard it; 0 before they are attached.
-    /// A remote's NEC frame into the infrared receiver, as one pointed at
-    /// the Kode Dot gives it.
     /// One of the page's commands to the Bluetooth phone.
     pub fn ble_command(&self, c: &serde_json::Value) -> Result<(), String> {
         match &self.phone {
@@ -711,9 +779,13 @@ impl Emu {
         }
     }
 
-    pub fn ir_send_nec(&self, addr: u16, cmd: u16) -> Result<(), String> {
+    /// Somebody so many metres in front of the Kode Dot sends these signals.
+    pub fn ir_play(&self, signals: Vec<crate::ir::Signal>, metres: f64) -> Result<(), String> {
         match self.ir.get() {
-            Some(ir) => ir.send_nec(addr, cmd).map_err(|e| e.to_string()),
+            Some(ir) => {
+                ir.play(signals, metres);
+                Ok(())
+            }
             None => Err("the infrared is on the C5, and there is no C5 (--no-wifi), or it is not up yet".into()),
         }
     }
@@ -786,6 +858,7 @@ mod tests {
         let (_tx, gone) = watch::channel(None);
         Emu {
             pid: 0,
+            cosim: String::new(),
             control,
             inputs: Mutex::new(None),
             clock: Arc::new(OnceLock::new()),

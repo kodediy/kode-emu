@@ -546,14 +546,21 @@ What is done to it:
 | step | what it does |
 |---|---|
 | `{"button": "top", "hold_ms": 150}` | a button: top, bottom, left, right, up, down |
-| `{"tap": [205, 251]}` | a finger on the 410 × 502 screen |
+| `{"tap": [205, 251], "hold_ms": 100}` | a finger on the 410 × 502 screen |
+| `{"slide": [[60, 250], [350, 250]], "ms": 300}` | a finger that goes from a place to another, and `"second": [[60, 400], [350, 400]]` another one with it |
 | `{"tilt": [30, 0]}` | the Kode Dot held at a pitch and a roll, in degrees, as its motion sensor feels it |
+| `{"battery": {"percent": 10, "usb": false, "temp_c": 40}}` | the battery so, with the USB cable in or out; what is not said stays. From there it charges and empties by itself |
+| `{"knock": "back", "times": 2}` | knocks on its glass, back, left, right, top or bottom, four a second: a tap, or a double one, for an app that has the motion sensor find them |
+| `{"walk": 12}` | so many steps with it in the hand, two a second, while the test goes on |
 | `{"part": "knob", "input": "set:position=80"}` | a hand on a part: see the table of parts |
 | `{"hand": "cube1", "to_mm": [0, 50, 80], "for_s": 1}` | a hand takes a thing of the table there, and lets it go |
 | `{"put": "post", "to_mm": [90, -172], "turn_deg": 0}` | a loose thing of the table there at once, still, and as it stood at the start; a third number is its height |
-| `{"nfc": {"uid": "04a1b2c3", "text": "hello"}}` | an NFC tag on the Kode Dot; `null` takes it away |
-| `{"rfid": {"em4100": "0123456789"}}` | a 125 kHz card on it; `null` takes it away |
-| `{"ir": {"nec": {"addr": 4, "cmd": 8}}}` | a remote control pointed at it |
+| `{"nfc": {"uid": "04a1b2c3", "text": "hello"}}` | an NFC tag on the Kode Dot, of the `"kind"` you want, or `{"phone": true}` ([all of them](GUIDE.md#an-nfc-tag)); `null` takes it away |
+| `{"rfid": {"em4100": "0123456789"}}` | a 125 kHz card on it, a blank one, a reader or any signal ([all of them](GUIDE.md#a-125-khz-card)); `null` takes it away |
+| `{"usb_c": {"plug": "keyboard", "own_power": true}}` | something in the USB-C, for an app that is the USB host: `keyboard`, `mouse`, `drive` or `serial`. Without `own_power` it stays off, since the USB-C gives no 5 V; `null` takes it out |
+| `{"usb_c": {"type": "hello"}}` | typed on that keyboard; `{"move": [20, 0], "buttons": 1, "wheel": 0}` moves the mouse, `{"send": "text"}` comes in by the serial port |
+| `{"ir": {"nec": {"addr": 4, "cmd": 8}}}` | a remote control pointed at it, from 1 m or its `"metres"` |
+| `{"ir": {"signal": "raw 40000 2400 600 1200", "metres": 3}}` | any other infrared signal: the carrier in Hz and the microseconds on, off, on..., `nec 4 8`, or a Pronto code |
 | `{"console": "text"}` | a line typed at its console |
 | `{"wait": 2}` | seconds go by |
 
@@ -563,6 +570,7 @@ What is checked. The test ends at the first check that fails:
 |---|---|
 | `{"expect": {...}, "timeout_s": 10, "for_s": 0}` | it is so before `timeout_s`, and stays so for `for_s` on end |
 | `{"expect_console": "regex", "timeout_s": 10}` | the app has said it, or does before then; the emulator's own lines do not count |
+| `{"memory": "left", "most_bytes": 0, "timeout_s": 5}` | the app has given back all but that of the memory it has asked for since a step `{"memory": "mark"}` |
 
 - `"body"`: `x_mm`, `y_mm`, `z_mm` (its place), `moved_mm` (how far from where
   it was as the test began), `tilt_deg` (how far it leans from how it stood as
@@ -585,6 +593,29 @@ What is checked. The test ends at the first check that fails:
   has taken for 5 ms or more since the Kode Dot was turned on. So
   `{"expect": {"dot": "led", "most_mA": {"below": 10}}}` at the end says that
   the app never went over 10 mA, whatever library it uses.
+- `"dot": "battery"`: `percent`, `usb`, `temp_c`, `mV`, `mA` (into the battery; out of
+  it, below 0), `charging` and `five_volts` (whether J3 has them). `mA` counts a board
+  that does nothing, and the motors and servos: not the screen, the sound nor the radio.
+- `"dot": "haptic"`: its vibration motor: `on` (it is being driven), the voltage
+  on it now, `V`, its current, `mA`, and how much it vibrates, `vibration_g`,
+  all rms; `most_V` and `most_g` since the Kode Dot was turned on, and `buzzes`,
+  how many times it was driven. `{"expect": {"dot": "haptic", "buzzes":
+  {"above": 0}}}` says that the app has made it vibrate. The motor is
+  rated for 1.8 V, 1.9 at most, and gives 1 g there.
+- `"dot": "speaker"`: whether it is `on`, that is, sounds; whether its
+  `amplifier` is on; `level_dB`, under
+  the loudest tone there is; `mW`, the power it takes, and `most_mW`, the most it took
+  in a tenth of a second since the Kode Dot was turned on. So
+  `{"expect": {"dot": "speaker", "on": true}, "timeout_s": 2}` says that it beeps.
+- `"dot": "microphone"`: whether it is `on`, that is, the codec listens, and
+  the `level_dB` that the app reads.
+- `"dot": "ir"`: what the app sent through the infrared: `sent`, how many
+  signals, and of the last one `said` (`"NEC addr=0x0004 cmd=0x0008"`, or its marks),
+  `carrier_kHz`, `marks` and `lasts_ms`.
+- `"dot": "nfc"` and `"dot": "rfid"`: what is held to each antenna: `says`,
+  its text or its number, also after the app has written it, and the `uid` of
+  an NFC tag. With a phone or a reader there, it is what they have read of the
+  Kode Dot: `{"expect": {"dot": "nfc", "says": "hello"}}`.
 
 A measure is `{"above": a, "below": b}`, either or both. Pictures:
 
@@ -620,12 +651,52 @@ The answer has what `happened` meanwhile, from the log below.
 
 When it fails:
 
+- *`no_crash`*: it says why, and the function and the line of the app where it
+  was, when they are known; `crash` has the same in `look`, which says it too of
+  a crash with no test. Go to that line before anything else. A Kode Dot whose app
+  crashed stays off: open the project again once it is mended.
 - *a servo has had no pulse*: the pin in the app and the one in the circuit
   are not the same, or the app never got there. The console says how far.
 - *`overcome_ms` in the hundreds*: the servo is not strong enough, or
   something is in its way. Less weight, a shorter lever, or move the obstacle.
 - *`angle_deg` right and the thing in the wrong place*: the scene's geometry,
   or the turn goes the other way.
+
+### Memory that is never given back
+
+An app that keeps a little more memory each time ends by stopping, perhaps after
+hours. A test finds it in seconds: do it once, so that what is made only the first
+time is there, mark, do it several times more, and nothing should be left.
+
+```json test
+{ "steps": [
+  { "button": "right" }, { "wait": 1 },
+  { "memory": "mark", "say": "Count the memory from here" },
+  { "button": "right" }, { "wait": 1 }, { "button": "right" }, { "wait": 1 },
+  { "memory": "left", "say": "It gave all of it back" } ] }
+```
+
+When something is left, it says how much and who asked for it, the nearest first:
+`8 bytes in 2 blocks: valloc < strdup < save_note < app_main` is a note of
+`save_note()` that nobody frees. An app that keeps something on purpose, such as a
+list that grows, takes a `most_bytes`.
+
+### What the processor's time goes in
+
+With `"measure": true` beside `steps`, the answer of the test has `measured`, as
+the steps were played: `tasks`, how much of each core each one took, in percent;
+`idle`, what was left of each; and `functions`, the busiest ones, in percent of
+the work done since the app started. Look at it when the app is slow or jerky, change
+the first function of the list, and measure again.
+
+Compare a measure with another of Kode Emu's, never with one of a real Kode Dot:
+the parts of each are to be trusted, but that the emulated processor goes just as
+fast as the real one is not proven. `kode-emu review` does not measure it.
+
+Both need the app's `.elf`, which ESP-IDF leaves beside its `.bin` as it
+compiles on this computer; Kode's cloud does not give it. The same file says the
+line of a crash: without it, only why is known, and the Kode Dot starts again by itself,
+as a real one does. Both start the Kode Dot again, so they do not go with `go_on`.
 
 `POST /api/show` with `{"code": true}` takes the window to the project's `firmware/`,
 and `false` back to the table, which is not drawn meanwhile. With `{"board": true}` it goes
@@ -652,20 +723,25 @@ the computer's clock.
 | `hand`, `put` | a hand takes a thing or lets it go; a thing was put there |
 | `buttons`, `finger`, `part` | what was done to the Kode Dot and to its parts |
 | `console` | a line that it said |
-| `state` | the Kode Dot runs, is off, or crashed |
+| `infrared` | the app sent something through the infrared: `sent` says it, and `signal` is it whole, as the `ir` step takes it |
+| `state` | the Kode Dot runs, is off, or crashed, and why |
+| `crash` | the app crashed, `why`, and the Kode Dot started again by itself |
 | `step` | a test's step began or ended |
 | `chip` | the app uses a `chip` of the Kode Dot in a way that its data sheet warns of: `text`. It is in `wrong` too, of `look` |
 | `note` | what was seen to be wrong, missing or odd as the project opened. The window says only what changes what the person sees |
-| `slow` | a picture of the window came late: after `for_ms`, of which its own work was `ours_ms` |
+| `slow` | a picture of the window came late: after `for_ms`, of which its own work was `ours_ms`, with the `table`, the `board` or the `library` in front (`seen`) |
 | `view_error` | something failed in the app's view |
 | `page_error`, `hidden` | something failed in the window; it was covered (it draws nothing then), or seen again |
 
-Three more are figures, and are only given when they are asked for:
+Four more are figures, and are only given when they are asked for:
 
 | `is` | what it says |
 |---|---|
 | `table` | ten times a second, what has changed. `bodies`: x, y, z in mm, where it faces and how far it leans in degrees. `servos`: sent and angle. `motors`: rpm. `sensors`: a distance sensor's mm (-1, nothing in reach), an eye's mV. `near`: mm between two things |
 | `led` | how the Kode Dot's LED is from `ms` on, each time it settles: `red_mA`, `green_mA` and `blue_mA` |
+| `battery` | each time its percentage changes by itself: the same as `"dot": "battery"` of a test |
+| `haptic` | each time the vibration motor stops being driven: `lasted_ms`, `most_V` and `most_g` |
+| `sound` | how the Kode Dot's `speaker` and `microphone` are, each time one goes on or off or changes by 3 dB |
 | `pictures` | each second, `per_second`, the longest one was waited for (`worst_ms`) and the most the window worked in one (`ours_ms`) |
 
 ```sh

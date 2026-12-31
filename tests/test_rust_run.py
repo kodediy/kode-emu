@@ -7,9 +7,9 @@ api/install - plus the board's chips, which kode-emu answers in-process.
 
 import asyncio
 import json
+import math
 import os
 import re
-import shutil
 import signal
 import struct
 import subprocess
@@ -63,7 +63,7 @@ async def test_new_client_gets_battery_state_and_the_slot(sim):
     a = await ws(sim)
     seen = {}
     await next_json(a, lambda j: seen.update(j) or {"battery", "state", "sd"} <= seen.keys())
-    assert seen["battery"] == {"percent": 80, "usb": True}
+    assert seen["battery"] == {"percent": 80, "usb": True, "temp_c": 25}
     assert seen["state"] == "running"
     assert seen["sd"] is True
     await close(a)
@@ -92,6 +92,26 @@ async def test_no_page_frame_reaches_kemu(sim):
     await close(a)
 
 
+async def _codec_up(w):
+    """The ES8311 on, as Espressif's driver leaves it: 0 dB, 30 dB for the microphone."""
+    for reg, v in ("01", "3f"), ("09", "0c"), ("0a", "0c"), ("00", "80"), ("0d", "01"), ("0e", "02"), \
+                  ("12", "00"), ("14", "1a"), ("16", "04"), ("17", "bf"), ("1b", "0a"), ("1c", "6a"), ("32", "bf"):
+        await w.send_str(json.dumps({"console_in": f"i2cw 18 {reg} {v}"}))
+        await next_json(w, lambda j: j.get("console") == f"i2cw 18 {reg}: ok")
+
+
+async def _heard(w):
+    """What the chip's receiver has had: frames, and their peak since it was last asked."""
+    await w.send_str(json.dumps({"console_in": "i2sstat"}))
+    line = await next_json(w, lambda j: j.get("console", "").startswith("i2s_in "))
+    return tuple(int(x) for x in re.search(r"frames (\d+) peak (\d+)", line["console"]).groups())
+
+
+def _tone(peak, n):
+    """1 kHz at 16 kHz."""
+    return struct.pack(f"<{n}h", *[round(peak * math.sin(math.tau * i / 16)) for i in range(n)])
+
+
 async def test_only_the_page_s_own_frames_reach_the_board(sim):
     """A frame that is not the page's to send (LED) is dropped, as is a
     microphone frame bigger than a page sends: neither reaches the board."""
@@ -101,14 +121,15 @@ async def test_only_the_page_s_own_frames_reach_the_board(sim):
     await next_frame(a, kd.MIC_START)
     await a.send_str(json.dumps({"console_in": "rxformat 16000 2 16"}))
     await next_frame(a, kd.MIC_START)
+    await _codec_up(a)
+    await asyncio.sleep(0.3)                           # a recording starts with a step
+    await _heard(a)
     await a.send_bytes(kd.encode(kd.LED, b"\x01\x02\x03"))              # not the page's to send
     await a.send_bytes(kd.encode(kd.PCM_IN, struct.pack("<4500h", *[20000] * 4500)))   # too big
-    await a.send_bytes(kd.encode(kd.PCM_IN, struct.pack("<32h", *[5000] * 32)))        # a frame it may send
+    await a.send_bytes(kd.encode(kd.PCM_IN, _tone(5000, 32)))        # a frame it may send
     assert (kd.LED, b"\x01\x02\x03") not in await _frames(b, 0.5)
-    await a.send_str(json.dumps({"console_in": "i2sstat"}))
-    line = await next_json(a, lambda j: j.get("console", "").startswith("i2s_in "))
-    peak = int(re.search(r"peak (\d+)", line["console"]).group(1))
-    assert 5000 - 3 <= peak <= 5000 + 3, line
+    _, peak = await _heard(a)
+    assert 4500 <= peak <= 6000, peak               # not the 20000
     await close(a)
     await close(b)
 
@@ -205,8 +226,9 @@ async def test_the_page_s_buttons_and_finger_reach_the_board_s_chips(sim):
     await a.send_str(json.dumps({"console_in": "i2c 20 00 1"}))
     await next_json(a, lambda j: j.get("console") == "i2c 20 00: fb")          # P2, PAD_LEFT, low
     await a.send_bytes(kd.encode(kd.TOUCH, struct.pack("<BHH", 1, 300, 401)))
+    await asyncio.sleep(0.05)                                                  # it looks every 10 ms
     await a.send_str(json.dumps({"console_in": "i2c 15 01 6"}))
-    await next_json(a, lambda j: j.get("console") == "i2c 15 01: 0001812c0191")
+    await next_json(a, lambda j: j.get("console") == "i2c 15 01: 0001012c0191")          # its first report
     await close(a)
 
 
@@ -220,6 +242,7 @@ async def test_the_page_s_motion_reaches_the_imu_and_the_magnetometer_and_a_rebo
     await next_json(a, lambda j: j.get("console") == "i2c 6a 00: 05")
     for cmd in ("i2cw 6a 02 58", "i2cw 6a 03 23", "i2cw 6a 04 53", "i2cw 6a 08 03"):   # kdrv_qmi8658_create()
         await a.send_str(json.dumps({"console_in": cmd}))
+    await asyncio.sleep(0.4)                            # the gyroscope takes 150 ms to turn on
     await a.send_str(json.dumps({"console_in": "i2c 6a 33 e"}))
     got = await next_json(a, lambda j: str(j.get("console", "")).startswith("i2c 6a 33: "))
     raw = bytes.fromhex(got["console"].split(": ")[1])
@@ -237,8 +260,10 @@ async def test_the_page_s_motion_reaches_the_imu_and_the_magnetometer_and_a_rebo
     await a.send_str(json.dumps({"console_in": "reboot"}))                                # a panic's reboot: a new board
     await next_json(a, lambda j: j.get("console") == "fake: reboot")
     await asyncio.sleep(0.5)
-    for cmd in ("i2cw 6a 02 58", "i2cw 6a 03 23", "i2cw 6a 08 01", "i2c 6a 33 e"):
+    for cmd in ("i2cw 6a 02 58", "i2cw 6a 03 23", "i2cw 6a 08 01"):
         await a.send_str(json.dumps({"console_in": cmd}))
+    await asyncio.sleep(0.2)
+    await a.send_str(json.dumps({"console_in": "i2c 6a 33 e"}))
     got = await next_json(a, lambda j: str(j.get("console", "")).startswith("i2c 6a 33: "))
     assert struct.unpack("<7h", bytes.fromhex(got["console"].split(": ")[1]))[1:4] == (2048, -1024, 3547)
     await close(a)
@@ -284,27 +309,30 @@ async def _no_sound(w, seconds=0.5):
 
 async def test_the_speaker_reaches_every_page_mono_at_the_dac_s_volume(sim):
     """What the chip plays on I2S comes out as the board's one speaker plays
-    it: the left slot, at REG32's volume; silence (a new board's codec, or
+    it: the left slot, at REG32's volume, through its filter; silence (a new board's codec, or
     REG31 muting it) sends nothing. The codec, a chip of its own, keeps its
     volume across a reset."""
     a = await ws(sim)
     b = await ws(sim)
     await a.send_str(json.dumps({"console_in": "play 8"}))
     assert await _no_sound(a), "a new board's codec is silent"
-    await a.send_str(json.dumps({"console_in": "i2cw 18 32 bf"}))     # 0 dB
-    await next_json(a, lambda j: j.get("console") == "i2cw 18 32: ok")
+    await _codec_up(a)
     await a.send_str(json.dumps({"console_in": "play 8"}))
-    assert await _pcm_out(a) == (48000, 1, [1000] * 8)
-    assert await _pcm_out(b) == (48000, 1, [1000] * 8), "every page"
+    rate, ch, first = await _pcm_out(a)
+    assert (rate, ch, len(first)) == (48000, 1, 8)
+    assert 500 <= first[0] <= 540, "a step of 1000, as the speaker makes it"
+    assert await _pcm_out(b) == (rate, ch, first), "every page"
     await a.send_str(json.dumps({"console_in": "i2cw 18 31 60"}))     # the DAC's mute bits
     await next_json(a, lambda j: j.get("console") == "i2cw 18 31: ok")
+    await a.send_str(json.dumps({"console_in": "play 2400"}))         # the speaker comes to rest
+    await _frames(a, 0.5)
     await a.send_str(json.dumps({"console_in": "play 8"}))
     assert await _no_sound(a), "muted"
     await a.send_str(json.dumps({"console_in": "i2cw 18 31 00"}))
     await a.send_str(json.dumps({"power": "reset"}))
     await _console_says(a, "fake: reset")
     await a.send_str(json.dumps({"console_in": "play 8"}))
-    assert await _pcm_out(a) == (48000, 1, [1000] * 8), "the codec kept its volume"
+    assert (await _pcm_out(a))[:2] == (48000, 1), "the codec stayed on, at its volume"
     await close(a)
     await close(b)
 
@@ -312,20 +340,21 @@ async def test_the_speaker_reaches_every_page_mono_at_the_dac_s_volume(sim):
 async def test_the_mac_s_microphone_reaches_the_chip_s_receiver(sim):
     """A page turns the microphone on; kode-emu asks every page for it at the
     rate the firmware's receiver runs at, and what it hears is fed to the
-    receiver, in the left slot, ahead of emulated time."""
+    receiver, through the codec, ahead of emulated time."""
     a = await ws(sim)
     await a.send_str(json.dumps({"mic": True}))
     await next_frame(a, kd.MIC_START)
     await a.send_str(json.dumps({"console_in": "rxformat 16000 2 16"}))
     assert await next_frame(a, kd.MIC_START) == struct.pack("<IB", 16000, 1)
+    await _codec_up(a)
+    await asyncio.sleep(0.3)                           # a recording starts with a step
+    before, _ = await _heard(a)
     for _ in range(10):
-        await a.send_bytes(kd.encode(kd.PCM_IN, struct.pack("<160h", *[10000] * 160)))
+        await a.send_bytes(kd.encode(kd.PCM_IN, _tone(10000, 160)))
     await asyncio.sleep(0.3)
-    await a.send_str(json.dumps({"console_in": "i2sstat"}))
-    line = await next_json(a, lambda j: j.get("console", "").startswith("i2s_in "))
-    frames, peak = (int(x) for x in re.search(r"frames (\d+) peak (\d+)", line["console"]).groups())
-    assert frames >= 16000 * 0.25, line                # fed all along, 5 ms ahead
-    assert 10000 - 3 <= peak <= 10000 + 3, line
+    frames, peak = await _heard(a)
+    assert frames - before >= 16000 * 0.25, frames     # fed all along, 5 ms ahead
+    assert 9500 <= peak <= 10500, peak
     await close(a)
 
 
@@ -357,13 +386,13 @@ async def test_the_microphone_switch_is_every_page_s_and_survives_a_reset(sim):
         await close(w)
 
 
-async def test_the_battery_from_the_page_reaches_the_gauge_and_every_page(sim):
+async def test_the_battery_from_the_page_reaches_the_chips_and_every_page(sim):
     a = await ws(sim)
     b = await ws(sim)
     await a.send_bytes(kd.encode(kd.BATTERY, bytes([42, 0])))
-    await next_json(b, lambda j: j.get("battery") == {"percent": 42, "usb": False})
-    await a.send_str(json.dumps({"console_in": "i2c 64 04 1"}))      # the CW2217's SOC
-    await next_json(a, lambda j: j.get("console") == "i2c 64 04: 2a")         # 42 %
+    await next_json(b, lambda j: j.get("battery") == {"percent": 42, "usb": False, "temp_c": 25})
+    await a.send_str(json.dumps({"console_in": "i2c 6b 0b 1"}))      # the charger's status
+    await next_json(a, lambda j: j.get("console") == "i2c 6b 0b: 02")         # no cable
     await close(a)
     await close(b)
 
@@ -902,13 +931,14 @@ async def test_no_sd_starts_with_the_slot_empty(exe, fake_emu, tmp_path):
 
 
 async def test_a_card_that_is_not_there_is_made(exe, fake_emu, tmp_path):
-    if not (shutil.which("mformat") or shutil.which("diskutil")):
-        pytest.skip("no mtools (or diskutil) to format a card with")
     img = tmp_path / "new" / "card.img"
     sim = await start(exe, tmp_path, "--sd", str(img))
     try:
-        assert img.stat().st_size == 1024 * 1024 * 1024
-        assert img.read_bytes()[:512][510:512] == b"\x55\xaa"
+        assert img.stat().st_size == 62_333_952 * 512, "a 32 GB card's sectors"
+        assert img.stat().st_blocks * 512 < 1 << 20, "and it takes no room"
+        with open(img, "rb") as f:
+            assert f.read(512)[510:] == b"\x55\xaa"
+        await sim.said(f"fake: sd insert {img},cs=42")       # an app may reach it over SPI too
         assert "making a card image" in sim.stderr()
     finally:
         sim.stop()

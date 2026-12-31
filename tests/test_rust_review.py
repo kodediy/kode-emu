@@ -5,6 +5,7 @@ The checks, verdict.json, console.log, the screenshots and the exit codes
 the fake reads the expander as kodeOS does.
 """
 
+import hashlib
 import json
 import os
 import struct
@@ -56,8 +57,10 @@ def test_an_app_that_does_what_the_scenario_asks_passes(exe, setup):
     assert v["ok"] is True
     assert checks(v) == {"kodeos_boots": True, "installs": True, "app_starts": True,
                          "expect_console: echo: hola": True, "home_by_reset": True, "no_crash": True}
-    assert list(v) == ["ok", "checks", "screenshots", "led", "log", "duration_s"]
+    assert list(v) == ["ok", "checks", "screenshots", "led", "battery", "haptic", "speaker", "microphone", "ir", "nfc", "rfid", "log", "duration_s"]
     assert v["led"] == {"on": False, "red_mA": 0.0, "green_mA": 0.0, "blue_mA": 0.0, "most_mA": 0.0}
+    assert v["battery"]["percent"] == 80 and v["battery"]["usb"] is True and v["battery"]["mA"] > 0
+    assert v["haptic"] == {"on": False, "V": 0.0, "mA": 0, "vibration_g": 0.0, "most_V": 0.0, "most_g": 0.0, "buzzes": 0}
     assert v["screenshots"] == ["kodeos.png", "app.png", "after.png", "home.png"]
     assert v["log"] == "console.log" and isinstance(v["duration_s"], float)
     for name in v["screenshots"] + ["console.log"]:
@@ -242,3 +245,51 @@ def test_a_review_stopped_by_a_signal_leaves_nothing_behind(exe, setup, fake_emu
         assert list(t.glob("kode-emu-review-*")) == [], (sig, list(t.iterdir()))
         left = subprocess.run(["pgrep", "-f", str(t)], capture_output=True, text=True)
         assert left.stdout.strip() == "", f"esp-emu left running: {left.stdout}"
+
+
+@pytest.fixture
+def built(setup):
+    """The app where ESP-IDF built it, with its ELF and its code."""
+    tmp, kodeos, _ = setup
+    root = tmp / "lamp"
+    (root / "main").mkdir(parents=True)
+    (root / "build").mkdir()
+    (root / "CMakeLists.txt").write_text("project(lamp)\n")
+    (root / "main" / "main.c").write_text("int main;\n")
+    elf = b"\x7fELF of the lamp"
+    (root / "build" / "lamp.elf").write_bytes(elf)
+    (root / "build" / "project_description.json").write_text(json.dumps({"app_elf": "lamp.elf", "app_bin": "lamp.bin"}))
+    image = bytearray(APP)
+    image[0x20:0x24] = struct.pack("<I", 0xABCD5432)
+    image[0xB0:0xD0] = hashlib.sha256(elf).digest()
+    app = root / "build" / "lamp.bin"
+    app.write_bytes(image)
+    return tmp, kodeos, app
+
+
+def test_a_crash_says_why_and_the_line_of_the_app(exe, built):
+    tmp, kodeos, app = built
+    rc, v, _, err = run(exe, tmp, kodeos, app, {"settle_s": 0.2, "steps": [{"console": "fault"}, {"wait": 1}]})
+    assert rc == 1
+    assert "FAIL no_crash: Load access fault, in why() at main/main.c:26" in err
+    assert (v["crash"]["file"], v["crash"]["line"], v["crash"]["shown"]) == ("main/main.c", 26, "main/main.c")
+
+
+def test_memory_that_is_not_given_back_is_told_by_who_asked_for_it(exe, built):
+    tmp, kodeos, app = built
+    steps = [{"console": "keep 100"}, {"wait": 0.2}, {"memory": "mark"}, {"wait": 0.1}, {"memory": "left"},
+             {"console": "keep 8"}, {"console": "keep 8"}, {"wait": 0.2}, {"memory": "left", "most_bytes": 16},
+             {"memory": "left", "timeout_s": 0.2}]
+    rc, v, out, _ = run(exe, tmp, kodeos, app, {"settle_s": 0.2, "wifi": False, "steps": steps})
+    left = [(c["ok"], c["detail"]) for c in v["checks"] if c["name"] == "memory: left"]
+    said = "16 bytes in 2 blocks not given back\n16 bytes in 2 blocks: valloc (heap.c:24) < save_note < app_main"
+    assert rc == 1 and left == [(True, "all of it given back"), (True, said), (False, said)]
+    assert "BYTES" not in (out / "console.log").read_text()     # not something the app said
+
+
+def test_nothing_is_counted_of_an_app_with_no_elf(exe, setup):
+    tmp, kodeos, app = setup
+    rc, v, _, err = run(exe, tmp, kodeos, app, {"steps": [{"memory": "mark"}]})
+    assert (rc, v) == (2, None) and "its .elf" in err
+    rc, v, _, err = run(exe, tmp, kodeos, app, {"steps": [{"memory": "left"}]})
+    assert (rc, v) == (2, None) and '{"memory": "mark"}' in err

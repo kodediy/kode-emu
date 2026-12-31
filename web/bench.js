@@ -343,11 +343,11 @@ function toPicture(x, z) {
 
 let lastDrawn = -1, lastDim = -1;
 // The vibration motor (AW86233): the Kode Dot buzzes on the desk while it runs,
-// harder the stronger the firmware asks: a tenth of a millimetre or so, a tremor.
+// and rings after, by how much its motor vibrates (100, all it is rated for): a tenth of a millimetre or so, a tremor.
 let buzzUntil = 0, buzzMm = 0;
 window.addEventListener("kd-haptic", (e) => {
   const { strength, ms } = e.detail;
-  buzzMm = strength ? 0.06 + 0.2 * (strength / 255) : 0;   // subtle: a tremor, not a jump
+  buzzMm = 0.14 * Math.sqrt(strength / 100);   // subtle: a tremor, not a jump
   buzzUntil = strength ? performance.now() + Math.max(ms, 60) : 0;
 });
 function buzz() {

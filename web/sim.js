@@ -132,8 +132,11 @@ function onJson(j) {
   if ("appinstall" in j) kdSay("appinstall", j.appinstall);
   if ("part_state" in j) for (const [name, shown] of Object.entries(j.part_state)) j3Shown(name, shown);
   if ("part_render" in j) j3Render(j.part_render.name, j.part_render.hex);
-  if ("nfc" in j) $("nfcst").textContent = j.nfc ? `Tag ${j.nfc.uid}${j.nfc.text ? ` ("${j.nfc.text}")` : ""} held to the antenna.` : "No tag at the antenna.";
-  if ("rfid" in j) $("rfidst").textContent = j.rfid.em4100 ? `Card ${j.rfid.em4100} held to the antenna.` : "No card at the antenna.";
+  if ("nfc" in j) $("nfcst").textContent = j.nfc ? `${[j.nfc].flat().map((n) => (n.phone ? `A phone${n.read ? `, which read ${n.read.uid} ("${n.read.text}")` : ""}` : `Tag ${n.uid}${n.text ? ` ("${n.text}")` : ""}`)).join(", ")} held to the antenna.` : "No tag at the antenna.";
+  if ("rfid" in j) {
+    const r = j.rfid, says = r?.says ?? r?.em4100 ?? r?.fdx_b ?? "";
+    $("rfidst").textContent = !r || r.em4100 === null ? "No card at the antenna." : r.reader_khz ? `A reader held to the antenna${r.read ? `, which read ${r.read}` : ""}.` : `Card ${says}${says && " "}held to the antenna.`;
+  }
   if ("battery" in j) { $("pct").value = j.battery.percent; $("pctv").textContent = `${j.battery.percent} %`; $("usb").checked = j.battery.usb; }
 }
 
@@ -148,6 +151,7 @@ $("irsend").onclick = () => {
   }
   sendJson({ ir: { nec: { addr, cmd } } });
 };
+$("iranysend").onclick = () => { const signal = $("irany").value.trim(); if (signal) sendJson({ ir: { signal } }); };
 
 // ---- The expansion header J3: Espressif's virtual parts (parts.rs) ----------
 // The bridge keeps what is plugged in; the page sends the whole list anew.
@@ -426,27 +430,21 @@ $("blepinsend").onclick = () => {
   if (Number.isInteger(v) && v >= 0 && v <= 999999) bleSend({ cmd: "passkey", value: v });
 };
 
-// ---- An NFC tag held to the antenna (a Type 2, NTAG-like) --------------------
+// ---- What is held to the NFC antenna: a tag or a phone ---------------------
+// What is wrong with a number, kode-emu says in the console.
 $("nfchold").onclick = () => {
-  const uid = $("nfcuid").value.replace(/[\s:-]/g, "");
-  if (!/^([0-9a-fA-F]{8}|[0-9a-fA-F]{14})$/.test(uid)) {
-    $("nfcst").textContent = "A tag's UID is 4 or 7 bytes: 8 or 14 hex digits.";
-    return;
-  }
-  sendJson({ nfc: { uid: uid.toUpperCase(), text: $("nfctext").value } });
+  const kind = $("nfckind").value;
+  sendJson({ nfc: kind === "phone" ? { phone: true } : { kind, uid: $("nfcuid").value, text: $("nfctext").value } });
 };
 $("nfcaway").onclick = () => sendJson({ nfc: null });
 
-// ---- A 125 kHz card held to the antenna (an EM4100 tag) --------------------
+// ---- What is held to the 125 kHz antenna: a card or a reader ---------------
 $("rfidhold").onclick = () => {
-  const id = $("rfidid").value.replace(/[\s:-]/g, "");
-  if (!/^[0-9a-fA-F]{10}$/.test(id)) {
-    $("rfidst").textContent = "An EM4100 ID is 10 hex digits.";
-    return;
-  }
-  sendJson({ rfid: { em4100: id } });
+  const kind = $("rfidkind").value, id = $("rfidid").value.trim();
+  const [site, card] = id.split(/[\s,:-]+/).map(Number);
+  sendJson({ rfid: { em4100: { em4100: id }, hid: { hid: { site, card } }, fdx_b: { fdx_b: id }, blank: { blank: true }, reader: { reader_khz: 125 } }[kind] });
 };
-$("rfidaway").onclick = () => sendJson({ rfid: { em4100: null } });
+$("rfidaway").onclick = () => sendJson({ rfid: null });
 
 // ---- The computer on the USB cable ---------------------------------------
 // usbhost.rs enumerates, mounts and types; this only shows it and asks.
@@ -520,21 +518,18 @@ $("usbput").onchange = async () => {
 
 // ---- The glass -----------------------------------------------------------
 
-const R5 = new Uint8Array(32).map((_, i) => (i * 527 + 23) >> 6);
-const G6 = new Uint8Array(64).map((_, i) => (i * 259 + 33) >> 6);
 
 function drawRect(buf, off, len) {
   kd.drawn++;
   const dv = new DataView(buf, off, 8);
   const x = dv.getUint16(0, true), y = dv.getUint16(2, true), w = dv.getUint16(4, true), h = dv.getUint16(6, true);
-  if (!w || !h || x + w > W || y + h > H || len < 8 + w * h * 2) return;
-  const px = new Uint16Array(buf.slice(off + 8, off + 8 + w * h * 2));
+  if (!w || !h || x + w > W || y + h > H || len < 8 + w * h * 3) return;
+  const px = new Uint8Array(buf, off + 8, w * h * 3);
   const d = image.data;
   for (let r = 0; r < h; r++) {
-    let o = ((y + r) * W + x) * 4, s = r * w;
-    for (let c = 0; c < w; c++, s++, o += 4) {
-      const v = px[s];
-      d[o] = R5[v >> 11]; d[o + 1] = G6[(v >> 5) & 63]; d[o + 2] = R5[v & 31]; d[o + 3] = 255;
+    let o = ((y + r) * W + x) * 4, s = r * w * 3;
+    for (let c = 0; c < w; c++, s += 3, o += 4) {
+      d[o] = px[s]; d[o + 1] = px[s + 1]; d[o + 2] = px[s + 2]; d[o + 3] = 255;
     }
   }
   ctx2d.putImageData(image, 0, 0, x, y, w, h);
@@ -563,7 +558,7 @@ function haptic(strength, ms) {
   kdSay("haptic", { strength, ms });
   clearTimeout(shakeTimer);
   if (!strength) { device.classList.remove("shake"); return; }
-  device.style.setProperty("--amp", `${(1 + strength / 12).toFixed(1)}px`);
+  device.style.setProperty("--amp", `${(1 + Math.min(strength, 100) / 12).toFixed(1)}px`);
   device.classList.add("shake");
   shakeTimer = setTimeout(() => device.classList.remove("shake"), Math.max(ms, 60));
 }

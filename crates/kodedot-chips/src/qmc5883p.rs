@@ -1,143 +1,181 @@
-//! The magnetometer, QMC5883P, as kdrv_qmc5883p drives it.
+//! The magnetometer, QMC5883P (U5), as its data sheet has it (QST,
+//! QST-PD-B002-22 revision E): every register and mode, whoever writes them,
+//! and not only what kode-sdk's kdrv_qmc5883p does with it. It is not the
+//! QMC5883L: neither its address nor its registers are.
 //!
-//! Not register-compatible with the QMC5883L it is named after: the chip id
-//! is at 0x00, the data at 0x01..=0x06 (X, Y, Z, low byte first), the status
-//! at 0x09. The driver writes the axis signs (0x29), the range (CTRL2) and
-//! the mode (CTRL1), then reads STATUS for DRDY before it trusts the data.
+//! What it measures is [`Motion`](crate::Motion)'s field, on the board's axes,
+//! in the range that CTRL2 chose: counts clipped to 16 bits, and OVFL past
+//! 30 000 of them. Normal mode measures at CTRL1's rate, continuous mode as
+//! fast as it can, single mode once. The data stays until the next.
 //!
-//! What the sensor measures is [`Motion`](crate::Motion)'s field, in
-//! milligauss on the board's axes: it comes out in the range CTRL2 chose, as
-//! counts clipped to 16 bits, and a field outside the range sets the
-//! overflow flag instead of lying. In suspend nothing converts; in
-//! continuous mode (50 Hz) DRDY is up one conversion after the mode was set.
-//! The self-test (CTRL2 bit 6) adds a stimulus to the next data and puts the
-//! part back to suspend, as the datasheet's does.
+//! Where the data sheet does not say:
+//! - The first measurement is one period after the mode is set.
+//! - Continuous mode goes at 1500 Hz, the most its table gives, whatever OSR1.
+//! - The self-test's data comes 4 ms after it is asked for (it says to wait
+//!   5), and moves each axis by 1.5 G: it gives no figure.
+//! - What the bits of register 29h do. Every example of it writes 06h there,
+//!   and the axes here are those; without it, that is told.
+//! - Its other registers: they read 0 and take nothing.
+//!
+//! It has no noise, and no offset that set and reset would take away.
 
-use crate::{Chip, Ctx};
+use crate::{Chip, Ctx, Event};
 
-const REG_CHIP_ID: u8 = 0x00;
-const REG_X_LSB: u8 = 0x01;
-const REG_Z_MSB: u8 = 0x06;
-const REG_STATUS: u8 = 0x09;
-const REG_CTRL1: u8 = 0x0A;
-const REG_CTRL2: u8 = 0x0B;
-const REG_SIGN: u8 = 0x29;
+const CHIP_ID: u8 = 0x00;
+const X_LSB: u8 = 0x01;
+const Z_MSB: u8 = 0x06;
+const STATUS: u8 = 0x09;
+const CTRL1: u8 = 0x0A;
+const CTRL2: u8 = 0x0B;
+const SIGN: u8 = 0x29;
 
-const CHIP_ID: u8 = 0x80;
-const STATUS_DRDY: u8 = 0x01;
-const STATUS_OVFL: u8 = 0x02;
-const MODE_MASK: u8 = 0x03;
-const MODE_SUSPEND: u8 = 0x00;
-const MODE_CONTINUOUS: u8 = 0x03;
-const CTRL2_SELF_TEST: u8 = 0x40;
-const CTRL2_SOFT_RESET: u8 = 0x80;
-/// One conversion at 50 Hz, microseconds.
-const CONVERSION_US: u64 = 20_000;
-/// What the self-test adds, milligauss: the datasheet's arithmetic subtracts X the other way round.
-const ST_MG: [i32; 3] = [-1500, 1500, 1500];
+const DRDY: u8 = 0x01;
+const OVFL: u8 = 0x02;
+const MODE: u8 = 0x03;
+const SUSPEND: u8 = 0;
+const NORMAL: u8 = 1;
+const SINGLE: u8 = 2;
+const CONTINUOUS: u8 = 3;
+const SELF_TEST: u8 = 0x40;
+const SOFT_RESET: u8 = 0x80;
+const OVER: i64 = 30_000;
+const FASTEST_HZ: u64 = 1500;
+const SELF_TEST_US: u64 = 4_000;
+/// What the self-test adds, milligauss: the data sheet's arithmetic subtracts X the other way round.
+const STIMULUS_MG: [i32; 3] = [-1500, 1500, 1500];
 
+const ODD_MODE: &str =
+    "its mode was changed from one that measures to another: its data sheet asks for suspend (CTRL1 at 0) in between";
+const ODD_SELF_TEST: &str =
+    "a self-test was asked for outside continuous mode, the only one that has it: nothing happens";
+const ODD_SIGN: &str = "it measures without 06h in register 29h, which every example of its data sheet writes first: the signs of the axes may be others";
+
+#[derive(Default)]
 pub struct Qmc5883p {
-    reg: [u8; 256],
-    /// When the mode last became continuous.
-    since: Option<u64>,
-    stimulus: bool,
-}
-
-impl Default for Qmc5883p {
-    fn default() -> Self {
-        let mut reg = [0; 256];
-        reg[REG_CHIP_ID as usize] = CHIP_ID;
-        Qmc5883p { reg, since: None, stimulus: false }
-    }
+    ctrl1: u8,
+    ctrl2: u8,
+    sign: u8,
+    status: u8,
+    data: [i16; 3],
+    /// When the mode was set, and the measurements since.
+    began: u64,
+    n: u64,
+    /// When the self-test's data comes.
+    test_at: Option<u64>,
+    said: Vec<&'static str>,
 }
 
 impl Qmc5883p {
-    fn r(&self, reg: u8) -> u8 {
-        self.reg[reg as usize]
+    fn mode(&self) -> u8 {
+        self.ctrl1 & MODE
     }
 
-    /// LSB per gauss for CTRL2's RNG (bits 3:2): +-30, +-12, +-8, +-2 G.
+    fn rate_hz(&self) -> u64 {
+        match self.mode() {
+            NORMAL => [10, 50, 100, 200][((self.ctrl1 >> 2) & 3) as usize],
+            _ => FASTEST_HZ,
+        }
+    }
+
+    /// Counts a gauss: +-30, +-12, +-8, +-2 G.
     fn lsb_per_g(&self) -> i64 {
-        [1000, 2500, 3750, 15000][((self.r(REG_CTRL2) >> 2) & 3) as usize]
+        [1000, 2500, 3750, 15000][((self.ctrl2 >> 2) & 3) as usize]
     }
 
-    /// The limit of the range, milligauss.
-    fn range_mg(&self) -> i64 {
-        [30000, 12000, 8000, 2000][((self.r(REG_CTRL2) >> 2) & 3) as usize]
-    }
-
-    fn converting(&self, ctx: &Ctx) -> bool {
-        self.r(REG_CTRL1) & MODE_MASK == MODE_CONTINUOUS
-            && self.since.is_some_and(|t| ctx.now_us.saturating_sub(t) >= CONVERSION_US)
-    }
-
-    fn field(&self, ctx: &Ctx) -> [i32; 3] {
-        let mut f = ctx.motion.mag_mg;
-        if self.stimulus {
-            for i in 0..3 {
-                f[i] = f[i].saturating_add(ST_MG[i]);
-            }
-        }
-        f
-    }
-
-    fn overflowed(&self, ctx: &Ctx) -> bool {
-        self.field(ctx).iter().any(|&v| (v as i64).abs() > self.range_mg())
-    }
-
-    fn one(&mut self, ctx: &Ctx, reg: u8) -> u8 {
-        match reg {
-            REG_STATUS => {
-                let mut s = 0;
-                if self.converting(ctx) {
-                    s |= STATUS_DRDY;
-                    if self.overflowed(ctx) {
-                        s |= STATUS_OVFL;
-                    }
-                }
-                s
-            }
-            REG_X_LSB..=REG_Z_MSB => {
-                let i = (reg - REG_X_LSB) as usize;
-                let counts = (self.field(ctx)[i / 2] as i64 * self.lsb_per_g() / 1000)
-                    .clamp(i16::MIN as i64, i16::MAX as i64) as i16;
-                let b = counts.to_le_bytes()[i % 2];
-                if reg == REG_Z_MSB && self.stimulus {
-                    // The stimulus is over once its data has been read: the part parks itself.
-                    self.stimulus = false;
-                    self.reg[REG_CTRL2 as usize] &= !CTRL2_SELF_TEST;
-                    self.reg[REG_CTRL1 as usize] = (self.r(REG_CTRL1) & !MODE_MASK) | MODE_SUSPEND;
-                    self.since = None;
-                }
-                b
-            }
-            r => self.r(r),
+    fn odd(&mut self, ctx: &mut Ctx, what: &'static str) {
+        if !self.said.contains(&what) {
+            self.said.push(what);
+            ctx.events.push(Event::Odd { chip: "QMC5883P", what });
         }
     }
 
-    fn put(&mut self, ctx: &Ctx, reg: u8, v: u8) {
+    fn measure(&mut self, ctx: &Ctx, add: [i32; 3]) {
+        let v = [0, 1, 2].map(|i| (ctx.motion.mag_mg[i] as i64 + add[i] as i64) * self.lsb_per_g() / 1000);
+        self.data = v.map(|v| v.clamp(i16::MIN as i64, i16::MAX as i64) as i16);
+        self.status |= DRDY;
+        if v.iter().any(|v| v.abs() > OVER) {
+            self.status |= OVFL;
+        }
+    }
+
+    /// Time goes on: the last measurement until now. The field changes only
+    /// when it is told, so those before it were the same.
+    pub fn run(&mut self, ctx: &mut Ctx) {
+        if let Some(at) = self.test_at {
+            if at <= ctx.now_us {
+                self.measure(ctx, STIMULUS_MG);
+                self.test_at = None;
+                self.ctrl2 &= !SELF_TEST;
+                self.ctrl1 &= !MODE;
+            }
+            return;
+        }
+        if self.mode() == SUSPEND {
+            return;
+        }
+        let n = ctx.now_us.saturating_sub(self.began) * self.rate_hz() / 1_000_000;
+        if n > self.n {
+            self.n = n;
+            self.measure(ctx, [0; 3]);
+            if self.mode() == SINGLE {
+                self.ctrl1 &= !MODE;
+            }
+        }
+    }
+
+    fn one(&mut self, reg: u8) -> u8 {
         match reg {
-            REG_CHIP_ID | REG_STATUS | REG_X_LSB..=REG_Z_MSB => {}
-            REG_CTRL1 => {
-                self.reg[reg as usize] = v;
-                if v & MODE_MASK == MODE_CONTINUOUS {
-                    if self.since.is_none() {
-                        self.since = Some(ctx.now_us);
+            CHIP_ID => 0x80,
+            X_LSB..=Z_MSB => {
+                let i = (reg - X_LSB) as usize;
+                self.data[i / 2].to_le_bytes()[i % 2]
+            }
+            STATUS => std::mem::take(&mut self.status),
+            CTRL1 => self.ctrl1,
+            CTRL2 => self.ctrl2,
+            SIGN => self.sign,
+            _ => 0,
+        }
+    }
+
+    fn put(&mut self, ctx: &mut Ctx, reg: u8, v: u8) {
+        match reg {
+            CTRL1 => {
+                let was = std::mem::replace(&mut self.ctrl1, v);
+                let (from, to) = (was & MODE, v & MODE);
+                if from != SUSPEND && to != SUSPEND && from != to {
+                    self.odd(ctx, ODD_MODE);
+                }
+                if to != SUSPEND && self.sign != 0x06 {
+                    self.odd(ctx, ODD_SIGN);
+                }
+                if to != CONTINUOUS {
+                    self.test_at = None;
+                    self.ctrl2 &= !SELF_TEST;
+                }
+                // The same again leaves it measuring as it was; a single one is another.
+                if was != v || to == SINGLE {
+                    self.began = ctx.now_us;
+                    self.n = 0;
+                }
+            }
+            CTRL2 if v & SOFT_RESET != 0 => {
+                *self = Qmc5883p { said: std::mem::take(&mut self.said), ..Self::default() };
+            }
+            CTRL2 => {
+                self.ctrl2 = v;
+                self.test_at = None;
+                if v & SELF_TEST != 0 {
+                    if self.mode() == CONTINUOUS {
+                        self.test_at = Some(ctx.now_us + SELF_TEST_US);
+                    } else {
+                        self.ctrl2 &= !SELF_TEST;
+                        self.odd(ctx, ODD_SELF_TEST);
                     }
-                } else {
-                    self.since = None;
                 }
             }
-            REG_CTRL2 => {
-                if v & CTRL2_SOFT_RESET != 0 {
-                    *self = Self::default();
-                    return;
-                }
-                self.reg[reg as usize] = v;
-                self.stimulus = v & CTRL2_SELF_TEST != 0;
-            }
-            REG_SIGN => self.reg[reg as usize] = v,
-            r => self.reg[r as usize] = v,
+            SIGN => self.sign = v,
+            _ => {}
         }
     }
 }
@@ -152,6 +190,7 @@ impl Chip for Qmc5883p {
     }
 
     fn write(&mut self, ctx: &mut Ctx, reg: u8, v: &[u8]) -> bool {
+        self.run(ctx);
         for (i, &b) in v.iter().enumerate() {
             self.put(ctx, reg.wrapping_add(i as u8), b);
         }
@@ -159,8 +198,9 @@ impl Chip for Qmc5883p {
     }
 
     fn read(&mut self, ctx: &mut Ctx, reg: u8, v: &mut [u8]) -> bool {
+        self.run(ctx);
         for (i, b) in v.iter_mut().enumerate() {
-            *b = self.one(ctx, reg.wrapping_add(i as u8));
+            *b = self.one(reg.wrapping_add(i as u8));
         }
         true
     }

@@ -322,14 +322,27 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
     // The infrared, in front of the C5 from its start: what an app sends
     // comes back as frames, and a remote's can be played into it.
     let ir: Arc<OnceLock<crate::ir::Ir>> = Arc::new(OnceLock::new());
+    let clock: Arc<OnceLock<chips::Handle>> = Arc::new(OnceLock::new());
+    // The C5 turns the speaker's amplifier on; with no C5, it is on.
+    let amp = Arc::new(Mutex::new(c5.is_none()));
     if let Some(c5) = &c5 {
         let (cosim, ir, tx) = (c5.cosim.clone(), ir.clone(), ev_tx.clone());
+        let (amp, board) = (amp.clone(), clock.clone());
         tokio::task::spawn_blocking(move || {
             let sink: crate::ir::Sink = Arc::new(move |frame| {
                 let _ = tx.send(chips::Out::Ir(frame));
             });
-            if let Ok(i) = crate::ir::Ir::attach(&cosim, sink) {
-                let _ = ir.set(i);
+            let turn = Arc::new(move |on| {
+                let mut amp = amp.lock().unwrap_or_else(PoisonError::into_inner);
+                *amp = on;
+                if let Some(b) = board.get() {
+                    b.set_amp(on);
+                }
+            });
+            let turned = turn.clone();
+            match crate::ir::Ir::attach(&cosim, sink, Box::new(move |on| turned(on))) {
+                Ok(i) => drop(ir.set(i)),
+                Err(_) => turn(true), // nobody to say how the amplifier is
             }
         });
     }
@@ -378,7 +391,6 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
     drop(cmd); // our copies of the pipe's write end, or its reader never sees EOF
     let pid = child.id().unwrap_or(0) as i32;
     LIVE.lock().unwrap_or_else(PoisonError::into_inner).push(pid);
-    let clock: Arc<OnceLock<chips::Handle>> = Arc::new(OnceLock::new());
     let stdin = child.stdin.take().map(|mut w| {
         let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
         // Whole: esp-emu holds what the RX FIFO has no room for and hands it
@@ -464,7 +476,12 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
         Ok(Err(e)) => return fail(emu_stub, chips_failed(&e.to_string())).await,
         Err(_) => return fail(emu_stub, chips_failed("no answer")).await,
     };
-    let _ = emu_stub.clock.set(attached.board());
+    {
+        // …and as the C5 has had it since before there was a board to tell.
+        let amp = amp.lock().unwrap_or_else(PoisonError::into_inner);
+        attached.board().set_amp(*amp);
+        let _ = emu_stub.clock.set(attached.board());
+    }
     let board = attached.board();
     std::thread::spawn(move || {
         let _ = attached.run(); // until esp-emu goes

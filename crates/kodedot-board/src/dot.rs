@@ -274,6 +274,11 @@ impl Dot {
         }
     }
 
+    /// The speaker's amplifier, which the C5 turns on and off.
+    pub fn set_amp(&mut self, on: bool) {
+        self.codec.set_amp(on, self.now_ns);
+    }
+
     // ---- From outside the bus: the page's buttons, finger, battery, motion ----
 
     pub fn set_buttons(&mut self, mask: u8) {

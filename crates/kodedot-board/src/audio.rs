@@ -14,9 +14,8 @@
 //!  - the microphone's own noise, by its data sheet.
 //!
 //! The parts, from kode-sdk (kdrv_es8311.h) and their data sheets: amplifier
-//! NS4150B, microphone ZTS6211E (-38 dBV at 94 dB SPL, 65 dB of signal to
-//! noise). The C5 enables the amplifier as it boots: here it is always on, also
-//! if an app asks the C5 to turn it off.
+//! NS4150B, which the C5 turns on ([`Codec::set_amp`]), microphone ZTS6211E (-38 dBV at 94 dB SPL, 65 dB of signal to
+//! noise).
 //!
 //! The receiver is fed [`LEAD_NS`] ahead of emulated time, at every message
 //! from esp-emu (its heartbeat comes every emulated millisecond). The lead is
@@ -48,8 +47,11 @@ const SPEAKER_Q: f64 = 1.7;
 /// The page's full scale is the loudest the speaker goes, at its resonance.
 const PAGE: f64 = 0.5623;
 /// What the speaker takes of a sine at full scale: 352 mW, measured on Kode's
-/// bench (ktone.h).
+/// bench (ktone.h). The resistors before the amplifier set its gain so that the
+/// codec's full scale stays within the speaker's 0.5 W: no app gets a louder tone.
 const FULL_MW: f64 = 352.0;
+/// The amplifier's start, with nothing out of it: 30 ms by its data sheet.
+const AMP_NS: u64 = 30_000_000;
 /// The Mac's microphone at full scale is a sound of 102 dB SPL, a guess: with
 /// the 30 dB of gain that Espressif's driver sets, it is the ADC's full scale.
 const MIC: f64 = 0.031_622_776_6;
@@ -77,6 +79,8 @@ fn index(ns: u64, rate: u32) -> u64 {
 /// a sine at full scale; None is silence.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Levels {
+    /// The amplifier is off.
+    pub amp_off: bool,
     pub speaker_db: Option<f64>,
     /// The power that the speaker takes.
     pub speaker_mw: f64,
@@ -108,6 +112,8 @@ pub struct Codec {
     mic: VecDeque<i16>,
     /// The output filter's last sample in and out.
     filter: [f64; 2],
+    /// When the amplifier gives sound from; None, it is off.
+    amp: Option<u64>,
     /// The speaker's last two in and out.
     cone: [f64; 4],
     /// The ADC played by the DAC, on its way to the page.
@@ -135,6 +141,7 @@ impl Codec {
             past: vec![],
             mic: VecDeque::new(),
             filter: [0.0; 2],
+            amp: Some(0),
             cone: [0.0; 4],
             looped: vec![],
             noise: 0x2545_F491,
@@ -165,11 +172,19 @@ impl Codec {
         Some(f.rate_hz)
     }
 
+    /// The amplifier's enable. On from the start, for a board with no C5.
+    pub fn set_amp(&mut self, on: bool, now_ns: u64) {
+        if on != self.amp.is_some() {
+            self.amp = on.then_some(now_ns + AMP_NS);
+        }
+    }
+
     /// The codec's output, through the board's filter to the speaker: its sound.
-    fn speak(&mut self, v: f64, rate: u32) -> f64 {
+    fn speak(&mut self, v: f64, rate: u32, amp: bool) -> f64 {
         let w = (std::f64::consts::PI * OUT_HZ / rate as f64).tan();
         let out = (v - self.filter[0] + (1.0 - w) * self.filter[1]) / (1.0 + w);
         self.filter = [v, out];
+        let out = if amp { out } else { 0.0 };
         self.speaker += out * out / rate as f64;
         // The resonance: a second-order high-pass.
         let w = std::f64::consts::TAU * (SPEAKER_HZ / rate as f64).min(0.45);
@@ -194,6 +209,7 @@ impl Codec {
         let n = self.past.len() as u64;
         // With no receiver the DAC still plays the ADC, if it is told to.
         let (looped, alone) = (es.loops(), self.rx.is_none());
+        let amp = self.amp.is_some_and(|from| now_ns >= from);
         let mut out = Vec::with_capacity(pcm.len() / (width * slots));
         for (i, frame) in pcm.chunks_exact(width * slots).enumerate() {
             let slot = |k: usize| sample(&frame[k * width..(k + 1) * width]);
@@ -209,7 +225,7 @@ impl Codec {
             };
             let mut heard = 0.0;
             if !looped || alone {
-                heard = self.speak(v, f.rate_hz);
+                heard = self.speak(v, f.rate_hz, amp);
                 out.push(pcm16(heard));
             }
             let at = first + i as u64;
@@ -261,6 +277,7 @@ impl Codec {
         self.fed = due;
         let width = (f.bits / 8) as usize;
         let looped = es.loops();
+        let amp = self.amp.is_some_and(|from| now_ns >= from);
         let mut out = Vec::with_capacity(n * width * f.channels as usize);
         for k in 0..n {
             let past = from
@@ -273,7 +290,7 @@ impl Codec {
             self.listened += v * v / f.rate_hz as f64;
             if looped {
                 let played = es.convert(v);
-                let heard = self.speak(played, f.rate_hz);
+                let heard = self.speak(played, f.rate_hz, amp);
                 self.looped.push(pcm16(heard));
             }
             let two = es.slots(v, past.sent[0] as f64, past.sent[1] as f64);
@@ -306,6 +323,7 @@ impl Codec {
         let db = |mean: f64| (mean > 1e-10).then(|| 10.0 * mean.log10());
         let (speaker, mic) = (mean(self.speaker), mean(self.listened));
         let now = Levels {
+            amp_off: self.amp.is_none(),
             speaker_db: db(speaker),
             speaker_mw: if db(speaker).is_some() { speaker * FULL_MW } else { 0.0 },
             listens: self.rx.is_some() && es.listens(),
@@ -326,6 +344,7 @@ impl Codec {
         self.fed = 0;
         self.mic.clear();
         self.past.fill(NEVER);
+        self.amp = self.amp.map(|_| 0);
         (self.levels_ns, self.speaker, self.listened) = (now_ns, 0.0, 0.0);
     }
 
@@ -582,6 +601,23 @@ mod tests {
         assert_eq!(s.len(), 10 * MS);
         // 3 dB over the highs: 2 kHz is near the speaker's resonance.
         assert!((rms(&s) / (7071.0 * PAGE * 1.44) - 1.0).abs() < 0.1, "{}", rms(&s));
+    }
+
+    #[test]
+    fn with_the_amplifier_off_nothing_is_heard() {
+        let (mut c, mut es) = up(&[]);
+        c.format(&mut es, TX, 0);
+        let second = |c: &mut Codec, es: &mut Es8311, at_ms: u64| {
+            c.played(es, &stereo(&tone(4000.0, 25_600.0, 5 * MS)), at_ms * 1_000_000).len()
+        };
+        assert_eq!(second(&mut c, &mut es, 100), 1, "on, if nobody turns it off");
+        c.set_amp(false, 100_000_000);
+        second(&mut c, &mut es, 105); // the speaker comes to rest
+        assert_eq!(second(&mut c, &mut es, 200), 0);
+        assert!(c.levels(&es, 200_000_000).unwrap().amp_off);
+        c.set_amp(true, 200_000_000);
+        assert_eq!(second(&mut c, &mut es, 225), 0, "it takes 30 ms to start");
+        assert_eq!(second(&mut c, &mut es, 235), 1);
     }
 
     #[test]

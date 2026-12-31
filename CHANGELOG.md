@@ -20,7 +20,8 @@ change how kode-emu is used, and says so here.
   what they do: which slot plays, the gains and volumes with their ramps, the
   level controls, the filters, and what the microphone's data comes with. The
   speaker sounds as small as it is: a bass is not heard, and an A (440 Hz) is
-  faint. Tests, a review's verdict and `look` have the level and the power of
+  faint. With the amplifier off, which an app asks the C5 for, nothing is
+  heard. Tests, a review's verdict and `look` have the level and the power of
   the speaker and the level of the microphone, `kode-emu log --is sound` too;
   and `wrong` says it when an app sends sound to a codec that is not set for it.
 - **The bar at the bottom has only the places**: the table, the board, the code and the

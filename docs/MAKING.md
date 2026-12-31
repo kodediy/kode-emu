@@ -585,7 +585,8 @@ What is checked. The test ends at the first check that fails:
   has taken for 5 ms or more since the Kode Dot was turned on. So
   `{"expect": {"dot": "led", "most_mA": {"below": 10}}}` at the end says that
   the app never went over 10 mA, whatever library it uses.
-- `"dot": "speaker"`: whether it is `on`, that is, sounds; `level_dB`, under
+- `"dot": "speaker"`: whether it is `on`, that is, sounds; whether its
+  `amplifier` is on; `level_dB`, under
   the loudest tone there is; `mW`, the power it takes, and `most_mW`, the most it took
   in a tenth of a second since the Kode Dot was turned on. So
   `{"expect": {"dot": "speaker", "on": true}, "timeout_s": 2}` says that it beeps.

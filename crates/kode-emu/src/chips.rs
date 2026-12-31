@@ -226,6 +226,11 @@ impl Handle {
         self.shared.dot().set_rfid_card(card);
     }
 
+    /// The speaker's amplifier, which the C5 turns on and off.
+    pub fn set_amp(&self, on: bool) {
+        self.shared.dot().set_amp(on);
+    }
+
     /// What the motion sensors measure.
     pub fn set_motion(&self, motion: Motion) -> io::Result<()> {
         self.shared.with(|d| d.set_motion(motion))

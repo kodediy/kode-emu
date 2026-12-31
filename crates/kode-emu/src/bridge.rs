@@ -358,7 +358,11 @@ impl Loud {
             (a, b) => a.is_none() && b.is_none(),
         };
         let t = self.told;
-        if near(t.speaker_db, now.speaker_db) && t.listens == now.listens && near(t.mic_db, now.mic_db) {
+        if near(t.speaker_db, now.speaker_db)
+            && t.amp_off == now.amp_off
+            && t.listens == now.listens
+            && near(t.mic_db, now.mic_db)
+        {
             return None;
         }
         self.told = now;
@@ -366,7 +370,7 @@ impl Loud {
     }
 
     fn speaker(&self) -> Value {
-        json!({"on": self.now.speaker_db.is_some(), "level_dB": self.now.speaker_db.map(tenths),
+        json!({"on": self.now.speaker_db.is_some(), "amplifier": !self.now.amp_off, "level_dB": self.now.speaker_db.map(tenths),
                "mW": tenths(self.now.speaker_mw), "most_mW": tenths(self.most_mw)})
     }
 

@@ -273,7 +273,7 @@ const OF_MOTOR: [&str; 4] = ["rpm", "current_mA", "torque_mNm", "stalled_ms"];
 /// …and of what the Kode Dot itself has: see [`Bridge::dot_figures`].
 const OF_DOT: [(&str, &[&str]); 3] = [
     ("led", &["on", "red_mA", "green_mA", "blue_mA", "most_mA"]),
-    ("speaker", &["on", "level_dB", "mW", "most_mW"]),
+    ("speaker", &["on", "amplifier", "level_dB", "mW", "most_mW"]),
     ("microphone", &["on", "level_dB"]),
 ];
 
@@ -333,7 +333,7 @@ impl Expect {
                 Value::Object(_) | Value::Array(_) | Value::Null => {
                     return Err(format!("{k:?} is a value, or {{\"above\": .., \"below\": ..}} with numbers ({v})"))
                 }
-                v if kind != Thing::Part && k != "touches" && k != "on" => {
+                v if kind != Thing::Part && !matches!(k.as_str(), "touches" | "on" | "amplifier") => {
                     return Err(format!("{k:?} is a measure: {{\"above\": .., \"below\": ..}}, not {v}"))
                 }
                 v => Want::Is(text(v)),
@@ -1587,6 +1587,7 @@ mod tests {
         assert_eq!(met(json!({"dot": "led", "most_mA": {"below": 10}})), Ok(false));
         assert!(read(json!({"dot": "screen", "on": true})).is_err());
         assert!(read(json!({"dot": "speaker", "on": true, "most_mW": {"below": 100}})).is_ok());
+        assert!(read(json!({"dot": "speaker", "amplifier": false})).is_ok());
         assert!(read(json!({"dot": "microphone", "most_mA": {"below": 100}})).is_err());
         assert!(read(json!({"dot": "led", "volts": {"below": 3}})).is_err());
     }

@@ -744,8 +744,12 @@ an app that writes its registers: power, clocks, formats, gains, volumes and the
 ramps, ALC and DRC, automute, high-pass filters, and what goes in each slot that
 the P4 reads. After it come the board's output filter (390 Hz) and the
 speaker, which resonates at 1.3 kHz: under it the sound falls away, as on
-the Kode Dot. The power is what the speaker takes, 352 mW at full scale.
-Before it is the microphone, with its noise.
+the Kode Dot. The power is what the speaker takes, 352 mW at full scale:
+the board's resistors hold the amplifier there, under the speaker's 0.5 W, and no
+app gets a louder tone out of it.
+The amplifier is off until the C5 turns it on, as it starts, and an app that
+asks the C5 to turn it off is not heard; without the C5 (`--no-wifi`) it is
+always on. Before the codec is the microphone, with its noise.
 
 `wrong` says when an app sends or reads sound with the codec set in a way that
 gives none, or that the data sheet does not allow.
@@ -760,8 +764,6 @@ What is not in the data sheets, and so is not modelled or is a guess:
 - The codec as master of the I2S clocks: esp-emu's P4 always is. `wrong` says so.
 - Whether the data has the format that the codec was told: esp-emu gives whole
   samples and not the wires, so a left-justified one is not heard as noise.
-- The amplifier is always on. On the board the C5 turns it on as it starts, and
-  an app that asks the C5 to turn it off still sounds here.
 - The microphone's and the P4's own samples, where an app reads them together to
   cancel the echo, come some 11 ms late with respect to what was sent.
 

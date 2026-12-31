@@ -41,7 +41,8 @@ kodeOS, a boot that finds an app image in app_pending adopts it ("... adopted
 from the mailbox") and boots it.
 With --chip esp32c5 it is the C5 instead: it listens on the socket its
 --hosted bridge:slave:PATH names (as esp-emu's slave does, for the P4 to
-connect to), prints "fake c5: up" and waits to be stopped; its launches
+connect to), turns the speaker's amplifier on (its IO4) for whoever takes its
+--cosim-tcp, prints "fake c5: up" and waits to be stopped; its launches
 are lines in $FAKE_LAUNCH_LOG.c5.
 Each launch appends a line to $FAKE_LAUNCH_LOG. It exits once the chips'
 client has gone, unless $FAKE_OUTLIVE_UART (then it runs on, as esp-emu
@@ -60,11 +61,21 @@ import kd
 
 
 async def c5(args) -> int:
-    """The C5's esp-emu: its SDIO socket open, nothing on it."""
+    """The C5's esp-emu: its SDIO socket open, nothing on it, and its IO4 high."""
+    async def on_pins(r, w):
+        await r.readexactly(struct.unpack("<I", await r.readexactly(4))[0])        # Register
+        for msg in b"\x2a\x0d\x08\x01\x12\x07esp32c5\x28\x01", b"\x1a\x04\x08\x04\x10\x01":  # its ack, GpioLevel
+            frame = struct.pack("<H", 6) + b"@tcp:1" + msg
+            w.write(struct.pack("<I", len(frame)) + frame)
+        await w.drain()
+        await r.read()
+
+    host, port = args[args.index("--cosim-tcp") + 1].rsplit(":", 1)
+    pins = await asyncio.start_server(on_pins, host, int(port))
     path = args[args.index("--hosted") + 1].removeprefix("bridge:slave:")
     server = await asyncio.start_unix_server(lambda r, w: None, path)
     print("fake c5: up", flush=True)
-    async with server:
+    async with server, pins:
         await asyncio.sleep(3600)
     return 0
 

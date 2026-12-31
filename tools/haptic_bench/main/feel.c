@@ -83,7 +83,8 @@ void feel(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw)
     ESP_ERROR_CHECK(i2c_master_bus_add_device(bus, &d, &s_led));
     d.device_address = 0x20;
     ESP_ERROR_CHECK(i2c_master_bus_add_device(bus, &d, &s_exp));
-    gpio_reset_pin(TOP); /* an input, pulled up */
+    gpio_reset_pin(TOP); /* pulled up */
+    gpio_set_direction(TOP, GPIO_MODE_INPUT); /* or it reads as pressed on a real one */
     w(s_led, 0x00, 0x18);
     for (int i = 0; i < 3; i++) w(s_led, 0x06 + i, 23); /* 3 mA each */
     light(WHITE);

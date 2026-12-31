@@ -7,7 +7,8 @@
 //! a wave of its own that follows the motor (CONT); and it brakes the motor
 //! afterwards if it is told to. It also measures the motor's resonance and
 //! resistance and its own supply. A full scale sample at a gain of 1 (128) is
-//! the whole supply, and nothing gets over that: more is cut flat.
+//! the whole supply, and nothing gets over that: more is cut flat. A real Kode Dot
+//! does so too, with the correction for the supply and without it (tools/haptic_bench).
 //!
 //! What comes out, every [`WINDOW_S`] while it plays or the motor rings, is
 //! the voltage on the motor, its current and how much it vibrates.

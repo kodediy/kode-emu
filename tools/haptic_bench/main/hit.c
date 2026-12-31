@@ -139,6 +139,29 @@ void six(i2c_master_dev_handle_t aw)
             }
 }
 
+/* ---- One push whose stop is as strong as ours (100), weaker, or none (0): the wave, and the chip's brake as much. */
+int braked(int8_t *wave, int ms_on, int strength, int level)
+{
+    int n = whole(wave, (uint16_t[]){ms_on}, 1, level > 0);
+    int push = half_at((ms_on * RATE / 1000 * 470 + RATE / 2) / RATE);
+    for (int i = 0; i < n; i++) wave[i] = lroundf(wave[i] * strength / 100.0f * (i < push ? 1 : level / 100.0f));
+    return n;
+}
+
+void levels(i2c_master_dev_handle_t aw)
+{
+    static const int push[][2] = {{21, 100}, {12, 100}, {12, 40}, {21, 40}, {60, 100}}, level[] = {0, 33, 66, 100};
+    static int8_t wave[1200];
+    for (int again = 0; again < 6; again++)
+        for (int p = 0; p < 5; p++)
+            for (int l = 0; l < 4; l++) {
+                char what[24];
+                int total = braked(wave, push[p][0], push[p][1], level[l]);
+                snprintf(what, sizeof what, "%dms-%d%%-brake%d", push[p][0], push[p][1], level[l]);
+                played(aw, &(hit_t){what, 235, 0, 0, PCT, 0, push[p][0] > 50 ? 40 : -8, lroundf(level[l] * 0.08f), 6, 8, 0x5A}, wave, total);
+            }
+}
+
 void hits(i2c_master_dev_handle_t aw)
 {
     /* As it dies away by itself: with the driver holding the coil, and with it let go. */

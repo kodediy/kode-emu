@@ -53,6 +53,30 @@ static void wait(int n)
     }
 }
 
+static void send(const int8_t *wave, int total, int gain, int brk)
+{
+    w(s_aw, 0x4F, 0x04);
+    w(s_aw, 0x4E, 0x40);
+    w(s_aw, 0x46, 0x02);
+    w(s_aw, 0x07, gain);
+    w(s_aw, 0x1B, brk); /* the chip's own brake, for what the stop leaves */
+    w(s_aw, 0x50, 6);
+    w(s_aw, 0x20, 8);
+    w(s_aw, 0x19, 0x5A);
+    w(s_aw, 0x08, brk ? 0x05 : 0x01);
+    w(s_aw, 0x09, 0x01);
+    ms(1);
+    for (int sent = 0; sent < total;) {
+        int n = total - sent > 64 ? 64 : total - sent;
+        while (r1(s_aw, 0x01) & 0x08) vTaskDelay(1);
+        put(s_aw, 0x32, (uint8_t *)wave + sent, n);
+        sent += n;
+    }
+    for (int i = 0; i < 500 && (r1(s_aw, 0x3F) & 15); i++) vTaskDelay(1);
+    w(s_aw, 0x09, 0x02);
+    w(s_aw, 0x46, 0x42);
+}
+
 static void vibrate(int which, bool next)
 {
     static int8_t wave[12 * 400];
@@ -71,29 +95,10 @@ static void vibrate(int which, bool next)
             total += n;
         }
     }
-    w(s_aw, 0x4F, 0x04);
-    w(s_aw, 0x4E, 0x40);
-    w(s_aw, 0x46, 0x02);
-    w(s_aw, 0x07, next ? RATED : VIBE[which].pct * RATED / 100);
-    w(s_aw, 0x1B, 8); /* the chip's own brake, for what the stop leaves */
-    w(s_aw, 0x50, 6);
-    w(s_aw, 0x20, 8);
-    w(s_aw, 0x19, 0x5A);
-    w(s_aw, 0x08, next ? 0x05 : 0x01);
-    w(s_aw, 0x09, 0x01);
-    ms(1);
-    for (int sent = 0; sent < total;) {
-        int n = total - sent > 64 ? 64 : total - sent;
-        while (r1(s_aw, 0x01) & 0x08) vTaskDelay(1);
-        put(s_aw, 0x32, (uint8_t *)wave + sent, n);
-        sent += n;
-    }
-    for (int i = 0; i < 500 && (r1(s_aw, 0x3F) & 15); i++) vTaskDelay(1);
-    w(s_aw, 0x09, 0x02);
-    w(s_aw, 0x46, 0x42);
+    send(wave, total, next ? RATED : VIBE[which].pct * RATED / 100, next ? 8 : 0);
 }
 
-void feel(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw)
+static void parts(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw)
 {
     i2c_device_config_t d = {.dev_addr_length = I2C_ADDR_BIT_LEN_7, .device_address = 0x30, .scl_speed_hz = 400000};
     s_aw = aw;
@@ -105,6 +110,11 @@ void feel(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw)
     w(s_led, 0x00, 0x18);
     for (int i = 0; i < 3; i++) w(s_led, 0x06 + i, 23); /* 3 mA each */
     light(WHITE);
+}
+
+void feel(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw)
+{
+    parts(bus, aw);
     printf("BENCH ready: a button of the cross begins\n");
     s_paused = true;
     wait(0);
@@ -126,6 +136,35 @@ void feel(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw)
                 }
             }
             wait(1000);
+        }
+    }
+    light(OFF);
+}
+
+/* A strong push and a soft one, each with none of our brake (red), a third (yellow), two thirds (blue) and all (green).
+ * The top button plays the next one, a button of the cross the same again; holding the top one ends it. */
+void feel_levels(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw)
+{
+    static const struct { int ms_on, strength; } PUSH[] = {{21, 100}, {12, 40}};
+    static const struct { int level, light; } LEVEL[] = {{0, 16}, {33, 17}, {66, BLUE}, {100, GREEN}};
+    static int8_t wave[600];
+    int at = -1, held = 0;
+    bool was = true;
+    parts(bus, aw);
+    printf("BENCH ready: the top button plays the next one\n");
+    for (int64_t end = esp_timer_get_time() + LIMIT_US; esp_timer_get_time() < end && held < 100; vTaskDelay(pdMS_TO_TICKS(15))) {
+        bool top = !gpio_get_level(TOP), pad = (r1(s_exp, 0x00) & PADS) != PADS, now = (top || pad) && !was;
+        was = top || pad;
+        held = top ? held + 1 : 0;
+        if (!now || (at < 0 && !top)) continue;
+        if (top) at = (at + 1) % 8;
+        light(LEVEL[at % 4].light);
+        ms(250); /* away from the button's own click */
+        int total = braked(wave, PUSH[at / 4].ms_on, PUSH[at / 4].strength, LEVEL[at % 4].level);
+        printf("BENCH %s, brake %d %%\n", at / 4 ? "soft" : "strong", LEVEL[at % 4].level);
+        for (int i = 0; i < 3; i++) {
+            send(wave, total, RATED, lroundf(LEVEL[at % 4].level * 0.08f));
+            ms(500);
         }
     }
     light(OFF);

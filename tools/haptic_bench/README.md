@@ -25,7 +25,9 @@ top one ends it. Give `run.py` 1900 seconds.
 With `HAPTIC_HITS=1` when it is built, it plays single hits instead, with no
 brake, with the chip's own and with one drawn in the wave, to see how short they
 get; `read_hits.py` reads those. `HAPTIC_SIX=1` plays kode-sdk's six built-in vibrations
-whole, with the brake and without, read the same way.
+whole, with the brake and without, read the same way. `HAPTIC_LEVELS=1` plays single pushes with
+none, a third, two thirds and all of that brake; `HAPTIC_LEVELS_FEEL=1` does it for a hand: the top
+button plays the next one, a button of the cross the same again, and holding the top one ends it.
 
 Kode Emu runs it too, as any merged image, but its
 accelerometer does not feel the motor: there, `kode-emu log --is haptic` has

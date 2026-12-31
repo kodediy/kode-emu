@@ -22,3 +22,7 @@ void imu_tell(void);
 void hits(i2c_master_dev_handle_t aw);
 /* And kode-sdk's six built-in vibrations, whole, with the brake and without. */
 void six(i2c_master_dev_handle_t aw);
+/* One push of `ms_on` at a strength, with 0 to 100 % of our brake: its wave, how each level dies away, and a round for a hand. */
+int braked(int8_t *wave, int ms_on, int strength, int level);
+void levels(i2c_master_dev_handle_t aw);
+void feel_levels(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw);

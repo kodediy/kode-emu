@@ -95,7 +95,7 @@ function shapeOf(g, meshes) {
 
 export class World {
   constructor(stage, { scene, project }, library = []) {
-    this.library = library;   // Kode's parts, as GET /api/library gives them
+    this.library = [...library, ...(project?.own ?? [])];   // Kode's parts, as GET /api/library gives them, and the project's
     this.about = scene;
     this.stage = stage;
     this.smoke = new Smoke(stage);

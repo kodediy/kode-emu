@@ -8,6 +8,11 @@ change how kode-emu is used, and says so here.
 
 ### Added
 
+- **A project brings parts of its own**, that Kode's library does not have, in
+  `hardware/own-parts/`; the line follower's two sensors are its own now.
+- **My parts**: a part that came out well is saved from the library, in "This
+  invention", and any other project can use it. They are in a folder of yours, that
+  you choose in the settings.
 - **What is put in front of the Kode Dot is on the table**: NFC tags, a 125 kHz card
   and an infrared remote are in the library, with Kode's parts and with Kode's own
   models of them. The Kode Dot goes on top of what it reads, or has it at its back when it

@@ -26,6 +26,7 @@ use serde_json::{json, Value};
 use sha1::{Digest, Sha1};
 
 use crate::engine::{Answer, Engine};
+use crate::library::OWN;
 use crate::open::{name, said, Said};
 
 const DESIGNS: &str = "hardware/design";
@@ -43,6 +44,8 @@ struct Cad {
     /// The file as it was last read or written here: another print, and
     /// somebody else has changed it.
     print: String,
+    /// Whether it may read the person's own parts: there were some as it started.
+    mine: bool,
 }
 
 impl Cad {
@@ -56,7 +59,13 @@ impl Cad {
         if library.is_dir() {
             run.arg("--allow-path").arg(library);
         }
-        let mut cad = Cad { engine: Engine::start(&mut run, "the CAD")?, file: file.into(), print: String::new() };
+        let parts = crate::mine::folder();
+        let mine = parts.is_dir();
+        if mine {
+            run.arg("--allow-path").arg(parts.canonicalize().unwrap_or(parts));
+        }
+        let mut cad =
+            Cad { engine: Engine::start(&mut run, "the CAD")?, file: file.into(), print: String::new(), mine };
         if file.is_file() {
             cad.run("doc.open", json!({"path": file}))?;
             cad.print = print_of(file);
@@ -109,7 +118,9 @@ fn drawing() -> MutexGuard<'static, Option<Cad>> {
 
 /// The CAD with @file open: the one there was, unless the file has changed under it.
 fn with<'a>(on: &'a mut Option<Cad>, root: &Path, file: &Path) -> Result<&'a mut Cad, String> {
-    let good = |c: &mut Cad| c.file == file && c.print == print_of(file) && c.engine.runs();
+    let good = |c: &mut Cad| {
+        c.file == file && c.print == print_of(file) && c.engine.runs() && c.mine == crate::mine::folder().is_dir()
+    };
     if !on.as_mut().is_some_and(good) {
         *on = None;
         *on = Some(Cad::open(root, file)?);
@@ -148,17 +159,39 @@ fn library() -> PathBuf {
     at.canonicalize().unwrap_or(at)
 }
 
-/// @args with each `"path": "kode:servo"` as that file of @library's, called
-/// the same if it has no name: so it is left out of the table and the physics.
-fn from_library(args: &mut Value, library: &Path) {
+/// Where the .sc files are of what Kode has drawn, and of the person's own parts.
+struct Drawn {
+    kodes: PathBuf,
+    mine: PathBuf,
+}
+
+impl Drawn {
+    fn here() -> Drawn {
+        let mine = crate::mine::folder();
+        Drawn { kodes: library(), mine: mine.canonicalize().unwrap_or(mine) }
+    }
+
+    /// Of `kode:servo`, its file and what it is called in a design: the same, and
+    /// so it is left out of the table and the physics. One of the person's own is
+    /// a piece like any other, `gripper` for `own:gripper`.
+    fn of(&self, part: &str) -> Option<(PathBuf, String)> {
+        let file = |folder: &Path, short: &str| folder.join(format!("{short}.sc"));
+        match part.strip_prefix(OWN) {
+            Some(short) => Some((file(&self.mine, short), short.into())),
+            None => Some((file(&self.kodes, part.strip_prefix(KODES)?), part.into())),
+        }
+    }
+}
+
+/// @args with each `"path": "kode:servo"` or `"own:gripper"` as its file, called
+/// as [`Drawn::of`] says if it has no name.
+fn from_library(args: &mut Value, library: &Drawn) {
     match args {
         Value::Array(all) => all.iter_mut().for_each(|a| from_library(a, library)),
         Value::Object(all) => {
-            let asked = all.get("path").and_then(Value::as_str).filter(|p| p.starts_with(KODES)).map(str::to_string);
-            if let Some(what) = asked {
-                let file = library.join(format!("{}.sc", &what[KODES.len()..]));
+            if let Some((file, called)) = all.get("path").and_then(Value::as_str).and_then(|p| library.of(p)) {
                 all.insert("path".into(), json!(file));
-                all.entry("name").or_insert(json!(what));
+                all.entry("name").or_insert(json!(called));
             }
             if let Some(Value::String(script)) = all.get_mut("source") {
                 *script = in_script(script, library);
@@ -170,10 +203,10 @@ fn from_library(args: &mut Value, library: &Path) {
 }
 
 /// The same in a script: `insert_design({path: "kode:servo"})`.
-fn in_script(script: &str, library: &Path) -> String {
+fn in_script(script: &str, library: &Drawn) -> String {
     static PATH: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     let path = PATH.get_or_init(|| {
-        regex::Regex::new(r#"(["']?)path["']?\s*:\s*["'`]kode:([a-z0-9-]+)["'`]"#).expect("a good pattern")
+        regex::Regex::new(r#"(["']?)path["']?\s*:\s*["'`]((?:kode|own):[a-z0-9-]+)["'`]"#).expect("a good pattern")
     });
     let named = |at: usize, end: usize| {
         let from = script[..at].rfind('{').unwrap_or(0);
@@ -183,26 +216,34 @@ fn in_script(script: &str, library: &Path) -> String {
     };
     let put = |c: &regex::Captures| {
         let all = c.get(0).expect("it is all of it");
-        let name = if named(all.start(), all.end()) { String::new() } else { format!(r#", name: "{KODES}{}""#, &c[2]) };
-        format!("path: {}{name}", json!(library.join(format!("{}.sc", &c[2]))))
+        let (file, called) = library.of(&c[2]).expect("it has one of the two");
+        let name = if named(all.start(), all.end()) { String::new() } else { format!(r#", name: "{called}""#) };
+        format!("path: {}{name}", json!(file))
     };
     path.replace_all(script, put).into_owned()
 }
 
-/// Tool @tool of the CAD on Kode's own @part, to look at it and measure it:
-/// nothing is kept, neither there nor in the project.
-fn draw_kodes(part: &str, tool: &str, args: &Value) -> Result<Answer, String> {
-    let short = part.strip_prefix(KODES).unwrap_or(part);
-    let from = library().join(format!("{short}.sc"));
-    if !short.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') || !from.is_file() {
-        let mut drawn: Vec<String> = std::fs::read_dir(library())
-            .into_iter()
-            .flatten()
-            .filter_map(|f| f.ok()?.file_name().to_str()?.strip_suffix(".sc").map(|n| format!("{KODES}{n}")))
-            .collect();
+/// Tool @tool of the CAD on @part, Kode's or the person's own, to look at it
+/// and measure it: nothing is kept, neither there nor in the project.
+fn draw_part(part: &str, tool: &str, args: &Value) -> Result<Answer, String> {
+    let all = Drawn::here();
+    let (short, from) = match part.split_once(':') {
+        Some((_, short)) => (short, all.of(part)),
+        None => (part, all.of(&format!("{KODES}{part}"))),
+    };
+    let from = from.map(|f| f.0).filter(|f| crate::format::tidy(short) && f.is_file());
+    let Some(from) = from else {
+        let of = |folder: &Path, prefix: &str| -> Vec<String> {
+            let files = std::fs::read_dir(folder).into_iter().flatten().flatten();
+            files.filter_map(|f| f.file_name().to_str()?.strip_suffix(".sc").map(|n| format!("{prefix}{n}"))).collect()
+        };
+        let mut drawn = [of(&all.kodes, KODES), of(&all.mine, OWN)].concat();
         drawn.sort();
-        return Err(format!("{part} is not drawn in Kode's library, only {}", drawn.join(", ")));
-    }
+        return Err(format!(
+            "{part} is not drawn in the library, only {}. A piece of the project is in its design",
+            drawn.join(", ")
+        ));
+    };
     let at = Work(std::env::temp_dir().join(format!("kode-emu-part-{}", std::process::id())));
     std::fs::create_dir_all(&at.0).map_err(|e| e.to_string())?;
     let root = at.0.canonicalize().map_err(|e| e.to_string())?;
@@ -233,7 +274,7 @@ pub fn draw(root: &Path, tool: &str, args: &Value) -> Result<Answer, String> {
     if let Some(part) = args["in"].as_str() {
         let mut args = args.clone();
         args.as_object_mut().expect("it has a part in it").remove("in");
-        return draw_kodes(part, tool, &args);
+        return draw_part(part, tool, &args);
     }
     let file = match original(&root)? {
         Some(f) => f,
@@ -242,7 +283,7 @@ pub fn draw(root: &Path, tool: &str, args: &Value) -> Result<Answer, String> {
     let mut on = drawing();
     let cad = with(&mut on, &root, &file)?;
     let mut args = args.clone();
-    from_library(&mut args, &library());
+    from_library(&mut args, &Drawn::here());
     let mut answer = cad.tool(tool, &args);
     // A tool can fail and leave the design changed, and says so.
     let saved = cad.save();
@@ -252,6 +293,24 @@ pub fn draw(root: &Path, tool: &str, args: &Value) -> Result<Answer, String> {
         }
     }
     answer
+}
+
+/// Component @id of the design of the project in @root, by itself: `part.sc` and
+/// `part.glb` in the folder @out. The project's design is not touched.
+pub fn alone(root: &Path, id: &str, out: &Path) -> Result<(), String> {
+    let from = original(root)?.ok_or("the project has no design")?;
+    let out = out.canonicalize().map_err(|e| e.to_string())?;
+    let copy = out.join("whole.sc");
+    std::fs::copy(&from, &copy).map_err(|e| format!("{}: {e}", from.display()))?;
+    let mut cad = Cad::open(&out, &copy)?;
+    let all = cad.run("component.list", json!({"bodies": true}))?;
+    let mut all = all["components"].as_array().into_iter().flatten();
+    let piece = all.find(|c| c["name"].as_str().is_some_and(|n| of_part(n) == id));
+    let piece = piece.ok_or_else(|| format!("the design has no component called {id}"))?;
+    let glb = json!({"path": out.join("part.glb"), "bodies": piece["bodies"], "chord": 0.005, "hierarchy": false});
+    cad.run("file.export", glb)?;
+    cad.run("component.extract", json!({"component": piece["id"], "path": out.join("part.sc")}))?;
+    Ok(())
 }
 
 /// The project's design: the one its design.xml was made from, or the only one.
@@ -342,11 +401,12 @@ pub fn refresh(root: &Path, turns: &Turns, notes: &mut Vec<Said>) {
         }
     };
     let elsewhere = by_hand.as_deref().map(actuated).unwrap_or_default();
+    // Only where there are some: what was made before there were any stays as it is.
+    let smart = if turns.smart.is_empty() { String::new() } else { format!("{:?} ", turns.smart) };
     let print = hex(format!(
-        "{MAKER} {} {:?} {:?} {:?} {:?} {elsewhere:?}",
+        "{MAKER} {} {:?} {smart}{:?} {:?} {elsewhere:?}",
         print_of(&file),
         turns.servos,
-        turns.smart,
         turns.motors,
         turns.prints
     )
@@ -986,10 +1046,14 @@ mod tests {
     fn a_thing_of_kode_s_is_drawn_from_the_library() {
         let insert = |params: Value| json!({"commands": [{"command": "component.insert_design", "params": params}]});
         let mut asked = insert(json!({"path": "kode:servo", "translate": [0, 0, 31]}));
-        from_library(&mut asked, Path::new("/library"));
+        let drawn = Drawn { kodes: "/library".into(), mine: "/mine".into() };
+        from_library(&mut asked, &drawn);
         assert_eq!(asked, insert(json!({"path": "/library/servo.sc", "name": "kode:servo", "translate": [0, 0, 31]})));
         let mut own = insert(json!({"path": "hardware/design/foot.sc"}));
-        from_library(&mut own, Path::new("/library"));
+        from_library(&mut own, &drawn);
+        let mut mine = insert(json!({"path": "own:gripper"}));
+        from_library(&mut mine, &drawn);
+        assert_eq!(mine, insert(json!({"path": "/mine/gripper.sc", "name": "gripper"})));
         assert_eq!(own, insert(json!({"path": "hardware/design/foot.sc"})));
     }
 
@@ -1064,7 +1128,8 @@ mod tests {
 
     #[test]
     fn a_script_takes_kode_s_things_by_name_too() {
-        let at = |s: &str| in_script(s, Path::new("/lib"));
+        let at = |s: &str| in_script(s, &Drawn { kodes: "/lib".into(), mine: "/mine".into() });
+        assert_eq!(at(r#"f({path: "own:gripper"})"#), r#"f({path: "/mine/gripper.sc", name: "gripper"})"#);
         assert_eq!(
             at(r#"component.insert_design({path: "kode:tt-motor", translate: [0,0,1]})"#),
             r#"component.insert_design({path: "/lib/tt-motor.sc", name: "kode:tt-motor", translate: [0,0,1]})"#

@@ -77,7 +77,7 @@ static void up(int rate, bool msb, bool mclk)
 static const float *s_f;
 static int s_n, s_rate;
 static float s_amp;
-static float s_env[8000]; // of the turns: 2 kHz, one a millisecond
+static float *s_env; // of the turns: 2 kHz, one a millisecond
 static int64_t s_t0;
 
 static int16_t sample(int n)
@@ -263,6 +263,8 @@ void app_main(void)
 {
     vTaskDelay(1000);
     printf("BENCH up, heap %d\n", (int)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+    s_env = heap_caps_calloc(8000, sizeof *s_env, MALLOC_CAP_SPIRAM);
+    if (!s_env) { printf("E no PSRAM\n"); return; }
     i2c_master_bus_config_t b = {.i2c_port = 0, .sda_io_num = 4, .scl_io_num = 5,
                                  .clk_source = I2C_CLK_SRC_DEFAULT, .glitch_ignore_cnt = 7, .flags.enable_internal_pullup = true};
     i2c_master_bus_handle_t bus;

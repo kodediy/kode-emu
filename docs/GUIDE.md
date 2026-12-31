@@ -447,6 +447,7 @@ and **Plug in**. Those it has:
 | MH-Z19B CO₂ (UART) | TX, RX | more or less CO₂ |
 | KY-040 rotary encoder | CLK, DT, SW | a step either way, the press |
 | SG90 servo | SIG | what it is driven to |
+| Smart servo, Feetech STS3215-C001 (`sts3215`) | DATA | where it is |
 | DHT22 temperature and humidity | DATA | both |
 | WS2812 LED strip | DIN | its LEDs' colours |
 | Camera module (OV5640) | SIOC, SIOD, VSYNC, PWDN, HREF, PCLK, D0 to D7 | your webcam, as what it sees |

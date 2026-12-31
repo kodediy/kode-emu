@@ -8,6 +8,9 @@ change how kode-emu is used, and says so here.
 
 ### Added
 
+- **A smart servo** (`kode:smart-servo`, Feetech STS3215-C001). Several share one GPIO,
+  each with its number; they answer the app over the serial bus with where they are,
+  their speed and their current, and push, sag and stall as their data sheet says.
 - **Why an app crashed**, in the window and to an AI, and no longer only that it
   did: it used memory that is not there, a check of its own failed, it ran out of
   stack... With the app compiled on this computer, the line too, and a press on it

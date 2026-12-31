@@ -14,7 +14,7 @@ use crate::parts::{self, Kind};
 const PREFIX: &str = "kode:";
 
 /// In the order they are shown.
-const FILES: [(&str, &str); 16] = [
+const FILES: [(&str, &str); 17] = [
     ("dot", include_str!("../../../library/dot.json")),
     ("maker", include_str!("../../../library/maker.json")),
     ("robotics", include_str!("../../../library/robotics.json")),
@@ -23,6 +23,7 @@ const FILES: [(&str, &str); 16] = [
     ("fck", include_str!("../../../library/fck.json")),
     ("charging-base", include_str!("../../../library/charging-base.json")),
     ("servo", include_str!("../../../library/servo.json")),
+    ("smart-servo", include_str!("../../../library/smart-servo.json")),
     ("tt-motor", include_str!("../../../library/tt-motor.json")),
     ("tt-wheel", include_str!("../../../library/tt-wheel.json")),
     ("line-sensor", include_str!("../../../library/line-sensor.json")),
@@ -208,7 +209,7 @@ mod tests {
         let mut known: Vec<&str> = all().iter().map(|p| p.short).collect();
         known.sort_unstable();
         assert_eq!(there, known);
-        const TYPES: [&str; 8] = ["supply", "ground", "pwm", "digital", "analog", "i2c", "motor", "passive"];
+        const TYPES: [&str; 9] = ["supply", "ground", "serial", "pwm", "digital", "analog", "i2c", "motor", "passive"];
         for p in all() {
             let f = &p.file;
             assert_eq!(part(f["part"].as_str().unwrap()).unwrap().short, p.short);

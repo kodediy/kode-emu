@@ -45,7 +45,7 @@ def until(word, seconds):
     global heard
     end = time.monotonic() + seconds
     while not (found := re.search(word, heard)):
-        if time.monotonic() > end or b"\nE " in heard:
+        if time.monotonic() > end or re.search(rb"\nE [^(]", heard):  # not what ESP-IDF logs
             print(heard.decode(errors="replace"))
             sys.exit(f"it did not say {word.decode()}")
         heard += s.read(s.in_waiting or 1)

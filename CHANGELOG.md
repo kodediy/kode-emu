@@ -8,6 +8,12 @@ change how kode-emu is used, and says so here.
 
 ### Changed
 
+- **The microSD is a 32 GB card**, the size people buy, laid out as one comes
+  from its shop, and it still takes only the room of what is in it. Whoever had the 1 GB one
+  finds its files in the new one, and the old one kept beside it as `card-1gb.img`.
+  Making a card needs neither mtools nor `diskutil`.
+- **The microSD answers over SPI too**, besides SDMMC with four lines or one, for
+  the apps that bring a driver of their own. All three find the same files.
 - **The Kode Dot's LED is its driver's data sheet**, and not only what kode-sdk
   uses of it: any library, or code that writes its registers, gets the
   currents, the flashes and the fades that the KTD2026 makes by itself. A test

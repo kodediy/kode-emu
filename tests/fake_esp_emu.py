@@ -156,6 +156,8 @@ async def main() -> int:
                         data = f.read()
                     written[int(rest[0], 0)] = data
                     print(f"fake: write-region 0x{int(rest[0], 0):x} {len(data)}", flush=True)
+                elif cmd == "sd" and rest[-1].endswith(",cs=42"):   # the card on SPI, before the boot
+                    print(f"fake: sd {' '.join(rest)}", flush=True)
                 elif cmd not in ("ping", "reset"):
                     answer = f"err: unknown command {cmd}"
                 cwriter.write(f"{answer}\n".encode())

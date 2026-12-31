@@ -133,6 +133,7 @@ pub fn home() -> PathBuf {
 }
 
 /// Is `exe` on PATH?
+#[cfg(test)]
 pub fn which(exe: &str) -> bool {
     std::env::var_os("PATH").map(|p| std::env::split_paths(&p).any(|d| d.join(exe).is_file())).unwrap_or(false)
 }
@@ -349,7 +350,7 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
         // The Kode Dot's console is its USB-Serial/JTAG.
         .args(["--console", "usb-jtag"]);
     if let Some(sd) = &cfg.sd {
-        cmd.arg("--sd").arg(sd_arg(sd));
+        cmd.arg("--sd").arg(format!("{},{}", sd.display(), CARD_WAYS[0].1));
     }
     if let Some(board) = &cfg.board {
         cmd.arg("--cosim-board").arg(board);
@@ -469,6 +470,13 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
     std::thread::spawn(move || {
         let _ = attached.run(); // until esp-emu goes
     });
+    if let Some(sd) = &cfg.sd {
+        // `--sd` takes one way to the card: the other goes in here.
+        let spi = format!("sd insert {},{}", sd.display(), CARD_WAYS[1].1);
+        if let Err(e) = emu_stub.control(&spi, Duration::from_secs(5)).await {
+            return fail(emu_stub, format!("esp-emu did not take the microSD card on SPI: {e}")).await;
+        }
+    }
     if let Err(e) = emu_stub.reset().await {
         return fail(emu_stub, format!("esp-emu did not reset with the chips attached: {e}")).await;
     }
@@ -530,10 +538,11 @@ fn sleep_to_the_microsecond(cmd: &mut Command) {
     let _ = cmd;
 }
 
-/// `--sd`: the image in the Kode Dot's slot, SDMMC slot 0.
-pub fn sd_arg(image: &std::path::Path) -> String {
-    format!("{},slot=0", image.display())
-}
+/// The two ways an app can reach the card in the Kode Dot's slot, by the same
+/// pins: SDMMC slot 0, with four data lines or one, and SPI, with the card's D3
+/// (GPIO42) as its chip select. To esp-emu they are two cards; here, both with
+/// the one image: an app uses one at a time, and finds what it wrote by the other.
+const CARD_WAYS: [(&str, &str); 2] = [("slot", "slot=0"), ("cs", "cs=42")];
 
 /// Where the C5's socket and run flash go: short, as a Unix socket's path
 /// must be (104 bytes on the Mac), and this run's alone.
@@ -686,6 +695,19 @@ impl Emu {
     /// again from flash as it now is, apps installed since included.
     pub async fn reset(&self) -> io::Result<()> {
         self.control("reset", Duration::from_secs(5)).await.map(|_| ())
+    }
+
+    /// The microSD card with this image goes into the slot while it runs, or
+    /// with None comes out.
+    pub async fn put_card(&self, image: Option<&std::path::Path>) -> io::Result<()> {
+        for (way, at) in CARD_WAYS {
+            let cmd = match image {
+                Some(image) => format!("sd insert {},{at}", image.display()),
+                None => format!("sd eject {way}"),
+            };
+            self.control(&cmd, Duration::from_secs(5)).await?;
+        }
+        Ok(())
     }
 
     /// A transfer for the USB host's port ([`crate::usblink`]), once the

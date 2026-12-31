@@ -1,0 +1,25 @@
+# sd_bench
+
+The Kode Dot's microSD by every road its pins allow: SDMMC with four data lines
+and with one, and SPI, each at several clocks. Each is mounted, written, read
+back, compared and timed: long writes, a line kept at a time, new small files.
+
+It works in a folder of its own, `/kodebnch`, and removes it. It never formats
+a card, and never writes outside the file system.
+
+In Kode Emu, with ESP-IDF v6.1 active:
+
+```sh
+export IDF_COMPONENT_MANAGER=0 BENCH_MB=1
+idf.py -B build/emu -D SDKCONFIG=build/emu.sdk build
+(cd build/emu && python -m esptool --chip esp32p4 merge-bin --pad-to-size 32MB -o ../emu.bin @flash_args)
+kode-emu run --firmware build/emu.bin --no-wifi
+```
+
+On a Kode Dot, from its RAM, with nothing written in its flash:
+
+```sh
+export IDF_COMPONENT_MANAGER=0 BENCH_MB=8 BENCH_LONG_MB=128
+idf.py -B build/ram -D SDKCONFIG=build/ram.sdk -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.ram" build
+python run.py /dev/cu.usbmodemXXXX build/ram/sd_bench.bin
+```

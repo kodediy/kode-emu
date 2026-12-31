@@ -1,0 +1,6 @@
+idf_component_register(SRCS "main.c" REQUIRES fatfs sdmmc esp_driver_sdmmc esp_driver_sdspi esp_driver_gpio esp_driver_spi esp_timer vfs)
+foreach(what BENCH_MB BENCH_LONG_MB)
+    if(DEFINED ENV{${what}})
+        target_compile_definitions(${COMPONENT_LIB} PRIVATE ${what}=$ENV{${what}})
+    endif()
+endforeach()

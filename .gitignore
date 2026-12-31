@@ -18,3 +18,4 @@ target/
 MUJOCO_LOG.TXT
 # Made by app/build.rs from ui/languages/.
 app/lproj/
+tools/sd_bench/build/

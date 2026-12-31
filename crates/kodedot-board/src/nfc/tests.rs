@@ -2,8 +2,8 @@
 //! that each thing takes.
 
 use super::air::{crc_a, Frame, Tech};
-use super::crypto1::{successor, Crypto1};
 use super::chip::{Clock, Probe, I2C_ADDR};
+use super::crypto1::{successor, Crypto1};
 use super::*;
 
 const UID7: [u8; 7] = [0x04, 0xA1, 0xB2, 0xC3, 0xD4, 0xE5, 0xF6];
@@ -675,7 +675,7 @@ fn another_device_calls_it_and_wakes_it_from_power_down() {
     for rate in 0..3u8 {
         let mut b = active(true, false);
         b.write(0x12, &[0x68]); // the mask in steps of 512/fc
-        b.write(0x03, &[0xE8]); // it finds out the rate
+        b.write(0x03, &[0xE9]); // it finds out the rate, and answers after any frame
         b.write(0x0F, &[2]);
         b.write(0x02, &[0x03]);
         assert_eq!(b.read(0x31, 1)[0] & 0x10, 0, "its oscillator is off");
@@ -693,6 +693,8 @@ fn another_device_calls_it_and_wakes_it_from_power_down() {
             }
             if n == 0 {
                 assert_eq!((seen[1] & 1, b.read(0x24, 1)[0] >> 4), (1, rate), "NFCT");
+                // Late, with the other's field gone: its own is on its way.
+                b.wait(100);
                 b.write(0x03, &[if rate == 0 { 0xB9 } else { 0xBD }]);
                 b.write(0x04, &[rate * 0x11]);
             }
@@ -798,7 +800,7 @@ fn the_stream_modes_take_any_card_s_signal() {
     let got = b.send(&bytes, false);
     let bit = |i: usize| got[i / 8] >> (i % 8) & 1 == 1;
     let sof = (0..got.len() * 8).position(|i| !bit(i)).expect("the shift");
-    let end = (sof..got.len() * 8).position(|i| bit(i)).expect("its ones") + sof;
+    let end = (sof..got.len() * 8).position(bit).expect("its ones") + sof;
     assert_eq!(end - sof, 20, "ten bits of start, two halves each");
     let byte = |n: usize| (0..8).fold(0, |v, k| v | u8::from(bit(end + 4 + 20 * n + 2 * (k + 1))) << k);
     assert_eq!((0..5).map(byte).collect::<Vec<_>>(), [0x50, 9, 8, 7, 6]);
@@ -806,7 +808,7 @@ fn the_stream_modes_take_any_card_s_signal() {
     let mut b = Bus::reader(vec![tag("ntag213", &UID7, "")]);
     b.write(0x03, &[0x78]);
     b.write(0x09, &[0x12]);
-    let mut bits = vec![false; 36];
+    let mut bits = [false; 36];
     wave::sent(&Frame::short(7, 0x26)).highs().iter().for_each(|h| bits[h.0 as usize / 32] = true);
     let bytes: Vec<u8> =
         bits.chunks(8).map(|e| e.iter().enumerate().fold(0, |v, (i, x)| v | u8::from(*x) << i)).collect();

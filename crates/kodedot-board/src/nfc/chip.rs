@@ -12,13 +12,18 @@
 //!
 //! Where the data sheet does not say, or this does not follow it:
 //!
-//! - What it measures (amplitude, phase, supplies) are figures of an antenna
-//!   in tune with nothing near, and of a card near it. The matching network
-//!   and the settings of the driver and of the receiver do not change them,
-//!   nor whether a card is heard: the registers keep what they are given.
-//! - Transparent mode, the BPSK stream and the active peer to peer mode are
-//!   not here. An app that gets there is told ([`St25r3916::take_odd`]). Nor
-//!   are the test registers: what is written there does nothing.
+//! - What it measures follows its settings: the supply, the regulators, the
+//!   driver's resistance, the antenna's tuning. How strongly the antenna loads
+//!   it, the shape of its tuning curve and how much a card changes both are
+//!   assumed ([`analog`]).
+//! - What is near is always well heard: the receiver's gain and filters change
+//!   the level it tells, and not whether a frame gets through.
+//! - The polarities and the pace that the sheet leaves out of the transparent
+//!   and stream modes are assumed too ([`raw`]).
+//! - Of the test registers the sheet explains what is done with the few it
+//!   names; the others keep what is written, and nothing follows.
+//! - Its pins are all here ([`pins`]), those the Kode Dot leaves in the air
+//!   included: [`St25r3916`] has them for a board that does not.
 //! - Commands given while the oscillator is not running do nothing.
 
 use std::collections::VecDeque;
@@ -1377,7 +1382,7 @@ impl St25r3916 {
                     f
                 }
             }
-            _ => match self.from_stream(&gone, s.bits) {
+            _ => match self.streamed(&gone, s.bits) {
                 Some(f) => f,
                 None => return,
             },
@@ -1593,7 +1598,7 @@ impl St25r3916 {
                 self.field = Field::Off;
                 self.raise(I_CAC);
             }
-        } else if self.active() {
+        } else if self.active() || self.is_target() && self.regs[MODE] & 0x40 != 0 {
             // Its turn comes by itself, after any reception or always.
             let after = std::mem::take(&mut self.received);
             match self.regs[MODE] & 3 {

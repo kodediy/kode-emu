@@ -12,6 +12,8 @@ const MS: u64 = 13_560;
 const T_ADT: u64 = 768;
 const T_GUARD: u64 = 4_096;
 const T_OFF: u64 = 1_024;
+/// The same for who calls, whose field the other had not seen: 5 ms at least.
+const T_FIRST: u64 = 6 * MS;
 /// Its number.
 const ID: [u8; 10] = [0x01, 0xFE, 0x4B, 0x4F, 0x44, 0x45, 0x50, 0x45, 0x45, 0x52];
 
@@ -92,11 +94,13 @@ impl Peer {
     }
 
     /// Its field on, what it says, and off.
-    fn speak(&mut self, now: u64, f: Frame) -> Vec<Timed> {
-        let from = now + T_GUARD;
+    fn speak(&mut self, now: u64, guard: u64, f: Frame) -> Vec<Timed> {
+        let from = now + guard;
         let off = from + f.time() + T_OFF;
         if self.starts {
-            self.at = Some(off + 60 * MS);
+            // An app has more to do before it answers what it was told.
+            let waits = if self.step == Step::Calling { 60 } else { 300 };
+            self.at = Some(off + waits * MS);
         }
         vec![(now, Act::Field(true)), (from, Act::Send(f)), (off, Act::Field(false))]
     }
@@ -109,7 +113,7 @@ impl Peer {
         }
         (self.step, self.said, self.got, self.says) = (Step::Calling, false, vec![], None);
         let f = self.frame(&[&[0xD4, 0x00], &ID[..], &[0, 0, 0, 0x30]].concat());
-        self.speak(now, f)
+        self.speak(now, T_FIRST, f)
     }
 
     /// The other's field came or went. When it goes, it is its turn.
@@ -118,7 +122,7 @@ impl Peer {
             return vec![];
         }
         match self.says.take() {
-            Some(f) => self.speak(now + T_ADT, f),
+            Some(f) => self.speak(now + T_ADT, T_GUARD, f),
             None => vec![],
         }
     }

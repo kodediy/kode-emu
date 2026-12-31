@@ -325,8 +325,9 @@ it, the console says what it says from then on, and so does the page.
 
 Limits:
 
-- The antenna's quality and how strongly a card loads it are typical values,
-  not measured on a board. So how far a card is read from is not emulated.
+- The antenna is as Kode measured it (129.6 kHz, Q 3.8), with a card held to
+  it: how far a card is read from is not emulated. How little a pet's chip
+  loads it is assumed.
 - The Kode Dot plays a card by loading its antenna with GPIO45, from any
   peripheral that esp-emu has, such as the RMT. esp-emu 1.7.0 has no PARLIO,
   and kode-sdk's `kdrv_rfid` plays cards with it: that job waits forever there.
@@ -343,7 +344,8 @@ kode-sdk's `rfid_read` example reads a card with TOP.
 
 The Kode Dot's NFC reader is an ST25R3916B on SPI, and kode-emu is the chip:
 its registers in both spaces, its commands, the FIFO, the interrupts and their
-line, the timers, the field and the regulators. So it answers whatever drives
+line, the timers, the field, the regulators and its raw modes, those its
+data sheet documents, with all its pins. So it answers whatever drives
 it: kode-sdk, ST's RFAL, another library or an app that writes its registers.
 It is a reader of ISO 14443 A and B, FeliCa, ISO 15693 and Topaz, and a card
 to a phone.
@@ -354,6 +356,7 @@ to a phone.
 | `{"kind": "classic1k", "uid": "04A1B2C3"}` | another kind: `ntag213`, `ntag215`, `ntag216`, `ultralight`, `classic1k`, `classic4k`, `type4a`, `type4b`, `felica`, `iso15693` or `topaz` |
 | `[{"uid": …}, {"uid": …}]` | up to 8 at once |
 | `{"phone": true}` | a phone, which reads the card that the Kode Dot is being |
+| `{"peer": {"text": "hello", "starts": true, "kbps": 424}}` | another device, to exchange data with (NFCIP-1, active mode): it says its text, and hears the Kode Dot's. It calls, or waits to be called; at 106, 212 or 424 kbps |
 | `null` | nothing |
 
 A UID has 4 or 7 bytes; 10 too in a Type 4A, 8 in FeliCa and ISO 15693, and 4
@@ -364,11 +367,18 @@ phone reads the Kode Dot, they say what it read.
 
 Limits:
 
-- Every tag is well placed: the antenna's tuning and the levels that the chip
-  measures are those of a good one, and an app's settings do not change them.
-- Missing: the transparent and stream modes other than ISO 15693's, BPSK for
-  VHBR, active peer to peer, the test registers, and the NTAG's mirror of its
-  UID in its text.
+- Every tag is well placed: how far it is read from is not emulated. The
+  driver's, the regulators' and the antenna's settings change what the chip
+  measures, but a tag near it is always heard.
+- How strongly the antenna loads the chip, the shape of its tuning curve and
+  how much a tag changes them are assumed. So are the polarities and the pace
+  that the data sheet leaves out of the transparent and stream modes.
+- ST's data sheet names a few of the test registers and not what the others
+  do: those keep what is written, and do nothing.
+- In the transparent mode, what a tag answers gets to MISO some tens to some
+  hundreds of µs late, and now and then two of its 848 kHz cycles come as one.
+- The other device speaks NFC-DEP with one frame of text to a side, in the
+  active mode only.
 
 kode-sdk's `nfc_read` reads the UID with TOP and the text with BOT.
 
@@ -839,7 +849,7 @@ against a real Kode Dot.
 | Light sleep | ~ the P4's is in esp-emu (woken by the timer or a GPIO), not yet tried by kode-emu's tests; ✗ the C5's |
 | IMU (QMI8658A), magnetometer (QMC5883P) | ✓ the page poses the board (pitch, roll, heading), shakes it, knocks on it and brings a magnet near; the chips are their data sheets, events included (below) |
 | 125 kHz RFID | ✓ the front end as a circuit: any card or signal is read, a blank one is written, a reader reads the Kode Dot (below) |
-| NFC | ✓ the ST25R3916B whole, eleven kinds of tag read and written, a phone that reads the Kode Dot (below) |
+| NFC | ✓ the ST25R3916B whole, eleven kinds of tag read and written, a phone that reads the Kode Dot, another device to exchange data with (below) |
 | Console (USB-Serial/JTAG) | ✓ the terminal, the page and a serial port for kcli.py |
 | Wall clock (the P4's RTC) | ✓ set from the network, as on a board |
 | USB-OTG (dock port) | ✓ a device on a cable to a simulated computer: an app's TinyUSB runs as is, the page's "Computer (USB)" mounts its disk or reads its keyboard (below) |

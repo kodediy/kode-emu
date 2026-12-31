@@ -164,7 +164,11 @@ change how kode-emu is used, and says so here.
 - **The NFC reader is the whole ST25R3916B**, and not only what kode-sdk uses
   of it. It reads and writes eleven kinds of tag (NTAG213, 215 and 216,
   Ultralight, Mifare Classic, Type 4, FeliCa, ISO 15693 and Topaz), several at
-  once, and a phone can read the card that the Kode Dot is being.
+  once, a phone can read the card that the Kode Dot is being, and another
+  device can exchange data with it (`{"nfc": {"peer": {"text": "hello"}}}`).
+  Its raw modes work too, for an app that makes the signal itself, and what it
+  measures follows how the app drives the antenna. A NTAG can show its number
+  and its counter in its text.
 - **The 125 kHz RFID is its circuit**, so it is not a list of cards: any signal
   can be in front, such as an EM4100, a HID card, a pet's microchip or a
   recording. The app can write a blank card, and a reader can read the Kode

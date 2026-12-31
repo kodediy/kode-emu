@@ -11,7 +11,7 @@
 //! up in [`Dot::take_sends`], and what someone outside sees or hears in
 //! [`Dot::take_outs`]. Whoever carries the bus drains both after each call.
 
-use cosim::{en_drive, gpio_drive, i2c_reply, i2s_in, register, Claim, Message, Payload};
+use cosim::{en_drive, gpio_drive, i2c_reply, i2s_in, pulse_drive, register, Claim, Message, Payload};
 use kodedot_chips::{Battery, Board, Event, Motion, Move, Power, BTN_BOT, BTN_LEFT, PIN_BUTTON_TOP, PIN_IOEXP_INT};
 
 use crate::audio::{Codec, Levels};
@@ -396,7 +396,8 @@ impl Dot {
     /// What is held to the NFC antenna.
     pub fn set_nfc(&mut self, near: Near) {
         let phone = matches!(near, Near::Phone);
-        let peer = if let Near::Peer { text, starts, rate } = &near { Some((text.clone(), *starts, *rate)) } else { None };
+        let peer =
+            if let Near::Peer { text, starts, rate } = &near { Some((text.clone(), *starts, *rate)) } else { None };
         let tags = if let Near::Tags(tags) = near { tags } else { vec![] };
         self.nfc.said = tags.iter().map(Tag::says).collect();
         self.nfc.chip.set_tags(tags);
@@ -493,12 +494,20 @@ impl Nfc {
         self.touched = true;
     }
 
+    /// What MISO does in the transparent mode, as waveforms: one that gets to
+    /// the P4 late starts late, and its cycles keep their length.
+    fn miso_plays(&mut self, sends: &mut Vec<Vec<u8>>) {
+        let edges = self.chip.take_miso();
+        for run in edges.chunks(400) {
+            let (from, first) = run[0];
+            let widths: Vec<u32> = run.windows(2).map(|w| (w[1].0 - w[0].0).try_into().unwrap_or(u32::MAX)).collect();
+            sends.push(pulse_drive(from.saturating_sub(self.before), nfc::PIN_MISO, first, &widths));
+        }
+    }
+
     fn tick(&mut self, now: u64, sends: &mut Vec<Vec<u8>>, seen: &mut Vec<Out>) {
         let (before, now) = (self.before, self.before + now);
-        sends.extend(self.chip.take_miso().into_iter().map(|(t, on)| {
-            // Its half cycles are of nanoseconds: none is told of late.
-            gpio_drive(t.max(now) - before, nfc::PIN_MISO, on)
-        }));
+        self.miso_plays(sends);
         let mut put_right = false;
         self.wrong.retain(|t| {
             put_right |= *t <= now;

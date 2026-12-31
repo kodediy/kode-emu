@@ -237,9 +237,9 @@ fn from_f(lows: &[(u64, u64)], rate: u8) -> Option<Frame> {
     let halves: Vec<bool> = (0..n).map(|k| high(lows, start + k * half + half / 2)).collect();
     // Which half a bit starts at, and which way round it is, its preamble says.
     for (skip, turned) in [(0, false), (1, true)] {
-        let bits: Vec<bool> = halves[skip..].chunks_exact(2).map(|h| h[1] != turned).collect();
+        let bits: Vec<bool> = halves[skip..].as_chunks::<2>().0.iter().map(|h| h[1] != turned).collect();
         let whole = |bits: &[bool]| -> Vec<u8> {
-            bits.chunks_exact(8).map(|e| e.iter().fold(0, |v, b| v << 1 | u8::from(*b))).collect()
+            bits.as_chunks::<8>().0.iter().map(|e| e.iter().fold(0, |v, b| v << 1 | u8::from(*b))).collect()
         };
         let Some(first) = bits.iter().position(|b| *b) else { continue };
         // It begins with a one, that of B2.

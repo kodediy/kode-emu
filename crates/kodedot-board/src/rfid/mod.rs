@@ -13,8 +13,9 @@
 //! gives queued on the converter's pad a little ahead of the chip's clock, and
 //! goes back when a pin moves, to do again what it had taken for granted.
 //!
-//! Assumed, for want of a measurement: the antenna's Q ([`Q`]) and how much a
-//! card loads it ([`LOADS`]). Not here: GPIO46 with the Dot's own carrier on,
+//! The antenna is as Kode measured its final one: what it is tuned to, its Q,
+//! the voltage it reaches and how much a card held to it takes away. A card is
+//! always that near. Not here: GPIO46 with the Dot's own carrier on,
 //! which would be a quarter of a million edges a second for nobody.
 
 pub mod code;
@@ -36,12 +37,16 @@ pub const PIN_PULL: u8 = 45;
 pub const PIN_FIELD: u8 = 46;
 
 /// What the antenna is tuned to, in kHz, and how sharply.
-const TUNED_KHZ: f64 = 125.0;
-const Q: f64 = 12.0;
-/// The peak at the detector with the carrier in tune, in volts.
-const PEAK: f64 = 30.0;
-/// How much of it a card's load takes away.
-const LOADS: f64 = 0.04;
+const TUNED_KHZ: f64 = 129.6;
+const Q: f64 = 3.8;
+/// The peak at the detector with the carrier in tune, in volts, and with a
+/// reader's field instead.
+const PEAK: f64 = 11.3;
+const INDUCED: f64 = 4.2;
+/// How much of it a card's load takes away. A pet's chip has a far smaller
+/// coil: how much smaller its share is, is assumed.
+const LOADS: f64 = 0.11;
+const CHIP_LOADS: f64 = 0.04;
 /// How much the Dot's own transistor does.
 const PULLS: f64 = 0.3;
 /// A card has its clock from this share of the peak on.
@@ -125,7 +130,7 @@ impl Circuit {
                 let f = 1.0e6 / ns as f64 / TUNED_KHZ;
                 (ns, PEAK * share / (1.0 + (Q * (f - 1.0 / f)).powi(2)).sqrt())
             }
-            (Front::Reader(khz), None) => ((1.0e6 / khz) as u64, PEAK),
+            (Front::Reader(khz), None) => ((1.0e6 / khz) as u64, INDUCED),
             _ => (IDLE_NS, 0.0),
         };
         let field = self.coil > WAKES * PEAK;
@@ -155,7 +160,12 @@ impl Circuit {
             _ => false,
         };
         self.awake = field;
-        let left = 1.0 - if loaded { LOADS } else { 0.0 } - if self.pull { PULLS } else { 0.0 };
+        let loads = if matches!(&self.front, Front::Card(c) if matches!(c.modulation, Modulation::Biphase { .. })) {
+            CHIP_LOADS
+        } else {
+            LOADS
+        };
+        let left = 1.0 - if loaded { loads } else { 0.0 } - if self.pull { PULLS } else { 0.0 };
         let t = ns as f64;
         // The antenna takes Q / pi periods to follow.
         self.coil += (drive * left - self.coil) * (1.0 - (-t * std::f64::consts::PI * TUNED_KHZ / Q / 1.0e6).exp());

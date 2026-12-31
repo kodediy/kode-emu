@@ -14,24 +14,8 @@ const DROP: u32 = 80;
 const ADJUST_DROP: u32 = 250;
 
 /// RFO's resistance by `d_res`, over that of the driver whole; the last, none.
-const D_RES: [f32; 16] = [
-    1.0,
-    1.19,
-    1.40,
-    1.61,
-    1.79,
-    2.02,
-    2.49,
-    2.94,
-    3.41,
-    4.06,
-    5.95,
-    8.26,
-    17.1,
-    36.6,
-    51.2,
-    f32::INFINITY,
-];
+const D_RES: [f32; 16] =
+    [1.0, 1.19, 1.40, 1.61, 1.79, 2.02, 2.49, 2.94, 3.41, 4.06, 5.95, 8.26, 17.1, 36.6, 51.2, f32::INFINITY];
 /// How deep `am_mod` is, in percent.
 const AM_MOD: [u8; 16] = [0, 8, 10, 11, 12, 13, 14, 15, 20, 25, 30, 40, 50, 60, 70, 82];
 /// The antenna as the driver sees it, over the driver's 2 ohms: assumed.

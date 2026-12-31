@@ -65,7 +65,8 @@ impl St25r3916 {
         let demodulated = |ook: bool| {
             target
                 && coming.is_some_and(|(f, t)| {
-                    (f.tech == Tech::A) == ook && wave::sent(f).highs().iter().any(|(at, len)| (*at..at + len).contains(&t))
+                    (f.tech == Tech::A) == ook
+                        && wave::sent(f).highs().iter().any(|(at, len)| (*at..at + len).contains(&t))
                 })
         };
         let began = |c: usize| channels[c] && !target && coming.is_some();

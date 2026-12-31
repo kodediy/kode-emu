@@ -76,7 +76,13 @@ impl St25r3916 {
         (t.level, t.changed) = (level, now);
         // ISO 15693's pulses can be the furthest apart.
         let long = t.wave.highs().first().is_some_and(|h| (51..=145).contains(&h.1));
-        let wait = if target { 300 } else if long { 1_200 } else { 512 };
+        let wait = if target {
+            300
+        } else if long {
+            1_200
+        } else {
+            512
+        };
         t.due = (!level).then_some(now + wait);
     }
 
@@ -122,13 +128,14 @@ impl St25r3916 {
     pub(super) fn field_miso(&mut self, f: &Frame) {
         if self.hears() && self.is_target() {
             let now = self.now;
-            self.miso
-                .extend(wave::sent(f).highs().into_iter().flat_map(|(t, len)| [(now + t, true), (now + t + len, false)]));
+            self.miso.extend(
+                wave::sent(f).highs().into_iter().flat_map(|(t, len)| [(now + t, true), (now + t + len, false)]),
+            );
         }
     }
 
     /// The frame that a stream is, if a card would know it.
-    pub(super) fn from_stream(&self, bytes: &[u8], bits: usize) -> Option<Frame> {
+    pub(super) fn streamed(&self, bytes: &[u8], bits: usize) -> Option<Frame> {
         let stx = self.regs[STREAM] & 7;
         if stx > 3 {
             return None;

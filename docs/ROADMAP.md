@@ -33,7 +33,7 @@ gone.
 | Clock | set from the network, as on a board; with no network it stays unset | - |
 | 125 kHz RFID | kode-emu (`rfid/`): the circuit, from the carrier on GPIO47 to the voltage on GPIO54's ADC (`AnalogWave`), with any card or signal in front, a T5577 to write and a reader that reads the Kode Dot. kode-sdk plays cards with the PARLIO, which esp-emu 1.7.0 does not have | - |
 | Expansion header J3 | esp-emu's own `.wasm` parts (`--cosim-board`), from Espressif's examples kit for the pinned esp-emu, on the positions the page picks (`parts.rs`). Since 1.4.0 they go in and out while it runs; a LED restarts the Kode Dot. Kode's Camera and Robotics modules are parts too (`parts/`). Serial parts reach UART0 and UART1 only | - |
-| NFC | kode-emu (`nfc/`): the ST25R3916B whole on SPI (its chip select a GPIO the driver drives, watched for each access's bounds), eleven kinds of tag, read and written, and a phone that reads the Kode Dot | - |
+| NFC | kode-emu (`nfc/`): the ST25R3916B whole on SPI (its chip select a GPIO the driver drives, watched for each access's bounds), its transparent and stream modes too; eleven kinds of tag, read and written, a phone that reads the Kode Dot, and another device of NFCIP-1's active mode | - |
 
 ## Releases
 

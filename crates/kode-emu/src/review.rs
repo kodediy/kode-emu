@@ -58,7 +58,7 @@ const SCENARIO_KEYS: [&str; 9] =
     ["timeout_s", "settle_s", "network", "wifi", "sd", "home_reset", "forbid", "steps", "measure"];
 /// Each step's kind, in the order a step is recognised by, and the other
 /// keys it may have. Any of them may also "say" what it is for, to a person.
-const STEP_KEYS: [(&str, &[&str]); 24] = [
+const STEP_KEYS: [(&str, &[&str]); 25] = [
     ("wait", &[]),
     ("button", &["hold_ms"]),
     ("tap", &["hold_ms"]),
@@ -81,6 +81,7 @@ const STEP_KEYS: [(&str, &[&str]); 24] = [
     ("rfid", &[]),
     ("ir", &[]),
     ("usb_c", &[]),
+    ("magnet", &[]),
     ("fingers", &[]),
     ("turned", &[]),
     ("memory", &["most_bytes", "timeout_s"]),

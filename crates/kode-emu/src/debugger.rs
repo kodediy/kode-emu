@@ -242,11 +242,12 @@ mod tests {
             // The stop that was asked for, late, and the answers in pieces.
             s.write_all(b"$T02thread:1;#00$01000000#00$0200").unwrap();
             s.write_all(b"000003000000#00").unwrap();
+            s // open until it is over
         });
         let mut d = Debugger::connect(at).unwrap();
         assert_eq!(d.stop().unwrap(), Stopped::There);
         assert_eq!(d.read(&[(0x6000_6010, 1), (0x6000_6048, 2)]).unwrap(), [vec![1], vec![2, 3]]);
-        chip.join().unwrap();
+        drop(chip.join().unwrap());
     }
 
     #[test]

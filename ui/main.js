@@ -32,8 +32,8 @@ import { Wires } from "./wires.js";
 import { World } from "./world.js";
 
 const $ = (id) => document.getElementById(id);
-/** J3's positions, as kode-sdk's GPIOs. */
-const J3 = [8, 9, 10, 11, 12, 13, 14, 21, 19, 20, 17, 18, 15, 16];
+/** J3's positions, as kode-sdk's GPIOs, and the magnetic connector's two. */
+const J3 = [8, 9, 10, 11, 12, 13, 14, 21, 19, 20, 17, 18, 15, 16, 26, 27];
 /** What there is to know of the Kode Dot now, for whoever draws it. */
 const now = { battery: { percent: 80, usb: true }, sd: true, j3: [], gpio: (pos) => `GPIO${J3[pos - 1]}`, state: "off", ready: false,
   // What J3's parts show, what they were set to, what each draws, and what a person can do to each kind.

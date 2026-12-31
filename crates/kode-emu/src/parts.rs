@@ -25,9 +25,13 @@ use crate::emu::ESP_EMU_VERSION;
 /// J3's positions 1 to 14, as P4 GPIOs (kode-sdk `KBSP_PIN_EXP_1..14`).
 pub const J3: [u8; 14] = [8, 9, 10, 11, 12, 13, 14, 21, 19, 20, 17, 18, 15, 16];
 
-/// The GPIO behind position @pos (1 to 14).
+/// The magnetic connector's D- and D+, positions 15 and 16 as the schematic
+/// has them: plain pins too, while the app does not have its USB on them.
+pub const MAGNET: [u8; 2] = [26, 27];
+
+/// The GPIO behind position @pos (1 to 14, or 15 and 16 on the magnetic connector).
 pub fn gpio(pos: u8) -> Option<u8> {
-    J3.get(usize::from(pos).checked_sub(1)?).copied()
+    J3.iter().chain(&MAGNET).nth(usize::from(pos).checked_sub(1)?).copied()
 }
 
 /// Whether position @pos reaches the ADC (kode-sdk `KBSP_EXP[].adc_chan`).
@@ -285,7 +289,7 @@ pub struct Plugged {
 impl Plugged {
     /// The position on J3 of what the module has on @pos.
     fn lands(&self, pos: u8) -> u8 {
-        if self.turned {
+        if self.turned && pos <= 14 {
             across(pos)
         } else {
             pos
@@ -334,18 +338,23 @@ impl Plugged {
 }
 
 /// A pin's position as a person writes it: 6, "EXP6" (J3's), or "GPIO13"
-/// (the Maker's silkscreen, the P4's number).
+/// (the Maker's silkscreen, the P4's number); "D-" and "D+", or GPIO26 and
+/// GPIO27, on the magnetic connector.
 fn position(v: &Value) -> Option<u8> {
     let pos = match v {
         Value::Number(n) => u8::try_from(n.as_u64()?).ok()?,
         Value::String(s) => {
             let s = s.trim().to_ascii_uppercase();
+            // The magnetic connector's data pads, by what they are.
+            if let Some(i) = ["D-", "D+"].iter().position(|d| *d == s) {
+                return Some(15 + i as u8);
+            }
             if let Some(n) = s.strip_prefix("EXP") {
                 n.parse().ok()?
             } else {
                 // GPIO21, or IO21 as the case and kode-sdk name it: the same pin.
                 let g: u8 = s.strip_prefix("GPIO").or_else(|| s.strip_prefix("IO"))?.parse().ok()?;
-                u8::try_from(J3.iter().position(|j| *j == g)? + 1).ok()?
+                u8::try_from(J3.iter().chain(&MAGNET).position(|j| *j == g)? + 1).ok()?
             }
         }
         _ => return None,
@@ -515,7 +524,7 @@ pub fn plan(asked: &Value) -> Result<Vec<Plugged>, String> {
             if *wire == Analog && !analog(pos) {
                 return Err(format!("J3: {name}'s {pin} is analog: EXP8 to EXP12 or EXP14, not EXP{pos}"));
             }
-            let lands = if turned { across(pos) } else { pos };
+            let lands = if turned && pos <= 14 { across(pos) } else { pos };
             if let Some((other, other_wire, other_pin)) = taken.get(&lands) {
                 // Two I2C parts on one bus: the same line on the same position.
                 let shared = *wire == I2c && *other_wire == I2c && *other_pin == *pin;
@@ -724,7 +733,8 @@ mod tests {
         assert_eq!(gpio(8), Some(21), "EXP8 is GPIO21: the order is the connector's, not the chip's");
         assert_eq!(gpio(13), Some(15));
         assert_eq!(gpio(14), Some(16));
-        assert_eq!((gpio(0), gpio(15)), (None, None));
+        assert_eq!((gpio(15), gpio(16)), (Some(26), Some(27)), "the magnetic connector's");
+        assert_eq!((gpio(0), gpio(17)), (None, None));
         let adc: Vec<u8> = (1..=14).filter(|p| analog(*p)).collect();
         assert_eq!(adc, [8, 9, 10, 11, 12, 14]);
         // Every analog position is a P4 ADC pad (GPIO 16-23).
@@ -792,7 +802,7 @@ mod tests {
         let one = |p: Value| plan(&json!([p])).unwrap_err();
         assert!(one(json!({"name": "knob", "kind": "potentiometer", "pins": {"W": 4}})).contains("analog"));
         assert!(one(json!({"name": "x", "kind": "lm75", "pins": {}})).contains("no part"));
-        assert!(one(json!({"name": "b", "kind": "pushbutton", "pins": {"A": 15}})).contains("1 to 14"));
+        assert!(one(json!({"name": "b", "kind": "pushbutton", "pins": {"A": 17}})).contains("1 to 14"));
         assert!(one(json!({"name": "b", "kind": "pushbutton", "pins": {}})).contains("1 to 14"));
         assert!(one(json!({"name": "a b", "kind": "pushbutton", "pins": {"A": 1}})).contains("name"));
         let two = plan(&json!([
@@ -834,6 +844,10 @@ mod tests {
         let parts = plan(&json!([{"name": "a", "kind": "pushbutton", "pins": {"A": "IO21"}}])).unwrap();
         assert_eq!(parts[0].pins["A"], 8, "IO21, as the case and kode-sdk name it, is EXP8");
         assert!(plan(&json!([{"name": "b", "kind": "pushbutton", "pins": {"A": "IO7"}}])).is_err(), "not on J3");
+        let pads = plan(
+            &json!([{"name": "a", "kind": "ky040", "pins": {"CLK": "D-", "DT": "IO27", "SW": "IO8"}, "turned": true}]),
+        );
+        assert_eq!(pads.unwrap()[0].gpios().collect::<Vec<_>>(), [26, 27, 16], "the magnetic connector does not turn");
     }
 
     #[test]

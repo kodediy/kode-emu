@@ -254,6 +254,8 @@ pub struct Measured {
 /// What the page changes on the board itself, for its chips.
 #[derive(Clone, Debug)]
 pub enum Input {
+    /// 5 V come in by the magnetic connector, or no longer do.
+    Magnet(bool),
     /// BTN_* bits.
     Buttons(u8),
     Touch {
@@ -302,6 +304,8 @@ pub struct Emu {
     touch: Option<crate::touch_pads::Touch>,
     /// The C5's other pins, once attached.
     pins: Arc<OnceLock<crate::c5pins::Pins>>,
+    /// Held for as long as the P4 runs.
+    _freed_i2c: Option<crate::freed_i2c::Freed>,
     /// The phone on the C5's Bluetooth, if Bumble is there.
     phone: Option<crate::ble::Phone>,
 }
@@ -514,6 +518,7 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
         uarts: Mutex::new(None),
         touch: None,
         pins,
+        _freed_i2c: None,
         phone: phone.map(|(_, p)| p),
     };
     let fail = |emu: Emu, e: String| async move {
@@ -571,6 +576,7 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
     if let Some(p4) = chip.clone().and_then(|chip| P4::serve(chip, board.clone(), link).ok()) {
         board.set_p4(p4);
     }
+    let freed = chip.clone().and_then(|chip| crate::freed_i2c::Freed::serve(chip).ok());
     std::thread::spawn(move || {
         let _ = attached.run(); // until esp-emu goes
     });
@@ -594,6 +600,7 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
                     sleep.cable(b.usb);
                     board.set_battery(b)
                 }
+                Input::Magnet(on) => board.set_magnet(on),
                 Input::Mic(pcm) => {
                     board.heard(&pcm);
                     Ok(())
@@ -611,7 +618,7 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
             };
         }
     });
-    (emu_stub.chip, emu_stub.touch) = (chip, touch);
+    (emu_stub.chip, emu_stub.touch, emu_stub._freed_i2c) = (chip, touch, freed);
     if let Err(e) = emu_stub.set_serial(&cfg.serial) {
         eprintln!("kode-emu: what talks through a serial port reaches UART0 and UART1 only: {e}");
     }
@@ -862,6 +869,16 @@ impl Emu {
 
     /// The emulated time, in ns since the chip's last reset, as the board's
     /// chips last heard it; 0 before they are attached.
+    /// Which of its two USB connectors the P4's USB-OTG is on: the magnetic
+    /// one, unless the app has moved it to the USB-C. None, nobody can tell.
+    /// It stops the chip for a moment.
+    pub fn otg_on(&self) -> Option<crate::usbc::Place> {
+        // LP_SYS.usb_ctrl: sw_hw_usb_phy_sel, and sw_usb_phy_sel, which it rules by.
+        const USB_CTRL: u32 = 0x5011_0100;
+        let [ctrl] = self.chip.as_ref()?.read([USB_CTRL]).ok()?;
+        Some(if ctrl & 3 == 3 { crate::usbc::Place::UsbC } else { crate::usbc::Place::Magnet })
+    }
+
     /// The pads of J3 that have a finger on them now, by their channels.
     pub fn fingers(&self, channels: u32) {
         if let Some(pads) = &self.touch {
@@ -982,6 +999,7 @@ mod tests {
             uarts: Mutex::new(None),
             touch: None,
             pins: Arc::new(OnceLock::new()),
+            _freed_i2c: None,
             phone: None,
         }
     }

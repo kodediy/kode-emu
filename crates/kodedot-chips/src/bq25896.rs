@@ -13,8 +13,11 @@
 //! from the cell with it in; 590 ohm on ILIM; the pack's thermistor on TS; the
 //! bottom button on QON; CE always low, so it may charge; and INT, STAT and PG
 //! go nowhere. PSEL is always low too, so whatever is plugged in is an adapter
-//! of 3.25 A to it, a computer too, and ILIM is what limits it. J3's 5 V hang from the cable before it: they do not go
-//! through it nor count for its limit. The cable gives 5 V whatever is taken.
+//! of 3.25 A to it, a computer too, and ILIM is what limits it. J3's 5 V hang
+//! from the cable before it: they do not go through it nor count for its limit.
+//! The magnetic connector's are its VBUS too, with nothing between them, so a
+//! dock's charge it and its own come out there. The cable gives 5 V whatever is
+//! taken.
 //!
 //! Where the data sheet does not say, or says two things:
 //! - EN_ILIM comes up at 1, and REG14 as 06h, as read on real chips; the
@@ -512,8 +515,15 @@ impl Bq25896 {
         now | if self.over { BAT_FAULT } else { 0 }
     }
 
-    /// The cable goes in or out.
-    pub fn cable(&mut self, ctx: &mut Ctx, usb: bool) {
+    /// Somebody gives it 5 V: the cable, or a dock on the magnetic connector,
+    /// unless it is raising them itself, and then it cannot tell.
+    fn given(&self, ctx: &Ctx) -> bool {
+        ctx.battery.usb || ctx.magnet && !self.boosting
+    }
+
+    /// The cable, or a dock, goes in or out.
+    pub fn cable(&mut self, ctx: &mut Ctx) {
+        let usb = self.given(ctx);
         if usb == self.good_at.is_some() {
             return;
         }
@@ -577,6 +587,8 @@ impl Bq25896 {
             ctx.events.push(Event::PowerCycle);
         }
         self.settle(ctx);
+        // Its own 5 V down with a dock on: it sees the dock's now.
+        self.cable(ctx);
     }
 
     /// What follows from its registers, the cable and the cell as they are.
@@ -772,7 +784,7 @@ impl Bq25896 {
                 }
             }
             0x03 if v & 0x40 != 0 => self.host = Some(now),
-            0x03 if v & 0x20 != 0 && self.good_at.is_some() => self.odd(ctx, CABLE),
+            0x03 if v & 0x20 != 0 && ctx.battery.usb => self.odd(ctx, CABLE),
             0x06 if v >> 2 > DEFAULTS[0x06] >> 2 => self.odd(ctx, OVER),
             0x07 => {
                 if (v ^ was) & 0x30 != 0 {
@@ -802,7 +814,7 @@ impl Chip for Bq25896 {
 
     fn reset(&mut self, ctx: &mut Ctx) {
         *self = Bq25896 { pins: self.pins, ..Self::default() };
-        self.good_at = ctx.battery.usb.then_some(ctx.cell.clock_us);
+        self.good_at = self.given(ctx).then_some(ctx.cell.clock_us);
         self.settle(ctx);
     }
 

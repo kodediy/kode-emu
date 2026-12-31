@@ -27,6 +27,36 @@ const FIRST_LBA: u32 = 2048;
 /// The last of what an app wrote to the serial port, for a page.
 const SERIAL_KEPT: usize = 4000;
 
+/// The Kode Dot's two USB connectors. The P4's USB-OTG is on the pins of one
+/// of them, the app says which, and its USB-Serial/JTAG on the other's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// GPIO24 and GPIO25.
+    UsbC,
+    /// The four pads on its back: 5 V, GPIO26, GPIO27 and ground.
+    Magnet,
+}
+
+impl Place {
+    pub const ALL: [Place; 2] = [Place::UsbC, Place::Magnet];
+
+    /// Its name in a message.
+    pub fn key(self) -> &'static str {
+        match self {
+            Place::UsbC => "usb_c",
+            Place::Magnet => "magnet",
+        }
+    }
+
+    /// …and to a person.
+    pub fn name(self) -> &'static str {
+        match self {
+            Place::UsbC => "USB-C",
+            Place::Magnet => "magnetic connector",
+        }
+    }
+}
+
 /// What a page, a test or an AI asks for with `{"usb_c": ...}`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Asked {
@@ -54,6 +84,17 @@ pub enum What {
     Serial {
         echo: bool,
     },
+    /// A cable to a computer, which gives 5 V too.
+    Computer,
+    /// 5 V, and nobody on the data.
+    Charger,
+}
+
+impl What {
+    /// It gives the Kode Dot 5 V.
+    pub fn feeds(&self) -> bool {
+        matches!(self, What::Computer | What::Charger)
+    }
 }
 
 impl Asked {
@@ -72,9 +113,16 @@ impl Asked {
                 Some("mouse") => What::Mouse,
                 Some("drive") => What::Drive(files(&j["files"])?),
                 Some("serial") => What::Serial { echo: flag("echo")? },
-                _ => return Err(format!("nothing called {what} to plug in: keyboard, mouse, drive or serial")),
+                Some("computer") => What::Computer,
+                Some("charger") => What::Charger,
+                _ => {
+                    return Err(format!(
+                        "nothing called {what} to plug in: keyboard, mouse, drive, serial, computer or charger"
+                    ))
+                }
             };
-            return Ok(Asked::In(Thing { what, own_power: flag("own_power")? }));
+            let own_power = flag("own_power")? || what.feeds();
+            return Ok(Asked::In(Thing { what, own_power }));
         }
         let text = |k: &str| j.get(k).and_then(Value::as_str).map(str::to_string);
         if let Some(t) = text("type") {
@@ -113,6 +161,8 @@ impl Thing {
             What::Mouse => "mouse",
             What::Drive(_) => "drive",
             What::Serial { .. } => "serial port",
+            What::Computer => "computer",
+            What::Charger => "charger",
         }
     }
 }
@@ -135,6 +185,9 @@ impl Shown {
 
     pub fn json(&self) -> Value {
         let plug = self.name.trim_end_matches(" port");
+        if matches!(plug, "computer" | "charger") {
+            return json!({ "plug": plug });
+        }
         let mut j = json!({"plug": plug, "own_power": self.own_power, "in_use": self.in_use});
         if plug == "serial" {
             j["said"] = json!(self.serial);
@@ -169,7 +222,7 @@ pub struct Plugged {
 impl Plugged {
     /// Into the port of the esp-emu at @cosim. It returns once it is in; what
     /// it does goes to @sink.
-    pub fn plug(cosim: &str, what: &What, sink: Sink) -> io::Result<Plugged> {
+    pub fn plug(cosim: &str, place: Place, what: &What, sink: Sink) -> io::Result<Plugged> {
         let kind = match what {
             What::Keyboard => Kind::Keyboard,
             What::Mouse => Kind::Mouse,
@@ -179,9 +232,13 @@ impl Plugged {
                 Kind::Disk(Box::new(d))
             }
             What::Serial { echo } => Kind::Serial { echo: *echo },
+            What::Computer | What::Charger => return Err(io::Error::other("not a USB device")),
         };
         let mut client = Client::connect(cosim, Duration::from_secs(5))?;
-        client.send(&register("kodedot-usb-c", &[Claim::UsbDevice { port: USB_PORT }]))?;
+        client.send(&register(
+            &format!("kodedot-{}", place.key().replace('_', "-")),
+            &[Claim::UsbDevice { port: USB_PORT }],
+        ))?;
         loop {
             match client.next_message()? {
                 None => return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "the emulator left before answering")),
@@ -371,6 +428,9 @@ mod tests {
             asked(json!({"plug": "drive", "own_power": true, "files": {"a.txt": "hi"}})),
             Ok(Asked::In(Thing { what: d, own_power: true }))
         );
+        let c = Thing { what: What::Computer, own_power: true };
+        assert_eq!(Shown::of(&c).json(), json!({"plug": "computer"}));
+        assert_eq!(asked(json!({"plug": "computer"})), Ok(Asked::In(c)));
         assert_eq!(asked(json!({"type": "hi"})), Ok(Asked::Do(Act::Type("hi".into()))));
         assert_eq!(
             asked(json!({"move": [3, -4], "buttons": 1})),

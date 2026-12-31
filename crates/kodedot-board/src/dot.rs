@@ -164,6 +164,12 @@ impl Dot {
         }
     }
 
+    /// 5 V come in by the magnetic connector, or no longer do.
+    pub fn set_magnet(&mut self, on: bool) {
+        self.board.set_magnet(on);
+        self.flush();
+    }
+
     /// J3's 3.3 V, which feed the sensors of [`Dot::plug`]: without them they
     /// give nothing, and with them again they start from the beginning.
     pub fn set_header_supply(&mut self, on: bool) {

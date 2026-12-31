@@ -20,6 +20,14 @@ change how kode-emu is used, and says so here.
   app does, and `{"memory": "left"}`. It names the function that asked for it.
 - **A test measures the processor**: `"measure": true` says how much of each core each
   task takes, and the busiest functions.
+- **The expansion header, whole.** Serial parts on any of the P4's five UARTs; its touch
+  pads (`{"fingers": ["IO8"]}`); the Camera, Robotics and Maker modules plugged in
+  the other way round (`{"turned": true}`); and its 3.3 V, that the ESP32-C5 turns off,
+  and what lives off them with them.
+- **The magnetic connector**: it charges, gives 5 V, and has a dock's computer, a
+  keyboard, a drive... (`{"magnet": {"plug": "computer"}}`), or parts on its two pads
+  (`GPIO26`, `GPIO27`). What is in the USB-C now reaches an app that is the USB host only
+  once it has moved it there, as on the board.
 - **An app can be the USB host.** A keyboard, a mouse, a USB drive or a serial
   port goes into the Kode Dot's USB-C, from a test (`{"usb_c": {"plug":
   "keyboard", "own_power": true}}`) or `/ws`. As on the board, the USB-C gives

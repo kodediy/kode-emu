@@ -202,3 +202,19 @@ async def test_the_usb_c_takes_one_thing_at_a_time(sim):
                lambda j: "fake: unplugged" in str(j.get("console", "")))
     await w.close()
     await w.session.close()
+
+
+async def test_the_magnetic_connector_gives_its_5_v_to_what_is_on_it(sim):
+    w = await ws(sim)
+    assert (await next_json(w, lambda j: "magnet" in j))["magnet"] is None
+    # The cable is in the USB-C, so there are 5 V on the pads.
+    await w.send_str(json.dumps({"magnet": {"plug": "mouse"}}))
+    await _console(w, "fake: found 303a:4004")
+    await w.send_str(json.dumps({"magnet": {"plug": "computer"}}))
+    await _all(w, lambda j: usb(j) and j["usb"]["stage"] == "keyboard",
+               lambda j: "fake: unplugged" in str(j.get("console", "")),
+               lambda j: j.get("magnet") == {"plug": "computer"})
+    await w.send_str(json.dumps({"magnet": None}))
+    await next_json(w, lambda j: usb(j) and j["usb"]["stage"] == "no_cable")
+    await w.close()
+    await w.session.close()

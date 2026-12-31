@@ -298,6 +298,11 @@ impl Handle {
         self.shared.dot().set_amp(on);
     }
 
+    /// 5 V come in by the magnetic connector, or no longer do.
+    pub fn set_magnet(&self, on: bool) -> io::Result<()> {
+        self.shared.with(|d| d.set_magnet(on))
+    }
+
     /// J3's 3.3 V, for kode-emu's own sensors on it.
     pub fn set_header_supply(&self, on: bool) -> io::Result<()> {
         self.shared.with(|d| d.set_header_supply(on))

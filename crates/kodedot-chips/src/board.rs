@@ -189,7 +189,14 @@ impl Board {
         // The cable holds the charger's OTG pin low.
         let ts = cell::ts_percent(battery.temp_c as f64);
         self.wire_charger(|pins| (pins.otg, pins.ts) = (!battery.usb, ts));
-        self.bq25896.cable(&mut self.ctx, battery.usb);
+        self.bq25896.cable(&mut self.ctx);
+        self.bq25896.step(&mut self.ctx, 0);
+    }
+
+    /// 5 V come in by the magnetic connector, or no longer do.
+    pub fn set_magnet(&mut self, on: bool) {
+        self.ctx.magnet = on;
+        self.bq25896.cable(&mut self.ctx);
         self.bq25896.step(&mut self.ctx, 0);
     }
 
@@ -267,9 +274,10 @@ impl Board {
         self.ctx = ctx;
     }
 
-    /// Whether J3 has its 5 V: from the USB cable, or raised from the cell.
+    /// Whether J3 and the magnetic connector have their 5 V, which are the same:
+    /// from the USB cable, from a dock, or raised from the cell.
     pub fn five_volts(&self) -> bool {
-        self.ctx.battery.usb || self.bq25896.boosts()
+        self.ctx.battery.usb || self.ctx.magnet || self.bq25896.boosts()
     }
 
     /// Its motion sensors measure what is there and nothing else: see [`Ctx::perfect`].

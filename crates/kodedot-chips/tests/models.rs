@@ -570,6 +570,156 @@ fn aw86233_measures_its_supply_and_the_motor() {
     close(610.0 * ((v[0] & 3) as f64 * 256.0 + v[1] as f64) / (1023.0 * 10.0), 21.0, 0.005);
 }
 
+/// Its pins, with waves of 10 and 20 ms at 24 kHz in its memory, and TRIG1 as a trigger.
+fn triggers(regs: &[(u8, u8)]) -> (Aw86233, Ctx) {
+    let (mut c, mut ctx) = aw(100, &[]);
+    with_waves(&mut c, &mut ctx, &[&[50; 240], &[20; 480]]);
+    w1(&mut c, &mut ctx, 0x45, 0x33);
+    w1(&mut c, &mut ctx, 0x08, 0x00); // and no brake
+    regs.iter().for_each(|&(r, v)| w1(&mut c, &mut ctx, r, v));
+    (c, ctx)
+}
+
+/// For how long it plays from now on, in ms.
+fn plays(c: &mut Aw86233, ctx: &mut Ctx) -> u32 {
+    let mut n = 0;
+    while r1(c, ctx, 0x3F) != 0 {
+        assert_eq!((r1(c, ctx, 0x3F), n < 1000), (9, true));
+        later(c, ctx, 1);
+        n += 1;
+    }
+    n
+}
+
+#[test]
+fn aw86233_its_trigger_pins_play_by_edge_and_by_level() {
+    // Up plays the first and down the second, on each pin, once told to.
+    for n in 1..=3 {
+        let (mut c, mut ctx) = triggers(&[(0x32 + n as u8, 0x81), (0x35 + n as u8, 0x82)]);
+        c.trig(&mut ctx, n, true);
+        assert!((10..=11).contains(&plays(&mut c, &mut ctx)));
+        c.trig(&mut ctx, n, true); // no edge
+        assert_eq!(plays(&mut c, &mut ctx), 0);
+        c.trig(&mut ctx, n, false);
+        assert!((20..=21).contains(&plays(&mut c, &mut ctx)));
+        let (mut c, mut ctx) = triggers(&[]);
+        c.trig(&mut ctx, n, true);
+        assert_eq!(plays(&mut c, &mut ctx), 0, "not told to");
+    }
+    // By level the wave goes round while it lasts: to the end of one, or at once.
+    for (stop, want) in [(0, 40..=41), (4, 34..=35)] {
+        let (mut c, mut ctx) = triggers(&[(0x33, 0x01), (0x39, 0x19), (0x3A, 0x08 | stop)]);
+        c.trig(&mut ctx, 1, true);
+        later(&mut c, &mut ctx, 34);
+        c.trig(&mut ctx, 1, false);
+        assert!(want.contains(&(34 + plays(&mut c, &mut ctx))));
+    }
+    // Low is what plays the other way round, and it is the second wave.
+    let (mut c, mut ctx) = triggers(&[(0x36, 0x02), (0x39, 0x39)]);
+    c.trig(&mut ctx, 1, true);
+    assert_eq!(plays(&mut c, &mut ctx), 0);
+    c.trig(&mut ctx, 1, false);
+    later(&mut c, &mut ctx, 5);
+    c.trig(&mut ctx, 1, true);
+    assert!((15..=16).contains(&plays(&mut c, &mut ctx)));
+}
+
+#[test]
+fn aw86233_a_trigger_has_its_gain_its_brake_and_its_priority() {
+    let most = |gain| {
+        let (mut c, mut ctx) = triggers(&[(0x33, 0x82), (0x43, gain)]);
+        c.trig(&mut ctx, 1, true);
+        later(&mut c, &mut ctx, 40);
+        buzzes(&mut ctx).iter().map(|b| b.0).max().unwrap() as f64
+    };
+    close(most(0x80), FULL_V * 1000.0 * 20.0 / 128.0, 0.02);
+    close(most(0x40), FULL_V * 1000.0 * 10.0 / 128.0, 0.02);
+    // The brake wants BRK_EN and TRG1_BRK.
+    for (brk_en, own, brakes) in [(4, 8, true), (4, 0, false), (0, 8, false)] {
+        let (mut c, mut ctx) = triggers(&[(0x33, 0x81), (0x08, brk_en), (0x39, own)]);
+        c.trig(&mut ctx, 1, true);
+        later(&mut c, &mut ctx, 12);
+        assert_eq!(r1(&mut c, &mut ctx, 0x3F), if brakes { 12 } else { 0 });
+    }
+    // TRIG1 goes before TRIG2, unless the priorities say otherwise; and GO is the last.
+    for (prio, second) in [(0x1B, false), (0x0D, true)] {
+        let (mut c, mut ctx) = triggers(&[(0x33, 0x81), (0x34, 0x82), (0x3E, prio), (0x46, 0x00)]);
+        c.trig(&mut ctx, 1, true);
+        later(&mut c, &mut ctx, 5);
+        c.trig(&mut ctx, 2, true);
+        w1(&mut c, &mut ctx, 0x09, 0x01);
+        assert_eq!(plays(&mut c, &mut ctx) > 15, second);
+    }
+    // Parked, or with a wave that is not there, it says so.
+    for bad in [(0x46, 0x40), (0x33, 0x85)] {
+        let (mut c, mut ctx) = triggers(&[(0x33, 0x81), bad]);
+        ctx.events.clear();
+        c.trig(&mut ctx, 1, true);
+        assert_eq!((odd(&ctx), plays(&mut c, &mut ctx)), (1, 0));
+    }
+}
+
+#[test]
+fn aw86233_plays_pwm() {
+    let pwm = |mode: u8| aw(100, &[(0x45, 0x03 | mode << 4)]);
+    // An LRA: it follows the motor, as strong as the duty is over one half, and under it brakes.
+    let (mut c, mut ctx) = pwm(0);
+    c.pwm(&mut ctx, 50_000.0, 0.75);
+    later(&mut c, &mut ctx, 300);
+    let full = buzzes(&mut ctx).last().unwrap().2;
+    assert!((700..900).contains(&full), "about half of the supply, 1.5 Vrms: {full}");
+    c.pwm(&mut ctx, 50_000.0, 0.5);
+    later(&mut c, &mut ctx, 42);
+    let rings = buzzes(&mut ctx).last().unwrap().2;
+    c.pwm(&mut ctx, 50_000.0, 0.75);
+    later(&mut c, &mut ctx, 300);
+    buzzes(&mut ctx);
+    c.pwm(&mut ctx, 50_000.0, 0.25);
+    later(&mut c, &mut ctx, 21);
+    let braked = buzzes(&mut ctx).last().unwrap().2;
+    later(&mut c, &mut ctx, 21);
+    let after = buzzes(&mut ctx).last().unwrap().2;
+    assert!(after < rings && after < braked, "{full} {rings} {braked} {after}");
+    c.pwm(&mut ctx, 0.0, 0.0);
+    later(&mut c, &mut ctx, 3);
+    assert_eq!((r1(&mut c, &mut ctx, 0x3F), odd(&ctx)), (0, 0));
+    // Out of its range it plays nothing; and as a trigger's pin, neither.
+    c.pwm(&mut ctx, 1000.0, 0.8);
+    assert_eq!((r1(&mut c, &mut ctx, 0x3F), odd(&ctx)), (0, 1));
+    let (mut c, mut ctx) = pwm(3);
+    c.pwm(&mut ctx, 50_000.0, 0.8);
+    assert_eq!(r1(&mut c, &mut ctx, 0x3F), 0);
+    // An ERM: a voltage held, that the protection cuts after 50 thirds of a ms, unless it is off.
+    for (protect, lasts) in [(0xBF, false), (0x3F, true)] {
+        let (mut c, mut ctx) = pwm(1);
+        w1(&mut c, &mut ctx, 0x4C, protect);
+        c.pwm(&mut ctx, 50_000.0, 0.9);
+        later(&mut c, &mut ctx, 100);
+        assert_eq!(buzzes(&mut ctx).last().unwrap().0 > 3000, lasts);
+    }
+}
+
+#[test]
+fn aw86233_its_interrupt_pin() {
+    let (mut c, mut ctx) = aw(100, &[(0x46, 0x02), (0x08, 0x01)]);
+    let mut first = [0];
+    c.read(&mut ctx, 0x02, &mut first);
+    assert!(c.intn(), "all of it is masked");
+    w1(&mut c, &mut ctx, 0x03, 0x3E); // DONE
+    assert!(c.intn());
+    w1(&mut c, &mut ctx, 0x09, 0x01);
+    c.write(&mut ctx, 0x32, &[0; 120]);
+    later(&mut c, &mut ctx, 5);
+    assert!(c.intn(), "still playing");
+    later(&mut c, &mut ctx, 20);
+    assert!(!c.intn());
+    c.read(&mut ctx, 0x02, &mut first);
+    c.read(&mut ctx, 0x02, &mut first);
+    assert_eq!(first[0] & 1, 1, "DONES goes on, and with it DONEI");
+    w1(&mut c, &mut ctx, 0x45, 0x72); // not its pin any more
+    assert!(c.intn());
+}
+
 #[test]
 fn aw86233_goes_on_when_the_kode_dot_restarts() {
     let (mut c, mut ctx) = aw(100, &CONT);

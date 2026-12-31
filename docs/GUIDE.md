@@ -760,7 +760,8 @@ What is not in the data sheets, and so is a guess or is not modelled:
 - How hard the chip brakes the motor at other gains than those kode-sdk sets.
 - The tail that a long vibration leaves, which on the real one dies slower.
 - What the motor gives back is not taken off its current, which is the most it can be.
-- Its trigger and PWM pins are not modelled, since nothing on the board uses them.
+- Its trigger, PWM and interrupt pins work in the model, but the Kode Dot wires none, so no app reaches them.
+  How it goes by level, and what PWM puts out, are read from the data sheet's figures.
 
 `wrong` says so when an app plays with the chip in standby, writes more
 samples than fit or when it is not playing, uses its memory without opening it,

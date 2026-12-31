@@ -269,6 +269,7 @@ async fn library(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Respo
     let folder = crate::mine::folder();
     all["mine"] = json!(crate::mine::catalogue(&folder));
     all["folder"] = json!(folder);
+    all["usual"] = json!(crate::remember::parts().is_none());
     Json(all).into_response()
 }
 

@@ -71,8 +71,8 @@ async def test_a_battery_set_on_the_page_is_kept(exe, buttons_led, tmp_path):
         await k.send(kd.BATTERY, bytes([15, 0]))
         await asyncio.sleep(3)
         await k.console_in("bat_info")
-        line = await console_line(k, r"\bsoc=\d+", 20)
-        assert 13 <= int(re.search(r"\bsoc=(\d+)", line).group(1)) <= 16, line
+        line = await console_line(k, r"vbat_mv=\d+", 20)      # its soc follows, a point at a time
+        assert 3600 <= int(re.search(r"vbat_mv=(\d+)", line).group(1)) <= 3650, line
     finally:
         await k.stop()
 

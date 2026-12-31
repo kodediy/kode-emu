@@ -22,12 +22,12 @@ Everything the [README](../README.md) leaves out: how the emulator is put togeth
 
 The board's chips are esp-emu's virtual parts: kode-emu answers the P4's
 I2C and drives its GPIOs over esp-emu's `--cosim-tcp`, in-process, as the
-real chips do - whole, by their data sheets, the KTD2026 LED, the TCA6408A
-with five buttons and the touch IRQ, the CST820 touch, the BQ25896 charger and
-the CW2217 gauge sharing one battery, and the AW86233 haptic; and as far as the
-kode-sdk drivers use them the ES8311
-codec, and the QMI8658A IMU and the QMC5883P magnetometer, which measure
-what the page's "Motion" card poses. The codec's sound is esp-emu's I2S
+real chips do, whole, by their data sheets: the KTD2026 LED, the TCA6408A
+with five buttons and the touch IRQ, the CST820 touch, the CO5300 screen, the
+BQ25896 charger and the CW2217 gauge sharing one battery, the AW86233 haptic,
+the ES8311 codec, the ST25R3916B NFC reader, and the QMI8658A IMU and the
+QMC5883P magnetometer, which measure what the page's "Motion" card poses. The
+codec's sound is esp-emu's I2S
 too: kode-emu is the codec's end of the data pads, so what the firmware plays
 reaches the Mac's speaker and the Mac's microphone reaches the firmware's
 recordings, under the stock I2S driver. A chip that is not simulated does not

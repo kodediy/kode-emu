@@ -16,6 +16,89 @@ change how kode-emu is used, and says so here.
   app does, and `{"memory": "left"}`. It names the function that asked for it.
 - **A test measures the processor**: `"measure": true` says how much of each core each
   task takes, and the busiest functions.
+- **An app can be the USB host.** A keyboard, a mouse, a USB drive or a serial
+  port goes into the Kode Dot's USB-C, from a test (`{"usb_c": {"plug":
+  "keyboard", "own_power": true}}`) or `/ws`. As on the board, the USB-C gives
+  no 5 V: what has no supply of its own stays off.
+- **The open app goes into your own Kode Dot**, over Wi-Fi: "My Kode Dot", at the
+  top right, says which Kodes your Kode account has and which are online, and
+  sends it to the one you choose. An app that Kode's cloud did not compile is
+  kept first in your account as a private draft, as the Kode downloads it from there.
+- **In American English or in Spanish**, as the person chooses in the 3D window's
+  Advanced, and in English until then whatever the computer is in. The Mac app's
+  menus and questions follow. Another language is one file in
+  `ui/languages/` ([how](docs/TRANSLATING.md)).
+- **The Kode Dot, its Robotics and Maker modules and the two sensors in the
+  CAD**: an AI measures them and puts them in a design, as it does the servo.
+- **WiFi with nothing to install**: the firmware of the Kode Dot's ESP32-C5
+  comes built with kode-emu (`radio/`), and no longer needs ESP-IDF. The Mac app
+  has WiFi too. `--no-phone` runs without the Bluetooth phone, which needs Python.
+- **The project's code in the window**: "Code" in the bar shows its folder's tree
+  and the file that is pressed. It is only seen, not changed.
+- **The 3D bench, the Code tab and the Apps tab.** The window shows the Kode
+  Dot on a bench in 3D, with what is plugged into J3 and its wires (2D is one
+  click away); a project's files can be edited and run from the Code tab, and
+  the apps of apps.kode.diy installed from the Apps tab.
+- **Kode's Camera and Robotics modules on J3** (`parts/ov5640`,
+  `parts/at8833`): the camera is shown your webcam, and the wheels and the
+  servo of the Robotics module turn on the bench, on Kode's own DC motors and
+  micro servo.
+- **The Kode Dot in a browser tab** (`web-tab/`, `crates/kodedot-web`): the
+  same page with nothing behind it, on esp-emu's WebAssembly build, with the
+  C5 (Wi-Fi, the infrared) beside it. `web-tab/assemble.sh` lays it out as
+  static files.
+- **An installer for the Mac app**, a disk image that opens with a double click.
+  Opened from there, the app offers to go to Applications.
+- **The Mac app can update itself**: a newer one is downloaded by itself and put
+  in place as the app closes, or with "Restart and update". Only one signed with
+  Kode's key is taken.
+- **"Uninstall Kode Emu…"** in the Mac app's menu, and `kode-emu uninstall`:
+  nothing of it is left on the Mac but the person's projects.
+- **An AI makes something and checks that it works** (`kode-emu mcp`): any
+  program that speaks the Model Context Protocol opens a project, looks at the
+  3D table and plays a test on it, step by step in the window. `kode-emu
+  guide`, `look` and `test` do the same from a terminal.
+- **The pieces are drawn in kode-emu** (`design` for an AI, `kode-emu design`
+  from a terminal): it carries SolidCraft's engine, with no window and nothing
+  to install. A project's `hardware/design/<name>.sc` is the original. What is
+  seen, what each piece touches with, its weight and its joints are taken from
+  it as the project opens, when it has changed.
+- **The project's circuit board is seen in the window**: "Board", in the bar while
+  the project has one. It is seen as it is once made, as
+  in Kode's pictures: its copper in relief under the paint, gold on what is bare
+  and tin where parts are soldered, and what each chip is written on it; it turns over or goes
+  without its parts; as its copper, by layers, where a track that is pressed
+  lights all that it joins; and as its schematic, where a part that is pressed says
+  what it is. It says how many errors its checks find, and follows
+  its files as an AI or KiCad changes them.
+- **Circuit boards are made in kode-emu** (`pcb` for an AI, `kode-emu pcb` from
+  a terminal): it carries Kelvin, which draws the schematic, places the parts,
+  routes the tracks, checks them and makes the factory's files, with nothing to
+  install and without going on the network. The board is KiCad's own files, in
+  `hardware/pcb/`.
+- **Connect your AI agent**, a button in the window: it finds the AIs on this computer
+  (Claude, Claude Code, ChatGPT and Codex, Google Antigravity, Cursor, VS Code)
+  and puts kode-emu in the settings of the one you press, with a copy of them
+  as they were beside them. The window says which AI is connected and what it
+  is doing.
+- **Tests of what moves**: a scenario's steps move things by hand and expect
+  where a thing ends up, what a servo does and how hard it works.
+  `kode-emu review` takes a Kode project's folder, and needs no `--kodeos`.
+- **The project's wires on the 3D table**, laid by themselves from its
+  `circuit.json`: a part's go side by side, round the pieces and each other, and
+  follow what moves. When there is no way or no room for them, the window says so.
+- **A log of what happens** (`kode-emu log`, the tool `log`, `GET /api/log`):
+  what touches what and how fast, how near things came, what starts and stops,
+  where all is ten times a second, the console, a test's steps, and the pictures
+  that came late. One file a run, kept on this computer.
+- **What happens on the 3D table is heard**: each motor and servo as fast as it
+  turns, what hits what as hard as it does, the Kode Dot's buttons and its
+  vibration. All of it is worked out as it goes (`ui/foley.js`), with no
+  recordings. The Sound button turns it off, with the Kode Dot's speaker, and
+  it stays as it was left.
+- A test's step `put` places a loose thing of the table, and `expect` takes
+  `between`, how near two things are and came.
+- **docs/ARCHITECTURE.md**: how the pieces fit, on your computer and in a tab.
 
 ### Changed
 
@@ -127,95 +210,6 @@ change how kode-emu is used, and says so here.
   lines, and `look` calls each part by its `id`.
 - **What stands on something that turns stays where it is**, if its friction is
   enough: it crept outwards.
-
-### Added
-
-- **An app can be the USB host.** A keyboard, a mouse, a USB drive or a serial
-  port goes into the Kode Dot's USB-C, from a test (`{"usb_c": {"plug":
-  "keyboard", "own_power": true}}`) or `/ws`. As on the board, the USB-C gives
-  no 5 V: what has no supply of its own stays off.
-- **The open app goes into your own Kode Dot**, over Wi-Fi: "My Kode Dot", at the
-  top right, says which Kodes your Kode account has and which are online, and
-  sends it to the one you choose. An app that Kode's cloud did not compile is
-  kept first in your account as a private draft, as the Kode downloads it from there.
-- **In American English or in Spanish**, as the person chooses in the 3D window's
-  Advanced, and in English until then whatever the computer is in. The Mac app's
-  menus and questions follow. Another language is one file in
-  `ui/languages/` ([how](docs/TRANSLATING.md)).
-- **The Kode Dot, its Robotics and Maker modules and the two sensors in the
-  CAD**: an AI measures them and puts them in a design, as it does the servo.
-- **WiFi with nothing to install**: the firmware of the Kode Dot's ESP32-C5
-  comes built with kode-emu (`radio/`), and no longer needs ESP-IDF. The Mac app
-  has WiFi too. `--no-phone` runs without the Bluetooth phone, which needs Python.
-- **The project's code in the window**: "Code" in the bar shows its folder's tree
-  and the file that is pressed. It is only seen, not changed.
-- **The 3D bench, the Code tab and the Apps tab.** The window shows the Kode
-  Dot on a bench in 3D, with what is plugged into J3 and its wires (2D is one
-  click away); a project's files can be edited and run from the Code tab, and
-  the apps of apps.kode.diy installed from the Apps tab.
-- **Kode's Camera and Robotics modules on J3** (`parts/ov5640`,
-  `parts/at8833`): the camera is shown your webcam, and the wheels and the
-  servo of the Robotics module turn on the bench, on Kode's own DC motors and
-  micro servo.
-- **The Kode Dot in a browser tab** (`web-tab/`, `crates/kodedot-web`): the
-  same page with nothing behind it, on esp-emu's WebAssembly build, with the
-  C5 (Wi-Fi, the infrared) beside it. `web-tab/assemble.sh` lays it out as
-  static files.
-- **An installer for the Mac app**, a disk image that opens with a double click.
-  Opened from there, the app offers to go to Applications.
-- **The Mac app can update itself**: a newer one is downloaded by itself and put
-  in place as the app closes, or with "Restart and update". Only one signed with
-  Kode's key is taken.
-- **"Uninstall Kode Emu…"** in the Mac app's menu, and `kode-emu uninstall`:
-  nothing of it is left on the Mac but the person's projects.
-- **An AI makes something and checks that it works** (`kode-emu mcp`): any
-  program that speaks the Model Context Protocol opens a project, looks at the
-  3D table and plays a test on it, step by step in the window. `kode-emu
-  guide`, `look` and `test` do the same from a terminal.
-- **The pieces are drawn in kode-emu** (`design` for an AI, `kode-emu design`
-  from a terminal): it carries SolidCraft's engine, with no window and nothing
-  to install. A project's `hardware/design/<name>.sc` is the original. What is
-  seen, what each piece touches with, its weight and its joints are taken from
-  it as the project opens, when it has changed.
-- **The project's circuit board is seen in the window**: "Board", in the bar while
-  the project has one. It is seen as it is once made, as
-  in Kode's pictures: its copper in relief under the paint, gold on what is bare
-  and tin where parts are soldered, and what each chip is written on it; it turns over or goes
-  without its parts; as its copper, by layers, where a track that is pressed
-  lights all that it joins; and as its schematic, where a part that is pressed says
-  what it is. It says how many errors its checks find, and follows
-  its files as an AI or KiCad changes them.
-- **Circuit boards are made in kode-emu** (`pcb` for an AI, `kode-emu pcb` from
-  a terminal): it carries Kelvin, which draws the schematic, places the parts,
-  routes the tracks, checks them and makes the factory's files, with nothing to
-  install and without going on the network. The board is KiCad's own files, in
-  `hardware/pcb/`.
-- **Connect your AI agent**, a button in the window: it finds the AIs on this computer
-  (Claude, Claude Code, ChatGPT and Codex, Google Antigravity, Cursor, VS Code)
-  and puts kode-emu in the settings of the one you press, with a copy of them
-  as they were beside them. The window says which AI is connected and what it
-  is doing.
-- **Tests of what moves**: a scenario's steps move things by hand and expect
-  where a thing ends up, what a servo does and how hard it works.
-  `kode-emu review` takes a Kode project's folder, and needs no `--kodeos`.
-- **The project's wires on the 3D table**, laid by themselves from its
-  `circuit.json`: a part's go side by side, round the pieces and each other, and
-  follow what moves. When there is no way or no room for them, the window says so.
-- **A log of what happens** (`kode-emu log`, the tool `log`, `GET /api/log`):
-  what touches what and how fast, how near things came, what starts and stops,
-  where all is ten times a second, the console, a test's steps, and the pictures
-  that came late. One file a run, kept on this computer.
-- **What happens on the 3D table is heard**: each motor and servo as fast as it
-  turns, what hits what as hard as it does, the Kode Dot's buttons and its
-  vibration. All of it is worked out as it goes (`ui/foley.js`), with no
-  recordings. The Sound button turns it off, with the Kode Dot's speaker, and
-  it stays as it was left.
-- A test's step `put` places a loose thing of the table, and `expect` takes
-  `between`, how near two things are and came.
-- **docs/ARCHITECTURE.md**: how the pieces fit, on your computer and in a tab.
-
-### Changed
-
 - **A scenario's `wait` and `timeout_s` are the Kode Dot's time**, not the
   computer's: the same test gives the same on a slow one.
 - **A page over plain http from another machine says it has no sound**

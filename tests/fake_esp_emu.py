@@ -265,7 +265,7 @@ async def main() -> int:
         """The panel's supply (the expander's P7), and over DSI its window on
         the glass, sleep out, display on, its format (410x502 RGB565) and two
         rows whose first two pixels are white."""
-        now = int(loop.time() * 1e9)
+        now = sim_ns()
         to_chips(vf(1, now) + ld(7, ld(2, vf(2, 0x20) + ld(3, b"\x03\x7f"))))
         to_chips(ld(36, ld(2, vf(1, 1) + vf(2, 410) + vf(3, 502) + vf(4, 1))))
         for ms, dt, dcs in ((0, 0x39, (0x2A, 0, 22, 1, 0xAF)), (0, 0x39, (0x2B, 0, 0, 1, 0xF5)),

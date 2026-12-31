@@ -445,9 +445,13 @@ Two cards timed on a Kode Dot, in MB/s, write / read, to plan an app with:
 | SPI, 20 MHz | 0.9 / 1.6 | 1.4 / 1.8 |
 
 Keeping one line of 512 bytes took the first card 8 ms, and the longest pause in
-128 MB was 89 ms: an app that cannot wait that long needs a buffer. Three things
+128 MB was 89 ms: an app that cannot wait that long needs a buffer. The card
+itself is what takes that time: about 8 ms for each 32 KB written, on 4 lines or
+on one, at 10 MHz or at 40. Three things
 the board does and the emulator does not show: SPI above 20 MHz mounted neither
-card there (ESP-IDF v6.1 fails as it moves the card to high speed), some poor
+card there (in high speed a card answers half a clock sooner, and ESP-IDF v6.1's
+`sdspi` still reads at the old point, so all of it comes one bit off; read with
+`SPI_SAMPLING_POINT_PHASE_1` it is right up to 40 MHz), some poor
 cards take no write on 4 lines (kode-sdk moves those to one line by itself), and
 a card whose supply is not driven may not answer.
 

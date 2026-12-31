@@ -451,7 +451,7 @@ on one, at 10 MHz or at 40. Three things
 the board does and the emulator does not show: SPI above 20 MHz mounted neither
 card there (in high speed a card answers half a clock sooner, and ESP-IDF v6.1's
 `sdspi` still reads at the old point, so all of it comes one bit off; read with
-`SPI_SAMPLING_POINT_PHASE_1` it is right up to 40 MHz), some poor
+`SPI_SAMPLING_POINT_PHASE_1` it is right up to 40 MHz, 1.1 / 2.5 MB/s), some poor
 cards take no write on 4 lines (kode-sdk moves those to one line by itself), and
 a card whose supply is not driven may not answer.
 

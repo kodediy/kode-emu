@@ -434,7 +434,8 @@ tags, a 125 kHz card, a pet's microchip, a phone, a 125 kHz reader and a remote.
 antennas are behind the upper half of the Kode Dot's back, so **the Kode Dot goes
 on top**: drag it by its case onto the thing, or press "Put the Kode Dot on it".
 With a module in it, or as part of a robot, it stays where it is, and the thing is
-the one that goes to its back.
+the one that goes to its back. Where a robot has its own body there, it is
+drawn beside the Kode Dot, and goes with it all the same.
 
 What an AI or a test holds to the Kode Dot (`nfc`, `rfid`) is seen there too, for
 as long as it is held. `kode-emu look` says what is on the table (`objects`). A
@@ -836,8 +837,8 @@ from its back, and a shake of 1.2 s. The page works out what the chips would
 measure in the board's own axes (1 g on z flat and face up; the Earth's field
 at Madrid, 25 uT north and 38 uT down) and sends it as one `MOTION` frame
 (0x8D: accelerometer in mg, gyroscope in mdps, magnetometer in mG, three each,
-and the temperature in tenths of a degree). A knock and a walk, which are too
-quick or too long for poses, go as a `MOVE` frame (0x8F). A board that reboots
+and the temperature in tenths of a degree). A knock, a walk and a test's shake,
+which are too quick or too long for poses, go as a `MOVE` frame (0x8F). A board that reboots
 is told the pose again.
 
 The QMI8658A and the QMC5883P (`kodedot-chips`) are their data sheets, whoever

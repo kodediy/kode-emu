@@ -88,6 +88,11 @@ impl Board {
         self.pointer = [0; 128];
     }
 
+    /// The volts of VSYS, which feed the speaker's amplifier.
+    pub fn sys_v(&self) -> f64 {
+        self.bq25896.sys_mv(&self.ctx) / 1000.0
+    }
+
     /// The addresses the board answers.
     pub fn addrs(&mut self) -> Vec<u8> {
         self.chips().iter().map(|c| c.addr()).collect()

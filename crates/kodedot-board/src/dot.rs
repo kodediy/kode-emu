@@ -304,6 +304,7 @@ impl Dot {
             _ => {}
         }
         self.flush();
+        self.codec.set_supply(self.board.sys_v());
         // Every message moves emulated time on: the receiver is kept fed,
         // and so is the 125 kHz envelope.
         if let Some(pcm) = self.codec.supply(&mut self.board.es8311, now) {

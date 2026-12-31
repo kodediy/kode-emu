@@ -985,12 +985,19 @@ speaker, which resonates at 1.3 kHz: under it the sound falls away, as on
 the Kode Dot. The power is what the speaker takes, 352 mW at full scale:
 the board's resistors hold the amplifier there, under the speaker's 0.5 W, and no
 app gets a louder tone out of it.
-The amplifier is off until the C5 turns it on, as it starts, and an app that
-asks the C5 to turn it off is not heard; without the C5 (`--no-wifi`) it is
-always on. Before the codec is the microphone, with its noise.
+The amplifier, an NS4150B, is off until the C5 turns it on, as it starts, and an app
+that asks the C5 to turn it off is not heard, 80 ms later; without the C5
+(`--no-wifi`) it is always on. It is fed by the battery's side of the charger, and
+cuts what does not fit in those volts. Before the codec is the microphone, a
+ZTS6211E, with its noise and the loudest that it hears.
 
-`wrong` says when an app sends or reads sound with the codec set in a way that
-gives none, or that the data sheet does not allow.
+The chips also have what this board leaves unwired, for another that uses it: the
+codec's second address (its CE pin), a digital microphone on MIC1P, headphones, and the
+codec as the master of the I2S; and the amplifier's other gains, loads and
+supplies. On the Kode Dot an app can have the codec as the master, if it sets the
+P4 as the slave.
+
+`wrong` says when an app uses something of the codec that is not emulated.
 
 What is not in the data sheets, and so is not modelled or is a guess:
 
@@ -999,7 +1006,14 @@ What is not in the data sheets, and so is not modelled or is a guess:
   be as loud at the Kode Dot's microphone.
 - The equalizers: nobody publishes how their coefficients are written. The sound goes
   through one as it is, and `wrong` says so.
-- The codec as master of the I2S clocks: esp-emu's P4 always is. `wrong` says so.
+- The clocks that the data sheet does not allow, or the codec as master at another
+  rate than the P4's: how that sounds. `wrong` says so.
+- The master clock's pin, GPIO 36, is not seen: a codec that waits for it with an app
+  that does not send it plays here, and would not on the board. Nor is it seen that the
+  codec and the P4 are both the master, or neither is.
+- The codec's DAC_OFFSET, the times of its power-up sequence, its bias settings and
+  what its low-power modes cost in noise: the data sheet names them and gives no figures.
+- The amplifier turning off by heat or by too much current: no figures either.
 - Whether the data has the format that the codec was told: esp-emu gives whole
   samples and not the wires, so a left-justified one is not heard as noise.
 - The microphone's and the P4's own samples, where an app reads them together to

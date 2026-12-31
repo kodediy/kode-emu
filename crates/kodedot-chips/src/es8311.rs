@@ -8,6 +8,15 @@
 //! it; [`Es8311::slots`] puts that in the two slots that the P4 reads. All of
 //! them are fractions of full scale, 1 Vrms of a sine for the ADC.
 //!
+//! What a board chooses is here too, and the Kode Dot leaves some of it unused:
+//! - CE is the address's last bit ([`Es8311::with_ce`]); the board has it low.
+//! - MIC1P takes the data of a digital microphone ([`Input::Digital`]), its clock
+//!   on SCLK; the board's is analog.
+//! - It gives the I2S its clocks as the master ([`Es8311::clocks`]).
+//! - OUTP and OUTN are the same with opposite signs: a board that takes one of
+//!   them alone gets half. HPSW (0x13, bit 4) is for a headphone of 16 or 32 ohm
+//!   there, and does nothing to a light load such as an amplifier's input.
+//!
 //! Where the data sheet does not say, or says two things:
 //! - The equalizers' coefficients: neither paper gives their format, only a
 //!   tool that Everest sends. An equalizer that is on lets the sound through
@@ -36,7 +45,9 @@ const REG_CLK_ON: usize = 0x01;
 const REG_CLK_PRE: usize = 0x02;
 const REG_ADC_OSR: usize = 0x03;
 const REG_CLK_DIV: usize = 0x05;
+const REG_CLK_BCLK: usize = 0x06;
 const REG_TRISTATE: usize = 0x07;
+const REG_CLK_LRCK: usize = 0x08;
 const REG_SDP_IN: usize = 0x09;
 const REG_SDP_OUT: usize = 0x0A;
 const REG_POWER: usize = 0x0D;
@@ -92,6 +103,9 @@ const GATES_DB: [f64; 16] =
 /// The volumes' bottom, and their steps from there.
 const BOTTOM_DB: f64 = -95.5;
 const STEP_DB: f64 = 0.25;
+
+/// What DIV_BCLK divides by from 20 on; under it, by one more than it says.
+const BCLK_BY: [u8; 12] = [22, 24, 25, 30, 32, 33, 34, 36, 44, 48, 66, 72];
 
 /// How long the ADC's input takes to come off its rail.
 const START_MS: u32 = 36;
@@ -167,6 +181,16 @@ impl Gain {
     }
 }
 
+/// What a board has at MIC1P and MIC1N.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Input {
+    /// A voltage between them.
+    Analog(f64),
+    /// The data of one or two digital microphones on MIC1P: what is there at
+    /// each rising edge of their clock, and at each falling one.
+    Digital([f64; 2]),
+}
+
 /// What the P4's side of the serial port is like.
 #[derive(Clone, Copy, PartialEq)]
 struct Frame {
@@ -176,6 +200,8 @@ struct Frame {
 }
 
 pub struct Es8311 {
+    /// CE's level.
+    ce: bool,
     reg: [u8; 256],
     frame: Option<Frame>,
     dac: Gain,
@@ -205,6 +231,7 @@ fn defaults() -> [u8; 256] {
 impl Default for Es8311 {
     fn default() -> Self {
         Es8311 {
+            ce: false,
             reg: defaults(),
             frame: None,
             dac: Gain::default(),
@@ -221,6 +248,11 @@ impl Default for Es8311 {
 }
 
 impl Es8311 {
+    /// One with CE at @ce.
+    pub fn with_ce(ce: bool) -> Self {
+        Es8311 { ce, ..Self::default() }
+    }
+
     fn has(&self, reg: usize, bits: u8) -> bool {
         self.reg[reg] & bits != 0
     }
@@ -270,11 +302,34 @@ impl Es8311 {
         self.has(REG_ROUTE, 0x80)
     }
 
-    /// The gain between the microphone and the ADC (its PGA), if it is wired
-    /// to it: MIC1 is the only pair the chip's package has.
+    /// What it gives on SCLK and LRCK as the master of the I2S, in Hz, with
+    /// @mclk_hz at its MCLK. None when it leaves them to the other end.
+    pub fn clocks(&self, mclk_hz: u32) -> Option<(f64, f64)> {
+        let [on, pre, by] = [self.reg[REG_CLK_ON], self.reg[REG_CLK_PRE], self.reg[REG_CLK_BCLK] & 31];
+        // The master block out of reset, and MCLK in: SCLK cannot be its own source.
+        let master = self.has(REG_RESET, 0x40) && self.runs(0x04, 0x10) && on & 0xA0 == 0x20;
+        let lrck = (self.reg[REG_TRISTATE] as u32 & 15) << 8 | self.reg[REG_CLK_LRCK] as u32;
+        if !master || self.has(REG_TRISTATE, 0x20) || lrck == 0 {
+            return None;
+        }
+        let own = mclk_hz as f64 * (1 << ((pre >> 3) & 3)) as f64 / ((pre >> 5) + 1) as f64;
+        let by = if by < 20 { by + 1 } else { BCLK_BY[by as usize - 20] };
+        Some((own / by as f64, own / (lrck + 1) as f64))
+    }
+
+    /// As the master it gives the P4 the rate it was set for, and room for its bits.
+    /// Which MCLK the P4 sends is not seen: any that it can give will do.
+    fn leads(&self) -> bool {
+        self.frame.is_none_or(|f| {
+            let is = |(sclk, lrck): (f64, f64)| (lrck - f.rate as f64).abs() < 1.0 && sclk >= (f.rate * f.bits) as f64;
+            MCLKS.into_iter().any(|m| self.clocks(f.rate * m).is_some_and(is))
+        })
+    }
+
+    /// The gain between MIC1 and the ADC (its PGA), if they are joined: it is
+    /// the only pair the chip's package has.
     fn pga(&self) -> f64 {
-        let wired = self.has(REG_MIC, 0x10) && !self.has(REG_MIC, 0x40);
-        if wired {
+        if self.has(REG_MIC, 0x10) {
             times(3.0 * (self.reg[REG_MIC] & 15).min(10) as f64)
         } else {
             0.0
@@ -314,9 +369,9 @@ impl Es8311 {
         }
     }
 
-    /// One sample of what is between MIC1P and MIC1N, and @noise, the
-    /// converter's own: what the ADC makes of it.
-    pub fn adc(&mut self, mic: f64, noise: f64) -> f64 {
+    /// One sample of what is at MIC1P and MIC1N, and @noise, the converter's
+    /// own: what the ADC makes of it.
+    pub fn adc(&mut self, mic: Input, noise: f64) -> f64 {
         if !self.listens() {
             self.powered &= self.adc_powered();
             return 0.0;
@@ -325,14 +380,17 @@ impl Es8311 {
             self.powered = true;
             self.start = self.frame.map_or(0, |f| f.rate / 1000 * START_MS);
         }
-        let mut v = (mic * self.pga() + noise).clamp(-1.0, 1.0);
-        if self.start > 0 {
-            self.start -= 1;
-            v = 1.0;
-        }
-        if self.has(REG_MIC, 0x40) {
-            v = 0.0; // a digital microphone, where there is none
-        }
+        let starts = self.start > 0;
+        self.start = self.start.saturating_sub(1);
+        // With DMIC_ON the converter is left out, and DMIC_SENSE says which edge
+        // it reads. An analog microphone gives no data, nor a digital one a voltage.
+        let mut v = match (self.has(REG_MIC, 0x40), mic) {
+            (true, Input::Digital(edges)) => edges[usize::from(self.has(REG_ADC_RAMP, 0x01))],
+            (true, Input::Analog(_)) => 0.0,
+            (false, _) if starts => 1.0,
+            (false, Input::Analog(v)) => (v * self.pga() + noise).clamp(-1.0, 1.0),
+            (false, Input::Digital(_)) => noise,
+        };
         let osr = (self.reg[REG_ADC_OSR] & 0x3F) as f64 / 16.0;
         let scale = times(6.0 * ((self.reg[REG_ADC_SCALE] & 7) as f64 - 4.0));
         v = (v * osr.powi(4) * scale).clamp(-1.0, 1.0);
@@ -414,7 +472,7 @@ impl Es8311 {
     }
 
     /// Sound goes through it at @now_us, @out to its DAC or in from its ADC:
-    /// what is odd in how it is set, once each.
+    /// what of how it is set is not emulated, once each.
     pub fn odd(&mut self, now_us: u64, out: bool) -> Option<&'static str> {
         // The P4 restarted, and its time with it: what it wrote before is settled.
         if now_us < self.written_us {
@@ -426,28 +484,16 @@ impl Es8311 {
         let equalized = if out { !self.has(REG_DAC_RAMP, 0x08) } else { !self.has(REG_HPF2, 0x40) };
         let all = [
             (
-                self.has(REG_RESET, 0x40),
-                "it is set as the master of the I2S (register 0, bit 6), and here the P4 keeps the clocks",
-            ),
-            (
-                out && !(self.dac_runs() && self.dac_powered()),
-                "it is sent sound with its DAC off, and nothing is heard: registers 0x00, 0x01, 0x0D and 0x12 turn it on",
-            ),
-            (
-                !out && self.listens() && self.has(REG_MIC, 0x40),
-                "it is set for a digital microphone (register 0x14, bit 6), and the Kode Dot's is analog: it hears nothing",
-            ),
-            (
-                !out && self.listens() && !self.has(REG_MIC, 0x10),
-                "its microphone input is not selected (register 0x14, bits 5:4 at 1): it hears nothing",
+                self.has(REG_RESET, 0x40) && !self.leads(),
+                "it is the master of the I2S (register 0, bit 6), and the clocks it gives (registers 0x01, 0x02 and 0x06 to 0x08) are not the ones that the P4 was set for: how that sounds is not emulated",
             ),
             (
                 !out && self.reg[REG_ADC_OSR] & 0x3F < 15,
-                "its ADC_OSR (register 3) is under 15, which the data sheet does not allow",
+                "its ADC_OSR (register 3) is under 15, which the data sheet does not allow: how that sounds is not emulated",
             ),
             (
                 if out { self.dac_runs() && !self.clocked(false) } else { self.adc_runs() && !self.clocked(true) },
-                "its clock dividers (registers 0x01, 0x02 and 0x05) give a clock that the data sheet does not allow for this sample rate: on a Kode Dot the sound may be wrong",
+                "its clock dividers (registers 0x01, 0x02 and 0x05) give a clock that the data sheet does not allow for this sample rate: how that sounds is not emulated",
             ),
             (
                 equalized,
@@ -479,11 +525,11 @@ impl Es8311 {
 
 impl Chip for Es8311 {
     fn addr(&self) -> u8 {
-        0x18
+        0x18 | u8::from(self.ce)
     }
 
     fn reset(&mut self, _ctx: &mut Ctx) {
-        *self = Self::default();
+        *self = Self::with_ce(self.ce);
     }
 
     fn write(&mut self, ctx: &mut Ctx, reg: u8, v: &[u8]) -> bool {

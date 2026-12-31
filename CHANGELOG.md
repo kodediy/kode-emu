@@ -154,7 +154,9 @@ change how kode-emu is used, and says so here.
   faint. With the amplifier off, which an app asks the C5 for, nothing is
   heard. Tests, a review's verdict and `look` have the level and the power of
   the speaker and the level of the microphone, `kode-emu log --is sound` too;
-  and `wrong` says it when an app sends sound to a codec that is not set for it.
+  and `wrong` says it when an app uses something of the codec that is not emulated.
+  The codec, the amplifier and the microphone also have what the Kode Dot leaves
+  unwired: a digital microphone, the second address, the codec as the I2S's master.
 - **The infrared is its circuit**, and not a list of protocols: any signal goes in and
   out. What an app sends is seen with its carrier, and what is in front of the
   Kode Dot (a NEC key, one learned from a real remote, a Pronto code or something

@@ -287,7 +287,7 @@ impl Bq25896 {
         f
     }
 
-    fn sys_mv(&self, ctx: &Ctx) -> f64 {
+    pub(crate) fn sys_mv(&self, ctx: &Ctx) -> f64 {
         let cell = ctx.cell.mv();
         if !self.fed(ctx) {
             cell

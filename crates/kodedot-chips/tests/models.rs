@@ -880,7 +880,7 @@ fn es8311(ctx: &mut Ctx, more: &[(u8, u8)]) -> Es8311 {
     c.frames(48000, 32);
     on.iter().chain(more).for_each(|(r, v)| w1(&mut c, ctx, *r, *v));
     for _ in 0..48000 {
-        c.adc(0.0, 0.0);
+        c.adc(Input::Analog(0.0), 0.0);
     }
     c
 }
@@ -967,7 +967,7 @@ fn es8311_drc_and_alc_bring_the_sound_between_their_levels() {
     assert!((drc(ctx, 0xBF, 0.05) - db(0.05)).abs() < 0.1, "never over the volume");
     let mut c = es8311(ctx, &[(0x19, 0xA7), (0x18, 0x86), (0x17, 0xFF)]);
     let pga = 10f64.powf(-1.5);
-    assert!((-12.4..=-9.0).contains(&db(peak_of(96_000, 0.05 * pga, |v| c.adc(v, 0.0)))));
+    assert!((-12.4..=-9.0).contains(&db(peak_of(96_000, 0.05 * pga, |v| c.adc(Input::Analog(v), 0.0)))));
 }
 
 #[test]
@@ -975,7 +975,7 @@ fn es8311_adc_s_gains() {
     let ctx = &mut Ctx::default();
     let mut at = |more: &[(u8, u8)]| {
         let mut c = es8311(ctx, more);
-        db(peak_of(4800, 0.001, |v| c.adc(v, 0.0)) / 0.001)
+        db(peak_of(4800, 0.001, |v| c.adc(Input::Analog(v), 0.0)) / 0.001)
     };
     assert!((at(&[]) - 30.0).abs() < 0.1);
     assert!((at(&[(0x14, 0x13)]) - 9.0).abs() < 0.1, "PGA");
@@ -989,10 +989,10 @@ fn es8311_adc_s_gains() {
 fn es8311_a_recording_starts_with_a_step() {
     let ctx = &mut Ctx::default();
     let mut c = es8311(ctx, &[(0x0E, 0x6A)]);
-    assert_eq!(c.adc(0.0, 0.0), 0.0);
+    assert_eq!(c.adc(Input::Analog(0.0), 0.0), 0.0);
     w1(&mut c, ctx, 0x0E, 0x02);
     let mut rms = |from: usize, to: usize| {
-        db(((from..to).map(|_| c.adc(0.0, 0.0).powi(2)).sum::<f64>() / (to - from) as f64).sqrt())
+        db(((from..to).map(|_| c.adc(Input::Analog(0.0), 0.0).powi(2)).sum::<f64>() / (to - from) as f64).sqrt())
     };
     // Kode measured -12 dBFS from 32 to 118 ms, and then -56 with its room.
     rms(0, 32 * 48);
@@ -1007,9 +1007,9 @@ fn es8311_automute_and_its_flag() {
     let ctx = &mut Ctx::default();
     // Under -30 dBFS for 2048 samples, 28 dB less.
     let mut c = es8311(ctx, &[(0x18, 0x40), (0x1A, 0x0F), (0x1B, 0xEA), (0x14, 0x10)]);
-    assert!((db(peak_of(4800, 0.01, |v| c.adc(v, 0.0))) + 68.0).abs() < 0.1);
+    assert!((db(peak_of(4800, 0.01, |v| c.adc(Input::Analog(v), 0.0))) + 68.0).abs() < 0.1);
     assert_eq!(r1(&mut c, ctx, 0xFC) & 2, 2);
-    assert!((db(peak_of(480, 0.5, |v| c.adc(v, 0.0))) + 6.0).abs() < 0.1);
+    assert!((db(peak_of(480, 0.5, |v| c.adc(Input::Analog(v), 0.0))) + 6.0).abs() < 0.1);
     assert_eq!(r1(&mut c, ctx, 0xFC) & 2, 0);
 }
 
@@ -1042,15 +1042,86 @@ fn es8311_says_what_is_odd_once_it_settles() {
     assert_eq!(odd(true, &[(0x01, 0xBF), (0x02, 0x18)]), "");
     assert!(odd(true, &[(0x01, 0xBF), (0x02, 0x10)]).contains("dividers"));
     assert!(odd(true, &[(0x05, 0x0E)]).contains("dividers"), "no MCLK does with 15");
-    assert!(odd(true, &[(0x12, 0x02)]).contains("DAC off"));
     assert!(odd(true, &[(0x37, 0x00)]).contains("equalizer"));
-    assert!(odd(true, &[(0x00, 0xC0)]).contains("master"));
-    assert!(odd(false, &[(0x14, 0x5A)]).contains("digital microphone"));
-    assert!(odd(false, &[(0x14, 0x0A)]).contains("not selected"));
+    // As the master, 256 MCLKs a frame and 4 a bit: what the P4 is set for, or not.
+    assert_eq!(odd(true, &[(0x00, 0xC0), (0x07, 0x00), (0x08, 0xFF)]), "");
+    assert!(odd(true, &[(0x00, 0xC0), (0x07, 0x00), (0x08, 0x64)]).contains("master"));
+    // Off, or with no input, it is only silent, as the chip is.
+    assert_eq!((odd(true, &[(0x12, 0x02)]), odd(false, &[(0x14, 0x0A)])), ("", ""));
     assert!(odd(false, &[(0x03, 0x0A)]).contains("ADC_OSR"));
-    // The P4 restarted, and the codec stays as it was: off.
+    // The P4 restarted, and the codec stays as it was.
     let mut later = Ctx { now_us: 9_000_000, ..Default::default() };
-    assert!(es8311(&mut later, &[(0x12, 0x02)]).odd(200_000, true).unwrap().contains("DAC off"));
+    assert!(es8311(&mut later, &[(0x37, 0x00)]).odd(200_000, true).unwrap().contains("equalizer"));
+}
+
+#[test]
+fn es8311_ce_is_the_last_bit_of_its_address() {
+    let mut c = Es8311::with_ce(true);
+    c.reset(&mut Ctx::default());
+    assert_eq!((c.addr(), Es8311::default().addr()), (0x19, 0x18));
+}
+
+#[test]
+fn es8311_a_digital_microphone_goes_round_the_converter() {
+    let ctx = &mut Ctx::default();
+    let mut hears = |more: &[(u8, u8)], mic: Input| {
+        let mut c = es8311(ctx, more);
+        peak_of(4800, 0.1, |v| {
+            let mic = match mic {
+                Input::Digital(gains) => Input::Digital(gains.map(|g| g * v)),
+                Input::Analog(g) => Input::Analog(g * v),
+            };
+            c.adc(mic, 0.0)
+        })
+    };
+    let two = Input::Digital([1.0, 0.5]);
+    assert!((hears(&[(0x14, 0x5A)], two) / 0.1 - 1.0).abs() < 0.02, "the rising edge, and no gain of the PGA");
+    assert!((hears(&[(0x14, 0x5A), (0x15, 0x01)], two) / 0.05 - 1.0).abs() < 0.02, "the falling edge");
+    assert_eq!(hears(&[(0x14, 0x5A)], Input::Analog(1.0)), 0.0, "an analog one gives no data");
+    assert!(hears(&[], two) < 1e-12, "nor a digital one a voltage");
+}
+
+#[test]
+fn es8311_gives_the_clocks_as_the_master() {
+    let ctx = &mut Ctx::default();
+    let mut clocks = |more: &[(u8, u8)]| es8311(ctx, more).clocks(12_288_000);
+    assert_eq!(clocks(&[]), None, "a slave gives none");
+    assert_eq!(clocks(&[(0x00, 0xC0)]), Some((3_072_000.0, 48_000.0)), "by 4 and by 256, as it starts");
+    // By 3 and times 2 first; then code 24 is by 32, and 0x1FF by 512.
+    let two = [(0x00, 0xC0), (0x02, 0x48), (0x06, 24), (0x07, 0x01)];
+    assert_eq!(clocks(&two), Some((256_000.0, 16_000.0)));
+    for off in [(0x00, 0xC4), (0x00, 0x40), (0x01, 0xBF), (0x01, 0x1F), (0x07, 0x20), (0x08, 0x00)] {
+        assert_eq!(clocks(&[(0x00, 0xC0), off]), None, "{off:02x?}");
+    }
+}
+
+// ---- The speaker's amplifier and the microphone -----------------------------
+
+#[test]
+fn ns4150b_gain_limits_and_enable() {
+    const MS: u64 = 1_000_000;
+    let mut a = Ns4150b::new(120_000.0, 8.0);
+    assert_eq!(a.out(1.0, 5.0, 0), 2.0, "240 k over 120 k, and on with CTRL open");
+    let watts = |a: &Ns4150b, ohm: f64| a.out(9.0, 5.0, 0).powi(2) / 2.0 / ohm;
+    assert!((watts(&a, 8.0) - 1.3).abs() < 0.05, "1.3 W in 8 ohm at 5 V");
+    assert!((watts(&Ns4150b::new(120_000.0, 4.0), 4.0) - 2.0).abs() < 0.15, "2 W in 4");
+    assert_eq!(a.out(-9.0, 3.7, 0), -3.7 * 8.0 / 8.85, "with a lower supply, less");
+    assert_eq!(a.out(1.0, 2.9, 0), 0.0, "under-voltage");
+    assert_eq!(Ns4150b::new(120_000.0, 0.0).out(1.0, 5.0, 0), 0.0, "a short");
+    a.ctrl(false, 100 * MS);
+    assert_eq!((a.out(1.0, 5.0, 179 * MS), a.out(1.0, 5.0, 180 * MS)), (2.0, 0.0));
+    a.ctrl(true, 200 * MS);
+    assert_eq!((a.out(1.0, 5.0, 234 * MS), a.out(1.0, 5.0, 235 * MS)), (0.0, 2.0));
+    a.ctrl(false, 300 * MS);
+    a.ctrl(true, 310 * MS);
+    assert_eq!(a.out(1.0, 5.0, 310 * MS), 2.0, "it had not got to stop");
+}
+
+#[test]
+fn zts6211e_s_level_and_its_limit() {
+    assert!((db(zts6211e(1.0, 0.0) / 2f64.sqrt()) + 38.0).abs() < 0.01, "-38 dBV at 94 dB SPL");
+    assert!((db(zts6211e(0.0, 1.0)) + 103.0).abs() < 0.01, "65 dB less of noise");
+    assert!((db(zts6211e(1000.0, 0.0) / 2f64.sqrt()) + 7.0).abs() < 0.01, "125 dB SPL, and no more");
 }
 
 // ---- The board: what esp-emu's I2C transactions reach -----------------------

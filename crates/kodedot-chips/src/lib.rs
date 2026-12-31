@@ -18,9 +18,11 @@ mod cw2217;
 mod es8311;
 mod ktd2026;
 mod lra;
+mod ns4150b;
 mod qmc5883p;
 mod qmi8658a;
 mod tca6408a;
+mod zts6211e;
 
 pub use aw86233::Aw86233;
 pub use board::Board;
@@ -28,11 +30,13 @@ pub use bq25896::Bq25896;
 pub use cell::{Cell, CELL_OCV_MV, CELL_OCV_PCT};
 pub use cst820::Cst820;
 pub use cw2217::Cw2217;
-pub use es8311::Es8311;
+pub use es8311::{Es8311, Input};
 pub use ktd2026::Ktd2026;
+pub use ns4150b::Ns4150b;
 pub use qmc5883p::Qmc5883p;
 pub use qmi8658a::Qmi8658a;
 pub use tca6408a::Tca6408a;
+pub use zts6211e::zts6211e;
 
 /// The P4 pin the expander's INT reaches, active low (kbsp_pins.h).
 pub const PIN_IOEXP_INT: u8 = 6;

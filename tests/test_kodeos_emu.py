@@ -115,6 +115,7 @@ async def test_kodeos_battery_and_power_off(exe, kodeos, tmp_path):
     k = await boot(exe, tmp_path, kodeos)
     try:
         await frame_where(k, lambda t, p: t == kd.PANEL and p[0] == 1, 60)   # the panel lit: it booted
+        await joined_and_ready(k)                   # its console takes one command at a time
         await k.send(kd.BATTERY, bytes([15, 0]))
         k.backlog.clear()
         await asyncio.sleep(8)
@@ -471,6 +472,7 @@ async def test_kodeos_s_infrared_goes_out_comes_back_and_is_deaf_from_afar(exe, 
         await joined_and_ready(k)
         await k.console_in("ir_send addr=4 cmd=8")
         await console_line(k, r"\[kode-emu\] IR out: NEC addr=0x0004 cmd=0x0008$", 30)
+        await asyncio.sleep(1)                      # its receiver still hears the end of it
         await k.console_in("test component=ir")
         await console_line(k, r"came back exactly", 60)
         await k.send_json({"ir": {"signal": "raw 56000 2400 600 1200", "metres": 15}})

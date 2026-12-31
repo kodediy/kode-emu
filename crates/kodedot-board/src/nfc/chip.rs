@@ -16,9 +16,9 @@
 //!   in tune with nothing near, and of a card near it. The matching network
 //!   and the settings of the driver and of the receiver do not change them,
 //!   nor whether a card is heard: the registers keep what they are given.
-//! - Transparent mode, the BPSK stream, the active peer to peer mode and the
-//!   test registers are not here. An app that gets there is told
-//!   ([`St25r3916::take_odd`]).
+//! - Transparent mode, the BPSK stream and the active peer to peer mode are
+//!   not here. An app that gets there is told ([`St25r3916::take_odd`]). Nor
+//!   are the test registers: what is written there does nothing.
 //! - Commands given while the oscillator is not running do nothing.
 
 use std::collections::VecDeque;
@@ -538,10 +538,9 @@ impl St25r3916 {
                     0xAC => Access::PtLoad(PT_TSN),
                     0xBF => Access::PtRead(None),
                     0xFB => Access::SpaceB,
-                    0xFC => {
-                        self.odd("the test registers are not modelled: what is written there does nothing");
-                        Access::Test
-                    }
+                    // Nothing is said of it: ST's own driver, in kode-sdk and
+                    // in kodeOS, writes there whenever it starts.
+                    0xFC => Access::Test,
                     0xC0..=0xFA => {
                         self.command(b);
                         Access::Start

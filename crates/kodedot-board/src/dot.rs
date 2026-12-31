@@ -235,10 +235,11 @@ impl Dot {
             self.en_low = true;
             self.sends.push(en_drive(now, false));
         }
-        self.nfc.chip.advance(now);
+        let before = self.board.before_us() * 1000;
+        self.nfc.advance(now, before);
         match m.payload {
             Payload::I2c(t) if t.addr == tof::ADDR && self.tof.is_some() => {
-                let read = self.tof.as_mut().map(|(_, s)| s.i2c(now, &t.write, t.read_len, t.continues));
+                let read = self.tof.as_mut().map(|(_, s)| s.i2c(before + now, &t.write, t.read_len, t.continues));
                 self.sends.push(i2c_reply(t.id, read.as_deref()));
             }
             Payload::I2c(t) => {
@@ -441,6 +442,8 @@ struct Nfc {
     said: Vec<Option<String>>,
     seen: Vec<Option<String>>,
     looked: u64,
+    /// What its time has over the emulated one ([`Board::before_us`]): the reader does not reset with the P4.
+    before: u64,
 }
 
 impl Nfc {
@@ -449,7 +452,20 @@ impl Nfc {
     const AHEAD_NS: u64 = 20_000_000;
     const AGAIN_NS: u64 = 10_000_000;
 
+    /// It is @now for the P4, which has reset since the last call if @before is another.
+    fn advance(&mut self, now: u64, before: u64) {
+        if before != self.before {
+            self.before = before;
+            // What the line was told is of the P4's time before: it is told anew.
+            self.rises = None;
+            self.wrong = vec![before + now];
+            self.touched = true;
+        }
+        self.chip.advance(before + now);
+    }
+
     fn tick(&mut self, now: u64, sends: &mut Vec<Vec<u8>>, seen: &mut Vec<Out>) {
+        let (before, now) = (self.before, self.before + now);
         let mut put_right = false;
         self.wrong.retain(|t| {
             put_right |= *t <= now;
@@ -461,7 +477,7 @@ impl Nfc {
         let line = self.chip.irq_line();
         if line != self.irq || put_right {
             self.irq = line;
-            sends.push(gpio_drive(now, PIN_NFC_IRQ, line));
+            sends.push(gpio_drive(now - before, PIN_NFC_IRQ, line));
         }
         if self.touched || (self.rises.is_none() && now >= self.asked + Self::AGAIN_NS) {
             (self.touched, self.asked) = (false, now);
@@ -469,7 +485,7 @@ impl Nfc {
             if next != self.rises {
                 self.wrong.extend(self.rises.take());
                 self.rises = next;
-                sends.extend(next.map(|t| gpio_drive(t, PIN_NFC_IRQ, true)));
+                sends.extend(next.map(|t| gpio_drive(t.saturating_sub(before), PIN_NFC_IRQ, true)));
             }
         }
         for what in self.chip.take_odd() {
@@ -529,6 +545,29 @@ mod tests {
         assert!(d.take_sends().contains(&i2c_reply(7, expected.as_deref())));
         d.handle(msg(6, Payload::ChipReset { pin_levels: 0 }));
         assert!(d.take_outs().contains(&Out::Reset));
+    }
+
+    #[test]
+    fn the_nfc_reader_goes_on_when_the_p4_restarts() {
+        // Its oscillator is turned on, and the line rises when it is steady.
+        let starts = |d: &mut Dot, ms: u64| {
+            let at = ms * 1_000_000;
+            // As it is when new, off, its interrupts read, and on.
+            for tx in [&[0xC1][..], &[0x02, 0], &[0x40 | 0x1A, 0, 0, 0, 0], &[0x02, 0x80]] {
+                let spi = cosim::SpiRequest { id: 1, bus: 2, cs_slot: 0, tx: tx.to_vec(), rx_len: 0, pin_levels: 0 };
+                d.handle(msg(at, Payload::Level { pin: nfc::PIN_CS, level: false }));
+                d.handle(msg(at, Payload::Spi(spi)));
+                d.handle(msg(at, Payload::Level { pin: nfc::PIN_CS, level: true }));
+            }
+            d.take_sends();
+            d.nfc.rises
+        };
+        let mut d = Dot::new(&[]);
+        let first = starts(&mut d, 5_000).expect("it rises by itself") - 5_000_000_000;
+        d.handle(msg(6_000_000_000, Payload::Clock));
+        d.handle(msg(0, Payload::ChipReset { pin_levels: !0 }));
+        let again = starts(&mut d, 100).expect("it does after a restart, too") - d.nfc.before - 100_000_000;
+        assert!((1..20_000_000).contains(&first) && first.abs_diff(again) < 1_000, "{first} {again}");
     }
 
     #[test]

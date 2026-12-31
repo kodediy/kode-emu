@@ -153,7 +153,7 @@ fn space_b_the_test_registers_and_the_pt_memory_are_not_space_a_s() {
     b.access(&[&[0xFC], &[0x01, 0x40]]);
     assert_eq!(b.access(&[&[0xFB], &[0x45, 0]])[1], 0x55);
     assert_eq!((b.read(0x05, 1), b.read(0x01, 1)), (vec![0], vec![0]));
-    assert_eq!(b.chip.take_odd().len(), 1, "the test registers are not here, and it says so");
+    assert!(b.chip.take_odd().is_empty(), "ST's own driver writes there");
     b.access(&[&[0xA0], &[1, 2, 3]]);
     b.access(&[&[0xA8], &[0x12, 0xFC]]);
     let pt = b.access(&[&[0xBF], &[0; 49]]);

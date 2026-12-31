@@ -263,6 +263,11 @@ impl Board {
         self.ctx.now_us
     }
 
+    /// What the chips' time has over the emulated one: how long the board was on before the P4's last reset.
+    pub fn before_us(&self) -> u64 {
+        self.before_us
+    }
+
     /// What the chips raised since the last call, oldest first.
     pub fn take_events(&mut self) -> Vec<Event> {
         std::mem::take(&mut self.ctx.events)

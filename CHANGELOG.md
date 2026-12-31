@@ -289,6 +289,9 @@ change how kode-emu is used, and says so here.
 
 ### Fixed
 
+- **The Kode Dot keeps its Wi-Fi and Bluetooth however many times it is restarted.**
+  Restarted while the radio was sending it something, it could be left without them
+  until Kode Emu was opened again.
 - **A Kode Dot no longer crashes now and then as it starts** ("Cache error"): Kode Emu
   read the app's code while the app had its flash out of reach.
 - **The console of a plain ESP-IDF app is read once.** Espressif's own examples, with

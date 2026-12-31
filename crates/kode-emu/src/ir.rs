@@ -19,7 +19,7 @@ pub use kodedot_board::ir::{hears, Sent, Signal};
 use kodedot_board::ir::{Front, PIN_RX, PIN_TX};
 use serde_json::{json, Value};
 
-use crate::registers::Registers;
+use crate::registers::Chip;
 
 /// The C5's IO that turns the speaker's amplifier on. Its pull-down keeps it
 /// off until the C5's firmware raises it, as it starts.
@@ -112,7 +112,7 @@ impl Ir {
         client.send(&gpio_drive(0, PIN_RX, true))?;
         let front = Arc::new(Mutex::new(Front::default()));
         let ir = Ir(front.clone());
-        let mut registers = Registers::connect(registers).ok();
+        let registers = Chip::connect(registers).ok();
         // Once a read fails they are left alone, and the connection kept: it is
         // what shuts everybody else out of them.
         let mut answers = true;
@@ -120,7 +120,7 @@ impl Ir {
             while let Ok(Some(m)) = client.next_message() {
                 let starts = |f: &Mutex<Front>| f.lock().unwrap_or_else(PoisonError::into_inner).starts(m.sim_time_ns);
                 if matches!(m.payload, Payload::GpioEdges { pin: PIN_TX, .. }) && starts(&front) {
-                    match registers.as_mut().filter(|_| answers).map(|r| r.read(CARRIER)) {
+                    match registers.as_ref().filter(|_| answers).map(|r| r.read(CARRIER)) {
                         Some(Ok(said)) => {
                             front.lock().unwrap_or_else(PoisonError::into_inner).carrier(carrier_hz(said));
                         }

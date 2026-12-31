@@ -691,8 +691,17 @@ its pads (EXT1, a GPIO, an LP pad) and its serial ports, in light and in deep sl
 the firmware is told which one it was. A press is noticed some hundredths of a second late. With the
 cable out there is no computer on the USB-Serial/JTAG: kodeOS sleeps light then,
 and an app that uses its driver is not heard on the console, as with no cable on the
-board. Still not there: waking by touch, by the USB, by the LP core or by the LP UART. A
+board. Still not there: waking by touch, by the USB or by the LP UART. A
 serial port wakes it with any byte, where the chip counts edges and loses that first byte.
+
+The P4's LP core runs beside it, and does so with the main cores asleep: its program and
+theirs share its memory, its timer, its pads (`rtc_gpio_*` moves them too) and its I2C,
+which reaches the board's chips. What it prints, and what it sends by its serial port, is a
+line of the console that starts with `LP core:`. It and the main cores take turns, so an
+answer between them can take some tens of milliseconds, where the real one takes
+microseconds. Still not there, and said on the console when a program uses it: its SPI, its
+ADC, its I2S with the voice detector, and the mailbox. Nor can it interrupt the main cores
+while they are awake, or receive by its serial port.
 
 ## Making something with an AI: kode-emu mcp
 
@@ -952,7 +961,8 @@ which connector the app has its USB-OTG on, and takes it to be the right one.
 | The C5's infrared | ✓ as its circuit: any signal in and out, with its carrier, through the receiver of its data sheet (above) |
 | The C5's sleep and its 32 kHz crystal | ✓ light and deep sleep and what wakes them, by kode-emu (above); not in the browser's tab, nor what it draws |
 | JPEG, PPA and the H.264 encoder | ✓ esp-emu's, tried with `tools/video_bench`; a JPEG does not decode to YUV |
-| The P4's light and deep sleep | ✓ in true time, woken by the timer, the pads (EXT1, GPIO, LP), the serial ports and the C5 (above) |
+| The P4's light and deep sleep | ✓ in true time, woken by the timer, the pads (EXT1, GPIO, LP), the serial ports, the LP core and the C5 (above) |
+| The P4's LP core | ✓ its instructions, timer, pads, I2C, prints, and waking the main cores (above); ✗ its SPI, ADC, I2S and mailbox |
 | IMU (QMI8658A), magnetometer (QMC5883P) | ✓ the page poses the board (pitch, roll, heading), shakes it, knocks on it and brings a magnet near; the chips are their data sheets, events included (below) |
 | 125 kHz RFID | ✓ the front end as a circuit: any card or signal is read, a blank one is written, a reader reads the Kode Dot (below) |
 | NFC | ✓ the ST25R3916B whole, eleven kinds of tag read and written, a phone that reads the Kode Dot, another device to exchange data with (below) |

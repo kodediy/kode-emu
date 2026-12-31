@@ -14,6 +14,7 @@ kodedot-chips = { path = "../kodedot-chips" }
 kodedot-board = { path = "../kodedot-board" }
 kodedot-usb = { path = "../kodedot-usb" }
 kode-physics = { path = "../kode-physics" }
+p4-lp = { path = "../p4-lp" }
 cosim = { path = "../cosim" }
 clap = { version = "4", features = ["derive", "env"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "io-std", "process", "signal", "sync", "time"] }

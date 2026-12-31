@@ -88,6 +88,42 @@ impl Load {
     }
 }
 
+/// An instruction that may write a register: where it writes is known as the
+/// core gets to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Store {
+    pub at: u32,
+    word: u32,
+}
+
+impl Store {
+    /// What it writes, as (from where, to which register plus what).
+    fn parts(self) -> Option<(u32, u32, u32)> {
+        let w = self.word;
+        if w & 0x707f == 0x2023 {
+            return Some((w >> 20 & 31, w >> 15 & 31, w >> 25 << 5 | w >> 7 & 31));
+        }
+        // c.sw
+        let offset = (w >> 10 & 7) << 3 | (w >> 6 & 1) << 2 | (w >> 5 & 1) << 6;
+        (w & 0xe003 == 0xc000).then_some(((w >> 2 & 7) + 8, (w >> 7 & 7) + 8, offset))
+    }
+
+    /// The core stands at it: the address it is about to write, and what.
+    /// None when there is something else here, as in another image.
+    pub fn writes(self, s: &mut Stopped) -> io::Result<Option<(u32, u32)>> {
+        let Some((value, to, offset)) = self.parts() else { return Ok(None) };
+        let len = if self.word & 3 == 3 { 4 } else { 2 };
+        for (i, byte) in self.word.to_le_bytes().into_iter().enumerate().take(len) {
+            if s.bytes(self.at + i as u32, 1)? != [byte] {
+                return Ok(None);
+            }
+        }
+        let signed = if len == 4 { ((offset as i32) << 20) >> 20 } else { offset as i32 };
+        let value = if value == 0 { 0 } else { s.register(value)? };
+        Ok(Some((s.register(to)?.wrapping_add_signed(signed), value)))
+    }
+}
+
 /// An image in the flash.
 pub struct Image<'a> {
     /// Where it starts to run.
@@ -123,6 +159,34 @@ impl Image<'_> {
     /// Each instruction that reads @register.
     pub fn loads(&self, register: u32) -> Vec<Load> {
         let mut found = vec![];
+        self.near(register, |base, at, word| {
+            let load = Load { at, word };
+            let reads = |(_, from, offset): (u32, u32, u32)| from == base && offset == register & 0xfff;
+            if load.parts().is_some_and(reads) && !found.contains(&load) {
+                found.push(load);
+            }
+        });
+        found
+    }
+
+    /// Each instruction that may write @register. The compiler often moves the
+    /// address to another one before it writes, so any that goes with it is.
+    pub fn stores(&self, register: u32) -> Vec<Store> {
+        const SP: u32 = 2;
+        let mut found = vec![];
+        self.near(register, |_, at, word| {
+            let store = Store { at, word };
+            let writes = |(_, to, offset): (u32, u32, u32)| to != SP && offset == register & 0xfff;
+            if store.parts().is_some_and(writes) && !found.contains(&store) {
+                found.push(store);
+            }
+        });
+        found
+    }
+
+    /// What comes after each `lui` of @register's page: the register it is in,
+    /// where, and the instruction.
+    fn near(&self, register: u32, mut what: impl FnMut(u32, u32, u32)) {
         let upper = register.wrapping_add(0x800) & 0xffff_f000;
         for (to, code) in &self.code {
             for i in (0..code.len().saturating_sub(3)).step_by(2) {
@@ -132,19 +196,12 @@ impl Image<'_> {
                     Some(if low & 3 == 3 { half(at + 2)? << 16 | low } else { low })
                 };
                 let Some(lui) = word(i).filter(|w| w & 0xffff_f07f == upper | 0x37) else { continue };
-                let base = lui >> 7 & 31;
                 for at in (i + 4..i + 4 + NEAR).step_by(2) {
-                    let Some(load) = word(at).map(|word| Load { at: to + at as u32, word }) else { break };
-                    let reads = |(_, from, offset): (u32, u32, u32)| {
-                        from == base && offset & 0xfff == register.wrapping_sub(upper) & 0xfff
-                    };
-                    if load.parts().is_some_and(reads) && !found.contains(&load) {
-                        found.push(load);
-                    }
+                    let Some(word) = word(at) else { break };
+                    what(lui >> 7 & 31, to + at as u32, word);
                 }
             }
         }
-        found
     }
 }
 
@@ -182,5 +239,15 @@ pub(crate) mod tests {
         assert!(images[1].loads(0x5011_5144).is_empty());
         let sof = images[1].loads(0x500d_2008);
         assert_eq!((sof.len(), sof[0].at, sof[0].len(), sof[0].into()), (1, 0x4ff2_0004, 2, 15));
+    }
+
+    #[test]
+    fn a_register_s_writes_are_found_whatever_holds_its_address() {
+        // lui a4,0x50115 ; mv a5,a4 ; sw a4,412(a5) ; sw a4,412(sp)
+        let code = [0x37, 0x57, 0x11, 0x50, 0xba, 0x87, 0x23, 0xae, 0xe7, 0x18, 0x23, 0x2e, 0xe1, 0x18];
+        let flash = app(0x4000_0020, &code);
+        let stores = images(&flash)[0].stores(0x5011_519c);
+        assert_eq!((stores.len(), stores[0].at), (1, 0x4000_0026));
+        assert_eq!(stores[0].parts(), Some((14, 15, 412)));
     }
 }

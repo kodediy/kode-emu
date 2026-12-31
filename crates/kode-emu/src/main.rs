@@ -36,6 +36,7 @@ mod kodeos;
 mod language;
 mod library;
 mod loads;
+mod lp_core;
 mod mcp;
 mod measure;
 mod open;

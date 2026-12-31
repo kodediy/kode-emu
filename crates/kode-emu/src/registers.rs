@@ -17,7 +17,7 @@ use std::time::Duration;
 
 const PATIENCE: Duration = Duration::from_millis(500);
 /// esp-emu may not hear a stop that is right after the chip went on.
-const AGAIN: Duration = Duration::from_millis(10);
+const AGAIN: Duration = Duration::from_millis(2);
 /// How long a crash has to tell why, before the chip is reached again.
 const AFTER_A_CRASH: Duration = Duration::from_secs(1);
 /// The signals that it stops with: asked to, and at a breakpoint. With any
@@ -142,14 +142,9 @@ impl Stopped {
     /// @len bytes from @at on, of its memory.
     pub fn memory(&mut self, at: u32, len: usize) -> io::Result<Vec<u8>> {
         const AT_ONCE: usize = 0x1000;
-        let some = |from: usize| format!("m{:x},{:x}", at as usize + from, (len - from).min(AT_ONCE));
-        let mut all = Vec::with_capacity(len);
-        for hex in self.ask((0..len).step_by(AT_ONCE).map(some))? {
-            for i in (0..hex.len()).step_by(2) {
-                let byte = hex.get(i..i + 2).and_then(|b| u8::from_str_radix(b, 16).ok());
-                all.push(byte.ok_or_else(|| odd(&hex))?);
-            }
-        }
+        let some = |from: usize| (at + from as u32, (len - from).min(AT_ONCE));
+        let all: Vec<_> = (0..len).step_by(AT_ONCE).map(some).collect();
+        let all = self.blocks(&all)?.concat();
         if all.len() == len {
             Ok(all)
         } else {
@@ -177,6 +172,29 @@ impl Stopped {
         self.say(&["s"])?;
         self.next(PATIENCE)?.ok_or(io::ErrorKind::TimedOut)?;
         self.ask([format!("Z1,{pc:x},2")]).map(drop)
+    }
+
+    /// The memory in each (address, how many bytes), all at one instant.
+    pub fn blocks(&mut self, all: &[(u32, usize)]) -> io::Result<Vec<Vec<u8>>> {
+        self.ask(all.iter().map(|(at, len)| format!("m{at:x},{len:x}")))?
+            .iter()
+            .map(|hex| {
+                let bytes = hex
+                    .as_bytes()
+                    .chunks(2)
+                    .map(|b| std::str::from_utf8(b).ok().and_then(|b| u8::from_str_radix(b, 16).ok()));
+                bytes.collect::<Option<_>>().ok_or_else(|| odd(hex))
+            })
+            .collect()
+    }
+
+    /// Each address and the bytes to put there.
+    pub fn write_blocks(&mut self, all: &[(u32, Vec<u8>)]) -> io::Result<()> {
+        let write = |(at, bytes): &(u32, Vec<u8>)| {
+            let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+            format!("M{at:x},{:x}:{hex}", bytes.len())
+        };
+        self.ok(all.iter().map(write).collect())
     }
 
     /// One byte at @at, @times times: from a FIFO, each its next one. Its four

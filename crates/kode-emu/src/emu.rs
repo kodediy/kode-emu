@@ -461,6 +461,7 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
 
     let (sleep, sleeps) = crate::sleep::Sleep::new();
     let sleep_heard = sleep.clone();
+    let says = on_line.clone();
     let (drained_tx, mut drained_rx) = watch::channel(false);
     std::thread::spawn(move || {
         let mut r = BufReader::new(out_r);
@@ -563,7 +564,12 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
     if let Some(chip) = chip.clone() {
         let (flash, control) = (cfg.firmware.clone(), control.clone());
         let read = Box::new(move |len| read_flash(&control, len));
-        let watched = tokio::task::spawn_blocking(move || sleeps.watch(chip, &flash, read)).await;
+        let (board, calls) = (board.clone(), sleep.clone());
+        let watched = tokio::task::spawn_blocking(move || {
+            let lp = crate::lp_core::LpCore::new(chip.clone(), board, says, Box::new(move || calls.called()))?;
+            sleeps.watch(chip, &flash, read, lp)
+        })
+        .await;
         if let Err(e) = watched.map_err(io::Error::other).and_then(|w| w) {
             return fail(emu_stub, format!("esp-emu's debugger did not answer: {e}")).await;
         }

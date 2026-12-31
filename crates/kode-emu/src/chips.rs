@@ -313,6 +313,14 @@ impl Handle {
         self.shared.with(|d| d.set_c5_wake(high))
     }
 
+    /// A transfer on the board's bus by the P4's LP I2C: what was read, or None
+    /// when nobody answers.
+    pub fn i2c(&self, addr: u8, write: &[u8], read: usize, more: bool) -> Option<Vec<u8>> {
+        let mut answer = None;
+        let _ = self.shared.with(|d| answer = d.i2c(addr, write, read, more));
+        answer
+    }
+
     /// What the motion sensors measure.
     pub fn set_motion(&self, motion: Motion) -> io::Result<()> {
         self.shared.with(|d| d.set_motion(motion))

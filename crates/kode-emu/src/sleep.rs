@@ -19,7 +19,8 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use crate::loads::{images, Load};
+use crate::loads::{images, Load, Store};
+use crate::lp_core::LpCore;
 use crate::registers::{Chip, Stopped};
 
 /// How often the pads of a chip asleep are looked at.
@@ -49,6 +50,7 @@ const ROM: u32 = 0x4fc0_0000;
 
 // What may wake it, in WAKEUP_ENABLE and WAKEUP_CAUSE.
 const BY_UART_0: u32 = 8;
+const BY_LP_CORE: u32 = 1 << 1;
 const BY_LP_PADS: u32 = 1 << 9;
 const BY_EXT1: u32 = 1 << 12;
 const BY_TIMER: u32 = 1 << 13;
@@ -56,7 +58,7 @@ const BY_TIMER: u32 = 1 << 13;
 const UARTS: std::ops::Range<u32> = 0..5;
 const BY_UARTS: u32 = 0x1f0;
 /// The ones that this wakes it by.
-const OURS: u32 = BY_LP_PADS | BY_EXT1 | BY_UARTS;
+const OURS: u32 = BY_LP_CORE | BY_LP_PADS | BY_EXT1 | BY_UARTS;
 
 /// The first 16 pads are the LP ones.
 const LP: u32 = 0xffff;
@@ -73,6 +75,8 @@ enum News {
     /// The chip starts again, with the flash as it now is.
     Restarted,
     Cable(bool),
+    /// The LP core calls the main ones.
+    Called,
 }
 
 /// The P4's sleep, for whoever has news for it.
@@ -108,6 +112,11 @@ impl Sleep {
         told
     }
 
+    /// The LP core calls the main ones.
+    pub fn called(&self) {
+        let _ = self.0.send(News::Called);
+    }
+
     /// The cable to a computer goes in or out.
     pub fn cable(&self, there: bool) {
         let _ = self.0.send(News::Cable(there));
@@ -130,9 +139,10 @@ pub type ReadFlash = Box<dyn Fn(usize) -> io::Result<Vec<u8>> + Send>;
 impl Waiting {
     /// Watch over @chip's sleep, from before its firmware in @flash starts,
     /// until its esp-emu goes.
-    pub fn watch(self, chip: Chip, flash: &Path, read_flash: ReadFlash) -> io::Result<()> {
+    pub fn watch(self, chip: Chip, flash: &Path, read_flash: ReadFlash, lp: LpCore) -> io::Result<()> {
         let mut watch = Watch {
             chip,
+            lp,
             news: self.0,
             read_flash,
             size: 0,
@@ -159,6 +169,8 @@ struct Loads {
     /// From the LP pads: esp-emu has them all low.
     lp_pads: Vec<Load>,
     usb: Vec<Load>,
+    /// Where each has to do with the LP core and its pads.
+    lp: Vec<Store>,
     /// Where each starts, its code in the RAM by then.
     entries: Vec<u32>,
 }
@@ -170,8 +182,11 @@ impl Loads {
             l.cause.extend(image.loads(WAKEUP_CAUSE));
             l.lp_pads.extend(image.loads(LP_PADS));
             l.usb.extend(image.loads(USB_RAW));
+            l.lp.extend(LpCore::stores(&image));
             l.entries.push(image.entry);
         }
+        l.lp.sort_by_key(|l| l.at);
+        l.lp.dedup_by_key(|l| l.at);
         for all in [&mut l.cause, &mut l.lp_pads, &mut l.usb] {
             all.sort_by_key(|l| l.at);
             all.dedup_by_key(|l| l.at);
@@ -187,6 +202,7 @@ fn size(flash: &[u8]) -> usize {
 
 struct Watch {
     chip: Chip,
+    lp: LpCore,
     news: Receiver<News>,
     read_flash: ReadFlash,
     /// Of its flash.
@@ -213,7 +229,8 @@ impl Watch {
                 }
                 Ok(())
             }
-            News::Awake => Ok(()),
+            // The LP core's call while they are awake wakes nobody.
+            News::Awake | News::Called => Ok(()),
             News::Cable(there) => {
                 self.plug(there);
                 Ok(())
@@ -239,9 +256,9 @@ impl Watch {
 
     /// The reads of the firmwares there are, answered from now on.
     fn learn(&mut self, loads: Loads) -> io::Result<()> {
-        for at in
-            self.loads.lp_pads.iter().chain(&self.loads.cause).map(|l| l.at).chain(self.loads.entries.iter().copied())
-        {
+        let old = &self.loads;
+        let reads = old.lp_pads.iter().chain(&old.cause).map(|l| l.at);
+        for at in reads.chain(old.lp.iter().map(|l| l.at)).chain(old.entries.iter().copied()) {
             self.chip.unbreak(at)?;
         }
         self.loads = loads;
@@ -251,11 +268,15 @@ impl Watch {
             self.chip.break_at(load.at, Box::new(answer))?;
         }
         for load in self.loads.lp_pads.clone() {
+            let lp = self.lp.clone();
             let answer = move |s: &mut Stopped| {
-                let pads = s.words(&[PADS])?[0] & LP;
+                let pads = lp.levels(s)?;
                 load.answer(s, LP_PADS, pads)
             };
             self.chip.break_at(load.at, Box::new(answer))?;
+        }
+        for store in self.loads.lp.clone() {
+            self.chip.break_at(store.at, self.lp.at(store))?;
         }
         // The one in the RAM is read at each tick of the system, too often to
         // stop there: it is written over as the firmware starts, once there.
@@ -279,12 +300,13 @@ impl Watch {
         if by & OURS == 0 {
             return Ok(());
         }
-        let mut before = None;
+        let (mut before, mut called) = (None, false);
         loop {
             let (then, woke) = (before.take(), self.woke.clone());
             let look = self.chip.at_once(move |s| {
                 let Some(now) = Look::at(s, by)? else { return Ok(None) }; // it woke by itself
-                let Some(why) = now.wakes(then.as_ref().unwrap_or(&now)) else {
+                let by_lp_core = (called && by & BY_LP_CORE != 0).then_some(Why { cause: BY_LP_CORE, pads: 0 });
+                let Some(why) = by_lp_core.or_else(|| now.wakes(then.as_ref().unwrap_or(&now))) else {
                     return Ok(Some(then.unwrap_or(now)));
                 };
                 *woke.lock().unwrap_or_else(PoisonError::into_inner) = Some(why);
@@ -297,6 +319,7 @@ impl Watch {
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return Err(Over),
                 Ok(News::Cable(there)) => self.plug(there),
+                Ok(News::Called) => called = true,
                 Ok(News::Awake | News::Restarted) => return Ok(()),
                 Ok(News::Asleep { by: again, .. }) if again == by => {}
                 Ok(News::Asleep { deep, by }) => return self.asleep(deep, by),

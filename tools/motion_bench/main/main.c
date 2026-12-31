@@ -202,6 +202,7 @@ void app_main(void)
     ms(50);
     w(s_mag, 0x0B, 0x00);
     printf("BENCH accelerometer 0x%02x revision 0x%02x  compass 0x%02x\n", r1(s_imu, 0), r1(s_imu, 1), r1(s_mag, 0));
+    w(s_led, 0x00, 0x18); /* always on: without it the chip shuts down as the bus moves */
     light(OFF, 0);
 
     /* Still. The magnetometer's modes are of OSR1, OSR2, rate and range. */

@@ -19,8 +19,10 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use crate::loads::{images, Load, Store};
+use crate::loads::{images, Address, Load, Special, Store};
 use crate::lp_core::LpCore;
+use crate::missing::{reaches, Missing, Reach};
+use crate::pads::Pads;
 use crate::registers::{Chip, Stopped};
 
 /// How often the pads of a chip asleep are looked at.
@@ -139,10 +141,19 @@ pub type ReadFlash = Box<dyn Fn(usize) -> io::Result<Vec<u8>> + Send>;
 impl Waiting {
     /// Watch over @chip's sleep, from before its firmware in @flash starts,
     /// until its esp-emu goes.
-    pub fn watch(self, chip: Chip, flash: &Path, read_flash: ReadFlash, lp: LpCore) -> io::Result<()> {
+    pub fn watch(
+        self,
+        chip: Chip,
+        flash: &Path,
+        read_flash: ReadFlash,
+        around: (LpCore, Pads, Missing),
+    ) -> io::Result<()> {
+        let (lp, pads, missing) = around;
         let mut watch = Watch {
             chip,
             lp,
+            pads,
+            missing,
             news: self.0,
             read_flash,
             size: 0,
@@ -152,7 +163,12 @@ impl Waiting {
         };
         // A deep sleep ends in a start, and esp-emu's forgets which pads they were.
         let woke = watch.woke.clone();
-        let again = move |s: &mut Stopped| of(&woke).map_or(Ok(()), |why| why.tell(s));
+        let (pads, missing) = (watch.pads.clone(), watch.missing.clone());
+        let again = move |s: &mut Stopped| {
+            missing.starts();
+            pads.starts(s)?;
+            of(&woke).map_or(Ok(()), |why| why.tell(s))
+        };
         watch.chip.break_at(ROM, Box::new(again))?;
         let flash = std::fs::read(flash)?;
         watch.size = size(&flash);
@@ -169,8 +185,14 @@ struct Loads {
     /// From the LP pads: esp-emu has them all low.
     lp_pads: Vec<Load>,
     usb: Vec<Load>,
-    /// Where each has to do with the LP core and its pads.
-    lp: Vec<Store>,
+    /// Where each has to do with the LP core and its pads, or with the P4's.
+    stores: Vec<Store>,
+    /// …and with its cores' own GPIO.
+    specials: Vec<Special>,
+    /// Where each takes the address of registers that are kept elsewhere.
+    addresses: Vec<Address>,
+    /// Where each reaches for what is not emulated.
+    missing: Vec<Reach>,
     /// Where each starts, its code in the RAM by then.
     entries: Vec<u32>,
 }
@@ -182,11 +204,21 @@ impl Loads {
             l.cause.extend(image.loads(WAKEUP_CAUSE));
             l.lp_pads.extend(image.loads(LP_PADS));
             l.usb.extend(image.loads(USB_RAW));
-            l.lp.extend(LpCore::stores(&image));
+            l.stores.extend(LpCore::stores(&image));
+            l.stores.extend(Pads::stores(&image));
+            l.specials.extend(Pads::specials(&image));
+            l.addresses.extend(Pads::addresses(&image));
+            l.missing.extend(reaches(&image));
             l.entries.push(image.entry);
         }
-        l.lp.sort_by_key(|l| l.at);
-        l.lp.dedup_by_key(|l| l.at);
+        l.stores.sort_by_key(|l| l.at);
+        l.stores.dedup_by_key(|l| l.at);
+        l.specials.sort_by_key(|l| l.at);
+        l.specials.dedup_by_key(|l| l.at);
+        l.addresses.sort_by_key(|l| l.at);
+        l.addresses.dedup_by_key(|l| l.at);
+        l.missing.sort_by_key(|l| l.at);
+        l.missing.dedup_by_key(|l| l.at);
         for all in [&mut l.cause, &mut l.lp_pads, &mut l.usb] {
             all.sort_by_key(|l| l.at);
             all.dedup_by_key(|l| l.at);
@@ -203,6 +235,8 @@ fn size(flash: &[u8]) -> usize {
 struct Watch {
     chip: Chip,
     lp: LpCore,
+    pads: Pads,
+    missing: Missing,
     news: Receiver<News>,
     read_flash: ReadFlash,
     /// Of its flash.
@@ -258,7 +292,9 @@ impl Watch {
     fn learn(&mut self, loads: Loads) -> io::Result<()> {
         let old = &self.loads;
         let reads = old.lp_pads.iter().chain(&old.cause).map(|l| l.at);
-        for at in reads.chain(old.lp.iter().map(|l| l.at)).chain(old.entries.iter().copied()) {
+        let writes = old.stores.iter().map(|l| l.at).chain(old.specials.iter().map(|l| l.at));
+        let addresses = old.addresses.iter().map(|l| l.at).chain(old.missing.iter().map(|l| l.at));
+        for at in reads.chain(writes).chain(addresses).chain(old.entries.iter().copied()) {
             self.chip.unbreak(at)?;
         }
         self.loads = loads;
@@ -275,8 +311,22 @@ impl Watch {
             };
             self.chip.break_at(load.at, Box::new(answer))?;
         }
-        for store in self.loads.lp.clone() {
-            self.chip.break_at(store.at, self.lp.at(store))?;
+        for store in self.loads.stores.clone() {
+            let (mut lp, pads) = (self.lp.at(store), self.pads.clone());
+            let both = move |s: &mut Stopped| {
+                lp(s)?;
+                pads.at(store, s)
+            };
+            self.chip.break_at(store.at, Box::new(both))?;
+        }
+        for special in self.loads.specials.clone() {
+            self.chip.break_at(special.at, self.pads.at_special(special))?;
+        }
+        for address in self.loads.addresses.clone() {
+            self.chip.break_at(address.at, Box::new(move |s| Pads::address(address, s)))?;
+        }
+        for reach in self.loads.missing.clone() {
+            self.chip.break_at(reach.at, self.missing.at(reach))?;
         }
         // The one in the RAM is read at each tick of the system, too often to
         // stop there: it is written over as the firmware starts, once there.

@@ -26,6 +26,8 @@ gone.
 | The C5's infrared | the C5's RMT, in esp-emu; kode-emu reads IO24's edges over the C5's `--cosim-tcp`, and the carrier from its registers, and plays any signal into IO23 as a TSOP75338 gives it (`kodedot-board`'s `ir.rs`) | - |
 | The P4's light and deep sleep | esp-emu (1.6.0) sleeps and has the timer and a GPIO; kode-emu holds its clock to true time (`pace.rs`) and wakes it by EXT1, the LP pads and the UARTs, over `--gdb` (`sleep.rs`); tried with `tools/sleep_bench` | - |
 | The P4's LP core | missing in esp-emu; kode-emu runs it (`crates/p4-lp`) and reaches the chip over `--gdb` (`lp_core.rs`); tried with `tools/lp_bench`. No LP SPI, ADC, I2S or mailbox, and no interrupt to the main cores awake | - |
+| The P4's pads | esp-emu turns over a peripheral's signal; kode-emu does so with a plain output's, and the holds, the sigma-delta and the dedicated GPIO (`pads.rs`), over `--gdb`; tried with `tools/pads_bench` | - |
+| The P4's other peripherals | esp-emu; tried one by one with `tools/p4_survey`. Missing: the BitScrambler, I3C, UHCI, SPI and I2C slaves, the glitch filters, the RMT's carrier, the comparator, the PARLIO | [esp-emulator#116](https://github.com/espressif/esp-emulator/issues/116), [#117](https://github.com/espressif/esp-emulator/issues/117) |
 | The P4's 32 kHz crystal | esp-emu (1.6.0) | - |
 | The C5's sleep, its 32 kHz crystal, the network at 5 GHz, its dedicated GPIO's inputs | missing in esp-emu; `c5core.rs` finds in the firmware's ELF where it touches them (`rv.rs`), stops it there over `--gdb` and stands in for the chip | to have them in esp-emu |
 | The C5's low-power core and pins, pin hold, matrix inversion, sigma-delta, glitch filters, analog comparator, PARLIO | missing in esp-emu (`tools/c5_survey`) | esp-emu |

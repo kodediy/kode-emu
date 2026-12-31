@@ -22,8 +22,10 @@ const CARD: u8 = 16;
 /// some 4 ms of the chip's each time.
 const PLAYS: Duration = Duration::from_millis(100);
 /// The code of an app that starts is looked for before it reads the panel: with
-/// its flash out of reach, this soon again, and then less and less often.
+/// its flash out of reach, this soon again.
 const SOON: Duration = Duration::from_micros(200);
+/// …so many times, and then at each of [`PLAYS`].
+const TRIES: u32 = 50;
 /// A chip that crashed cannot be reached for a while.
 const AGAIN: Duration = Duration::from_millis(20);
 
@@ -41,7 +43,7 @@ impl P4 {
         let wanted = p4.wanted.clone();
         std::thread::Builder::new().name("p4".into()).spawn(move || {
             let reads = Reads::new(board.clone(), sink);
-            let mut plays = false;
+            let (mut plays, mut tries) = (false, 0);
             loop {
                 // Until its esp-emu goes.
                 match asked.recv_timeout(PLAYS) {
@@ -54,22 +56,25 @@ impl P4 {
                             return;
                         }
                         plays = read;
+                        if tries > TRIES {
+                            wanted.fetch_or(APP, Ordering::SeqCst);
+                        }
                     }
                     Err(mpsc::RecvTimeoutError::Disconnected) => return,
                 }
-                let mut soon = SOON;
                 while wanted.load(Ordering::SeqCst) != 0 {
                     let (all, reads, board) = (wanted.clone(), reads.clone(), board.clone());
                     let job = move |s: &mut Stopped| Ok(does(s, all.swap(0, Ordering::SeqCst), &reads, &board));
                     // What fails is not done, and the program goes on.
                     match chip.at_once(job) {
-                        Ok(0) => {}
+                        Ok(0) => tries = 0,
+                        Ok(_) if tries >= TRIES => tries = TRIES + 1,
                         Ok(later) => {
+                            tries += 1;
                             // One that restarted meanwhile runs another code.
                             let again = |now| (now & RESTARTED == 0).then_some(now | later);
                             let _ = wanted.try_update(Ordering::SeqCst, Ordering::SeqCst, again);
-                            std::thread::sleep(soon);
-                            soon = (soon * 5 / 4).min(AGAIN);
+                            std::thread::sleep(SOON);
                         }
                         Err(e) if matches!(e.kind(), ErrorKind::BrokenPipe | ErrorKind::UnexpectedEof) => return,
                         Err(_) => std::thread::sleep(AGAIN),
@@ -115,6 +120,7 @@ fn does(s: &mut Stopped, wanted: u8, reads: &Reads, board: &Handle) -> u8 {
         let _ = parlio::make_ready(s);
     }
     if wanted & APP != 0 && reads.look(s).is_err_and(|e| e.kind() == ErrorKind::WouldBlock) {
+        let _ = reads.look_when_back(s);
         later = APP;
     }
     if wanted & VIDEO != 0 {

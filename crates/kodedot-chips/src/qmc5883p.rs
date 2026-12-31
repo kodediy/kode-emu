@@ -15,6 +15,8 @@
 //! - Continuous mode goes at 1500 Hz, the most its table gives, whatever OSR1.
 //! - The self-test's data comes 4 ms after it is asked for (it says to wait
 //!   5), and moves each axis by 1.5 G: it gives no figure.
+//! - A mode that measures starts with nothing ready: what the one before left
+//!   (the self-test's data) is not told as new.
 //! - What the bits of register 29h do. Every example of it writes 06h there,
 //!   and the axes here are those; without it, that is told.
 //! - Its other registers: they read 0 and take nothing.
@@ -212,6 +214,9 @@ impl Qmc5883p {
                     self.began = ctx.now_us;
                     self.n = 0;
                     self.last.clear();
+                }
+                if to != SUSPEND && from != to {
+                    self.status = 0;
                 }
             }
             CTRL2 if v & SOFT_RESET != 0 => {

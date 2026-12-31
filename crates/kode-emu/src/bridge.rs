@@ -1717,6 +1717,7 @@ impl Bridge {
             kodedot_board::page::Input::Battery(b) => Input::Battery(b),
             kodedot_board::page::Input::Mic(pcm) => Input::Mic(pcm),
             kodedot_board::page::Input::Motion(m) => Input::Motion(m),
+            kodedot_board::page::Input::Move(m) => Input::Move(m),
         });
         let (running, plugged) = {
             let mut st = self.lock();

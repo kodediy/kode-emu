@@ -93,6 +93,8 @@ body:has(#code:not([hidden])) #status { top: auto; bottom: 92px; }
 .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 13px; }
 .row > .num { color: var(--kode-text-muted); }
 .wide { width: 100%; margin-top: 13px; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 13px; }
+.two .soft { padding: 8px 4px; white-space: nowrap; }
 .soft { background: #1919190d; border-radius: 12px; padding: 8px 13px; font-weight: 600; transition: background .12s, scale .12s; }
 .soft:hover { background: #1919191a; }
 .soft:active { scale: .96; }

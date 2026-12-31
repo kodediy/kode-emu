@@ -44,6 +44,9 @@ pub const MOTION: u8 = 0x8D;
 /// A picture for a camera part on J3, page to kode-emu: the part's name's
 /// length u8, its name, then the picture (a JPEG: the page's webcam).
 pub const PICTURE: u8 = 0x8E;
+/// what u8, of what u8, how many u8: something done with the board, as
+/// kodedot-chips' Move::of reads it.
+pub const MOVE: u8 = 0x8F;
 
 /// ep u8 (the address, direction bit included), then one whole IN transfer
 /// the app armed: what the Kode Dot sends the computer.

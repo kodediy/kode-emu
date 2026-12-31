@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use cosim::{Client, Payload};
 use kodedot_board::Dot;
-use kodedot_chips::{Battery, Event, Motion, Power};
+use kodedot_chips::{Battery, Event, Motion, Move, Power};
 
 use crate::nfc;
 use crate::parts::Sensed;
@@ -231,6 +231,11 @@ impl Handle {
     /// What the motion sensors measure.
     pub fn set_motion(&self, motion: Motion) -> io::Result<()> {
         self.shared.with(|d| d.set_motion(motion))
+    }
+
+    /// Something done with the board.
+    pub fn make(&self, m: Move) -> io::Result<()> {
+        self.shared.with(|d| d.make(m))
     }
 
     /// What the Mac's microphone heard: mono i16 samples, little-endian, at

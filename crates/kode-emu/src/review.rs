@@ -57,7 +57,7 @@ pub fn button_names(mask: u8) -> Vec<&'static str> {
 const SCENARIO_KEYS: [&str; 8] = ["timeout_s", "settle_s", "network", "wifi", "sd", "home_reset", "forbid", "steps"];
 /// Each step's kind, in the order a step is recognised by, and the other
 /// keys it may have. Any of them may also "say" what it is for, to a person.
-const STEP_KEYS: [(&str, &[&str]); 16] = [
+const STEP_KEYS: [(&str, &[&str]); 18] = [
     ("wait", &[]),
     ("button", &["hold_ms"]),
     ("tap", &[]),
@@ -72,6 +72,8 @@ const STEP_KEYS: [(&str, &[&str]); 16] = [
     ("put", &["to_mm", "turn_deg"]),
     ("tilt", &[]),
     ("battery", &[]),
+    ("knock", &["times"]),
+    ("walk", &[]),
     ("nfc", &[]),
     ("rfid", &[]),
     ("ir", &[]),
@@ -230,6 +232,8 @@ pub enum Step {
     Tilt(f64, f64),
     /// What is set of the battery: the rest stays.
     Battery(Value),
+    /// Knocks on it, or steps with it: MOVE's three bytes.
+    Move([u8; 3]),
     /// What a page would send as it is: a tag, a card or a remote near it.
     Near(Value),
 }
@@ -596,6 +600,22 @@ pub fn check_scenario(s: &Value) -> Result<Scenario, ReviewError> {
                     }
                 }
             }
+            "knock" => {
+                let side = kodedot_chips::SIDES.iter().position(|(name, ..)| Some(*name) == v.as_str());
+                let times = o.get("times").map_or(Some(1), Value::as_u64).filter(|n| (1..=10).contains(n));
+                match (side, times) {
+                    (Some(side), Some(times)) => Step::Move([0, side as u8, times as u8]),
+                    _ => {
+                        return err(format!(
+                            "step {n}: a knock is on its \"glass\", \"back\", \"left\", \"right\", \"top\" or \"bottom\", 1 to 10 \"times\""
+                        ))
+                    }
+                }
+            }
+            "walk" => match v.as_u64() {
+                Some(steps @ 1..=200) => Step::Move([1, 0, steps as u8]),
+                _ => return err(format!("step {n}: a walk is how many steps, 1 to 200")),
+            },
             near => Step::Near(json!({ near: v })),
         });
     }
@@ -988,6 +1008,7 @@ impl Run {
                 let set = [now("percent").as_u64().unwrap_or(0) as u8, (now("usb") == true) as u8, temp as u8];
                 b.from_page(proto::BATTERY, &set).await;
             }
+            Step::Move(what) => b.from_page(proto::MOVE, what).await,
             Step::Near(what) => b.from_page_json(what).await,
         }
         true
@@ -1605,6 +1626,19 @@ mod tests {
         assert_eq!(met(["robot", "post"], 20.0), Ok(true));
         assert_eq!(met(["post", "robot"], 25.0), Ok(false), "in whichever order");
         assert!(met(["robot", "pot"], 20.0).unwrap_err().contains("robot and post"));
+    }
+
+    #[test]
+    fn a_knock_and_a_walk_are_the_boards_own_moves() {
+        let one = |step: Value| check_scenario(&json!({"steps": [step]})).map(|s| s.steps[0].clone());
+        assert_eq!(one(json!({"knock": "back", "times": 2})), Ok(Step::Move([0, 1, 2])));
+        assert_eq!(one(json!({"knock": "glass"})), Ok(Step::Move([0, 0, 1])));
+        assert_eq!(one(json!({"walk": 12})), Ok(Step::Move([1, 0, 12])));
+        let back = kodedot_chips::Move::Knock { axis: 2, back: false, times: 2 };
+        assert_eq!(kodedot_chips::Move::of(&[0, 1, 2]), Some(back));
+        for wrong in [json!({"knock": "corner"}), json!({"knock": "back", "times": 0}), json!({"walk": 0})] {
+            assert!(one(wrong.clone()).is_err(), "{wrong}");
+        }
     }
 
     #[test]

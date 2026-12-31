@@ -7,7 +7,7 @@
 //! that chip left off, as a read the driver split in pieces does on the wire.
 
 use crate::{
-    cell, Aw86233, Battery, Bq25896, Chip, Cst820, Ctx, Cw2217, Es8311, Event, Ktd2026, Motion, Power, Qmc5883p,
+    cell, Aw86233, Battery, Bq25896, Chip, Cst820, Ctx, Cw2217, Es8311, Event, Ktd2026, Motion, Move, Power, Qmc5883p,
     Qmi8658a, Tca6408a,
 };
 
@@ -113,10 +113,10 @@ impl Board {
                 return chip.write(&mut ctx, reg, &write[1..]).then(|| (reg, vec![]));
             }
             let mut v = vec![0; read_len];
-            let next = if chip.stays(reg) { reg } else { reg.wrapping_add(read_len as u8) };
-            chip.read(&mut ctx, reg, &mut v).then_some((next, v))
+            chip.read(&mut ctx, reg, &mut v).then(|| (chip.after(reg, read_len), v))
         });
         self.ctx = ctx;
+        self.imu_line();
         let gain = self.es8311.out_gain_q8();
         if gain != self.gain {
             self.gain = gain;
@@ -202,16 +202,36 @@ impl Board {
 
     /// What the motion sensors measure, as the page sets it.
     pub fn set_motion(&mut self, motion: Motion) {
+        self.feel();
         self.ctx.motion = motion;
+        self.feel();
+    }
+
+    /// Something done with the board.
+    pub fn make(&mut self, m: Move) {
+        self.qmi8658a.start_move(&mut self.ctx, m);
+    }
+
+    /// The motion sensors, up to now.
+    fn feel(&mut self) {
+        self.qmi8658a.run(&mut self.ctx);
+        self.qmc5883p.run(&mut self.ctx);
+        self.imu_line();
+    }
+
+    /// The motion sensor's INT1, on the expander's P5.
+    fn imu_line(&mut self) {
+        self.tca6408a.set_imu_int(&mut self.ctx, self.qmi8658a.int1());
     }
 
     /// The emulated time, which the vibration motor moves and the LED
-    /// blinks by.
+    /// blinks by, and the motion sensors sample at.
     pub fn set_now_us(&mut self, us: u64) {
         self.ctx.now_us = us;
         self.ktd2026.tick(&mut self.ctx);
         self.run_power();
         self.aw86233.tick(&mut self.ctx);
+        self.feel();
     }
 
     pub fn now_us(&self) -> u64 {

@@ -2,7 +2,7 @@
 //! page's frames: kode-emu's WebSocket, or a browser tab's worker. The
 //! frames themselves are [`crate::proto`]'s; this is what they mean.
 
-use kodedot_chips::{Battery, Event, Motion};
+use kodedot_chips::{Battery, Event, Motion, Move};
 
 use crate::dot::Out;
 use crate::panel::Shown;
@@ -16,6 +16,7 @@ pub fn from_page_len(t: u8) -> Option<(usize, usize)> {
         proto::BUTTONS => Some((1, 1)),
         proto::BATTERY => Some((2, 3)),
         proto::MOTION => Some((40, 40)),
+        proto::MOVE => Some((3, 3)),
         proto::PCM_IN => Some((2, 8192 - 7)),
         proto::PICTURE => Some((3, proto::MAX_LEN)),
         _ => None,
@@ -36,6 +37,8 @@ pub enum Input {
     Mic(Vec<u8>),
     /// What the IMU and the magnetometer measure.
     Motion(Motion),
+    /// Something done with the board: a knock, some steps.
+    Move(Move),
 }
 
 /// A page's frame as one of the board's inputs; None for one that is not
@@ -59,6 +62,7 @@ pub fn input_of(t: u8, p: &[u8]) -> Option<Input> {
         })),
         proto::PCM_IN => Some(Input::Mic(p.to_vec())),
         proto::MOTION => Some(Input::Motion(motion_of(p))),
+        proto::MOVE => Move::of(p).map(Input::Move),
         _ => None,
     }
 }

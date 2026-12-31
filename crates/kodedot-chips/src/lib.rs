@@ -126,6 +126,80 @@ impl Default for Motion {
     }
 }
 
+/// Something done with the board, that its accelerometer feels on top of
+/// [`Motion`]: too quick, or too long, to be told as one pose after another.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Move {
+    /// Knocks, a quarter of a second apart, that push it along an axis (0 x,
+    /// 1 y, 2 z), one way or the other: on its left side it goes to the
+    /// right, on its glass, back.
+    Knock { axis: u8, back: bool, times: u8 },
+    /// So many steps with it in the hand, two a second.
+    Walk { steps: u8 },
+}
+
+const KNOCK_US: u64 = 6_000;
+const KNOCK_EVERY_US: u64 = 250_000;
+const KNOCK_MG: f64 = 3_000.0;
+const STEP_US: u64 = 500_000;
+const STEP_MG: f64 = 350.0;
+
+/// The sides of the Kode Dot that a knock may come on, as a person names
+/// them, and the way each pushes it.
+pub const SIDES: [(&str, u8, bool); 6] = [
+    ("glass", 2, true),
+    ("back", 2, false),
+    ("left", 0, false),
+    ("right", 0, true),
+    ("top", 1, true),
+    ("bottom", 1, false),
+];
+
+impl Move {
+    /// A frame's [what, of what, how many]: 0, a side of [`SIDES`] and the
+    /// knocks on it; 1, any, and the steps.
+    pub fn of(b: &[u8]) -> Option<Move> {
+        match *b {
+            [0, side, times] => {
+                let (_, axis, back) = *SIDES.get(side as usize)?;
+                Some(Move::Knock { axis, back, times })
+            }
+            [1, _, steps] => Some(Move::Walk { steps }),
+            _ => None,
+        }
+    }
+
+    fn lasts_us(&self) -> u64 {
+        match self {
+            Move::Knock { times, .. } => *times as u64 * KNOCK_EVERY_US,
+            Move::Walk { steps } => *steps as u64 * STEP_US,
+        }
+    }
+
+    /// Its part in @accel, in mg, this long after it began.
+    fn add(&self, us: u64, accel: &mut [f64; 3]) {
+        if us >= self.lasts_us() {
+            return;
+        }
+        match self {
+            Move::Knock { axis, back, .. } => {
+                let us = us % KNOCK_EVERY_US;
+                if us >= KNOCK_US {
+                    return;
+                }
+                let push = KNOCK_MG * (std::f64::consts::PI * us as f64 / KNOCK_US as f64).sin();
+                accel[(*axis as usize).min(2)] += if *back { -push } else { push };
+            }
+            Move::Walk { .. } => {
+                // Up and down, whichever way it is held.
+                let bob = STEP_MG * (std::f64::consts::TAU * us as f64 / STEP_US as f64).sin();
+                let g = accel.iter().map(|v| v * v).sum::<f64>().sqrt().max(1.0);
+                *accel = accel.map(|v| v * (1.0 + bob / g));
+            }
+        }
+    }
+}
+
 /// The world as a chip sees it.
 #[derive(Debug, Default)]
 pub struct Ctx {
@@ -144,13 +218,13 @@ pub struct Ctx {
 pub trait Chip {
     fn addr(&self) -> u8;
     fn reset(&mut self, ctx: &mut Ctx);
-    /// Whether all the bytes of an access that gets to @reg are its own: the
-    /// address does not go on to the next one, as at a FIFO's.
-    fn stays(&self, _reg: u8) -> bool {
-        false
-    }
     /// Write `v` from `reg` on.
     fn write(&mut self, ctx: &mut Ctx, reg: u8, v: &[u8]) -> bool;
     /// Read `v.len()` bytes from `reg` on.
     fn read(&mut self, ctx: &mut Ctx, reg: u8, v: &mut [u8]) -> bool;
+    /// The register where a read that goes on starts, @n bytes after @reg:
+    /// a FIFO's address does not go on to the next one.
+    fn after(&self, reg: u8, n: usize) -> u8 {
+        reg.wrapping_add(n as u8)
+    }
 }

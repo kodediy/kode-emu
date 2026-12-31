@@ -220,6 +220,7 @@ async def test_the_page_s_motion_reaches_the_imu_and_the_magnetometer_and_a_rebo
     await next_json(a, lambda j: j.get("console") == "i2c 6a 00: 05")
     for cmd in ("i2cw 6a 02 58", "i2cw 6a 03 23", "i2cw 6a 04 53", "i2cw 6a 08 03"):   # kdrv_qmi8658_create()
         await a.send_str(json.dumps({"console_in": cmd}))
+    await asyncio.sleep(0.4)                            # the gyroscope takes 150 ms to turn on
     await a.send_str(json.dumps({"console_in": "i2c 6a 33 e"}))
     got = await next_json(a, lambda j: str(j.get("console", "")).startswith("i2c 6a 33: "))
     raw = bytes.fromhex(got["console"].split(": ")[1])
@@ -237,8 +238,10 @@ async def test_the_page_s_motion_reaches_the_imu_and_the_magnetometer_and_a_rebo
     await a.send_str(json.dumps({"console_in": "reboot"}))                                # a panic's reboot: a new board
     await next_json(a, lambda j: j.get("console") == "fake: reboot")
     await asyncio.sleep(0.5)
-    for cmd in ("i2cw 6a 02 58", "i2cw 6a 03 23", "i2cw 6a 08 01", "i2c 6a 33 e"):
+    for cmd in ("i2cw 6a 02 58", "i2cw 6a 03 23", "i2cw 6a 08 01"):
         await a.send_str(json.dumps({"console_in": cmd}))
+    await asyncio.sleep(0.2)
+    await a.send_str(json.dumps({"console_in": "i2c 6a 33 e"}))
     got = await next_json(a, lambda j: str(j.get("console", "")).startswith("i2c 6a 33: "))
     assert struct.unpack("<7h", bytes.fromhex(got["console"].split(": ")[1]))[1:4] == (2048, -1024, 3547)
     await close(a)

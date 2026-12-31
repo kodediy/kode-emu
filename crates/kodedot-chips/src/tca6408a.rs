@@ -15,6 +15,7 @@ const REG_POLARITY: u8 = 0x02;
 const REG_CONFIG: u8 = 0x03;
 /// Which expander pin each button is on (kbsp_pins.h, KBSP_IOEXP_BIT_*).
 const BUTTON_BITS: [(u8, u8); 5] = [(BTN_BOT, 0), (BTN_UP, 1), (BTN_LEFT, 2), (BTN_DOWN, 3), (BTN_RIGHT, 4)];
+const BIT_IMU_INT1: u8 = 5;
 const BIT_TP_INT: u8 = 6;
 
 pub struct Tca6408a {
@@ -62,6 +63,15 @@ impl Tca6408a {
             self.pins |= 1 << BIT_TP_INT;
         }
         self.update_int(ctx);
+    }
+
+    /// The motion sensor's INT1, on P5; at high impedance it reads high here.
+    pub fn set_imu_int(&mut self, ctx: &mut Ctx, level: Option<bool>) {
+        let pins = self.pins & !(1 << BIT_IMU_INT1) | (level.unwrap_or(true) as u8) << BIT_IMU_INT1;
+        if pins != self.pins {
+            self.pins = pins;
+            self.update_int(ctx);
+        }
     }
 }
 

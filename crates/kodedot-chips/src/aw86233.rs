@@ -218,6 +218,11 @@ impl Default for Aw86233 {
 }
 
 impl Aw86233 {
+    /// Whether all the bytes of an access that gets to @reg are its own.
+    fn stays(reg: u8) -> bool {
+        matches!(reg as usize, RTPDATA | RAMDATA)
+    }
+
     fn registers(&mut self) {
         self.reg = [0; 256];
         for (r, v) in DEFAULTS {
@@ -689,16 +694,12 @@ impl Chip for Aw86233 {
         self.at = ctx.now_us as f64;
     }
 
-    fn stays(&self, reg: u8) -> bool {
-        matches!(reg as usize, RTPDATA | RAMDATA)
-    }
-
     fn write(&mut self, ctx: &mut Ctx, reg: u8, v: &[u8]) -> bool {
         self.tick(ctx);
         let mut r = reg;
         for &b in v {
             self.set(ctx, r as usize, b);
-            r = r.wrapping_add(!self.stays(r) as u8);
+            r = r.wrapping_add(!Self::stays(r) as u8);
         }
         true
     }
@@ -720,8 +721,12 @@ impl Chip for Aw86233 {
                 }
                 r => self.reg[r],
             };
-            r = r.wrapping_add(!self.stays(r) as u8);
+            r = r.wrapping_add(!Self::stays(r) as u8);
         }
         true
+    }
+
+    fn after(&self, reg: u8, n: usize) -> u8 {
+        (0..n).fold(reg, |r, _| r.wrapping_add(!Self::stays(r) as u8))
     }
 }

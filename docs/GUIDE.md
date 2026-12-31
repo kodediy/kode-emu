@@ -436,6 +436,21 @@ asked for 100 or 200 MHz it stays at 20 MHz. And it answers without its supply:
 on the board an app of its own has to drive GPIO22 low first.
 `tools/sd_bench` tries and times all of it, here and on a Kode Dot.
 
+Two cards timed on a Kode Dot, in MB/s, write / read, to plan an app with:
+
+| | 8 GB, class 10, from 2016 | 32 GB, a poor one |
+|---|---|---|
+| 4 lines, 40 MHz | 3.3 / 11 to 13 | takes no write |
+| 1 line, 40 MHz | 2.2 / 4.4 | 3.8 / 4.5 |
+| SPI, 20 MHz | 0.9 / 1.6 | 1.4 / 1.8 |
+
+Keeping one line of 512 bytes took the first card 8 ms, and the longest pause in
+128 MB was 89 ms: an app that cannot wait that long needs a buffer. Three things
+the board does and the emulator does not show: SPI above 20 MHz mounted neither
+card there (ESP-IDF v6.1 fails as it moves the card to high speed), some poor
+cards take no write on 4 lines (kode-sdk moves those to one line by itself), and
+a card whose supply is not driven may not answer.
+
 The page's **SD
 card in** takes the card out and puts it back while the Kode Dot runs
 (esp-emu's `sd eject` and `sd insert`), as one would pull it from the slot.

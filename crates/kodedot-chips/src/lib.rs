@@ -227,4 +227,9 @@ pub trait Chip {
     fn after(&self, reg: u8, n: usize) -> u8 {
         reg.wrapping_add(n as u8)
     }
+
+    /// Whether it acknowledges its address now.
+    fn answers(&mut self, _ctx: &mut Ctx) -> bool {
+        true
+    }
 }

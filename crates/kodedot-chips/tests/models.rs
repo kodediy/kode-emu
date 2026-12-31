@@ -229,8 +229,8 @@ fn ktd2026_says_when_the_bus_could_shut_it_down() {
 #[test]
 fn tca_button_press_pulls_int_low_until_read() {
     let (mut c, mut ctx) = fresh::<Tca6408a>();
-    assert_eq!(r1(&mut c, &mut ctx, 0x00), 0xFF); // nothing pressed: pulled up
-    assert_eq!(pin(&ctx, PIN_IOEXP_INT), Some(true));
+    assert_eq!(r1(&mut c, &mut ctx, 0x00), 0x7F); // nothing pressed: pulled up, but P7
+    assert_eq!(pin(&ctx, PIN_IOEXP_INT), None); // at rest, as it was
     c.set_buttons(&mut ctx, BTN_BOT | BTN_UP);
     assert_eq!(pin(&ctx, PIN_IOEXP_INT), Some(false)); // INT asserted (active low)
     let input = r1(&mut c, &mut ctx, 0x00);
@@ -256,35 +256,283 @@ fn tca_registers_keep_writes() {
     assert_eq!(r1(&mut c, &mut ctx, 0x01), 0xFF);
     assert_eq!(r1(&mut c, &mut ctx, 0x02), 0x00);
     assert_eq!(r1(&mut c, &mut ctx, 0x03), 0xFF);
+    assert!(!c.screen_power(), "P7 is pulled down until it is driven");
     w1(&mut c, &mut ctx, 0x03, 0x7F); // P7 an output: the panel's VCI_EN
-    w1(&mut c, &mut ctx, 0x01, 0x80);
+    assert!(c.screen_power(), "the output port comes up high");
+    assert_eq!(r1(&mut c, &mut ctx, 0x00) & 0x80, 0x80, "an output reads its pin");
+    w1(&mut c, &mut ctx, 0x01, 0x00);
+    assert!(!c.screen_power());
     assert_eq!(r1(&mut c, &mut ctx, 0x03), 0x7F);
-    assert_eq!(r1(&mut c, &mut ctx, 0x01), 0x80);
-    assert_eq!(r1(&mut c, &mut ctx, 0x00) & 0x80, 0x80); // an output reads its latch
+    assert_eq!(r1(&mut c, &mut ctx, 0x01), 0x00);
 }
 
 #[test]
-fn cst820_touch_reported() {
+fn tca_stays_on_one_register_and_the_bus_s_next_read_too() {
+    let (mut c, mut ctx) = fresh::<Tca6408a>();
+    assert!(c.write(&mut ctx, 0x02, &[0x11, 0x22]));
+    let mut v = [0u8; 3];
+    assert!(c.read(&mut ctx, 0x02, &mut v));
+    assert_eq!(v, [0x22; 3]);
+    let mut b = Board::new();
+    b.i2c(0x20, &[0x03, 0x7F], 0, false);
+    assert_eq!(b.i2c(0x20, &[], 2, false), Some(vec![0x7F, 0x7F]), "the last command is kept");
+}
+
+#[test]
+fn tca_inverts_inputs_only_and_that_raises_nothing() {
+    let (mut c, mut ctx) = fresh::<Tca6408a>();
+    w1(&mut c, &mut ctx, 0x03, 0x7F);
+    ctx.events.clear();
+    w1(&mut c, &mut ctx, 0x02, 0xFF);
+    assert_eq!(pin(&ctx, PIN_IOEXP_INT), None);
+    assert_eq!(r1(&mut c, &mut ctx, 0x00), 0x80);
+    c.set_buttons(&mut ctx, BTN_BOT);
+    assert_eq!(pin(&ctx, PIN_IOEXP_INT), Some(false));
+    assert_eq!(r1(&mut c, &mut ctx, 0x00), 0x81);
+}
+
+#[test]
+fn tca_int_is_let_go_by_the_pin_going_back_and_only_the_input_port_s_read() {
+    let (mut c, mut ctx) = fresh::<Tca6408a>();
+    c.set_buttons(&mut ctx, BTN_UP);
+    r1(&mut c, &mut ctx, 0x01);
+    assert_eq!(pin(&ctx, PIN_IOEXP_INT), Some(false));
+    c.set_buttons(&mut ctx, 0);
+    assert_eq!(pin(&ctx, PIN_IOEXP_INT), Some(true));
+}
+
+#[test]
+fn tca_an_output_raises_nothing_until_it_is_an_input_again() {
+    let (mut c, mut ctx) = fresh::<Tca6408a>();
+    w1(&mut c, &mut ctx, 0x03, 0x7F);
+    r1(&mut c, &mut ctx, 0x00); // P7 high, as it is driven
+    ctx.events.clear();
+    w1(&mut c, &mut ctx, 0x01, 0x00);
+    assert_eq!(pin(&ctx, PIN_IOEXP_INT), None);
+    w1(&mut c, &mut ctx, 0x03, 0xFF); // pulled down now, and last read high
+    assert_eq!(pin(&ctx, PIN_IOEXP_INT), Some(false));
+}
+
+#[test]
+fn tca_tells_of_outputs_against_the_board() {
+    let (mut c, mut ctx) = fresh::<Tca6408a>();
+    w1(&mut c, &mut ctx, 0x03, 0x00);
+    let odd = ctx.events.iter().filter(|e| matches!(e, Event::Odd { chip: "TCA6408A", .. })).count();
+    assert_eq!(odd, 2, "a button's pin, and one that a chip drives");
+    c.set_buttons(&mut ctx, BTN_UP);
+    assert_eq!(r1(&mut c, &mut ctx, 0x00) & 2, 0, "shorted by the button");
+}
+
+// ---- CST820 -------------------------------------------------------------------
+
+/// The touch with its start behind it.
+fn touch_up() -> (Cst820, Ctx) {
     let (mut c, mut ctx) = fresh::<Cst820>();
-    let (mut id, mut fr) = ([0u8; 3], [0u8; 6]);
+    pass(&mut c, &mut ctx, 100);
+    assert!(c.answers(&mut ctx));
+    (c, ctx)
+}
+
+/// So many ms, as the emulator tells them; how many of them INT began to be low in.
+fn pass(c: &mut Cst820, ctx: &mut Ctx, ms: u64) -> usize {
+    let mut pulses = 0;
+    for _ in 0..ms {
+        ctx.now_us += 1000;
+        let was = c.irq(ctx);
+        c.tick(ctx);
+        pulses += (!was && c.irq(ctx)) as usize;
+    }
+    pulses
+}
+
+fn frame(c: &mut Cst820, ctx: &mut Ctx) -> [u8; 6] {
+    let mut f = [0; 6];
+    assert!(c.read(ctx, 0x01, &mut f));
+    f
+}
+
+#[test]
+fn cst820_a_finger_is_reported_down_then_there_then_up() {
+    let (mut c, mut ctx) = touch_up();
+    let mut id = [0; 3];
     assert!(c.read(&mut ctx, 0xA7, &mut id));
-    assert_eq!(id[0] & 0xF0, 0xB0);
-    assert!(c.read(&mut ctx, 0x01, &mut fr));
-    assert_eq!(fr[1], 0);
-    c.set_touch(true, 300, 401);
-    assert!(c.read(&mut ctx, 0x01, &mut fr));
-    assert_eq!(fr[1], 1);
-    assert_eq!(((fr[2] as u16 & 0x0F) << 8) | fr[3] as u16, 300);
-    assert_eq!(((fr[4] as u16 & 0x0F) << 8) | fr[5] as u16, 401);
-    c.set_touch(false, 300, 401);
-    assert!(c.read(&mut ctx, 0x01, &mut fr));
-    assert_eq!(fr[1], 0);
+    assert_eq!(id, [0xB7, 0x28, 0xC3]);
+    c.set_touch(&mut ctx, true, 300, 401);
+    pass(&mut c, &mut ctx, 10);
+    assert_eq!(frame(&mut c, &mut ctx), [0, 1, 1, 0x2C, 1, 0x91]);
+    pass(&mut c, &mut ctx, 10);
+    assert_eq!(frame(&mut c, &mut ctx)[2], 0x81);
+    c.set_touch(&mut ctx, false, 0, 0);
+    pass(&mut c, &mut ctx, 10);
+    assert_eq!(frame(&mut c, &mut ctx), [5, 0, 0x41, 0x2C, 1, 0x91], "a click, up, where it was");
 }
 
 #[test]
-fn cst820_irq_ctl_after_reset() {
-    let (mut c, mut ctx) = fresh::<Cst820>();
-    assert_eq!(r1(&mut c, &mut ctx, 0xFA), 0x60); // touch and change, as from the factory
+fn cst820_a_tap_shorter_than_a_scan_is_still_a_tap() {
+    let (mut c, mut ctx) = touch_up();
+    pass(&mut c, &mut ctx, 1);
+    c.set_touch(&mut ctx, true, 10, 20);
+    c.set_touch(&mut ctx, false, 10, 20);
+    assert_eq!(pass(&mut c, &mut ctx, 40), 2, "it came, it went");
+    assert_eq!(frame(&mut c, &mut ctx)[0], 5);
+}
+
+#[test]
+fn cst820_int_pulses_for_what_irq_ctl_asks() {
+    let pulses = |irq_ctl: u8, with_finger: bool| {
+        let (mut c, mut ctx) = touch_up();
+        assert_eq!(r1(&mut c, &mut ctx, 0xFA), 0x60, "each report and change, as it comes up");
+        w1(&mut c, &mut ctx, 0xFA, irq_ctl);
+        pass(&mut c, &mut ctx, 15);
+        if with_finger {
+            c.set_touch(&mut ctx, true, 5, 5);
+        }
+        let while_down = pass(&mut c, &mut ctx, 100);
+        c.set_touch(&mut ctx, false, 5, 5);
+        (while_down, pass(&mut c, &mut ctx, 100))
+    };
+    assert_eq!(pulses(0x40, true), (10, 0));
+    assert_eq!(pulses(0x20, true), (1, 1));
+    assert_eq!(pulses(0x10, true), (0, 1), "its click");
+    assert_eq!(pulses(0x00, true), (0, 0));
+    assert_eq!(pulses(0x60, false), (0, 0));
+    assert_eq!(pulses(0x80, false), (10, 10), "the test, with nobody there");
+}
+
+#[test]
+fn cst820_int_is_low_as_long_as_its_register_says() {
+    let (mut c, mut ctx) = touch_up();
+    w1(&mut c, &mut ctx, 0xEE, 10); // a scan every 100 ms
+    w1(&mut c, &mut ctx, 0xED, 50); // 5 ms
+    c.set_touch(&mut ctx, true, 5, 5);
+    while !c.irq(&ctx) {
+        pass(&mut c, &mut ctx, 1);
+    }
+    pass(&mut c, &mut ctx, 4);
+    assert!(c.irq(&ctx));
+    pass(&mut c, &mut ctx, 1);
+    assert!(!c.irq(&ctx));
+}
+
+#[test]
+fn cst820_tells_the_gestures_of_its_map() {
+    let slide = |to: (u16, u16)| {
+        let (mut c, mut ctx) = touch_up();
+        c.set_touch(&mut ctx, true, 200, 200);
+        pass(&mut c, &mut ctx, 20);
+        c.set_touch(&mut ctx, true, to.0, to.1);
+        pass(&mut c, &mut ctx, 20);
+        let seen = frame(&mut c, &mut ctx)[0];
+        c.set_touch(&mut ctx, false, 0, 0);
+        pass(&mut c, &mut ctx, 20);
+        assert_eq!(frame(&mut c, &mut ctx)[0], seen, "kept once the finger is gone, and no click");
+        seen
+    };
+    assert_eq!([slide((200, 100)), slide((200, 300)), slide((100, 200)), slide((300, 200))], [1, 2, 3, 4]);
+
+    let (mut c, mut ctx) = touch_up();
+    c.set_touch(&mut ctx, true, 200, 200);
+    pass(&mut c, &mut ctx, 1100);
+    assert_eq!(frame(&mut c, &mut ctx)[0], 0x0C);
+
+    let (mut c, mut ctx) = touch_up();
+    w1(&mut c, &mut ctx, 0xEC, 1); // double clicks too
+    let tap = |c: &mut Cst820, ctx: &mut Ctx| {
+        c.set_touch(ctx, true, 200, 200);
+        pass(c, ctx, 50);
+        c.set_touch(ctx, false, 200, 200);
+        pass(c, ctx, 100);
+        frame(c, ctx)[0]
+    };
+    assert_eq!(tap(&mut c, &mut ctx), 0, "it waits for a second one");
+    assert_eq!(tap(&mut c, &mut ctx), 0x0B);
+    tap(&mut c, &mut ctx);
+    pass(&mut c, &mut ctx, 300);
+    assert_eq!(frame(&mut c, &mut ctx)[0], 5);
+}
+
+#[test]
+fn cst820_slides_on_only_with_its_bit() {
+    for (mask, pulses) in [(0, 1), (0x04, 3)] {
+        let (mut c, mut ctx) = touch_up();
+        w1(&mut c, &mut ctx, 0xEC, mask);
+        w1(&mut c, &mut ctx, 0xFA, 0x10);
+        let mut seen = 0;
+        for x in [100, 150, 200, 250] {
+            c.set_touch(&mut ctx, true, x, 200);
+            seen += pass(&mut c, &mut ctx, 20);
+        }
+        assert_eq!(seen, pulses);
+    }
+}
+
+#[test]
+fn cst820_sleeps_alone_and_a_finger_or_a_reset_wakes_it() {
+    let (mut c, mut ctx) = touch_up();
+    pass(&mut c, &mut ctx, 5000);
+    assert!(c.answers(&mut ctx), "auto-sleep comes up off");
+    w1(&mut c, &mut ctx, 0xF9, 3);
+    w1(&mut c, &mut ctx, 0xFE, 0);
+    pass(&mut c, &mut ctx, 2900);
+    assert!(c.answers(&mut ctx));
+    pass(&mut c, &mut ctx, 200);
+    assert!(!c.answers(&mut ctx));
+    c.set_touch(&mut ctx, true, 7, 7);
+    assert!(pass(&mut c, &mut ctx, 20) > 0);
+    assert!(c.answers(&mut ctx));
+    assert_eq!(r1(&mut c, &mut ctx, 0xFE), 0, "its registers were kept");
+    c.set_touch(&mut ctx, false, 7, 7);
+    pass(&mut c, &mut ctx, 3200);
+    assert!(!c.answers(&mut ctx));
+    c.set_reset(&mut ctx, true);
+    pass(&mut c, &mut ctx, 1);
+    c.set_reset(&mut ctx, false);
+    pass(&mut c, &mut ctx, 99);
+    assert!(!c.answers(&mut ctx), "still starting");
+    pass(&mut c, &mut ctx, 1);
+    assert_eq!(r1(&mut c, &mut ctx, 0xFE), 1);
+}
+
+#[test]
+fn cst820_deep_asleep_only_a_reset_wakes_it() {
+    let (mut c, mut ctx) = touch_up();
+    w1(&mut c, &mut ctx, 0xE5, 3);
+    c.set_touch(&mut ctx, true, 7, 7);
+    assert_eq!(pass(&mut c, &mut ctx, 500), 0);
+    assert!(!c.answers(&mut ctx));
+    c.set_reset(&mut ctx, true);
+    c.set_reset(&mut ctx, false);
+    pass(&mut c, &mut ctx, 120);
+    assert!(c.answers(&mut ctx));
+    assert_eq!(frame(&mut c, &mut ctx)[1], 1, "the finger never left");
+}
+
+#[test]
+fn cst820_resets_itself_under_a_finger_if_it_is_asked_to() {
+    let (mut c, mut ctx) = touch_up();
+    c.set_touch(&mut ctx, true, 7, 7);
+    pass(&mut c, &mut ctx, 20_000);
+    assert!(c.answers(&mut ctx), "off as it comes up");
+    c.set_touch(&mut ctx, false, 7, 7);
+    pass(&mut c, &mut ctx, 20);
+    w1(&mut c, &mut ctx, 0xFC, 2);
+    c.set_touch(&mut ctx, true, 7, 7);
+    pass(&mut c, &mut ctx, 2050);
+    assert!(!c.answers(&mut ctx));
+    pass(&mut c, &mut ctx, 100);
+    assert_eq!(r1(&mut c, &mut ctx, 0xFC), 0);
+}
+
+#[test]
+fn cst820_refuses_its_read_only_registers_and_tells_of_the_unknown() {
+    let (mut c, mut ctx) = touch_up();
+    w1(&mut c, &mut ctx, 0x02, 9);
+    w1(&mut c, &mut ctx, 0xA7, 9);
+    assert_eq!([r1(&mut c, &mut ctx, 0x02), r1(&mut c, &mut ctx, 0xA7)], [0, 0xB7]);
+    assert!(ctx.events.is_empty());
+    w1(&mut c, &mut ctx, 0x40, 9);
+    w1(&mut c, &mut ctx, 0xFD, 1);
+    assert_eq!(ctx.events.iter().filter(|e| matches!(e, Event::Odd { chip: "CST820", .. })).count(), 2);
 }
 
 /// The haptic driver with these registers written, at 5 s, on a full cell or @percent of one.
@@ -620,9 +868,10 @@ fn a_register_read_is_one_transaction_and_a_split_read_continues() {
     // The gauge's VERSION, then CHIP_ID 0xA7.. of the touch in two pieces, as
     // the legacy driver splits a read: the second carries no register.
     assert_eq!(board.i2c(0x64, &[0x00], 1, false), Some(vec![0xA0]));
+    board.set_now_us(100_000);
     let first = board.i2c(0x15, &[0xA7], 2, false).unwrap();
     let rest = board.i2c(0x15, &[], 1, true).unwrap();
-    assert_eq!([first, rest].concat(), vec![0xB7, 0x00, 0x01]);
+    assert_eq!([first, rest].concat(), vec![0xB7, 0x28, 0xC3]);
 }
 
 #[test]
@@ -642,12 +891,22 @@ fn a_write_reaches_its_chip_and_a_probe_finds_only_the_board() {
 fn the_board_takes_the_page_s_buttons_touch_and_battery() {
     let mut board = Board::new();
     board.set_buttons(BTN_LEFT);
-    assert_eq!(board.i2c(0x20, &[0x00], 1, false), Some(vec![!(1u8 << 2)]));
+    assert_eq!(board.i2c(0x20, &[0x00], 1, false), Some(vec![0x7F & !(1u8 << 2)]), "P7 is pulled down");
+    assert_eq!(board.i2c(0x15, &[], 0, false), None, "it has just started");
+    board.set_now_us(100_000);
     board.set_touch(true, 10, 20);
+    board.set_now_us(110_000);
     assert_eq!(board.i2c(0x15, &[0x02], 1, false), Some(vec![1]));
     assert_eq!(board.i2c(0x20, &[0x00], 1, false).unwrap()[0] & 0x40, 0); // INT on P6
     board.set_battery(Battery { percent: 42, usb: false, ..Battery::default() });
     assert_eq!(board.i2c(0x6B, &[0x0B], 1, false), Some(vec![0x02])); // no cable
+                                                                      // The P4 restarts, and the touch goes on.
+    board.set_touch(false, 10, 20);
+    board.set_now_us(5_000);
+    board.set_now_us(20_000);
+    assert_eq!(board.i2c(0x15, &[0x02], 1, false), Some(vec![0]));
+    board.set_screen_reset(true);
+    assert_eq!(board.i2c(0x15, &[], 0, false), None);
 }
 
 #[test]
@@ -697,12 +956,12 @@ fn accel_up(more: &[(u8, u8)]) -> (Qmi8658a, Ctx) {
         w1(&mut c, &mut ctx, *reg, *v);
     }
     w1(&mut c, &mut ctx, 0x08, 0x01);
-    pass(&mut c, &mut ctx, 100);
+    moves_on(&mut c, &mut ctx, 100);
     (c, ctx)
 }
 
 /// Time goes on, as the emulator tells it: a millisecond at a time.
-fn pass(c: &mut Qmi8658a, ctx: &mut Ctx, ms: u64) {
+fn moves_on(c: &mut Qmi8658a, ctx: &mut Ctx, ms: u64) {
     for _ in 0..ms {
         ctx.now_us += 1_000;
         c.run(ctx);
@@ -835,7 +1094,7 @@ fn qmi8658a_a_filter_lets_a_quick_change_through_slowly() {
     let after = |ctrl5: u8| {
         let (mut c, mut ctx) = accel_up(&[(0x06, ctrl5)]);
         ctx.motion.accel_mg = [1000, 0, 0];
-        pass(&mut c, &mut ctx, 45);
+        moves_on(&mut c, &mut ctx, 45);
         imu_burst(&mut c, &mut ctx)[1]
     };
     assert_eq!(after(0), 4096);
@@ -942,22 +1201,22 @@ fn qmi8658a_fifo_fills_holds_its_mark_and_is_read_after_asking() {
     };
     assert_eq!(count(&mut c, &mut ctx), (0, 0), "empty when armed");
     // Its first sample at 1 kHz came with the change of rate.
-    pass(&mut c, &mut ctx, 19);
+    moves_on(&mut c, &mut ctx, 19);
     assert_eq!((count(&mut c, &mut ctx), c.int1()), ((19 * 3, 0x10), Some(false)));
-    pass(&mut c, &mut ctx, 1);
+    moves_on(&mut c, &mut ctx, 1);
     assert_eq!((count(&mut c, &mut ctx), c.int1()), ((20 * 3, 0x50), Some(true)));
     let mut s = [0u8; 120];
     c.read(&mut ctx, 0x17, &mut s);
     assert_eq!((s, odd_words(&ctx).len()), ([0; 120], 1), "not asked for");
     w1(&mut c, &mut ctx, 0x0A, 0x05);
     w1(&mut c, &mut ctx, 0x0A, 0x00);
-    pass(&mut c, &mut ctx, 5);
+    moves_on(&mut c, &mut ctx, 5);
     assert!(c.read(&mut ctx, 0x17, &mut s), "a burst stays on it, with auto-increment on too");
     assert!(s.chunks(6).all(|s| *s == [0, 0, 0, 0, 0x00, 0x10]), "1 g on z");
     assert_eq!((count(&mut c, &mut ctx), c.int1()), ((0, 0), Some(true)), "what came meanwhile is lost");
     w1(&mut c, &mut ctx, 0x14, 0x0D);
     assert_eq!(c.int1(), Some(false));
-    pass(&mut c, &mut ctx, 200);
+    moves_on(&mut c, &mut ctx, 200);
     assert_eq!(count(&mut c, &mut ctx), (384, 0xF0), "full, and some lost");
 }
 
@@ -1020,28 +1279,28 @@ fn qmi8658a_any_no_and_significant_motion_follow_the_board() {
     let mut w = motion_settings();
     w.push((0x09, 0xCE)); // the three, on INT1
     let (mut c, mut ctx) = accel_up(&w);
-    pass(&mut c, &mut ctx, 300);
+    moves_on(&mut c, &mut ctx, 300);
     assert_eq!((r1(&mut c, &mut ctx, 0x2F), c.int1()), (0x40, Some(true)), "still");
     let mut far = false;
     let mut jerk = |c: &mut Qmi8658a, ctx: &mut Ctx| {
         // From one side to the other in 40 ms, 20 samples of 0.3 g.
         far = !far;
         ctx.motion.accel_mg = [if far { 3000 } else { -3000 }, 0, 0];
-        pass(c, ctx, 20);
+        moves_on(c, ctx, 20);
         let s = r1(c, ctx, 0x2F);
-        pass(c, ctx, 40);
+        moves_on(c, ctx, 40);
         (s, r1(c, ctx, 0x2F))
     };
     jerk(&mut c, &mut ctx); // from the middle: half of it, too slow
-    pass(&mut c, &mut ctx, 100);
+    moves_on(&mut c, &mut ctx, 100);
     jerk(&mut c, &mut ctx);
-    pass(&mut c, &mut ctx, 100);
+    moves_on(&mut c, &mut ctx, 100);
     assert_eq!(jerk(&mut c, &mut ctx), (0x20, 0), "any motion, while it lasts; too soon for a significant one");
-    pass(&mut c, &mut ctx, 340);
+    moves_on(&mut c, &mut ctx, 340);
     assert_eq!(r1(&mut c, &mut ctx, 0x2F), 0x40);
     // 560 ms after the first: 280 samples.
     assert_eq!(jerk(&mut c, &mut ctx), (0xA0, 0x80), "significant");
-    pass(&mut c, &mut ctx, 300);
+    moves_on(&mut c, &mut ctx, 300);
     assert_eq!(r1(&mut c, &mut ctx, 0x2F), 0x40, "until it is still again");
 }
 
@@ -1058,23 +1317,23 @@ fn qmi8658a_a_knock_is_a_tap_and_two_are_a_double_one() {
     w.push((0x09, 0xC1)); // tap, on INT1
     let (mut c, mut ctx) = accel_up(&w);
     c.start_move(&mut ctx, Move::Knock { axis: 2, back: true, times: 1 });
-    pass(&mut c, &mut ctx, 480);
+    moves_on(&mut c, &mut ctx, 480);
     assert_eq!(r1(&mut c, &mut ctx, 0x2F), 0, "a second one may still come");
-    pass(&mut c, &mut ctx, 40);
+    moves_on(&mut c, &mut ctx, 40);
     assert_eq!(c.int1(), Some(true));
     assert_eq!((r1(&mut c, &mut ctx, 0x2F), r1(&mut c, &mut ctx, 0x59)), (0x02, 0x80 | 3 << 4 | 1), "one, on -z");
     assert_eq!((c.int1(), r1(&mut c, &mut ctx, 0x2F)), (Some(false), 0), "read");
     c.start_move(&mut ctx, Move::Knock { axis: 0, back: false, times: 2 });
-    pass(&mut c, &mut ctx, 500);
+    moves_on(&mut c, &mut ctx, 500);
     assert_eq!((r1(&mut c, &mut ctx, 0x2F), r1(&mut c, &mut ctx, 0x59)), (0x02, 1 << 4 | 2), "two, on x");
     // Too close together it is neither, and a slow turn of the board is none at all.
     for _ in 0..2 {
         c.start_move(&mut ctx, Move::Knock { axis: 0, back: false, times: 1 });
-        pass(&mut c, &mut ctx, 80);
+        moves_on(&mut c, &mut ctx, 80);
     }
-    pass(&mut c, &mut ctx, 600);
+    moves_on(&mut c, &mut ctx, 600);
     ctx.motion.accel_mg = [500, 0, 866];
-    pass(&mut c, &mut ctx, 600);
+    moves_on(&mut c, &mut ctx, 600);
     assert_eq!(r1(&mut c, &mut ctx, 0x2F), 0);
 }
 
@@ -1086,12 +1345,12 @@ fn qmi8658a_the_pedometer_counts_after_ten_steps_and_then_by_fours() {
     let (mut c, mut ctx) = accel_up(&w);
     let count = |c: &mut Qmi8658a, ctx: &mut Ctx| r1(c, ctx, 0x5A);
     c.start_move(&mut ctx, Move::Walk { steps: 9 });
-    pass(&mut c, &mut ctx, 9_000);
+    moves_on(&mut c, &mut ctx, 9_000);
     assert_eq!((count(&mut c, &mut ctx), r1(&mut c, &mut ctx, 0x2F)), (0, 0), "too few");
     c.start_move(&mut ctx, Move::Walk { steps: 24 });
-    pass(&mut c, &mut ctx, 6_500);
+    moves_on(&mut c, &mut ctx, 6_500);
     assert_eq!((count(&mut c, &mut ctx), r1(&mut c, &mut ctx, 0x2F)), (10, 0x10));
-    pass(&mut c, &mut ctx, 8_000);
+    moves_on(&mut c, &mut ctx, 8_000);
     assert_eq!(count(&mut c, &mut ctx), 22);
     send(&mut c, &mut ctx, &[(0x0A, 0x0F)]);
     assert_eq!(count(&mut c, &mut ctx), 0);
@@ -1104,12 +1363,12 @@ fn qmi8658a_wake_on_motion_toggles_its_line_until_status1_is_read() {
     let mut w = ctrl9([200, 4, 0, 0, 0, 0, 0, 0], 0x08);
     w.push((0x03, 0x2D));
     let (mut c, mut ctx) = accel_up(&w);
-    pass(&mut c, &mut ctx, 1_000);
+    moves_on(&mut c, &mut ctx, 1_000);
     assert_eq!(c.int1(), Some(false));
     ctx.motion.accel_mg = [0, 500, 866];
-    pass(&mut c, &mut ctx, 40);
+    moves_on(&mut c, &mut ctx, 40);
     ctx.motion.accel_mg = [0, 700, 700];
-    pass(&mut c, &mut ctx, 100);
+    moves_on(&mut c, &mut ctx, 100);
     assert_eq!(c.int1(), Some(true));
     assert_eq!((r1(&mut c, &mut ctx, 0x2F), c.int1()), (0x04, Some(false)));
     assert_eq!(r1(&mut c, &mut ctx, 0x2F), 0);

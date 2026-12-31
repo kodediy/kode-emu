@@ -1,68 +1,122 @@
-//! The expander, TCA6408A: five buttons, the IMU's and the touch's IRQs, the
-//! panel's VCI_EN.
+//! The expander, TCA6408A (U24), as its data sheet has it (Texas Instruments,
+//! SCPS192E): its four registers, its interrupt and its pins as they are wired
+//! on the board, whoever talks to it.
 //!
-//! Pins configured as inputs read what the page says - a button is active
-//! low, so released reads 1, and the touch controller's INT on P6 is active
-//! low too. An output reads its own latch. INT (a P4 pin, active low) is
-//! held while the inputs differ from what was last read from the input
-//! register, and released by reading it, which is the chip's own rule.
+//! P0-P4 are the five buttons, to ground and pulled up; P5 the IMU's INT1; P6
+//! the touch controller's INT, pulled up on its module; P7 the enable of the
+//! screen's supply, pulled down. INT (a P4 pin, active low) is held while an
+//! input is not as it was last read from the input port, and let go by reading
+//! that port or by the input going back. Its RESET is tied high: the P4's
+//! reset leaves it as it was, and only power brings its defaults back.
+//!
+//! Where the data sheet does not say, or says two things:
+//! - The command byte has two bits that count, B1 and B0, and the rest are 0 in
+//!   its table: here the rest are not looked at, and it is told.
+//! - Nothing steps the register on: each byte more, read or written, is for the
+//!   same one, as in its figure 8-8.
+//! - The inversion is for "pins defined as inputs": an output reads as it is.
+//! - What an inversion turns does not raise INT: that is for "any rising or
+//!   falling edge of the port inputs".
+//! - A pin driven high into a pressed button reads low: the button is metal to
+//!   ground, and the pin gives 10 mA.
+//! - INT comes 4 us after its input at most, which is less than what the P4's
+//!   pins are told in; here it comes at once.
 
 use crate::{Chip, Ctx, Event, BTN_BOT, BTN_DOWN, BTN_LEFT, BTN_RIGHT, BTN_UP, PIN_IOEXP_INT};
 
-const REG_INPUT: u8 = 0x00;
-const REG_OUTPUT: u8 = 0x01;
-const REG_POLARITY: u8 = 0x02;
-const REG_CONFIG: u8 = 0x03;
+const REG_INPUT: u8 = 0;
+const REG_OUTPUT: u8 = 1;
+const REG_POLARITY: u8 = 2;
 /// Which expander pin each button is on (kbsp_pins.h, KBSP_IOEXP_BIT_*).
 const BUTTON_BITS: [(u8, u8); 5] = [(BTN_BOT, 0), (BTN_UP, 1), (BTN_LEFT, 2), (BTN_DOWN, 3), (BTN_RIGHT, 4)];
 const BIT_IMU_INT1: u8 = 5;
+const BUTTONS: u8 = 0x1F;
 const BIT_TP_INT: u8 = 6;
+const BIT_DSP_PWR: u8 = 7;
+/// What the pins read with nothing driving them: P7's pull-down.
+const AT_REST: u8 = !(1 << BIT_DSP_PWR);
+
+const COMMAND: &str = "its command byte has bits 7 to 2 set, which the data sheet keeps at 0";
+const BUTTON_OUT: &str =
+    "a button's pin (P0 to P4) is an output: driven high, a press shorts it to ground. Make it an input (register 3)";
+const FIGHT: &str =
+    "P5 or P6 is an output, and the motion sensor or the touch controller drives it: make it an input (register 3)";
 
 pub struct Tca6408a {
     out: u8,
     pol: u8,
     cfg: u8,
-    /// What drives the input pins, 1 = high.
+    /// What the board puts on the pins, 1 = high.
     pins: u8,
-    /// The input register as last read.
+    /// The pins as the input port was last read.
     seen: u8,
+    /// INT as last told, high at rest.
+    int: Option<bool>,
+    said: Vec<&'static str>,
 }
 
 impl Default for Tca6408a {
     fn default() -> Self {
-        Tca6408a { out: 0xFF, pol: 0x00, cfg: 0xFF, pins: 0xFF, seen: 0xFF }
+        Tca6408a { out: 0xFF, pol: 0x00, cfg: 0xFF, pins: AT_REST, seen: AT_REST, int: None, said: vec![] }
     }
 }
 
 impl Tca6408a {
-    fn input(&self) -> u8 {
-        ((self.pins & self.cfg) | (self.out & !self.cfg)) ^ self.pol
+    /// The levels on the pins, whoever drives them.
+    fn levels(&self) -> u8 {
+        let pressed = !self.pins & BUTTONS;
+        (self.pins & self.cfg) | (self.out & !self.cfg & !pressed)
     }
 
-    fn update_int(&self, ctx: &mut Ctx) {
-        ctx.events.push(Event::Pin { pin: PIN_IOEXP_INT, level: self.input() == self.seen });
+    fn update_int(&mut self, ctx: &mut Ctx) {
+        // An output cannot raise it.
+        let level = (self.levels() ^ self.seen) & self.cfg == 0;
+        if self.int != Some(level) {
+            self.int = Some(level);
+            ctx.events.push(Event::Pin { pin: PIN_IOEXP_INT, level });
+        }
+    }
+
+    fn odd(&mut self, ctx: &mut Ctx, what: &'static str) {
+        if !self.said.contains(&what) {
+            self.said.push(what);
+            ctx.events.push(Event::Odd { chip: "TCA6408A", what });
+        }
+    }
+
+    fn register(&mut self, ctx: &mut Ctx, command: u8) -> u8 {
+        if command > 3 {
+            self.odd(ctx, COMMAND);
+        }
+        command & 3
+    }
+
+    /// A pin that something on the board drives.
+    pub fn drive(&mut self, ctx: &mut Ctx, bit: u8, level: bool) {
+        self.pins = self.pins & !(1 << bit) | (level as u8) << bit;
+        self.update_int(ctx);
     }
 
     /// The five expander buttons, as `BTN_*` (TOP is a P4 pin, not here).
     pub fn set_buttons(&mut self, ctx: &mut Ctx, mask: u8) {
         for (btn, bit) in BUTTON_BITS {
-            if mask & btn != 0 {
-                self.pins &= !(1 << bit);
-            } else {
-                self.pins |= 1 << bit;
-            }
+            self.drive(ctx, bit, mask & btn == 0);
         }
-        self.update_int(ctx);
     }
 
     /// The touch controller's INT line, which reaches the P4 through P6.
     pub fn set_touch_irq(&mut self, ctx: &mut Ctx, asserted: bool) {
-        if asserted {
-            self.pins &= !(1 << BIT_TP_INT);
-        } else {
-            self.pins |= 1 << BIT_TP_INT;
-        }
-        self.update_int(ctx);
+        self.drive(ctx, BIT_TP_INT, !asserted);
+    }
+
+    /// The P4 holds the touch controller's INT low with P6.
+    pub fn pulls_touch_irq(&self) -> bool {
+        !(self.cfg | self.out) >> BIT_TP_INT & 1 != 0
+    }
+
+    /// The panel has its supply: P7 is driven high.
+    pub fn screen_power(&self) -> bool {
+        self.levels() >> BIT_DSP_PWR != 0
     }
 
     /// The motion sensor's INT1, on P5; at high impedance it reads high here.
@@ -81,39 +135,48 @@ impl Chip for Tca6408a {
     }
 
     fn reset(&mut self, ctx: &mut Ctx) {
-        *self = Self::default();
-        self.seen = self.input();
+        // What the board puts on the pins is not the chip's to forget.
+        *self = Tca6408a { pins: self.pins, seen: self.pins, ..Self::default() };
         self.update_int(ctx);
     }
 
     fn write(&mut self, ctx: &mut Ctx, reg: u8, v: &[u8]) -> bool {
-        for (i, &b) in v.iter().enumerate() {
-            match reg.wrapping_add(i as u8) {
-                REG_INPUT => {} // read-only
+        let reg = self.register(ctx, reg);
+        for &b in v {
+            match reg {
+                REG_INPUT => {} // "writes to this register have no effect"
                 REG_OUTPUT => self.out = b,
                 REG_POLARITY => self.pol = b,
-                REG_CONFIG => self.cfg = b,
-                _ => return false,
+                _ => self.cfg = b,
             }
+        }
+        if !self.cfg & BUTTONS != 0 {
+            self.odd(ctx, BUTTON_OUT);
+        }
+        if !self.cfg & 0x60 != 0 {
+            self.odd(ctx, FIGHT);
         }
         self.update_int(ctx);
         true
     }
 
     fn read(&mut self, ctx: &mut Ctx, reg: u8, v: &mut [u8]) -> bool {
-        for (i, b) in v.iter_mut().enumerate() {
-            *b = match reg.wrapping_add(i as u8) {
-                REG_INPUT => {
-                    self.seen = self.input();
-                    self.seen
-                }
-                REG_OUTPUT => self.out,
-                REG_POLARITY => self.pol,
-                REG_CONFIG => self.cfg,
-                _ => return false,
-            };
+        let reg = self.register(ctx, reg);
+        if reg == REG_INPUT && !v.is_empty() {
+            self.seen = self.levels();
         }
+        v.fill(match reg {
+            REG_INPUT => self.seen ^ (self.pol & self.cfg),
+            REG_OUTPUT => self.out,
+            REG_POLARITY => self.pol,
+            _ => self.cfg,
+        });
         self.update_int(ctx);
         true
+    }
+
+    /// The control register keeps the last command.
+    fn after(&self, reg: u8, _len: usize) -> u8 {
+        reg
     }
 }

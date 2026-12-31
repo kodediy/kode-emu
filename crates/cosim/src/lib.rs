@@ -43,6 +43,8 @@ pub enum Claim {
     /// [`Payload::UsbLink`] says when a device is there, and
     /// [`usb_transfer`] runs transfers on it (esp-emu 1.3.0).
     UsbHost { port: u8 },
+    /// The chip's reset, EN (CHIP_PU), which it may pull low ([`en_drive`]).
+    En,
 }
 
 /// One transfer the USB host runs (UsbTransfer): a control transfer with
@@ -345,6 +347,7 @@ pub fn register(name: &str, claims: &[Claim]) -> Vec<u8> {
                 vf(&mut usb, 1, port as u64);
                 ld(&mut inner, 24, &usb);
             }
+            Claim::En => ld(&mut inner, 19, &[]),
         }
         ld(&mut reg, 3, &inner);
     }
@@ -364,8 +367,17 @@ pub fn gpio_drive(at_ns: u64, pin: u8, level: bool) -> Vec<u8> {
     out
 }
 
-/// EmulatorMessage.bus_reply to an I2C request: the bytes read back (empty
-/// for a write), or None for a NACK.
+/// EmulatorMessage{sim_time_ns, en_drive}: the chip's EN held low, which keeps
+/// it in reset, or let go, and it starts as from power.
+pub fn en_drive(at_ns: u64, level: bool) -> Vec<u8> {
+    let mut en = vec![];
+    vf(&mut en, 1, level as u64);
+    let mut out = vec![];
+    vf(&mut out, 1, at_ns);
+    ld(&mut out, 34, &en);
+    out
+}
+
 /// EmulatorMessage{sim_time_ns, pulse_drive}: a waveform played into `pin`
 /// (driven by this device): `first_level` at `at_ns` (at once when that is
 /// past), toggled after each of `widths_ns`, the level after the last held.
@@ -429,6 +441,8 @@ pub fn spi_reply(id: u64, data: &[u8]) -> Vec<u8> {
     out
 }
 
+/// EmulatorMessage.bus_reply to an I2C request: the bytes read back (empty
+/// for a write), or None for a NACK.
 pub fn i2c_reply(id: u64, data: Option<&[u8]>) -> Vec<u8> {
     let mut r = vec![];
     vf(&mut r, 1, id);

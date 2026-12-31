@@ -22,10 +22,10 @@ Everything the [README](../README.md) leaves out: how the emulator is put togeth
 
 The board's chips are esp-emu's virtual parts: kode-emu answers the P4's
 I2C and drives its GPIOs over esp-emu's `--cosim-tcp`, in-process, as the
-real chips do - whole, by their data sheets, the KTD2026 LED, the BQ25896 charger and
+real chips do - whole, by their data sheets, the KTD2026 LED, the TCA6408A
+with five buttons and the touch IRQ, the CST820 touch, the BQ25896 charger and
 the CW2217 gauge sharing one battery, and the AW86233 haptic; and as far as the
-kode-sdk drivers use them the TCA6408A with
-five buttons and the touch IRQ, the CST820 touch, and the ES8311
+kode-sdk drivers use them the ES8311
 codec, and the QMI8658A IMU and the QMC5883P magnetometer, which measure
 what the page's "Motion" card poses. The codec's sound is esp-emu's I2S
 too: kode-emu is the codec's end of the data pads, so what the firmware plays
@@ -35,8 +35,9 @@ reader) do not answer, so the drivers see them absent, as on a board without the
 
 The rest is esp-emu's too, since 1.1.0. The AMOLED is the panel on the P4's
 MIPI-DSI link: the firmware's own `esp_lcd` DSI bus, DBI commands and DPI
-panel run, and kode-emu takes the rows of each frame that changed, and the
-DCS commands that light it, dim it and put it to sleep, over `--cosim-tcp`.
+panel run, and kode-emu is the CO5300 at the other end of `--cosim-tcp`: its
+memory, which the video and the memory writes fill through its window, and the
+DCS commands that light it, dim it, turn it about and put it to sleep.
 The microSD is esp-emu's SDMMC host with a card image in slot 0 (`--sd`).
 The ESP32-C5 is a second esp-emu running Kode's own C5 firmware,
 [kode_slave_c5](https://github.com/kodediy/kode_slave_c5), bridged to the
@@ -695,9 +696,9 @@ stop talking, not the cable go.
 | Part | State |
 |---|---|
 | ESP32-P4, PSRAM 32 MB, flash 32 MB | esp-emu |
-| Panel 410×502 (MIPI-DSI), brightness, on/off | ✓ esp-emu's DSI host, the firmware's own `esp_lcd` |
-| Touch (CST820 via the expander's P6) | ✓ |
-| Six buttons (GPIO35 + TCA6408A) | ✓ |
+| Panel 410×502 (CO5300, MIPI-DSI) | ✓ esp-emu's DSI host, the firmware's own `esp_lcd`; every command of its data sheet that changes what is seen, its memory, its supply and its reset (below) |
+| Touch (CST820 via the expander's P6) | ✓ all of its registers: coordinates, gestures, interrupts, sleep (below) |
+| Six buttons (GPIO35 + TCA6408A) | ✓ the expander whole, by its data sheet; Back and Left held for a second restart the Kode Dot, as its circuit does |
 | RGB LED (KTD2026) | ✓ all of its registers, by its data sheet: currents, flashes, fades, sleep (below) |
 | Haptic (AW86233) | ✓ RTP, auto sine, its memory, CONT, brake and measurements, by its data sheet, and the motor behind it (below); shake on the page |
 | Speaker / microphone (ES8311) | ✓ through the Mac, on esp-emu's I2S; your computer's microphone with "Computer's microphone" |
@@ -812,6 +813,38 @@ What is not in the data sheets, and so is a guess or is not modelled:
 `wrong` says so when an app plays with the chip in standby, writes more
 samples than fit or when it is not playing, uses its memory without opening it,
 asks for a wave that is not there, or holds the motor with a steady voltage.
+
+## The screen, its touch and the buttons
+
+The CO5300, the CST820 and the TCA6408A are modelled whole, so kode-sdk, another
+library and an app that writes to them itself all see what a Kode Dot gives. What an
+app without kode-sdk has to do, here as there:
+
+- Give the screen its supply: P7 of the expander (0x20) driven high. Without it
+  the glass is dark.
+- Let go of GPIO7, the reset of the screen and of its touch. The touch answers
+  100 ms after.
+- Put the window on the glass: columns 22 to 431, rows 0 to 501 (`2Ah`, `2Bh`).
+  The panel's memory is wider than the glass, and video goes through the window
+  too: left as it comes up, the picture is folded.
+- Wake it (`11h`), give it a brightness (`51h`; it comes up at 0) and turn it on
+  (`29h`). What it shows before anything is drawn is noise.
+
+A restart of the P4 resets neither the expander nor, by itself, the screen: the picture
+stays until something pulls GPIO7 low.
+
+What an app asks of them that the real ones do not do, or that is not modelled,
+is said once in `wrong` and in a review. The notes at the top of each chip's file
+have every choice made where a data sheet does not say. Not modelled, or a guess:
+
+- What the panel answers to a read: the emulator gives zeros. The app is told if
+  it reads anything but its ID or its state.
+- The maker's own registers (pages of `FEh` other than 0), its current limit and
+  its sunlight mode, which change how the picture looks and not what it is.
+- The tearing effect line, which goes nowhere on the Kode Dot, and dimming, which is
+  a jump here.
+- There is no public data sheet of the CST820. Its registers are its family's,
+  and how far a slide or how long a long press is are guesses.
 
 ## Adding a chip
 

@@ -7,9 +7,8 @@
 #         NOTARY_PROFILE: as kept by `xcrun notarytool store-credentials`
 #     tools/sign_mac.sh APP -
 #         the same order with no certificate and without asking Apple, to try it
-# An update package beside the app is made again, with the app as it is now.
 set -euo pipefail
-[ $# -ge 2 ] || { sed -n '5,10s/^# *//p' "$0" >&2; exit 2; }
+[ $# -ge 2 ] || { sed -n '5,9s/^# *//p' "$0" >&2; exit 2; }
 app=$(cd "$1" && pwd)
 who=$2 profile=${3:-} dmg=${4:-$(dirname "$app")/Kode-Emu.dmg}
 cd "$(dirname "$0")/.."
@@ -68,13 +67,6 @@ if [ "$who" != - ]; then
   notarize "$tmp/app.zip"
   xcrun stapler staple "$app"
   spctl --assess --type execute -vv "$app"
-fi
-
-# ---- The update, with this app and not the one the build put in it ----
-if [ -f "$app.tar.gz" ]; then
-  rm -f "$app.tar.gz" "$app.tar.gz.sig"
-  COPYFILE_DISABLE=1 tar -czf "$app.tar.gz" -C "$(dirname "$app")" "$(basename "$app")"
-  npx --yes @tauri-apps/cli@2.13.1 signer sign "$app.tar.gz" > /dev/null
 fi
 
 # ---- The disk image ----

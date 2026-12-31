@@ -53,6 +53,7 @@ mod table;
 mod touch;
 mod tree;
 mod uninstall;
+mod update;
 mod usbc;
 mod web;
 mod window;
@@ -145,6 +146,26 @@ enum Cmd {
         after: Option<i32>,
         #[arg(long, value_name = "Kode Emu.app", default_value = "/Applications/Kode Emu.app")]
         app: PathBuf,
+    },
+    /// The newest Kode Emu, made in a folder out of the app there is and the
+    /// parts that changed. The app asks for it, and puts it in place.
+    #[command(hide = true)]
+    Update {
+        /// Where the newest is said; without it, only whether the one in the folder is whole
+        #[arg(long)]
+        feed: Option<String>,
+        #[arg(long)]
+        key: String,
+        #[arg(long)]
+        app: PathBuf,
+        /// The version it is
+        #[arg(long)]
+        now: String,
+        /// One not to bring: it did not open here
+        #[arg(long)]
+        but: Option<String>,
+        #[arg(long)]
+        folder: PathBuf,
     },
     /// The language of the window, and its texts; with a CODE, such as es or
     /// en-US, that one from now on.
@@ -308,6 +329,9 @@ fn main() -> ExitCode {
         }
         Cmd::Compile { project, app } => ExitCode::from(cloud::command(&project, app.as_deref()) as u8),
         Cmd::Uninstall { yes, after, app } => ExitCode::from(uninstall::command(yes, after, &app) as u8),
+        Cmd::Update { feed, key, app, now, but, folder } => {
+            update::command(&update::Update { feed, key, app, now, but, folder })
+        }
         Cmd::Language { code } => language::command(code.as_deref()),
         Cmd::Guide => {
             println!("{}", agent::guide());

@@ -70,27 +70,39 @@ npx --yes @tauri-apps/cli@2.13.1 signer generate --ci -p "" -w "$out/other-key" 
 export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
 build() {
   cat > "$out/build.json" <<J
-{"version": "$1", "bundle": {"createUpdaterArtifacts": true}, "plugins": {"updater": {
-  "pubkey": "$(cat "$out/key.pub")", "endpoints": ["http://127.0.0.1:$port/latest.json"], "dangerousInsecureTransportProtocol": true}}}
+{"version": "$1", "plugins": {"updater": {"pubkey": "$(cat "$out/key.pub")", "endpoints": ["http://127.0.0.1:$port/latest.json"]}}}
 J
-  TAURI_SIGNING_PRIVATE_KEY=$(cat "$out/key") tools/make_app.sh --bundles app --config "$out/build.json"
+  tools/make_app.sh --bundles app --config "$out/build.json"
+  # As for other Macs, but with no certificate.
+  tools/sign_mac.sh "$bundle" -
 }
 build $old
 ditto "$bundle" "$out/old.app"
 build $new
-# As for other Macs, but with no certificate (tools/sign_mac.sh).
-TAURI_SIGNING_PRIVATE_KEY=$(cat "$out/key") tools/sign_mac.sh "$bundle" -
-mkdir -p "$out/feed"
-cp "$bundle.tar.gz" "$out/feed/good.tar.gz"
-cp "$bundle.tar.gz.sig" "$out/feed/good.tar.gz.sig"
-du -m "$bundle" "$out/feed/good.tar.gz" | grep -v Contents/
+ditto "$bundle" "$out/new.app"
+# The new one in $out/$1, as a release has it; signed with the key $2.
+feed() {
+  rm -rf "$out/feed"; mkdir -p "$out/feed"
+  cp "$out/$1"/* "$out/feed/"
+}
+package() { TAURI_SIGNING_PRIVATE_KEY=$(cat "$out/$3") node tools/make_feed.mjs "$1" $new "http://127.0.0.1:$port" "$out/$2"; }
+package "$out/new.app" good key
+# One with another engine too, and one whose window opens and has no Kode Dot.
+ditto "$out/new.app" "$out/engine.app"
+codesign --force --options runtime --preserve-metadata=entitlements --sign - "$out/engine.app/Contents/MacOS/solidcraft-cli"
+codesign --force --options runtime --entitlements app/entitlements.plist --sign - "$out/engine.app"
+package "$out/engine.app" engine key
+ditto "$out/new.app" "$out/broken.app"
+echo 'int main(int n, char **a) { return n != 2 || a[1][0] != 45; }' | cc -x c -o "$out/broken.app/Contents/MacOS/kode-emu" -
+codesign --force --sign - "$out/broken.app/Contents/MacOS/kode-emu"
+codesign --force --options runtime --entitlements app/entitlements.plist --sign - "$out/broken.app"
+package "$out/broken.app" broken key
+du -m "$out/new.app" | tail -1
 # The checkout out of the way: only what the app carries is used.
 mv target target-away; mkdir target; mv target-away/installer target/ 2>/dev/null || true
-python3 -m http.server -d "$out/feed" -b 127.0.0.1 $port > "$out/feed.log" 2>&1 &
+mkdir -p "$out/feed"
+(cd "$out" && exec python3 -m http.server -d "$out/feed" -b 127.0.0.1 $port) > "$out/feed.log" 2>&1 &
 trap 'kill %1 2>/dev/null || true' EXIT
-# The feed says $new, and sends the package $1.
-feed() { node tools/make_feed.mjs $new "$out/feed/$1" "http://127.0.0.1:$port/$1" > "$out/feed/latest.json"; }
-
 # ---- The disk image, and from it to Applications ----
 tools/make_installer.sh "$out/old.app" "$out/Kode-Emu.dmg"
 rm -rf "$there"
@@ -116,18 +128,21 @@ hdiutil detach -quiet "/Volumes/Kode Emu"
 
 # ---- By itself, as it closes ----
 itself() {
-feed good.tar.gz
+feed good
 open "$there"
 within 120 on || bad "the old one did not open"
 within 90 said "$new is ready" || bad "it did not find the new one"
 is $old || bad "it was put in place under a page that is open"
+cat "$logs/update.txt"
+said "brought: program [0-9]* MB$" || bad "more than the program came"
 picture ready
 quit
 is $new || bad "it was not put in place"
 codesign --verify --deep --strict "$there"
-[ ! -e "$cache/update" ] || bad "the package was left behind"
+[ ! -e "$cache/update" ] || bad "something was left behind"
 open "$there"
 within 120 on || bad "the new one does not open"
+within 20 test ! -e "$cache/before" || bad "the one before is still kept"
 sleep 30
 if said "is ready"; then bad "it wants to be updated again"; fi
 quit
@@ -140,7 +155,7 @@ button() {
 old_one
 # Who presses it; and sealed again, as a Mac may end a program whose seal is broken.
 echo 'setInterval(() => { const b = document.getElementById("restart-update"); if (!b.hidden && !b.disabled) b.click(); }, 3000);' >> "$there/Contents/Resources/ui/main.js"
-codesign --force --sign - "$there"
+codesign --force --options runtime --entitlements app/entitlements.plist --sign - "$there"
 open "$there" --args "$there/Contents/Resources/examples/dimmer"
 within 150 is $new || bad "the button did nothing"
 within 120 on || bad "it did not open again"
@@ -150,6 +165,53 @@ quit
 ok "with the button, and what was open is open again"
 }
 stage button
+
+# ---- An engine, and nothing else but the program ----
+engine() {
+old_one
+feed engine
+open "$there"
+within 120 on || bad "it did not open"
+within 150 said "$new is ready" || bad "it did not find the new one"
+cat "$logs/update.txt"
+said "brought: cad [0-9]* MB, program [0-9]* MB$" || bad "other parts came"
+quit
+is $new || bad "it was not put in place"
+codesign --verify --deep --strict "$there"
+mkdir -p "$out/piece"
+"$there/Contents/MacOS/kode-emu" design "$out/piece" batch '{"commands": [{"command": "component.create", "params": {"name": "block"}}, {"command": "solid.box", "params": {"length": 20, "width": 10, "height": 5}}]}' > /dev/null ||
+  bad "the new engine does not draw"
+ok "an engine by itself"
+}
+stage engine
+
+# ---- One that does not open gives its place back ----
+back() {
+old_one
+feed broken
+open "$there"
+within 120 on || bad "it did not open"
+within 90 said "$new is ready" || bad "it did not find the new one"
+quit
+is $new || bad "it was not put in place"
+open "$there"
+sleep 15; picture broken
+osascript -e 'with timeout of 20 seconds' -e 'tell application "Kode Emu" to quit' -e 'end timeout' || true
+sleep 3
+open "$there"
+within 60 is $old || bad "the one before is not back"
+within 120 on || bad "the one before does not open"
+said "the one before is back" || bad "it does not say so"
+codesign --verify --deep --strict "$there"
+sleep 30
+is $old && ! said "is ready" || bad "it was brought again"
+quit
+is $old || bad "it was put in place again"
+[ ! -e "$cache/before" ] || bad "something of it is left"
+rm -f "$cache/did-not-open"
+ok "one that does not open gives its place back"
+}
+stage back
 
 # ---- What is not to be trusted ----
 trusted() {
@@ -162,24 +224,25 @@ refused() {
   cat "$logs/update.txt"
   quit
   is $old || bad "$1 was put in place"
-  [ ! -e "$cache/update" ] || bad "$1 was kept"
+  [ ! -e "$cache/update/new" ] || bad "$1 was kept"
   ok "refused: $1"
 }
-python3 - "$out/feed" <<'P'
-import shutil, sys
-d = sys.argv[1]
-shutil.copy(f"{d}/good.tar.gz", f"{d}/changed.tar.gz")
-shutil.copy(f"{d}/good.tar.gz.sig", f"{d}/changed.tar.gz.sig")
-with open(f"{d}/changed.tar.gz", "r+b") as f:
+cp -R "$out/good" "$out/changed"
+python3 - "$out/changed/Kode-Emu-program.tar.xz" <<'P'
+import sys
+with open(sys.argv[1], "r+b") as f:
     f.seek(5_000_000)
     b = f.read(1)
     f.seek(5_000_000)
     f.write(bytes([b[0] ^ 1]))
 P
-refused changed.tar.gz
-cp "$out/feed/good.tar.gz" "$out/feed/strange.tar.gz"
-TAURI_SIGNING_PRIVATE_KEY=$(cat "$out/other-key") npx --yes @tauri-apps/cli@2.13.1 signer sign "$out/feed/strange.tar.gz" >/dev/null
-refused strange.tar.gz
+refused changed
+cp -R "$out/good" "$out/strange"
+node -p 'JSON.parse(require("fs").readFileSync(process.argv[1])).signed' "$out/good/latest.json" > "$out/said"
+TAURI_SIGNING_PRIVATE_KEY=$(cat "$out/other-key") npx --yes @tauri-apps/cli@2.13.1 signer sign "$out/said" >/dev/null
+node -p 'const f = require("fs"), [, s] = process.argv; JSON.stringify({ signed: f.readFileSync(s, "utf8"), signature: f.readFileSync(`${s}.sig`, "utf8").trim() })' \
+  "$out/said" > "$out/strange/latest.json"
+refused strange
 rm "$out/feed/latest.json"
 old_one
 open "$there"

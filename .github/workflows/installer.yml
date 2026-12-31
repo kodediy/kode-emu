@@ -7,8 +7,8 @@ on:
   # Once for each version, which is when its number changes: GitHub's Macs are few,
   # and each run that waits too long for one ends as a failure and an email.
   push:
-    branches: ["claude/project-thread-modqqp"]
-    paths: ["app/Cargo.toml"]
+    branches: ["claude/project-thread-modqqp", "claude/project-thread-q778le"]
+    paths: ["app/Cargo.toml", "tools/try_installer.sh"]
 
 concurrency:
   group: installer-${{ github.ref }}
@@ -25,7 +25,7 @@ jobs:
       matrix:
         on: [macos-15, macos-26]
     runs-on: ${{ matrix.on }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable

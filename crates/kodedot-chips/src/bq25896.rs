@@ -7,12 +7,13 @@
 //! board, makes 5 V from the cell for J3, measures, and opens the switch
 //! between the battery and the board (the BATFET), which turns the board off.
 //!
-//! How the Kode Dot wires it, by Kode's own documentation: the cable's
-//! presence holds the OTG pin low, so there is no 5 V from the cell with it
-//! in; 590 ohm on ILIM; the pack's thermistor on TS; the bottom button on
-//! QON; and INT, STAT and PG go nowhere. PSEL is always low, so whatever
-//! is plugged in is an adapter of 3.25 A to it, a computer too, and ILIM is
-//! what limits it. J3's 5 V hang from the cable before it: they do not go
+//! Its pins are what the board sets ([`Pins`]) and what it drives
+//! ([`Outputs`]), so another board can wire it in its own way. How the Kode
+//! Dot does: the cable's presence holds the OTG pin low, so there is no 5 V
+//! from the cell with it in; 590 ohm on ILIM; the pack's thermistor on TS; the
+//! bottom button on QON; CE always low, so it may charge; and INT, STAT and PG
+//! go nowhere. PSEL is always low too, so whatever is plugged in is an adapter
+//! of 3.25 A to it, a computer too, and ILIM is what limits it. J3's 5 V hang from the cable before it: they do not go
 //! through it nor count for its limit. The cable gives 5 V whatever is taken.
 //!
 //! Where the data sheet does not say, or says two things:
@@ -24,6 +25,8 @@
 //! - The charge is done after 250 ms under ITERM.
 //! - Its two pulse trains to the adapter (PUMPX), its search for the input's
 //!   limit (ICO) and FORCE_DPDM end at once, and find the same as before.
+//! - INT's pulses for a new cable (it is good, what it is, its voltage's
+//!   limit) are one, once it has looked at it.
 //! - REG0C cannot be read together with others: here it is given and not
 //!   cleared, and it is told.
 //!
@@ -59,11 +62,15 @@ const BUCK: [(f64, f64); 9] = [
 const BOOST: [(f64, f64); 7] =
     [(40.0, 0.85), (130.0, 0.912), (320.0, 0.92), (440.0, 0.938), (630.0, 0.94), (1250.0, 0.928), (2000.0, 0.906)];
 const VBUS_MV: f64 = 5000.0;
-/// VBUS_STAT with PSEL low, and its IINLIM: 3.25 A.
-const ADAPTER: u8 = 2;
-const ADAPTER_IINLIM: u8 = 0x3F;
-/// KILIM / R58, 355 / 590.
-const ILIM_PIN_MA: f64 = 601.0;
+/// VBUS_STAT and IINLIM by PSEL: low, an adapter of 3.25 A; high, a USB host, 500 mA.
+const ADAPTER: (u8, u8) = (2, 0x3F);
+const USB_HOST: (u8, u8) = (1, 0x08);
+/// ILIM's mA by its ohms, and its voltage at that current.
+const KILIM: f64 = 355_000.0;
+const ILIM_MV: f64 = 800.0;
+const INT_US: u64 = 256;
+/// STAT blinks at 1 Hz.
+const BLINK_US: u64 = 500_000;
 /// From the cable in to a good input: REGN, the poor source's test and PSEL.
 const DETECTS_US: u64 = 250_000;
 const CONVERTS_US: u64 = 1_000_000;
@@ -72,7 +79,9 @@ const BOOSTS_US: u64 = 30_000;
 const HICCUP_US: u64 = 30_000;
 const SHIP_DELAY_US: u64 = 10_000_000;
 const DONE_US: u64 = 250_000;
-/// The bottom button held this long takes the battery away for a moment.
+/// The bottom button held this long closes the BATFET again...
+const QON_WAKES_US: u64 = 1_000_000;
+/// ...and this long, with it closed, takes the battery away for a moment.
 const QON_RESET_US: u64 = 16_000_000;
 const HOUR_US: f64 = 3.6e9;
 /// Out of the cell over this, the BATFET opens and stays so (IBATFET_OCP).
@@ -110,6 +119,43 @@ enum Charge {
     Done,
 }
 
+/// What the board puts on its pins. As it comes, the Kode Dot's.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pins {
+    /// Low, what is plugged in is an adapter; high, a USB host.
+    pub psel: bool,
+    /// Low, it may charge.
+    pub ce: bool,
+    /// High, it may make 5 V from the cell.
+    pub otg: bool,
+    /// From ILIM to ground: 0, only the register limits; none, it takes nothing.
+    pub ilim_ohms: Option<f64>,
+    /// TS, as a percentage of REGN.
+    pub ts: f64,
+}
+
+impl Default for Pins {
+    fn default() -> Self {
+        // R58 on ILIM. The cable is in, and the cell at 25 C.
+        Pins { psel: false, ce: false, otg: false, ilim_ohms: Some(590.0), ts: ts_percent(25.0) }
+    }
+}
+
+/// What it puts on its own; the first three are open drain, and true is high.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Outputs {
+    /// Low for 256 us when something happens.
+    pub int: bool,
+    /// Low as it charges, blinking when it had to stop.
+    pub stat: bool,
+    /// Low with a good input.
+    pub pg: bool,
+    /// ILIM's voltage, which goes with the current that it takes from the cable.
+    pub ilim_mv: f64,
+    /// REGN, the supply of TS's divider, is on.
+    pub regn: bool,
+}
+
 /// How the power goes at a moment.
 struct Flow {
     cell_ma: f64,
@@ -128,6 +174,7 @@ fn efficiency(curve: &[(f64, f64)], ma: f64) -> f64 {
 }
 
 pub struct Bq25896 {
+    pins: Pins,
     reg: [u8; COUNT],
     /// With a cable in, when its input is good.
     good_at: Option<u64>,
@@ -156,12 +203,19 @@ pub struct Bq25896 {
     off: bool,
     qon_since: Option<u64>,
     ntc: u8,
+    /// INT is low until then.
+    int_until: u64,
+    /// The faults last seen, and whether one has been told by INT, which then
+    /// tells no other until REG0C is read with none left.
+    seen: u8,
+    told: bool,
     said: Vec<&'static str>,
 }
 
 impl Default for Bq25896 {
     fn default() -> Self {
         Bq25896 {
+            pins: Pins::default(),
             reg: DEFAULTS,
             good_at: Some(0),
             good: false,
@@ -180,6 +234,9 @@ impl Default for Bq25896 {
             off: false,
             qon_since: None,
             ntc: 0,
+            int_until: 0,
+            seen: WD_FAULT,
+            told: false,
             said: vec![],
         }
     }
@@ -193,6 +250,45 @@ impl Bq25896 {
     /// `width` bits of a register, from bit `low` on, in their steps.
     fn value(&self, reg: usize, low: u8, width: u8, from: f64, step: f64) -> f64 {
         from + ((self.reg[reg] >> low) & ((1 << width) - 1)) as f64 * step
+    }
+
+    /// The board changes what is on its pins.
+    pub(crate) fn wire(&mut self, ctx: &mut Ctx, pins: Pins) {
+        self.pins = pins;
+        self.settle(ctx);
+    }
+
+    pub(crate) fn pins(&self) -> Pins {
+        self.pins
+    }
+
+    pub(crate) fn outputs(&self, ctx: &Ctx) -> Outputs {
+        let f = self.flow(ctx);
+        let now = ctx.cell.clock_us;
+        let stopped = self.may_charge(ctx) && self.held() || self.asks_boost() && self.ntc != 0;
+        let stat = if self.on(0x07, 6) {
+            true
+        } else if stopped {
+            now / BLINK_US % 2 == 1
+        } else {
+            !f.charges
+        };
+        let ilim_mv = match self.pins.ilim_ohms {
+            _ if !self.on(0x00, 6) || !self.fed() => 0.0,
+            Some(ohms) => (f.in_ma * ohms / KILIM * ILIM_MV).min(ILIM_MV),
+            None => ILIM_MV,
+        };
+        let regn = self.fed() || self.boosting || self.converts.is_some();
+        Outputs { int: now >= self.int_until, stat, pg: !self.good, ilim_mv, regn }
+    }
+
+    fn pulse(&mut self, ctx: &Ctx) {
+        self.int_until = ctx.cell.clock_us + INT_US;
+    }
+
+    /// 5 V from the cell are asked for: by the register, the pin, and no cable.
+    fn asks_boost(&self) -> bool {
+        self.on(0x03, 5) && self.pins.otg && self.good_at.is_none()
     }
 
     /// Does it make 5 V from the cell, for J3?
@@ -222,7 +318,7 @@ impl Bq25896 {
     fn limit_ma(&self) -> f64 {
         let set = self.value(0x00, 0, 6, 100.0, 50.0);
         if self.on(0x00, 6) {
-            set.min(ILIM_PIN_MA)
+            set.min(self.pins.ilim_ohms.map_or(0.0, |ohms| KILIM / ohms))
         } else {
             set
         }
@@ -247,13 +343,16 @@ impl Bq25896 {
         }
         self.good = true;
         if self.on(0x02, 0) {
-            self.is_an_adapter();
+            self.detect();
         }
+        self.pulse(ctx);
     }
 
-    fn is_an_adapter(&mut self) {
-        self.found = ADAPTER;
-        self.reg[0x00] = self.reg[0x00] & 0xC0 | ADAPTER_IINLIM;
+    /// What is plugged in, by PSEL.
+    fn detect(&mut self) {
+        let (found, iinlim) = if self.pins.psel { USB_HOST } else { ADAPTER };
+        self.found = found;
+        self.reg[0x00] = self.reg[0x00] & 0xC0 | iinlim;
     }
 
     fn vreg_mv(&self) -> f64 {
@@ -280,7 +379,7 @@ impl Bq25896 {
 
     /// Charging is asked for and there is what to charge from.
     fn may_charge(&self, ctx: &Ctx) -> bool {
-        self.fed() && self.on(0x03, 4) && self.reg[0x04] & 0x7F != 0 && !self.open(ctx)
+        self.fed() && self.on(0x03, 4) && !self.pins.ce && self.reg[0x04] & 0x7F != 0 && !self.open(ctx)
     }
 
     fn held(&self) -> bool {
@@ -375,8 +474,8 @@ impl Bq25896 {
     }
 
     /// TS against its thresholds: NTC_FAULT, charging or making 5 V.
-    fn thermistor(&self, ctx: &Ctx, boost: bool) -> u8 {
-        let ts = ts_percent(ctx.battery.temp_c as f64);
+    fn thermistor(&self, boost: bool) -> u8 {
+        let ts = self.pins.ts;
         if boost {
             let hot = [34.375, 37.75, 31.25, 0.0][(self.reg[0x01] >> 6) as usize];
             let cold = if self.on(0x01, 5) { 80.0 } else { 77.0 };
@@ -418,16 +517,24 @@ impl Bq25896 {
         if usb == self.good_at.is_some() {
             return;
         }
+        if self.good {
+            self.pulse(ctx);
+        }
         (self.good, self.found) = (false, 0);
         self.good_at = usb.then_some(ctx.cell.clock_us + DETECTS_US);
         if usb {
             // Plugging it in leaves ship mode, and the input is looked at anew.
-            self.opens_at = None;
-            self.reg[0x09] &= !0x20;
+            self.closes();
             self.reg[0x0D] = DEFAULTS[0x0D];
             self.reg[0x14] &= !0x40;
         }
         self.settle(ctx);
+    }
+
+    /// The BATFET closes again.
+    fn closes(&mut self) {
+        (self.opens_at, self.off) = (None, false);
+        self.reg[0x09] &= !0x20;
     }
 
     /// The bottom button, which is its QON pin.
@@ -454,6 +561,16 @@ impl Bq25896 {
             self.host = None;
             self.odd(ctx, EXPIRED);
         }
+        // Pressed once it was open, not before.
+        if let (Some(since), Some(open)) = (self.qon_since, self.opens_at) {
+            if since > open && now >= since + QON_WAKES_US {
+                self.qon_since = None;
+                if self.off && !ctx.cell.empty {
+                    ctx.events.push(Event::PowerCycle);
+                }
+                self.closes();
+            }
+        }
         if self.qon_since.is_some_and(|since| now >= since + QON_RESET_US) && self.good_at.is_none() && self.on(0x09, 2)
         {
             self.qon_since = None;
@@ -467,8 +584,8 @@ impl Bq25896 {
         let now = ctx.cell.clock_us;
         self.look_at_input(ctx);
         let fed = self.fed();
-        let asked = self.on(0x03, 5) && self.good_at.is_none();
-        self.ntc = if fed || asked { self.thermistor(ctx, asked) } else { 0 };
+        let asked = self.asks_boost();
+        self.ntc = if fed || asked { self.thermistor(asked) } else { 0 };
 
         let vreg = self.vreg_mv();
         self.over = fed && ctx.cell.charger_mv() > vreg * if self.over { 1.02 } else { 1.04 };
@@ -492,6 +609,9 @@ impl Bq25896 {
                     && !f.vdpm
                     && self.wants_ma(ctx) < self.value(0x05, 0, 4, 64.0, 64.0)
                     && ctx.cell.ocv_mv() > again;
+                if full && since.is_some_and(|at| now >= at + DONE_US) {
+                    self.pulse(ctx);
+                }
                 self.charge = match since {
                     _ if !full => Charge::Going(None),
                     Some(at) if now >= at + DONE_US => Charge::Done,
@@ -557,7 +677,14 @@ impl Bq25896 {
             ctx.cell.ma = 0.0;
             self.odd(ctx, SHORTED);
         }
-        self.latched |= self.faults(ctx) & !7;
+        let faults = self.faults(ctx);
+        self.latched |= faults & !7;
+        let new = faults & !7 & !self.seen != 0 || faults & 7 != 0 && faults & 7 != self.seen & 7;
+        self.seen = faults;
+        if new && !self.told {
+            self.told = true;
+            self.pulse(ctx);
+        }
         if self.good_at.is_none() && (self.open(ctx) || ctx.cell.empty) && !self.off {
             self.off = true;
             ctx.events.push(Event::PowerOff);
@@ -574,7 +701,7 @@ impl Bq25896 {
         let code = |v: f64, from: f64, step: f64| ((v - from) / step).clamp(0.0, 127.0) as u8;
         self.reg[0x0E] = code(cell, 2304.0, 20.0);
         self.reg[0x0F] = code(self.sys_mv(ctx), 2304.0, 20.0);
-        self.reg[0x10] = code(ts_percent(ctx.battery.temp_c as f64), 21.0, 0.465);
+        self.reg[0x10] = code(self.pins.ts, 21.0, 0.465);
         let vbus = if self.good_at.is_some() {
             VBUS_MV
         } else if self.boosting {
@@ -636,7 +763,12 @@ impl Bq25896 {
                     self.reg[reg] |= was & 0x80;
                 }
                 if v & 0x02 != 0 && self.good {
-                    self.is_an_adapter(); // FORCE_DPDM
+                    self.detect(); // FORCE_DPDM
+                    self.pulse(ctx);
+                }
+                // BOOST_FREQ cannot be changed with the 5 V asked for.
+                if self.on(0x03, 5) {
+                    self.reg[reg] = self.reg[reg] & !0x20 | was & 0x20;
                 }
             }
             0x03 if v & 0x40 != 0 => self.host = Some(now),
@@ -669,7 +801,7 @@ impl Chip for Bq25896 {
     }
 
     fn reset(&mut self, ctx: &mut Ctx) {
-        *self = Self::default();
+        *self = Bq25896 { pins: self.pins, ..Self::default() };
         self.good_at = ctx.battery.usb.then_some(ctx.cell.clock_us);
         self.settle(ctx);
     }
@@ -697,6 +829,7 @@ impl Chip for Bq25896 {
         }
         if from == FAULTS && v.len() == 1 {
             self.latched = 0;
+            self.told &= self.faults(ctx) != 0;
         } else if (from..from + v.len()).contains(&FAULTS) {
             self.odd(ctx, BURST);
         }

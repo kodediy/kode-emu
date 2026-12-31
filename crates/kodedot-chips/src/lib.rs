@@ -11,10 +11,10 @@
 
 mod aw86233;
 mod board;
-mod bq25896;
+pub mod bq25896;
 mod cell;
 mod cst820;
-mod cw2217;
+pub mod cw2217;
 mod es8311;
 mod ktd2026;
 mod qmc5883p;

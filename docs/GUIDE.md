@@ -743,7 +743,14 @@ V1.0) are modelled whole, so they do the same for kode-sdk, for another library
 and for an app that writes their registers: the charge in its phases, the
 cable's limit shared with the board, the watchdog that puts it all back after 40 s,
 the timers, the thermistor, the 5 V made for J3 with their limit, the measures,
-the switch that turns the board off, by itself too over 9 A, and the bottom button held 16 s.
+the switch that turns the board off, by itself too over 9 A, and the bottom button,
+held 1 s to switch it on again and 16 s to restart it.
+
+Their pins are modelled too, those that the Kode Dot leaves unconnected or ties to ground
+included, for a board that wires them in another way: on the charger, PSEL, CE, OTG, ILIM,
+TS, QON, INT, STAT, PG and REGN; on the gauge, INT_N, the thermistor and the shunt. An app
+sees them as the Kode Dot has them; another board sets them in `kodedot-chips`, with
+`wire_charger` and `wire_gauge`.
 
 The slider says where the battery starts from. From there it charges and empties
 by itself, in the emulated time. The cell is its data sheet's: 1000 mAh down to 3.0 V,

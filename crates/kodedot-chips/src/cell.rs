@@ -128,9 +128,19 @@ pub(crate) fn flow(ctx: &mut Ctx, us: u64) {
     }
 }
 
+/// The pack's thermistor at a temperature...
+pub(crate) fn ntc_ohms(celsius: f64) -> f64 {
+    10_000.0 * (3435.0 * (1.0 / (celsius + 273.15) - 1.0 / 298.15)).exp()
+}
+
+/// ...and the temperature by it.
+pub(crate) fn celsius(ntc_ohms: f64) -> f64 {
+    1.0 / ((ntc_ohms / 10_000.0).ln() / 3435.0 + 1.0 / 298.15) - 273.15
+}
+
 /// The TS pin of the charger, as a percentage of REGN, at a temperature.
 pub(crate) fn ts_percent(celsius: f64) -> f64 {
-    let ntc = 10_000.0 * (3435.0 * (1.0 / (celsius + 273.15) - 1.0 / 298.15)).exp();
+    let ntc = ntc_ohms(celsius);
     let below = ntc * R_BELOW / (ntc + R_BELOW);
     100.0 * below / (below + R_ABOVE)
 }

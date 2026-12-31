@@ -7,8 +7,8 @@
 //! that chip left off, as a read the driver split in pieces does on the wire.
 
 use crate::{
-    cell, Aw86233, Battery, Bq25896, Chip, Cst820, Ctx, Cw2217, Es8311, Event, Ktd2026, Motion, Power, Qmc5883p,
-    Qmi8658a, Tca6408a,
+    bq25896, cell, cw2217, Aw86233, Battery, Bq25896, Chip, Cst820, Ctx, Cw2217, Es8311, Event, Ktd2026, Motion, Power,
+    Qmc5883p, Qmi8658a, Tca6408a,
 };
 
 /// The power is worked out this often, and in no longer steps.
@@ -144,8 +144,36 @@ impl Board {
     pub fn set_battery(&mut self, battery: Battery) {
         self.ctx.battery = Battery { percent: battery.percent.min(100), ..battery };
         self.ctx.cell.set(self.ctx.battery.percent);
+        // The cable holds the charger's OTG pin low.
+        let ts = cell::ts_percent(battery.temp_c as f64);
+        self.wire_charger(|pins| (pins.otg, pins.ts) = (!battery.usb, ts));
         self.bq25896.cable(&mut self.ctx, battery.usb);
         self.bq25896.step(&mut self.ctx, 0);
+    }
+
+    /// Changes what is on the charger's pins, for a board that wires it in
+    /// another way than the Kode Dot. [`Board::set_battery`] sets OTG and TS.
+    pub fn wire_charger(&mut self, how: impl FnOnce(&mut bq25896::Pins)) {
+        let mut pins = self.bq25896.pins();
+        how(&mut pins);
+        self.bq25896.wire(&mut self.ctx, pins);
+    }
+
+    /// What the charger puts on its INT, STAT, PG, ILIM and REGN pins.
+    pub fn charger_outputs(&self) -> bq25896::Outputs {
+        self.bq25896.outputs(&self.ctx)
+    }
+
+    /// As [`Board::wire_charger`], for the gauge.
+    pub fn wire_gauge(&mut self, how: impl FnOnce(&mut cw2217::Pins)) {
+        let mut pins = self.cw2217.pins();
+        how(&mut pins);
+        self.cw2217.wire(pins);
+    }
+
+    /// The gauge's INT_N pin, true for high.
+    pub fn gauge_int(&self) -> bool {
+        self.cw2217.int(&self.ctx)
     }
 
     /// What J3 takes from its 5 V, in mA.

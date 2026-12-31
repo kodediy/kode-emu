@@ -21,7 +21,7 @@ gone.
 | MIPI-DSI panel (410×502) | esp-emu (1.1.0); kode-emu is the panel on DSI virtual channel 0 over `--cosim-tcp`: the rows that changed, and the DCS commands, into a CO5300 with its memory. A read of the panel is answered with zeros. Since 1.2.0 the screen survives a flash write, so an app adopted from the mailbox keeps it ([esp-emulator#64](https://github.com/espressif/esp-emulator/issues/64)) | - |
 | JPEG and PPA | esp-emu (1.1.0); no JPEG decode to YUV yet | - |
 | I2S (speaker, microphone) | esp-emu; kode-emu is the ES8311's audio end. Since 1.1.0 the word clock's edges reach only a consumer that watches GPIO 37 ([esp-emulator#52](https://github.com/espressif/esp-emulator/issues/52)) | - |
-| microSD (SDMMC slot 0) | esp-emu (1.1.0, `--sd`); since 1.4.0 the card goes in and out while it runs | - |
+| microSD (SDMMC slot 0, or SPI) | esp-emu (1.1.0, `--sd`); since 1.4.0 the card goes in and out while it runs | - |
 | ESP32-C5 over SDIO (WiFi, BLE) | esp-emu (1.1.0): Kode's kode_slave_c5, carried built in `radio/`, in a second esp-emu, `--hosted`; esp-emu's open soft AP "kode-emu". Its BLE controller is Bumble's virtual link (`--ble-hci`), with a phone on it in the window (`ble.rs`) | - |
 | The C5's infrared | the C5's RMT, in esp-emu; kode-emu reads IO24's edges over the C5's `--cosim-tcp`, and the carrier from its registers, and plays any signal into IO23 as a TSOP75338 gives it (`kodedot-board`'s `ir.rs`) | - |
 | The C5's 32 kHz crystal and its sleep | missing in esp-emu | - |

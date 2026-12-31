@@ -2599,11 +2599,7 @@ impl Bridge {
             (self.cfg.sd.clone(), st.running_emu().cloned())
         };
         let Some(emu) = running else { return };
-        let cmd = match (&card, sd_in) {
-            (Some(img), true) => format!("sd insert {}", emu::sd_arg(img)),
-            _ => "sd eject".to_string(),
-        };
-        let Err(e) = emu.control(&cmd, Duration::from_secs(5)).await else { return };
+        let Err(e) = emu.put_card(card.as_deref().filter(|_| sd_in)).await else { return };
         self.lock().powering_off = true;
         self.line(&format!(
             "[kode-emu] the card {}: the Kode Dot restarts with it ({e})",

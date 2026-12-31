@@ -90,9 +90,7 @@ configures nor solves its dependencies again.
 
 kode-emu is made for the Mac (Apple silicon). Its host suites also run on
 Linux, where the cache is `$XDG_CACHE_HOME/kode-emu` (or
-`~/.cache/kode-emu`) and a card image is formatted with mtools' `mformat`
-(on the Mac, `diskutil` when mtools is not installed). `$KODE_EMU_CACHE` moves it all to one
-folder.
+`~/.cache/kode-emu`). `$KODE_EMU_CACHE` moves it all to one folder.
 
 Each thing is where a Mac's programs keep it, and nothing is written among
 your own files:
@@ -119,12 +117,11 @@ in the cache.
 Tried on Debian 12 (12.12), x86_64, with kode-sim 0.3.1 (now kode-emu) on esp-emu 1.2.0. What a fresh machine needs besides Rust:
 
 ```bash
-sudo apt install build-essential rsync mtools
+sudo apt install build-essential rsync
 ```
 
 - `build-essential`: the C linker `cargo build` uses.
 - `rsync`: `kode-emu build` copies the project into its cache with it.
-- `mtools`: `mformat` makes the microSD image.
 
 ESP-IDF v6.1 can stay where it is: without `~/.espressif/tools/activate_idf_v6.1.sh`,
 kode-emu sources `$IDF_PATH/export.sh`, so `export IDF_PATH=/path/to/esp-idf` is enough.
@@ -474,16 +471,48 @@ push button and a potentiometer there are what it reads.
 ## The microSD
 
 The slot holds a card: a card image on the Mac, by default
-`~/Library/Application Support/Kode Emu/sd/card.img` (1 GB, made on the first run as a
-Mac formats a card - MBR, one FAT32 volume called KODEDOT; sparse, so it
-takes a few MB). `--sd my-card.img` uses another, making it if it is not
-there; `--no-sd` starts with the slot empty.
+`~/Library/Application Support/Kode Emu/sd/card.img` (32 GB, made on the first run
+as a card of that size comes from its shop - MBR, one FAT32 volume of 32 KB
+clusters, called KODEDOT; sparse, so it takes only what is written in it).
+`--sd my-card.img` uses another, making it if it is not there; `--no-sd` starts
+with the slot empty. Until 1.0.0-alpha.49 the card was one of 1 GB: it is changed
+for a large one with the same files, and kept beside it as `card-1gb.img`.
 A card image is in one emulator at a time: a second `kode-emu run` on the
 same image stops and says so (give it `--sd OTHER.img`).
 
-The card is esp-emu's: its SDMMC host has the image in slot 0, the Kode
-Dot's slot, and the firmware's own driver mounts it, 4-bit at 40 MHz, as
-on the board - khal_sdmmc, FATFS, kdrv_sd, AO_Storage. The page's **SD
+The card is esp-emu's, and the firmware's own driver mounts it by whichever way
+it takes. kode-sdk's goes 4-bit at 40 MHz, as on the board - khal_sdmmc, FATFS,
+kdrv_sd, AO_Storage. An app with a driver of its own finds the same files on:
+
+| | Pins | Tried at |
+|---|---|---|
+| SDMMC slot 0, 4 data lines | CLK 43, CMD 44, D0 to D3 39 to 42 | 400 kHz, 10, 20, 40 and 50 MHz |
+| SDMMC slot 0, 1 data line | CLK 43, CMD 44, D0 39 | 400 kHz, 20 and 40 MHz |
+| SPI | SCLK 43, MOSI 44, MISO 39, CS 42 | 400 kHz, 10, 20, 26.7 and 40 MHz |
+
+What takes time is the bus, by its clock and its lines: 18.6 MB/s at 4 bits and
+40 MHz, 4.8 with one line, 3.4 over SPI. The card itself takes none, so a real
+one is slower, above all writing, and stops now and then. It is no UHS-I card:
+asked for 100 or 200 MHz it stays at 20 MHz. And it answers without its supply:
+on the board an app of its own has to drive GPIO22 low first.
+`tools/sd_bench` tries and times all of it, here and on a Kode Dot.
+
+Two cards timed on a Kode Dot, in MB/s, write / read, to plan an app with:
+
+| | 8 GB, class 10, from 2016 | 32 GB, a poor one |
+|---|---|---|
+| 4 lines, 40 MHz | 3.3 / 11 to 13 | takes no write |
+| 1 line, 40 MHz | 2.2 / 4.4 | 3.8 / 4.5 |
+| SPI, 20 MHz | 0.9 / 1.6 | 1.4 / 1.8 |
+
+Keeping one line of 512 bytes took the first card 8 ms, and the longest pause in
+128 MB was 89 ms: an app that cannot wait that long needs a buffer. Three things
+the board does and the emulator does not show: SPI above 20 MHz mounted neither
+card there (ESP-IDF v6.1 fails as it moves the card to high speed), some poor
+cards take no write on 4 lines (kode-sdk moves those to one line by itself), and
+a card whose supply is not driven may not answer.
+
+The page's **SD
 card in** takes the card out and puts it back while the Kode Dot runs
 (esp-emu's `sd eject` and `sd insert`), as one would pull it from the slot.
 

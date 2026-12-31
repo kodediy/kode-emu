@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-import mmap
 import re
 import os
 import shutil
@@ -306,8 +305,8 @@ async def test_kodeos_mounts_the_card_image_and_a_file_lands_in_it(exe, kodeos, 
         await put_file(k, until, "/sdcard/hello.txt", data)
     finally:
         await k.stop()
-    with open(img, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
-        assert m.find(data) >= 0, "the file is not in the card image"
+    with open(img, "rb") as f:
+        assert data in f.read(64 << 20), "the file is not in the card image"   # its first files are at its start
 
 
 async def test_an_app_that_waits_for_the_radio_finds_its_card_mounted(exe, radio, tmp_path):

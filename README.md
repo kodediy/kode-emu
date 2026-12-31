@@ -89,7 +89,7 @@ ln -sf "$PWD/target/release/kode-emu" ~/.local/bin/kode-emu
 
 - Keep the folder where it is: kode-emu uses its `web/`.
 - On its first run, kode-emu installs esp-emu 1.7.0 with Espressif's installer, in its own cache.
-- On Linux, install `rsync` and `mtools` too (Debian/Ubuntu: `sudo apt install rsync mtools`): kode-emu copies the project with rsync and makes the microSD image with mtools.
+- On Linux, install `rsync` too (Debian/Ubuntu: `sudo apt install rsync`): kode-emu copies the project with it.
 
 ## Use
 

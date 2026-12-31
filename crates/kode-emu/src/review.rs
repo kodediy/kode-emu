@@ -669,7 +669,6 @@ const BOOT_S: f64 = 60.0;
 const START_S: f64 = 60.0;
 /// A tap: down this long, then up.
 const TAP_S: f64 = 0.1;
-const CARD_MB: u64 = 64;
 
 /// Seconds as Python's `{t:g}` shows them, near enough: 10, 1.5.
 fn secs(t: f64) -> String {
@@ -1246,7 +1245,7 @@ async fn review_in(
         .map_err(|e| ReviewError(format!("{}: {e}", kodeos.merged_bin.display())))?;
     let card = if s.sd {
         let card = tmp.join("card.img");
-        crate::sdcard::make_card(&card, CARD_MB, crate::sdcard::LABEL).map_err(ReviewError)?;
+        crate::sdcard::make_card(&card).map_err(ReviewError)?;
         Some(card)
     } else {
         None

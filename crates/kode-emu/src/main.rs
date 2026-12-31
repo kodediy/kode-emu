@@ -269,7 +269,7 @@ enum Cmd {
         /// "none"): nothing to ask the time of, so the clock stays unset
         #[arg(long)]
         no_internet: bool,
-        /// The microSD's card image, made (1 GB, FAT32) if it does not exist
+        /// The microSD's card image, made (32 GB, FAT32) if it does not exist
         /// [default: sd/card.img in ~/Library/Application Support/Kode Emu]
         #[arg(long, value_name = "CARD.img")]
         sd: Option<PathBuf>,

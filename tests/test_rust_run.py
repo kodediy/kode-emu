@@ -10,7 +10,6 @@ import json
 import math
 import os
 import re
-import shutil
 import signal
 import struct
 import subprocess
@@ -932,13 +931,14 @@ async def test_no_sd_starts_with_the_slot_empty(exe, fake_emu, tmp_path):
 
 
 async def test_a_card_that_is_not_there_is_made(exe, fake_emu, tmp_path):
-    if not (shutil.which("mformat") or shutil.which("diskutil")):
-        pytest.skip("no mtools (or diskutil) to format a card with")
     img = tmp_path / "new" / "card.img"
     sim = await start(exe, tmp_path, "--sd", str(img))
     try:
-        assert img.stat().st_size == 1024 * 1024 * 1024
-        assert img.read_bytes()[:512][510:512] == b"\x55\xaa"
+        assert img.stat().st_size == 62_333_952 * 512, "a 32 GB card's sectors"
+        assert img.stat().st_blocks * 512 < 1 << 20, "and it takes no room"
+        with open(img, "rb") as f:
+            assert f.read(512)[510:] == b"\x55\xaa"
+        await sim.said(f"fake: sd insert {img},cs=42")       # an app may reach it over SPI too
         assert "making a card image" in sim.stderr()
     finally:
         sim.stop()

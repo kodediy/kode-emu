@@ -149,7 +149,7 @@ static void identify(void)
     sdmmc_host_t h = SDMMC_HOST_DEFAULT();
     h.slot = SDMMC_HOST_SLOT_0; h.pwr_ctrl_handle = s_ldo;
     sdmmc_slot_config_t s = SDMMC_SLOT_CONFIG_DEFAULT();
-    s.width = 1;
+    s.width = 4;
     s.flags |= SDMMC_SLOT_FLAG_INTERNAL_PULLUP;
     static sdmmc_card_t c;
     power_cycle();
@@ -176,6 +176,16 @@ static void identify(void)
             if (!sdmmc_read_sectors(&c, s_buf, at, 1)) printf(", '%.8s' '%.8s'", s_buf + 3, s_buf + 82);
             printf("\n");
         }
+        /* Is there anything on it? A look at 2000 places from end to end. */
+        int blank = 0, full = 0, missed = 0;
+        int64_t t = esp_timer_get_time();
+        for (int i = 0; i < 2000; i++) {
+            if (sdmmc_read_sectors(&c, s_buf, (uint64_t)(c.csd.capacity - 64) * i / 1999, 64)) { missed++; continue; }
+            bool same = (s_buf[0] == 0 || s_buf[0] == 0xff) && !memcmp(s_buf, s_buf + 1, CHUNK - 1);
+            if (same) blank++; else full++;
+        }
+        printf("BENCH   of 2000 places %d are blank, %d hold something, %d do not read; %d lines at %d kHz, %lld ms\n", blank, full,
+               missed, 1 << c.log_bus_width, (int)c.real_freq_khz, (long long)(esp_timer_get_time() - t) / 1000);
     }
     sdmmc_host_deinit();
 }

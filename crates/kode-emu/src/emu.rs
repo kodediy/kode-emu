@@ -710,7 +710,11 @@ async fn start_c5(exe: &std::path::Path, cfg: &Launch, ble_port: Option<u16>) ->
     let core = tokio::task::spawn_blocking(move || crate::c5core::Core::attach(gdb, &at, &elf)).await;
     match core.map_err(|e| e.to_string())? {
         Ok(core) => c5.core = Some(core),
-        Err(e) => eprintln!("kode-emu: the C5 goes without its sleep: {e}"),
+        // It stands still, and nobody else can let it go.
+        Err(e) => {
+            c5.stop().await;
+            return Err(format!("the C5's esp-emu did not start: {e}; see {}", log_path.display()));
+        }
     }
     Ok(c5)
 }

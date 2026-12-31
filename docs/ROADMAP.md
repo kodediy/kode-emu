@@ -24,7 +24,8 @@ gone.
 | microSD (SDMMC slot 0, or SPI) | esp-emu (1.1.0, `--sd`); since 1.4.0 the card goes in and out while it runs | - |
 | ESP32-C5 over SDIO (WiFi, BLE) | esp-emu (1.1.0): Kode's kode_slave_c5, carried built in `radio/`, in a second esp-emu, `--hosted`; esp-emu's open soft AP "kode-emu". Its BLE controller is Bumble's virtual link (`--ble-hci`), with a phone on it in the window (`ble.rs`) | - |
 | The C5's infrared | the C5's RMT, in esp-emu; kode-emu reads IO24's edges over the C5's `--cosim-tcp`, and the carrier from its registers, and plays any signal into IO23 as a TSOP75338 gives it (`kodedot-board`'s `ir.rs`) | - |
-| The C5's 32 kHz crystal and its sleep | missing in esp-emu | - |
+| The C5's sleep, its 32 kHz crystal, the network at 5 GHz, its dedicated GPIO's inputs | missing in esp-emu; `c5core.rs` finds in the firmware's ELF where it touches them (`rv.rs`), stops it there over `--gdb` and stands in for the chip | to have them in esp-emu |
+| The C5's low-power core and pins, pin hold, matrix inversion, sigma-delta, glitch filters, analog comparator, PARLIO | missing in esp-emu (`tools/c5_survey`) | esp-emu |
 | The P4's light and deep sleep, its 32 kHz crystal | esp-emu (1.6.0); not yet tried by kode-emu's tests | - |
 | esp-emu's source and terms | - | [esp-emulator#10](https://github.com/espressif/esp-emulator/issues/10) |
 | IMU, magnetometer | `kodedot-chips` (QMI8658A, QMC5883P), whole by their data sheets, posed from the page (`MOTION`, `MOVE`) | - |

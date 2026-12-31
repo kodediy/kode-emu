@@ -40,6 +40,8 @@ enum Does {
     Jump { rd: u8, by: i32 },
     /// A jump to `more` past what `rs` has.
     JumpTo { rd: u8, rs: u8, more: i32 },
+    /// A look at one of the core's own registers, which it leaves as it was.
+    Look { rd: u8, csr: u32 },
     /// Something else, which may leave anything in `rd` (0: in none).
     Other { rd: u8 },
 }
@@ -77,6 +79,8 @@ fn decode(b: &[u8], at: u32) -> Option<(Does, u32)> {
             Does::Jump { rd, by: signed(by, 21) }
         }
         0x67 => Does::JumpTo { rd, rs, more: signed(w >> 20, 12) },
+        // `csrr`: setting none of its bits.
+        0x73 if kind == 2 && rs == 0 => Does::Look { rd, csr: w >> 20 },
         // Stores and branches leave nothing in a register.
         0x23 | 0x27 | 0x63 => Does::Other { rd: 0 },
         _ => Does::Other { rd },
@@ -134,7 +138,7 @@ impl Firmware {
                 (1, flags) if flags & 4 != 0 => code.push(Code { at: part(n, 3)?, bytes: held(n)?.to_vec() }),
                 (2, _) => {
                     let names = held(part(n, 6)? as usize)?;
-                    for s in held(n)?.chunks_exact(16) {
+                    for s in held(n)?.as_chunks::<16>().0 {
                         let of = |i: usize| u32::from_le_bytes([s[i], s[i + 1], s[i + 2], s[i + 3]]);
                         let name = names.get(of(0) as usize..)?;
                         let name = name.split(|b| *b == 0).next()?;
@@ -178,7 +182,9 @@ impl Firmware {
                     Does::Add { rd, rs, more } => (rd, has[rs as usize].map(|v: u32| v.wrapping_add_signed(more))),
                     Does::Word { write: true, .. } => (0, None),
                     Does::Word { reg, .. } => (reg, None),
-                    Does::Jump { rd, .. } | Does::JumpTo { rd, .. } | Does::Other { rd } => (rd, None),
+                    Does::Jump { rd, .. } | Does::JumpTo { rd, .. } | Does::Look { rd, .. } | Does::Other { rd } => {
+                        (rd, None)
+                    }
                 };
                 has[rd as usize] = now;
                 i += len as usize;
@@ -220,6 +226,17 @@ impl Firmware {
         found.dedup();
         found
     }
+
+    /// Every instruction that reads the core's own register @csr, and into
+    /// which it does.
+    pub fn looks(&self, csr: u32) -> Vec<(u32, u8)> {
+        let mut found = vec![];
+        self.walk(|_, at, does, _, _| match does {
+            Does::Look { rd, csr: of } if of == csr => found.push((at, rd)),
+            _ => {}
+        });
+        found
+    }
 }
 
 #[cfg(test)]
@@ -246,6 +263,7 @@ mod tests {
         assert_eq!(one(&h(0x8082), 0), (Does::JumpTo { rd: 0, rs: 1, more: 0 }, 2));
         assert_eq!(one(&h(0x4395), 0), (Does::Set { rd: 7, to: 5 }, 2));
         assert_eq!(one(&h(0x842a), 0), (Does::Add { rd: 8, rs: 10, more: 0 }, 2));
+        assert_eq!(one(&w(0x8040_2573), 0), (Does::Look { rd: 10, csr: 0x804 }, 4));
         assert_eq!(one(&h(0x1141), 0), (Does::Add { rd: 2, rs: 2, more: -16 }, 2));
     }
 

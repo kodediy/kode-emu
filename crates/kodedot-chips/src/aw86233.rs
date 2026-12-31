@@ -238,7 +238,7 @@ impl Aw86233 {
             0 => vdd,
             _ => VBAT_REF[(self.reg[DETCFG1] >> 4) as usize & 7],
         };
-        (full * part).clamp(-vdd, vdd)
+        (full * part.clamp(-1.0, 1.0)).clamp(-vdd, vdd)
     }
 
     fn sample(&self, ctx: &Ctx, byte: u8) -> f64 {

@@ -34,7 +34,7 @@ if __name__ == "__main__":
     print(*re.findall(r"BENCH (?:driver|supply|failed).*", text), sep="\n")
     bursts = defaultdict(list)
     for what, period, gain, peak, wide, rms, state, bad, n, raw in re.findall(
-            r"BENCH burst (\w+) period (\d+) gain (\d+) peak (\d+) wide (\d+) rms ([\d.]+) state (\d+)((?: DRY| UNHEARD)*) n (\d+) ([0-9a-f]*)", text):
+            r"BENCH burst ([\w.]+) period (\d+) gain (\d+) peak (\d+) wide (\d+) rms ([\d.]+) state (\d+)((?: DRY| UNHEARD)*) n (\d+) ([0-9a-f]*)", text):
         raw = bytes.fromhex(raw)
         if bad or int(state) != 8 or len(raw) < 600:
             print("left out:", what, period, gain, "state", state, bad, n)

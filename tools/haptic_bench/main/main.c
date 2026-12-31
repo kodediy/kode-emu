@@ -4,7 +4,7 @@
  * The AW86233 cannot give more than its supply, which it measures itself. So
  * its scale shows in where the vibration stops growing with the gain: there a
  * sample's peak is the supply. Narrow pulses reach that point with little
- * power (0.35 of the supply at most, rms, whatever the scale is), so the motor
+ * power (0.41 of the supply at most, rms, whatever the scale is), so the motor
  * stays within its 1.9 V. The accelerometer listens, 128 ms a burst. */
 #include <math.h>
 #include <stdio.h>
@@ -51,10 +51,11 @@ static int detect(uint8_t cfg2)
     w(s_aw, 0x50, 0x04);
     return code;
 }
-static void steady(bool on) /* its own correction for the supply: as if this were 3.3 V */
+/* Its own correction for the supply: as if this were 3.3 V (0), 4.0 (2), 4.5 (4), 5.5 (7), or none (-1). */
+static void steady(int ref)
 {
-    w(s_aw, 0x4F, on ? 0x04 : 0x24);
-    w(s_aw, 0x4E, on ? 0x40 : 0x00);
+    w(s_aw, 0x4F, ref < 0 ? 0x24 : ref << 4 | 0x04);
+    w(s_aw, 0x4E, ref < 0 ? 0x00 : 0x40);
 }
 static void supply(void)
 {
@@ -183,12 +184,24 @@ void app_main(void)
         SWEEP("half", 51, 64, 3, 128, 192, 255);
         SWEEP("away", 60, 127, 3, 64, 96, 128, 160, 192, 255);
         supply();
-        steady(true);
-        SWEEP("steady", 51, 127, 3, 64, 96, 128, 144, 160, 176, 192);
-        steady(false);
+        /* The volts: against its references, the supply is where the shake is cut. */
+        SWEEP("raw", 60, 127, 5, 64, 96, 128, 160);
+        steady(0);
+        SWEEP("ref3.3", 60, 127, 5, 64, 96, 128, 160);
+        steady(2);
+        SWEEP("ref4.0", 60, 127, 5, 64, 96, 128, 160);
+        steady(4);
+        SWEEP("ref4.5", 60, 127, 5, 64, 96, 128, 160);
+        steady(7);
+        SWEEP("ref5.5", 60, 127, 5, 48, 64, 80, 96, 112, 128, 160);
+        steady(-1);
         supply();
         /* As kode-sdk plays its 10, 25, 40, 50 and 60 %. */
         SWEEP("sdk", 51, 101, 0, 25, 63, 102, 127, 153);
+        /* The motor's rated 1.8 V, by the correction. */
+        steady(0);
+        SWEEP("rated", 51, 127, 0, 25, 50, 74, 99);
+        steady(-1);
         supply();
         w(s_aw, 0x00, 0xAA);
         ms(5);

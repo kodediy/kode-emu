@@ -132,8 +132,9 @@ const CHM_CHANNEL: u32 = 91;
 const PACKET_FRAME: u32 = 0x44;
 
 /// How long a sleeping chip goes without being looked at, in microseconds of its
-/// time: when more than the timer may wake it, and at most.
-const LOOK_US: u64 = 5_000;
+/// time: when more than the timer may wake it, and at most. Looked at more often
+/// than that, its time falls behind the P4's.
+const LOOK_US: u64 = 20_000;
 const LONGEST_US: u64 = 1_000_000;
 
 /// How long esp-emu has to listen for a debugger, on a busy computer.

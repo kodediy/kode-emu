@@ -21,7 +21,7 @@
 #define FRAME 12
 #define CHANGES 400
 #define QUIET_US 700000 /* since the last change: the contact is over, and any click told */
-#define LIMIT_US (10 * 60 * 1000000LL)
+#define LIMIT_US (45 * 60 * 1000000LL)
 enum { OFF, GREEN, BLUE = 4, CYAN, RED = 16, YELLOW, VIOLET = 20, WHITE };
 
 /* MotionMask: 1 double clicks; 6 slides told again and again. */

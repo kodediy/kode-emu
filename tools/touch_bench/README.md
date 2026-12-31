@@ -9,7 +9,7 @@ From its RAM, with nothing written in its flash, with ESP-IDF v6.1 active:
 ```sh
 export IDF_COMPONENT_MANAGER=0
 idf.py -B build/ram -D SDKCONFIG=build/ram.sdk -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.ram" build
-python ../button_bench/run.py /dev/cu.usbmodemXXXX build/ram/touch_bench.bin 700 | tee touch.log
+python ../button_bench/run.py /dev/cu.usbmodemXXXX build/ram/touch_bench.bin 2900 | tee touch.log
 ```
 
 The glass stays dark and the light says what to do, green for a moment after

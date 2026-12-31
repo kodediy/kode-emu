@@ -1197,7 +1197,7 @@ fn qmi8658a_at_rest_flat_reads_one_g_on_z_in_the_scale_the_driver_chose() {
 #[test]
 fn qmi8658a_each_sensor_has_data_once_it_has_turned_on() {
     let (mut c, mut ctx) = imu_starting();
-    ctx.motion.gyro_mdps = [100_000, 0, 0];
+    ctx.motion.gyro_mdps = [-100_000, 0, 0]; // its x is the board's -x
     ctx.now_us += 2_000;
     assert_eq!((r1(&mut c, &mut ctx, 0x2E), imu_burst(&mut c, &mut ctx)[3]), (0, 0), "nothing yet");
     ctx.now_us += 98_000;
@@ -1217,9 +1217,9 @@ fn qmi8658a_converts_motion_with_each_scale_and_clips_to_sixteen_bits() {
     ctx.motion.gyro_mdps = [90_000, -45_000, 600_000];
     ctx.now_us += 300_000;
     let [_, ax, ay, az, gx, gy, gz] = imu_burst(&mut c, &mut ctx);
-    assert_eq!((ax, ay), (-2048, 1024));
+    assert_eq!((ax, ay), (2048, -1024), "it sits half a turn round on the board");
     assert_eq!(az, 32767, "8.5 g is past +-8 g: clipped");
-    assert_eq!((gx, gy), (90 * 64, -45 * 64), "+-512 dps is 64 LSB/dps");
+    assert_eq!((gx, gy), (-90 * 64, 45 * 64), "+-512 dps is 64 LSB/dps");
     assert_eq!(gz, 32767, "600 dps is past +-512: clipped");
     w1(&mut c, &mut ctx, 0x03, 0x03); // +-2 g
     ctx.motion.accel_mg = [0, 0, 1000];
@@ -1233,7 +1233,7 @@ fn qmi8658a_at_rest_it_keeps_its_last_sample_and_the_clock_takes_15_ms_to_start(
     let was = imu_burst(&mut c, &mut ctx);
     w1(&mut c, &mut ctx, 0x08, 0x00);
     w1(&mut c, &mut ctx, 0x02, 0x59); // sensorDisable
-    ctx.motion.accel_mg = [1000, 0, 0];
+    ctx.motion.accel_mg = [-1000, 0, 0];
     ctx.now_us += 100_000;
     assert_eq!(imu_burst(&mut c, &mut ctx), was);
     w1(&mut c, &mut ctx, 0x02, 0x58);
@@ -1276,7 +1276,7 @@ fn qmi8658a_counts_its_samples_at_the_rate_of_each_code() {
 fn qmi8658a_a_filter_lets_a_quick_change_through_slowly() {
     let after = |ctrl5: u8| {
         let (mut c, mut ctx) = accel_up(&[(0x06, ctrl5)]);
-        ctx.motion.accel_mg = [1000, 0, 0];
+        ctx.motion.accel_mg = [-1000, 0, 0];
         moves_on(&mut c, &mut ctx, 45);
         imu_burst(&mut c, &mut ctx)[1]
     };
@@ -1406,10 +1406,10 @@ fn qmi8658a_fifo_fills_holds_its_mark_and_is_read_after_asking() {
 #[test]
 fn qmi8658a_fifo_streams_and_holds_both_sensors() {
     let (mut c, mut ctx) = imu_up();
-    ctx.motion.gyro_mdps = [1_000, 0, 0];
+    ctx.motion.gyro_mdps = [-1_000, 0, 0];
     w1(&mut c, &mut ctx, 0x14, 0x02); // stream, 16 samples
     ctx.now_us += 100_000;
-    ctx.motion.accel_mg = [500, 0, 0];
+    ctx.motion.accel_mg = [-500, 0, 0];
     ctx.now_us += 100_000;
     w1(&mut c, &mut ctx, 0x0A, 0x05);
     let mut s = [0u8; 16 * 12];
@@ -1439,7 +1439,7 @@ fn qmi8658a_sync_sample_locks_the_data_until_its_last_byte_is_read() {
     w1(&mut c, &mut ctx, 0x08, 0x83);
     ctx.now_us += 10_000;
     assert_eq!(r1(&mut c, &mut ctx, 0x2D), 3);
-    ctx.motion.accel_mg = [1000, 0, 0];
+    ctx.motion.accel_mg = [-1000, 0, 0];
     ctx.now_us += 100_000;
     assert_eq!(imu_burst(&mut c, &mut ctx)[1], 0, "as it was locked");
     assert_eq!(r1(&mut c, &mut ctx, 0x2D), 0);
@@ -1508,7 +1508,11 @@ fn qmi8658a_a_knock_is_a_tap_and_two_are_a_double_one() {
     assert_eq!((c.int1(), r1(&mut c, &mut ctx, 0x2F)), (Some(false), 0), "read");
     c.start_move(&mut ctx, Move::Knock { axis: 0, back: false, times: 2 });
     moves_on(&mut c, &mut ctx, 500);
-    assert_eq!((r1(&mut c, &mut ctx, 0x2F), r1(&mut c, &mut ctx, 0x59)), (0x02, 1 << 4 | 2), "two, on x");
+    assert_eq!(
+        (r1(&mut c, &mut ctx, 0x2F), r1(&mut c, &mut ctx, 0x59)),
+        (0x02, 0x80 | 1 << 4 | 2),
+        "two, on the board's left side, which its x looks to"
+    );
     // Too close together it is neither, and a slow turn of the board is none at all.
     for _ in 0..2 {
         c.start_move(&mut ctx, Move::Knock { axis: 0, back: false, times: 1 });
@@ -1641,7 +1645,11 @@ fn qmc5883p_field_comes_out_as_milligauss_at_the_default_range() {
     let (mut c, mut ctx) = mag_up();
     ctx.now_us += 25_000;
     ctx.motion.mag_mg = [-1234, 250, -380];
-    assert_eq!(mag_read(&mut c, &mut ctx), [-1234, 250, -380], "+-30 G is 1000 LSB/G: a count is a milligauss");
+    assert_eq!(
+        mag_read(&mut c, &mut ctx),
+        [-250, -1234, -380],
+        "a count is a milligauss, and it sits a quarter of a turn round"
+    );
 }
 
 #[test]
@@ -1657,7 +1665,7 @@ fn qmc5883p_a_field_past_the_range_sets_overflow_and_the_range_bits_change_the_s
     w1(&mut c, &mut ctx, 0x0B, 0x08); // +-8 G
     ctx.motion.mag_mg = [1000, -2000, 0];
     ctx.now_us += 1_000;
-    assert_eq!(mag_read(&mut c, &mut ctx), [3750, -7500, 0]);
+    assert_eq!(mag_read(&mut c, &mut ctx), [7500, 3750, 0]);
     ctx.motion.mag_mg = [9000, 0, 0];
     ctx.now_us += 1_000;
     assert_eq!(r1(&mut c, &mut ctx, 0x09) & 2, 2);
@@ -1702,7 +1710,7 @@ fn the_board_answers_at_the_two_motion_addresses_and_takes_the_motion_the_page_s
     b.i2c(0x6A, &[0x08, 0x01], 0, false);
     b.set_now_us(100_000);
     let d = b.i2c(0x6A, &[0x33], 14, false).unwrap();
-    assert_eq!(i16::from_le_bytes([d[2], d[3]]), 4096);
+    assert_eq!(i16::from_le_bytes([d[2], d[3]]), -4096);
 }
 
 #[test]
@@ -1719,7 +1727,7 @@ fn qmc5883p_measures_at_the_rate_of_its_mode_and_reading_status_clears_it() {
     ctx.now_us += 50_000;
     assert_eq!(mag_read(&mut c, &mut ctx), was, "it holds what it measured");
     ctx.now_us += 50_000;
-    assert_eq!(mag_read(&mut c, &mut ctx), [500, 0, 0]);
+    assert_eq!(mag_read(&mut c, &mut ctx), [0, 500, 0]);
     w1(&mut c, &mut ctx, 0x0A, 0x00);
     w1(&mut c, &mut ctx, 0x0A, 0x02); // single
     ctx.now_us += 1_000;
@@ -1771,44 +1779,69 @@ fn qmi8658a_noise_is_the_data_sheets_and_the_same_every_time() {
     close(rms(&noisy(&[(0x03, 0x0E), (0x08, 0x01)], 2_000, 91_000).0), 0.50, 0.05);
 }
 
-#[test]
-fn the_accelerometer_feels_the_vibration_motor() {
-    let shaken = |play: bool| {
-        let mut b = Board::new();
-        let mut now = 0;
-        for w in [[0x02, 0x40], [0x03, 0x23], [0x08, 0x01]] {
-            b.i2c(0x6A, &w, 0, false);
+/// What each axis of both sensors feels, rms, at a rate of CTRL2 and CTRL3, with the motor on or off.
+fn shaken(rate: u8, play: bool) -> [f64; 6] {
+    let mut b = Board::new();
+    let mut now = 0;
+    for w in [[0x02, 0x40], [0x03, 0x20 | rate], [0x04, 0x40 | rate], [0x08, 0x03]] {
+        b.i2c(0x6A, &w, 0, false);
+    }
+    // CONT, following the motor at its best, for as long as it can.
+    for w in [[0x08, 0x02], [0x1C, 0xA0], [0x1D, 0xA0], [0x1E, 0xFF], [0x1F, 0xFF], [0x09, play as u8]] {
+        b.i2c(0x5A, &w, 0, false);
+    }
+    let mut v = vec![];
+    for i in 0..700 {
+        now += 1_000;
+        b.set_now_us(now);
+        let d = b.i2c(0x6A, &[0x35], 12, false).unwrap();
+        if i >= 300 {
+            v.push(d.chunks(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f64).collect::<Vec<_>>());
         }
-        // CONT, following the motor at its best, for as long as it can.
-        for w in [[0x08, 0x02], [0x1C, 0xA0], [0x1D, 0xA0], [0x1E, 0xFF], [0x1F, 0xFF], [0x09, play as u8]] {
-            b.i2c(0x5A, &w, 0, false);
-        }
-        let mut z = vec![];
-        for i in 0..400 {
-            now += 1_000;
-            b.set_now_us(now);
-            let v = b.i2c(0x6A, &[0x39], 2, false).unwrap();
-            if i >= 150 {
-                z.push(i16::from_le_bytes([v[0], v[1]]) as f64 / 4.096);
-            }
-        }
-        rms(&z)
-    };
-    assert!(shaken(false) < 4.0, "{}", shaken(false));
-    assert!(shaken(true) > 100.0, "{}", shaken(true));
+    }
+    let of = |i: usize, lsb: f64| rms(&v.iter().map(|v| v[i] / lsb).collect::<Vec<_>>());
+    [of(0, 4.096), of(1, 4.096), of(2, 4.096), of(3, 128.0), of(4, 128.0), of(5, 128.0)]
 }
 
 #[test]
-fn qmc5883p_noise_is_the_data_sheets() {
-    let (mut c, _) = mag_up();
-    let mut ctx = Ctx::default();
-    let v: Vec<_> = (0..2_000)
-        .map(|_| {
-            ctx.now_us += 20_000;
-            mag_read(&mut c, &mut ctx).map(f64::from)
+fn the_motion_sensor_feels_the_vibration_motor_the_less_the_slower_it_samples() {
+    let quiet = shaken(3, false);
+    assert!(quiet[..3].iter().all(|v| *v < 4.0) && quiet[3..].iter().all(|v| *v < 0.4), "{quiet:?}");
+    let [fast, half, slow] = [3, 4, 5].map(|rate| shaken(rate, true));
+    // A real one, on a table: 102, 78 and 388 mg, 3.7, 7.3 and 0.8 dps; 0.28 of it at half the rate, and nothing at a quarter.
+    assert!(fast[2] > fast[0] && fast[0] > fast[1] && fast[4] > fast[3] && fast[3] > fast[5], "{fast:?}");
+    for i in [0, 1, 2, 3, 4] {
+        close(half[i] / fast[i], 0.3, 0.1);
+    }
+    assert!(slow[2] < 2.0 && slow[4] < 0.4, "{slow:?}");
+}
+
+#[test]
+fn qmc5883p_measures_the_boards_magnets_and_the_noise_of_a_real_one() {
+    let of = |ctrl1: u8| {
+        let (mut c, mut ctx) = fresh::<Qmc5883p>();
+        ctx.perfect = false;
+        for (reg, v) in [(0x29, 0x06), (0x0B, 0x08), (0x0A, ctrl1)] {
+            w1(&mut c, &mut ctx, reg, v);
+        }
+        let v: Vec<_> = (0..4_000)
+            .map(|_| {
+                ctx.now_us += 5_000;
+                mag_read(&mut c, &mut ctx).map(|v| v as f64 / 3.75)
+            })
+            .collect();
+        [0, 1, 2].map(|i| {
+            let v: Vec<_> = v.iter().map(|v| v[i]).collect();
+            (v.iter().sum::<f64>() / v.len() as f64, rms(&v))
         })
-        .collect();
-    let of = |i: usize| rms(&v.iter().map(|v| v[i]).collect::<Vec<_>>());
-    close(of(0), 2.0, 0.15);
-    close(of(2), 3.0, 0.2);
+    };
+    // Its x looks to the bottom of a board whose top looks north.
+    for ((mean, noise), (magnets, is)) in
+        of(0x0D).into_iter().zip([(565.0 - 250.0, 4.3), (-614.0, 4.0), (159.0 - 380.0, 6.8)])
+    {
+        close(mean, magnets, 0.01);
+        close(noise, is, 0.1);
+    }
+    close(of(0x3D)[0].1, 9.5, 0.1); // OSR1 at its least
+    close(of(0xCD)[0].1, 1.5, 0.2); // OSR2 at its most
 }

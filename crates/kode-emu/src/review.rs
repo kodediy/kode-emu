@@ -449,6 +449,8 @@ impl Expect {
 
 /// How often its pose is told while it is turned.
 const TURN_S: f64 = 0.03;
+/// How fast it turns to a new way, in degrees a second.
+const TURN_DPS: f64 = 120.0;
 
 /// Something of the world - to the east, to the north and up - in the axes of
 /// a Kode Dot at a pitch, a roll and a heading, clockwise from north, in degrees.
@@ -899,6 +901,8 @@ struct Run {
     played: usize,
     /// From when to when they were, in the emulator's ns.
     during: Option<(u64, u64)>,
+    /// Its pitch, its roll and its heading, as the steps left them.
+    way: [f64; 3],
 }
 
 impl Run {
@@ -913,6 +917,7 @@ impl Run {
             project: Regex::new(PROJECT).unwrap(),
             played: 0,
             during: None,
+            way: [0.0; 3],
         }
     }
 
@@ -980,6 +985,23 @@ impl Run {
     async fn held(&self, s: f64) {
         let b = self.bridge.clone();
         hold(&move || sim_now(&b), duration(s), slack(s)).await;
+    }
+
+    /// It turns from how it is held to @to, as a hand would: a compass that
+    /// saw it jump there, with no turn felt, would take it for a magnet.
+    async fn turned_to(&mut self, to: [f64; 3]) {
+        let from = self.way;
+        let by = [0, 1, 2].map(|i| (to[i] - from[i] + 180.0).rem_euclid(360.0) - 180.0);
+        let lasts = by.iter().fold(0.0, |m: f64, v| m.max(v.abs())) / TURN_DPS;
+        let way = |t: f64| [0, 1, 2].map(|i| from[i] + by[i] * t / lasts);
+        for i in 0..(lasts / TURN_S) as u32 {
+            let t = f64::from(i) * TURN_S;
+            let spin = spin(way(t), way(t + 0.001), 0.001);
+            self.bridge.from_page(proto::MOTION, &tilted(way(t), spin)).await;
+            self.held(TURN_S).await;
+        }
+        self.bridge.from_page(proto::MOTION, &tilted(to, [0.0; 3])).await;
+        self.way = to;
     }
 
     async fn buttons(&self, mask: u8, hold_s: f64) {
@@ -1124,17 +1146,19 @@ impl Run {
                 let (ok, detail) = self.memory_left(*most, *timeout_s).await;
                 return self.check("memory: left", ok, &detail);
             }
-            Step::Tilt(way) => b.from_page(proto::MOTION, &tilted(*way, [0.0; 3])).await,
+            Step::Tilt(way) => self.turned_to(*way).await,
             Step::Turn(seconds) => {
                 // Round its three axes, each at a pace of its own, some 100 degrees a second in all.
                 let way = |t: f64| [80.0 * t, 55.0 * t, 20.0 * t];
+                self.turned_to(way(0.0)).await;
                 for i in 0..(seconds / TURN_S).ceil() as u32 {
                     let t = f64::from(i) * TURN_S;
                     let spin = spin(way(t), way(t + 0.001), 0.001);
                     b.from_page(proto::MOTION, &tilted(way(t), spin)).await;
                     self.held(TURN_S).await;
                 }
-                b.from_page(proto::MOTION, &tilted([0.0; 3], [0.0; 3])).await;
+                self.way = way(*seconds);
+                self.turned_to([0.0; 3]).await;
             }
             Step::Battery(what) => {
                 let is = b.battery();

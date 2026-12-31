@@ -4,8 +4,9 @@
 //! pedometer and wake on motion are in revision A and gone from D: they work
 //! here, and using them is told.
 //!
-//! What it feels is [`Motion`](crate::Motion), in the board's own axes, and
-//! each [`Move`] made with the board. It is sampled at the rate that CTRL2 and
+//! What it feels is [`Motion`](crate::Motion) and each [`Move`] made with the
+//! board, on its own axes: it sits half a turn round, its x to the glass's left
+//! and its y to the bottom, as kode-sdk's board map has it. It is sampled at the rate that CTRL2 and
 //! CTRL3 choose, from the moment a sensor has turned on (3 ms the
 //! accelerometer, 150 ms the gyroscope, and three periods), filtered as CTRL5
 //! says and clipped to its scale. The samples go to the output registers, the
@@ -31,10 +32,17 @@
 //!
 //! Its noise is the data sheet's: a density by mode, over a bandwidth of 27.5 %
 //! of the rate; over 1 kHz the gyroscope's grows more than that, and it does
-//! not say how much. The accelerometer feels the vibration motor
-//! ([`Lra`](crate::lra::Lra)) as much as a real Kode Dot's did on a table
-//! (tools/motion_bench): how it is held changes that. The page tells how the board is some 30 times a second:
-//! between two of them it moves evenly.
+//! not say how much. A real one's accelerometer had a third less of it
+//! (tools/motion_bench), and its gyroscope as much.
+//!
+//! Both feel the vibration motor ([`Lra`](crate::lra::Lra)) as much as a real
+//! Kode Dot's did on a table: how it is held changes that. The slower they
+//! sample the less they feel it, as through three averages over a period, one
+//! after another: that has the data sheet's bandwidth, and what was measured
+//! at 890, 445, 224 and 112 Hz.
+//!
+//! The page tells how the board is some 30 times a second: between two of them
+//! it moves evenly.
 
 use std::collections::VecDeque;
 
@@ -128,8 +136,9 @@ const BAND: f64 = 0.275;
 /// Noise densities, in mg and mdps by the root of a hertz.
 const ACCEL_NOISE: f64 = 0.150;
 const GYRO_NOISE: f64 = 13.0;
-/// How much of the motor's shake, in g on its maker's jig, gets to each axis.
-const SHAKEN: [f64; 3] = [0.0, 0.0, 0.36];
+/// What gets to each axis of the motor's shake, by each g on its maker's jig: g and dps.
+const SHAKEN: [f64; 3] = [0.20, 0.15, 0.54];
+const SPUN: [f64; 3] = [5.4, 10.5, 1.2];
 
 /// This part's firmware version and unique number; any would do.
 const FIRMWARE: [u8; 3] = [0x01, 0x03, 0x0A];
@@ -223,6 +232,17 @@ impl World {
         self.began = now;
         self.to = to;
     }
+}
+
+/// From the board's axes to this part's.
+fn mounted([x, y, z]: [f64; 3]) -> [f64; 3] {
+    [-x, -y, z]
+}
+
+/// What is left of the motor's shake in a sensor that samples at @hz.
+fn felt_at(hz: f64) -> f64 {
+    let x = std::f64::consts::PI * F0_HZ / hz.max(1.0);
+    (x.sin() / x).powi(3)
 }
 
 /// A one-pole filter an axis.
@@ -615,16 +635,17 @@ impl Qmi8658a {
     fn sample(&mut self, t: u64, [a, g]: [bool; 2], perfect: bool) {
         let noisy = if perfect { 0.0 } else { 1.0 };
         let (accel, gyro) = self.world.at(t);
+        let (accel, gyro, shake) = (mounted(accel), mounted(gyro), self.world.shake(t));
+        let hz = |b: Option<Beat>| b.map_or(0.0, |b| b.mhz as f64 / 1000.0);
         let clip = |v: f64, lsb: f64| (v * lsb / 1000.0).round().clamp(i16::MIN as f64, i16::MAX as f64) as i16;
         let sync = self.has(CTRL7, C7_SYNC);
         let mut felt = [0.0; 3];
         if a {
             let lsb = (16384u32 >> ((self.r(CTRL2) >> 4) & 3)) as f64;
             let most = 32768.0 * 1000.0 / lsb;
-            let band = self.accel.map_or(0.0, |b| b.mhz as f64 / 1000.0 * BAND);
-            // One faster than its bandwidth gets to it as to a filter of one pole.
-            let shake = self.world.shake(t) * 1000.0 / (1.0 + (F0_HZ / band).powi(2)).sqrt();
-            let (noise, n) = (noisy * self.accel_noise() * band.sqrt(), self.noise.three());
+            let hz = hz(self.accel);
+            let shake = shake * 1000.0 * felt_at(hz);
+            let (noise, n) = (noisy * self.accel_noise() * (hz * BAND).sqrt(), self.noise.three());
             let v = [0, 1, 2].map(|i| accel[i] + shake * SHAKEN[i] + n[i] * noise + self.offset[0][i]);
             let v = v.map(|v| v.clamp(-most, most));
             felt = self.filters[0].pass(self.r(CTRL5) & 7, v);
@@ -635,9 +656,12 @@ impl Qmi8658a {
         if g {
             let lsb = (2048u32 >> ((self.r(CTRL3) >> 4) & 7)) as f64;
             let most = 32768.0 * 1000.0 / lsb;
-            let noise = noisy * GYRO_NOISE * (self.gyro.map_or(0.0, |b| b.mhz as f64 / 1000.0) * BAND).sqrt();
+            let hz = hz(self.gyro);
+            let shake = shake * 1000.0 * felt_at(hz);
+            let noise = noisy * GYRO_NOISE * (hz * BAND).sqrt();
             let n = self.noise.three();
-            let v = [0, 1, 2].map(|i| (gyro[i] + n[i] * noise + self.offset[1][i]).clamp(-most, most));
+            let v =
+                [0, 1, 2].map(|i| (gyro[i] + shake * SPUN[i] + n[i] * noise + self.offset[1][i]).clamp(-most, most));
             let v = self.filters[1].pass((self.r(CTRL5) >> 4) & 7, v);
             if !self.locked {
                 self.g = v.map(|v| clip(v, lsb));

@@ -18,3 +18,8 @@ python read.py bench.log
 ```
 
 `read.py` needs numpy. Kode Emu runs the bench too, as any merged image.
+
+One Kode Dot, turned by hand: a sphere of 535 mG round 565, -614 and 159 mG on
+the compass's axes, and within 2 % of round. With the motor on for seconds, on a
+table, the motion sensor read 102, 78 and 388 mg rms at 890 Hz, 0.28 of that at
+445 Hz and nothing at 224 Hz; the compass did not change.

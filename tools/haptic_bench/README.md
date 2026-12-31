@@ -26,6 +26,5 @@ With `HAPTIC_HITS=1` when it is built, it plays single hits instead, with no
 brake, with the chip's own and with one drawn in the wave, to see how short they
 get; `read_hits.py` reads those.
 
-Kode Emu runs it too, as any merged image, but its
-accelerometer does not feel the motor: there, `kode-emu log --is haptic` has
-the volts.
+Kode Emu runs it too, as any merged image, and `kode-emu log --is haptic` has
+the volts there.

@@ -137,7 +137,11 @@ change how kode-emu is used, and says so here.
   and keeps its samples in its FIFO. Their data comes when the real one's
   does: the gyroscope has none for 150 ms after it is turned on. A test can
   knock on the Kode Dot and walk with it (`{"knock": "back", "times": 2}`, `{"walk": 12}`),
-  and its card has **Knock on it**.
+  and its card has **Knock on it**. They read as a real Kode Dot's: they have
+  their noise, they sit on the board as its do, the motion sensor feels the
+  vibration motor, and the compass measures the board's own magnets, so an app
+  must be calibrated here too. A test can turn the Kode Dot every way (`{"turn": 15}`)
+  and point it somewhere (`{"tilt": [30, 0, 90]}`), turning as a hand would.
 - **The screen, the touch and the buttons are their data sheets too** (CO5300,
   CST820 and TCA6408A). The screen has its own memory and window, so writing
   into it without video works, and one set up wrong looks as wrong as on the

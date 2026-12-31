@@ -736,8 +736,17 @@ What a data sheet warns of is told once, with the chip's name, as the LED's
 is: a rate marked N/A, an engine turned on with no settings, a self-test with
 the sensors on, or the steps and wake on motion, which the newer revision of its
 data sheet no longer has. Where one does not say, the choice made is at the head of
-`qmi8658a.rs` and `qmc5883p.rs`. Neither has noise: a real one is never this
-still, so leave room in a threshold.
+`qmi8658a.rs` and `qmc5883p.rs`.
+
+They read as a real Kode Dot's did (`tools/motion_bench`). Both have their
+noise, the same on every run, so leave room in a threshold. Each sits on the
+board as it does on the real one, so a library that gives the chip's own axes
+gives them turned: the motion sensor's x and y are against the board's, and the
+compass's x looks to the glass's bottom and its y to its right. The motion
+sensor feels the vibration motor. And the compass measures, with the Earth's field,
+that of the board's own magnets, which is almost twice as strong: an app that
+does not take it away points anywhere. Turning the Kode Dot every way finds it,
+and in a test `{"turn": 15}` does; it is that of one Kode Dot, and yours has another.
 
 ```json
 {"steps": [{"knock": "back", "times": 2}, {"expect_console": "double tap"}, {"walk": 12}]}

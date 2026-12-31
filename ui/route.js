@@ -225,14 +225,28 @@ function limber(p, lo, hi, free, may, round) {
     const wb = can(i), wa = can(i - m), wc = can(i + m), w = wb + (wa + wc) / 4;
     if (!w) continue;
     const k = (1 - most / off) * 0.6 / w;
-    if (wb) put(i, x, y, z, k);
-    if (wa) put(i - m, x, y, z, -k / 2);
-    if (wc) put(i + m, x, y, z, -k / 2);
+    // Those between go along with them, or each one pushed is a corner of its own.
+    for (let q = 1 - m; q < m; q++) {
+      const f = k * (1 - Math.abs(q) / m) * 2 / (m + 1);
+      if (wb && can(i + q)) put(i + q, x, y, z, f);
+      if (wa && can(i - m + q)) put(i - m + q, x, y, z, -f / 2);
+      if (wc && can(i + m + q)) put(i + m + q, x, y, z, -f / 2);
+    }
   }
 }
 
+/** The two ends of @p straight out of what they go into, as @stiff says, { from, out, far } each; how many points that is goes in @hold. */
+function straight(p, stiff, hold) {
+  const n = p.length, gap = long(p) / (n - 1);
+  stiff.forEach(({ from, out, far }, b) => {
+    hold[b] = Math.max(2, Math.ceil(far / gap));
+    for (let i = 0; i < hold[b]; i++) p[b ? n - 1 - i : i] = along(from, out, i * gap);
+  });
+  return p;
+}
+
 /** A stiff cable eased onto its way: smooth, @clear of what is solid in each of @grids; it starts and ends straight for @hold points; @wires, the grid of those already there and how clear of them. */
-function ease(grids, p, clear, hold, pinned, floor, wires, round) {
+function ease(grids, p, clear, hold, pinned, floor, wires, round, stiff) {
   const may = (to, was) => grids.every((grid) => grid.farOf(to) >= Math.min(TOUCH, grid.farOf(was)));
   for (let r = 0; r < 280; r++) {
     const was = p.slice();   // a point that moves is a new one
@@ -247,7 +261,7 @@ function ease(grids, p, clear, hold, pinned, floor, wires, round) {
       if (wires && wires[0].farOf(to) === 0 && wires[0].farOf(was[i]) > 0) continue;
       if (may(to, was[i])) p[i] = to;
     }
-    if (r % 8 === 7 && !pinned.size) p = even(p, p.length);
+    if (r % 8 === 7 && !pinned.size) p = straight(even(p, p.length), stiff, hold);
     limber(p, hold[0], p.length - hold[1], (i) => !pinned.has(i), (to, at) => to[2] >= floor && may(to, at) && !(wires && wires[0].farOf(to) === 0 && wires[0].farOf(at) > 0), round);
   }
   return p;
@@ -272,12 +286,12 @@ export function strands(p, { A, B, outA, outB, longA, longB }, roll, loose, roun
   const W = [flat(sub(A[k - 1], A[0]), T[0])];
   for (let i = 1; i < n; i++) W.push(flat(W[i - 1], T[i]));
   const last = flat(sub(B[k - 1], B[0]), T[n - 1]), twist = Math.atan2(dot(cross(W[n - 1], last), T[n - 1]), dot(W[n - 1], last));
-  // The further apart the pins, the sooner they part: no wire bends tighter there than elsewhere.
+  // Side by side until they are about to go in: the further apart the pins, the sooner they part, and no sooner than their bends need.
   const mid = B.reduce((m, v) => along(m, v, 1 / k), [0, 0, 0]), far = Math.max(...B.map((v) => len(sub(v, mid))));
-  const fan = Math.min(Math.max(15, Math.sqrt(6 * far * BEND) * 1.25), Math.max(15, (all - longA - longB) * 0.6)), free = new Float32Array(n);
+  const fan = Math.min(Math.max(8, Math.sqrt(6 * far * WIRE.all) * 1.1), Math.max(8, (all - longA - longB) * 0.6)), free = new Float32Array(n);
   const lines = A.map(() => []), S = (i) => all - at[i];
   // To pins all over the place, each leaves the ribbon where that bends it least.
-  const apiece = far > 7 && all > longA + longB + 40, off = [], pulls = [];
+  const apiece = far > 12 && all > longA + longB + 40, off = [], pulls = [];
   // Where the pins are, seen from the way as it gets there: across it, up from it and along it.
   const seen = (pins, i, w) => { const m = pins.reduce((v, q) => along(v, q, 1 / k), [0, 0, 0]), u = cross(T[i], w); return pins.map((q) => { const d = sub(q, m); return [dot(d, w), dot(d, u), dot(d, T[i])]; }); };
   const atA = seen(A, 0, W[0]), atB = seen(B, n - 1, last);
@@ -312,7 +326,7 @@ export function strands(p, { A, B, outA, outB, longA, longB }, roll, loose, roun
     if (was === undefined || rounds > 3 || (loose.turn + j) % 4 === 0) {
       for (let i = n - 2; i > 0 && at[i] > longA + 12; i -= 2) {
         if (S(i) < end + 12) continue;
-        if (S(i) > end + (all - longA - end) * 0.6) break;
+        if (S(i) > end + Math.min(fan * 1.6 + 6, (all - longA - end) * 0.6)) break;
         for (const k of was === undefined ? PULLS : [pull]) { const v = cost(i, k); if (v < best) { best = v; leaves = i; draw = k; } }
       }
       if (was !== undefined && best < Infinity) for (const k of PULLS) { const v = cost(leaves, k); if (v < best * 0.98) { best = v; draw = k; } }
@@ -588,7 +602,7 @@ export function route({ fixed, moving, ribbons, front, floor, known }) {
     const A = lead(r.a, r.outA, r.longA + 1, r.longA + 8), B = lead(r.b, r.outB, r.longB + 1, r.longB + 16);
     // The wire inside a bend bends more than the middle one does, above all where they go apart to a row of pins.
     const { a, b } = turns.get(r), most = bends.get(r), row = Math.min(6, len(sub(r.ends.B.at(-1), r.ends.B[0])) / 2);
-    const round = most < BEND ? { a: Math.min(a, most), b: b < BEND || !most ? Math.min(b, most) : b + row / 2, all: most } : { a, b: b < BEND ? b : b + row / 2, all: most + wide / 2 };
+    const round = most < BEND ? { a: Math.min(a, most), b: b < BEND ? Math.min(b, most) : b + row / 2, all: most } : { a, b: b < BEND ? b : b + row / 2, all: most + wide / 2 };
     const stops = [A, ...r.via, B].map((p) => all.free(p, 8));
     if (stops.some((s) => s < 0)) return null;
     const legs = stops.slice(1).map((to, i) => all.way(stops[i], to, more));
@@ -596,10 +610,11 @@ export function route({ fixed, moving, ribbons, front, floor, known }) {
     const line = [r.a, A, ...legs.flat(), B, r.b], n = Math.max(24, Math.min(200, Math.round(Math.max(long(line), r.reach ?? 0) / TAUT))), each = long(line) / (n - 1);
     let p = even(line, n);
     const pinned = new Set(r.via.map((v) => p.reduce((best, q, i) => (len(sub(q, v)) < len(sub(p[best], v)) ? i : best), 0)));
-    const hold = [Math.max(1, Math.ceil((r.longA + 2) / each)), Math.max(1, Math.ceil((r.longB + 2) / each))], grids = r.moves ? [all] : [all, room];
-    p = ease(grids, p, 5 + Math.max(0, r.wires - 2) * 0.45, hold, pinned, lies, before.length ? [wires, 2 + wide * 0.5] : null, round);
-    p = even(p, n);
-    const o = { r, p, round, ends: r.ends, each: long(p) / (n - 1), hold, pinned, roll: new Float32Array(n), loose: [], grids, walls: [all] };
+    const stiff = [{ from: r.a, out: r.outA, far: r.longA + (a > 4 ? 2 : 1) }, { from: r.b, out: r.outB, far: r.longB + (b > 4 ? 2 : 1) }], hold = [0, 0], grids = r.moves ? [all] : [all, room];
+    p = straight(p, stiff, hold);
+    p = ease(grids, p, 5 + Math.max(0, r.wires - 2) * 0.45, hold, pinned, lies, before.length ? [wires, 2 + wide * 0.5] : null, round, stiff);
+    p = straight(even(p, n), stiff, hold);
+    const o = { r, p, round, ends: r.ends, each: long(p) / (n - 1), hold, stiff, pinned, roll: new Float32Array(n), loose: [], grids, walls: [all] };
     o.may = (to, was) => to[2] >= lies && grids.every((g) => g.farOf(to) >= Math.min(TOUCH, g.farOf(was)));
     o.s = strands(p, o.ends, o.roll, o.loose);
     return o;
@@ -616,7 +631,7 @@ export function route({ fixed, moving, ribbons, front, floor, known }) {
     if (!best || n < best.n) best = { n, laid: laid.map((o) => ({ ...o, p: o.p.slice(), roll: o.roll.slice(), loose: Object.assign(o.loose.map((l) => l.slice()), { leaves: o.loose.leaves, pulls: o.loose.pulls }) })) };
     const bad = new Set(Object.keys(met).flatMap((k) => k.split(" ").map((i) => laid[i].r)));
     hits.forEach((v, i) => { if (v) bad.add(laid[i].r); });
-    for (const r of bad) bends.set(r, bends.get(r) > 5 ? 5 : 0);
+    for (const r of bad) bends.set(r, bends.get(r) > 5 ? 5 : 3);
     again = laid.map((o) => o.r).filter((r) => bad.has(r)).reverse();
   }
   const of = (r) => best.laid.find((o) => o.r === r), paths = ribbons.map((r) => of(r)?.p ?? null), rolls = ribbons.map((r) => of(r)?.roll ?? null);
@@ -627,7 +642,7 @@ export function route({ fixed, moving, ribbons, front, floor, known }) {
 function settle(all, floor) {
   for (let t = 0; t < 160; t++) {
     for (const o of all) {
-      if (t % 5 === 4 && !o.pinned.size) { o.p = even(o.p, o.p.length); o.each = long(o.p) / (o.p.length - 1); }
+      if (t % 5 === 4 && !o.pinned.size) { o.p = straight(even(o.p, o.p.length), o.stiff, o.hold); o.each = long(o.p) / (o.p.length - 1); }
       const { p, hold, pinned, grids } = o, was = p.map((q) => q), n = p.length;
       // It keeps the bends it has, and loses the corners: not pulled taut, it stays loose.
       const bend = (i) => (i < 1 || i > n - 2 ? [0, 0, 0] : was[i].map((v, k) => (was[i - 1][k] + was[i + 1][k]) / 2 - v));
@@ -642,6 +657,15 @@ function settle(all, floor) {
       o.s = strands(p, o.ends, o.roll, o.loose);
     }
     if (!apart(all) && t > 20) break;
+  }
+  // And the last of it only to round what the pushes left, its points as far from each other all along.
+  for (let t = 0; t < 40; t++) {
+    for (const o of all) {
+      if (!o.pinned.size) { o.p = straight(even(o.p, o.p.length), o.stiff, o.hold); o.each = long(o.p) / (o.p.length - 1); }
+      for (let q = 0; q < 2; q++) limber(o.p, o.hold[0], o.p.length - o.hold[1], (i) => !o.pinned.has(i), o.may, o.round);
+      o.s = strands(o.p, o.ends, o.roll, o.loose);
+    }
+    apart(all);
   }
   for (const o of all) o.s = strands(o.p, o.ends, o.roll, o.loose, 40);
 }

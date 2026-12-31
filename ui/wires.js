@@ -5,7 +5,7 @@
 // The wires of a part go side by side, and apart only where they connect.
 
 import * as THREE from "three";
-import { apart, crossings, even, Grid, hang, inside, knots, long, PITCH, R, strands } from "./route.js";
+import { apart, crossings, even, Grid, hang, inside, knots, long, PITCH, strands } from "./route.js";
 import { plug } from "./plug.js";
 
 const V = (...a) => new THREE.Vector3(...a), M = () => new THREE.Matrix4();
@@ -17,6 +17,10 @@ const PLUGS = { servo: { plug: "row" }, "motor A": { out: [0, 0, -1] }, "motor B
 const PLUG = 14;
 /** The sides of a wire as it is drawn. */
 const SIDES = 12;
+/** Kode's servo and motor end in wires cut this long, mm: it goes over them, all the way, and there is no joint to see. */
+const STUB = 1.9;
+/** As thick as it is drawn, mm: a ribbon's touch each other, and none shows the stub it goes over. */
+const DRAWN = PITCH / 2;
 /** The pieces it is drawn in between two points of its way. */
 const FINE = 3;
 const ROUND = Array.from({ length: SIDES }, (_, i) => [Math.cos(i / SIDES * 2 * Math.PI), Math.sin(i / SIDES * 2 * Math.PI)]);
@@ -373,7 +377,7 @@ export class Wires {
   place(r, e = this.ends(r)) {
     r.ends = this.pins(r, e);
     r.s = strands(r.path, r.ends, r.roll, r.loose, 1);
-    const lines = r.s.lines.map(fine), { position, normal } = r.mesh.geometry.attributes, N = V(0, 0, 1), t = V(), side = V(), q = V(), places = position.array, normals = normal.array;
+    const back = r.start.long ? 0 : STUB, lines = r.s.lines.map((l) => { const f = fine(l); f[0] = f[0].map((v, k) => v - e.outA.getComponent(k) * back); return f; }), { position, normal } = r.mesh.geometry.attributes, N = V(0, 0, 1), t = V(), side = V(), q = V(), places = position.array, normals = normal.array;
     let o = 0;
     for (const l of lines) {
       for (let i = 0; i < l.length; i++) {
@@ -385,7 +389,7 @@ export class Wires {
         for (let s = 0; s < SIDES; s++, o += 3) {
           const [c, z] = ROUND[s], x = N.x * c + side.x * z, y = N.y * c + side.y * z, h = N.z * c + side.z * z;
           normals[o] = x; normals[o + 1] = y; normals[o + 2] = h;
-          places[o] = l[i][0] + x * R; places[o + 1] = l[i][1] + y * R; places[o + 2] = l[i][2] + h * R;
+          places[o] = l[i][0] + x * DRAWN; places[o + 1] = l[i][1] + y * DRAWN; places[o + 2] = l[i][2] + h * DRAWN;
         }
       }
     }
@@ -435,9 +439,6 @@ function fine(p) {
     const A = i ? p[i - 1] : ends[0], B = p[i], C = p[i + 1], D = i < n - 2 ? p[i + 2] : ends[1];
     out.push([a * A[0] + b * B[0] + c * C[0] + d * D[0], a * A[1] + b * B[1] + c * C[1] + d * D[1], a * A[2] + b * B[2] + c * C[2] + d * D[2]]);
   }
-  // A hair into what it comes out of, or a line of light is seen between the two.
-  const u = V(...out[1]).sub(V(...out[0])).normalize();
-  out[0] = V(...out[0]).addScaledVector(u, -0.15).toArray();
   return out;
 }
 

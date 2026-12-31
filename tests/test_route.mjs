@@ -125,3 +125,20 @@ test("to pins far from each other, or a row of them, each wire bends little and 
     s.lines.forEach((l, i) => assert.ok(least(l, B[i]) < 0.1, `${name}: each to its own pin`));
   }
 });
+
+test("it leaves straight out of what it comes from, and is a ribbon until it is about to go in", () => {
+  // The other end is behind it, and a wall beside it: nothing of that bends it before it is out.
+  const B = [0, 1, 2, 4].map((i) => [-40, 30 + i * 2.54, 10]), mid = [-40, 34.445, 10];
+  const r = ribbon([20, 0, 12], [1, 0, 0], mid, [0, 0, 1], { longB: 14, wires: 4 });
+  r.ends = { ...r.ends, B, longB: 14 };
+  const to = run([r], [box([-10, 6, 0], [19, 12, 40])]), [{ s }] = drawn([r], to);
+  for (const [i, l] of s.lines.entries()) {
+    const d = l[1].map((v, k) => v - l[0][k]);
+    assert.ok(d[0] / Math.hypot(...d) > 0.99, `wire ${i} sets off along ${d}`);
+  }
+  const p = to.paths[0], all = long(p), each = all / (p.length - 1);
+  for (let i = Math.ceil(12 / each); i < p.length - Math.ceil(35 / each); i++) for (let j = 1; j < 4; j++) {
+    const gap = Math.min(...s.lines[j].map((q) => Math.hypot(...q.map((v, k) => v - s.lines[j - 1][i][k]))));
+    assert.ok(gap < 1.35, `${gap} mm apart, ${Math.round(all - i * each)} mm from the pins`);
+  }
+});

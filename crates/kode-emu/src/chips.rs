@@ -46,6 +46,8 @@ pub enum Out {
     Pwm { pin: u8, at_ns: u64, period_ns: u64, high_ns: u64 },
     /// J3 has its 5 V, or no longer has them.
     FiveVolts(bool),
+    /// …and its 3.3 V, which the C5 turns off.
+    HeaderSupply(bool),
     /// The app read or wrote with one of the antennas: for [`kodedot_board::near::Held::heard`].
     Near(kodedot_board::Out),
     /// The emulated time went on to this many ns, said every [`CLOCK_NS`]
@@ -237,6 +239,11 @@ impl Handle {
     /// The speaker's amplifier, which the C5 turns on and off.
     pub fn set_amp(&self, on: bool) {
         self.shared.dot().set_amp(on);
+    }
+
+    /// J3's 3.3 V, for kode-emu's own sensors on it.
+    pub fn set_header_supply(&self, on: bool) -> io::Result<()> {
+        self.shared.with(|d| d.set_header_supply(on))
     }
 
     /// What the motion sensors measure.

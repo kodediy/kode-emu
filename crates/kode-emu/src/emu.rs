@@ -25,6 +25,7 @@ use tokio::process::Command;
 use tokio::sync::{mpsc, watch};
 
 use crate::chips;
+use crate::ir::Switch;
 
 /// The esp-emu kode-emu runs: the first with MIPI-DSI, SDMMC and a C5 as
 /// the ESP-Hosted slave. Kept in
@@ -354,12 +355,19 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
     let amp = Arc::new(Mutex::new(c5.is_none()));
     if let Some(c5) = &c5 {
         let (cosim, registers, ir, tx) = (c5.cosim.clone(), c5.registers, ir.clone(), ev_tx.clone());
-        let (amp, board) = (amp.clone(), clock.clone());
+        let (amp, board, header) = (amp.clone(), clock.clone(), ev_tx.clone());
         tokio::task::spawn_blocking(move || {
             let sink: crate::ir::Sink = Arc::new(move |frame| {
                 let _ = tx.send(chips::Out::Ir(frame));
             });
             let turn = Arc::new(move |on| {
+                let on = match on {
+                    Switch::Amp(on) => on,
+                    Switch::Header(on) => {
+                        let _ = header.send(chips::Out::HeaderSupply(on));
+                        return;
+                    }
+                };
                 let mut amp = amp.lock().unwrap_or_else(PoisonError::into_inner);
                 *amp = on;
                 if let Some(b) = board.get() {
@@ -369,7 +377,7 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
             let turned = turn.clone();
             match crate::ir::Ir::attach(&cosim, registers, sink, Box::new(move |on| turned(on))) {
                 Ok(i) => drop(ir.set(i)),
-                Err(_) => turn(true), // nobody to say how the amplifier is
+                Err(_) => turn(Switch::Amp(true)), // nobody to say how the amplifier is
             }
         });
     }

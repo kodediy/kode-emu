@@ -40,7 +40,7 @@
 //! one mutex held for a few copies at a time, and each page has a queue of
 //! its own (see [`Page`]).
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -488,6 +488,11 @@ struct State {
     j3: Vec<crate::parts::Plugged>,
     /// What J3's parts last showed, for a page that joins late.
     part_state: serde_json::Map<String, Value>,
+    /// What a hand left each part's sliders at, by part and quantity: a part
+    /// that gets its supply back is put back there.
+    part_set: BTreeMap<(String, String), String>,
+    /// Whether the C5 has J3's 3.3 V on.
+    header_supply: bool,
     /// kode-emu's own parts' pins: each level, and the PWM on it.
     outputs: HashMap<u8, Output>,
     /// The app that is running, by its name; None, kodeOS or nothing yet.
@@ -548,7 +553,7 @@ impl State {
         let leds: Vec<String> = self
             .j3
             .iter()
-            .filter(|p| p.kind.id == "led" && p.pins.values().any(|pos| crate::parts::gpio(*pos) == Some(pin)))
+            .filter(|p| p.kind.id == "led" && p.gpios().any(|g| g == pin))
             .map(|p| p.name.clone())
             .collect();
         for name in leds {
@@ -561,9 +566,7 @@ impl State {
 
     /// The servos on @pin.
     fn servos_on(&self, pin: u8) -> impl Iterator<Item = &crate::parts::Plugged> {
-        self.j3.iter().filter(move |p| {
-            crate::parts::is_servo(p) && p.pins.values().any(|pos| crate::parts::gpio(*pos) == Some(pin))
-        })
+        self.j3.iter().filter(move |p| crate::parts::is_servo(p) && p.gpios().any(|g| g == pin))
     }
 
     /// The Mac's microphone on, at the receiver's rate, or off: every page
@@ -828,6 +831,9 @@ pub struct Bridge {
     /// One change of what the board is built with (the card, J3) at a time:
     /// each restarts the Kode Dot, and a second must not land in the first's.
     rebuilding: tokio::sync::Mutex<()>,
+    /// Whether esp-emu has the parts that live off J3's 3.3 V plugged in;
+    /// held while parts go in and out.
+    j3_fed: tokio::sync::Mutex<bool>,
     /// The firmware it boots, and the ELF esp-emu reads backtraces with:
     /// a project's app's, which Run replaces (esp-emu takes it at its next
     /// launch, and uses it only while that app runs).
@@ -941,12 +947,15 @@ impl Bridge {
                 usb: None,
                 j3,
                 part_state: serde_json::Map::new(),
+                part_set: BTreeMap::new(),
+                header_supply: true,
                 outputs: HashMap::new(),
                 app: None,
                 wrong: vec![],
             }),
             powering: tokio::sync::Mutex::new(()),
             rebuilding: tokio::sync::Mutex::new(()),
+            j3_fed: tokio::sync::Mutex::new(true),
             line_watch: Mutex::new(vec![]),
             room: Default::default(),
             ble_watch: Mutex::new(vec![]),
@@ -1136,7 +1145,13 @@ impl Bridge {
             launch.firmware = flash.0.join("flash.bin");
         }
         // J3 as it is at power-on; later, set_j3 plugs parts in and out.
-        let j3 = self.lock().j3.clone();
+        let j3 = {
+            let mut st = self.lock();
+            // The C5 starts with J3's 3.3 V on.
+            st.header_supply = true;
+            st.j3.clone()
+        };
+        *self.j3_fed.lock().await = true;
         launch.outputs = crate::parts::heard(&j3);
         launch.sensed = crate::parts::sensed(&j3);
         launch.serial = crate::parts::serial(&j3);
@@ -1738,6 +1753,19 @@ impl Bridge {
                         }
                         continue;
                     }
+                    Out::HeaderSupply(on) => {
+                        let mut st = me.lock();
+                        if std::mem::replace(&mut st.header_supply, on) != on {
+                            if let Some(b) = st.running_emu().and_then(|e| e.board()) {
+                                let _ = b.set_header_supply(on);
+                            }
+                            drop(st);
+                            me.line(&format!("[kode-emu] J3: its 3.3 V are {}", if on { "on" } else { "off" }));
+                            let me = me.clone();
+                            tokio::spawn(async move { me.feed_j3().await });
+                        }
+                        continue;
+                    }
                     Out::Clock(ns) => {
                         let was = me.lock().light.settled(ns / 1_000_000);
                         was.into_iter().for_each(|w| me.cfg.journal.put(w));
@@ -2224,11 +2252,8 @@ impl Bridge {
             .j3
             .iter()
             .map(|p| {
-                let pins: serde_json::Map<String, Value> = p
-                    .pins
-                    .iter()
-                    .map(|(n, pos)| (n.clone(), json!(format!("IO{}", crate::parts::gpio(*pos).unwrap_or_default()))))
-                    .collect();
+                let pins: serde_json::Map<String, Value> =
+                    p.wires().map(|(n, g)| (n.clone(), json!(format!("IO{g}")))).collect();
                 let mut shows = st.part_state.get(&p.name).map(|s| json!(s));
                 // The driver's own guess at its motors, which knows no load: the table has them turn.
                 let turn = table["motors"].as_object().is_some_and(|m| !m.is_empty());
@@ -2455,16 +2480,34 @@ impl Bridge {
             }
             let old = std::mem::replace(&mut st.j3, parts.clone());
             st.part_state.retain(|name, _| parts.iter().any(|p| &p.name == name));
+            st.part_set.retain(|(name, _), _| parts.iter().any(|p| &p.name == name));
             let j = json!({"j3": j3_json(&st.j3)});
             st.broadcast_json(j);
             (old, st.running_emu().cloned())
         };
+        for p in &parts {
+            for (pin, g) in p.unread() {
+                self.line(&format!(
+                    "[kode-emu] J3: turned round, {}'s {pin} is on IO{g}, which has no analog input: Kode Emu puts nothing there",
+                    p.name
+                ));
+            }
+        }
         let Some(emu) = running else { return };
+        let fed = self.j3_fed.lock().await;
         let kit = match tokio::task::spawn_blocking(crate::parts::ensure_kit).await {
             Ok(Ok(k)) => Some(k),
             _ => None,
         };
-        let steps = kit.and_then(|k| crate::parts::hotplug(&old, &parts, &k));
+        let steps = kit.and_then(|k| {
+            crate::parts::hotplug(&old, &parts, &k)?;
+            let (was, is) = (crate::parts::fed(&old, *fed), crate::parts::fed(&parts, *fed));
+            let mut steps = crate::parts::swaps(&was, &is, &k)?;
+            if !*fed {
+                steps.extend(crate::parts::grounded(&parts, true));
+            }
+            Some(steps)
+        });
         let why = match steps {
             None => "kode-emu's own parts are wired as the board starts".to_string(),
             Some(steps) => {
@@ -2484,9 +2527,62 @@ impl Bridge {
                 }
             }
         };
+        drop(fed);
         self.lock().powering_off = true;
         self.line(&format!("[kode-emu] J3 changed: the Kode Dot restarts with it ({why})"));
         self.restart(&emu).await;
+    }
+
+    /// J3's 3.3 V went, or came back: what lives off them goes out of esp-emu,
+    /// or in again as if just plugged in, with its sliders where they were.
+    async fn feed_j3(&self) {
+        let mut fed = self.j3_fed.lock().await;
+        let (parts, on, emu, set) = {
+            let st = self.lock();
+            let Some(emu) = st.running_emu().cloned() else { return };
+            (st.j3.clone(), st.header_supply, emu, st.part_set.clone())
+        };
+        if *fed == on {
+            return;
+        }
+        let kit = tokio::task::spawn_blocking(crate::parts::ensure_kit).await;
+        let steps = kit.ok().and_then(Result::ok).and_then(|kit| {
+            crate::parts::swaps(&crate::parts::fed(&parts, *fed), &crate::parts::fed(&parts, on), &kit)
+        });
+        let Some(mut steps) = steps else {
+            return self.line("[kode-emu] J3: Kode Emu could not take their supply from its parts");
+        };
+        steps.extend(crate::parts::grounded(&parts, !on));
+        if on {
+            let back = |name: &str| parts.iter().any(|p| p.name == name && crate::parts::on_3v3(p));
+            steps.extend(set.iter().filter(|((n, _), _)| back(n)).map(|((n, _), i)| format!("part {n} input {i}")));
+        }
+        for step in &steps {
+            if let Err(e) = emu.control(step, PART_WAIT).await {
+                self.line(&format!("[kode-emu] J3: {step}: {e}"));
+            }
+        }
+        *fed = on;
+        if !on {
+            let mut st = self.lock();
+            for p in parts.iter().filter(|p| crate::parts::on_3v3(p) && p.kind.module.is_some()) {
+                st.part_state.insert(p.name.clone(), json!({}));
+                st.broadcast_json(json!({"part_state": {p.name.clone(): {}}}));
+                if p.kind.controls.contains(&crate::parts::Control::Screen) {
+                    let dark = "00".repeat(128 * 64 / 8);
+                    st.broadcast_json(json!({"part_render": {"name": p.name, "hex": dark}}));
+                }
+            }
+        }
+    }
+
+    /// The module on J3 the other way round, or back, with all that is on it.
+    async fn turn_j3(self: &Arc<Self>, turned: bool) {
+        let mut j3 = j3_json(&self.lock().j3);
+        for p in j3.as_array_mut().into_iter().flatten() {
+            p["turned"] = json!(turned);
+        }
+        self.set_j3(&j3).await;
     }
 
     /// Run: the project's app built again, as its files now are, and the
@@ -2779,6 +2875,16 @@ impl Bridge {
         // esp-emu has it with no hyphens: servo-door is servo_door.
         let name = name.replace('-', "_");
         self.note("part", json!({"part": name, "input": input}));
+        let fed = self.j3_fed.lock().await;
+        {
+            let mut st = self.lock();
+            if let Some((quantity, _)) = input.strip_prefix("set:").and_then(|s| s.split_once('=')) {
+                st.part_set.insert((name.clone(), quantity.to_string()), input.to_string());
+            }
+            if !*fed && st.j3.iter().any(|p| p.name == name && crate::parts::on_3v3(p)) {
+                return Ok(()); // it has no supply: it is there when it comes back
+            }
+        }
         emu.control(&format!("part {name} input {input}"), PART_WAIT).await.map(|_| ()).map_err(|e| e.to_string())
     }
 
@@ -2796,7 +2902,10 @@ impl Bridge {
                     if !st.emu.as_ref().is_some_and(|e| Arc::ptr_eq(e, &emu)) {
                         return;
                     }
-                    st.j3.iter().filter(|p| p.kind.module.is_some()).cloned().collect()
+                    let there = |p: &&crate::parts::Plugged| {
+                        p.kind.module.is_some() && (st.header_supply || !crate::parts::on_3v3(p))
+                    };
+                    st.j3.iter().filter(there).cloned().collect()
                 };
                 for p in &parts {
                     if let Ok(a) = emu.control(&format!("part {} state", p.name), PART_WAIT).await {
@@ -2824,6 +2933,9 @@ impl Bridge {
     pub async fn from_page_json(self: &Arc<Self>, j: &Value) {
         if let Some(asked) = j.get("j3") {
             self.set_j3(asked).await;
+        }
+        if let Some(turned) = j.get("turned").and_then(Value::as_bool) {
+            self.turn_j3(turned).await;
         }
         if let Some(p) = j.get("part") {
             let s = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or("").to_string();

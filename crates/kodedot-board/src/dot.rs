@@ -11,6 +11,8 @@
 //! up in [`Dot::take_sends`], and what someone outside sees or hears in
 //! [`Dot::take_outs`]. Whoever carries the bus drains both after each call.
 
+use std::collections::BTreeMap;
+
 use cosim::{en_drive, gpio_drive, i2c_reply, i2s_in, register, Claim, Message, Payload};
 use kodedot_chips::{Battery, Board, Event, Motion, Move, Power, BTN_BOT, BTN_LEFT, PIN_BUTTON_TOP, PIN_IOEXP_INT};
 
@@ -93,6 +95,9 @@ pub struct Dot {
     outs: u64,
     /// The pins the caller's own sensors put a voltage on ([`Dot::plug`]).
     analog: Vec<u8>,
+    /// …and what each gives, in mV; with no 3.3 V on J3, none does.
+    gives: BTreeMap<u8, u32>,
+    header_supply: bool,
     /// The distance sensor on J3, by its SCL and SDA.
     tof: Option<((u8, u8), Vl53l1x)>,
     five_volts: bool,
@@ -117,6 +122,8 @@ impl Dot {
             nfc: Nfc::default(),
             outs: outputs.iter().fold(0, |m, p| m | (1u64 << p)),
             analog: vec![],
+            gives: BTreeMap::new(),
+            header_supply: true,
             tof: None,
             five_volts: true,
             both: None,
@@ -135,7 +142,28 @@ impl Dot {
 
     /// What a sensor of [`Dot::plug`] gives, in mV.
     pub fn set_analog(&mut self, pin: u8, mv: u32) {
-        self.sends.push(cosim::analog_drive(self.now_ns, pin, mv));
+        self.gives.insert(pin, mv);
+        if self.header_supply {
+            self.sends.push(cosim::analog_drive(self.now_ns, pin, mv));
+        }
+    }
+
+    /// J3's 3.3 V, which feed the sensors of [`Dot::plug`]: without them they
+    /// give nothing, and with them again they start from the beginning.
+    pub fn set_header_supply(&mut self, on: bool) {
+        if std::mem::replace(&mut self.header_supply, on) == on {
+            return;
+        }
+        for pin in &self.analog {
+            // One that has seen nothing yet gives nothing when it is back either.
+            let mv = if on { self.gives.get(pin).copied() } else { Some(0) };
+            self.sends.extend(mv.map(|mv| cosim::analog_drive(self.now_ns, *pin, mv)));
+        }
+        if let Some((_, t)) = &mut self.tof {
+            let sees = t.sees;
+            *t = Vl53l1x::default();
+            t.sees = sees;
+        }
     }
 
     /// What the distance sensor has in front, in mm.
@@ -239,7 +267,12 @@ impl Dot {
         self.nfc.advance(now, before);
         match m.payload {
             Payload::I2c(t) if t.addr == tof::ADDR && self.tof.is_some() => {
-                let read = self.tof.as_mut().map(|(_, s)| s.i2c(before + now, &t.write, t.read_len, t.continues));
+                let on = self.header_supply;
+                let read = self
+                    .tof
+                    .as_mut()
+                    .filter(|_| on)
+                    .map(|(_, s)| s.i2c(before + now, &t.write, t.read_len, t.continues));
                 self.sends.push(i2c_reply(t.id, read.as_deref()));
             }
             Payload::I2c(t) => {
@@ -545,6 +578,33 @@ mod tests {
         assert!(d.take_sends().contains(&i2c_reply(7, expected.as_deref())));
         d.handle(msg(6, Payload::ChipReset { pin_levels: 0 }));
         assert!(d.take_outs().contains(&Out::Reset));
+    }
+
+    #[test]
+    fn j3_s_sensors_go_with_its_3_3_v() {
+        let mut d = Dot::new(&[]);
+        d.plug(&[16], Some((8, 9)));
+        d.set_analog(16, 1200);
+        let id = |d: &mut Dot| {
+            let ask = cosim::I2cRequest {
+                id: 7,
+                bus: 0,
+                addr: tof::ADDR,
+                write: vec![1, 0x0F],
+                read_len: 2,
+                continues: false,
+            };
+            d.handle(msg(5, Payload::I2c(ask)));
+            d.take_sends()
+        };
+        let there = id(&mut d);
+        d.set_header_supply(false);
+        d.set_analog(16, 900);
+        assert_eq!(d.take_sends(), [cosim::analog_drive(5, 16, 0)]);
+        assert_eq!(id(&mut d), [i2c_reply(7, None)]);
+        d.set_header_supply(true);
+        assert_eq!(d.take_sends(), [cosim::analog_drive(5, 16, 900)], "what it sees now");
+        assert!(there.contains(&id(&mut d)[0]), "and the laser answers as at first");
     }
 
     #[test]

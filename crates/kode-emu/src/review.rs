@@ -468,9 +468,9 @@ fn spin(from: [f64; 3], to: [f64; 3], dt: f64) -> [f64; 3] {
     let mut w = [0.0; 3];
     for v in world {
         let (a, b) = (in_its_axes(v, from), in_its_axes(v, to));
-        for i in 0..3 {
+        for (i, w) in w.iter_mut().enumerate() {
             let (j, k) = ((i + 1) % 3, (i + 2) % 3);
-            w[i] -= (a[j] * b[k] - a[k] * b[j]) / 2.0;
+            *w -= (a[j] * b[k] - a[k] * b[j]) / 2.0;
         }
     }
     w.map(|v| (v / dt).to_degrees())

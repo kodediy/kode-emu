@@ -20,9 +20,9 @@
 //! - Its other registers: they read 0 and take nothing.
 //!
 //! The magnets (the speaker's and the back connector's) and the noise are those
-//! of a real Kode Dot (tools/motion_bench). Another one's magnets add something
-//! else, which nobody has measured. The iron around it bent the field by less
-//! than 2 %, and the vibration motor did not move it: neither is here.
+//! of a real Kode Dot (tools/motion_bench); another one has others. The iron
+//! round it bent the field by less than 2 %, and the vibration motor did not
+//! move it: neither is here.
 //!
 //! It has no offset that set and reset would take away.
 

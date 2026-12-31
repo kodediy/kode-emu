@@ -103,21 +103,16 @@ void hits(i2c_master_dev_handle_t aw)
             hit(aw, HIT("now", 235, 5.64f, 0, PCT, 0, from));
         }
     }
-    /* The hits: how hard and how short, and how much stop each one wants. */
-    static const float on[] = {1, 2, 3, 4, 6, 8, 12, 16}, stop[] = {0, 0.5f, 0.7f, 0.85f, 1, 1.15f};
+    /* How hard, how short, and how much stop each wants: alone, and with the chip's own brake after it for what is
+     * left. The reference again and again, because the table's hold on the Kode Dot changes. */
+    static const float on[] = {2, 3, 4, 5, 6, 8}, stop[] = {0, 0.3f, 0.4f, 0.5f, 0.6f};
     for (int again = 0; again < 3; again++)
-        for (int o = 0; o < 8; o++)
-            for (int s = 0; s < 6; s++) hit(aw, HIT("grid", 240, on[o], on[o] * stop[s], PCT, 20, -8));
-    /* The chip's own brake, as it comes from a reset and with one thing changed at a time. */
-    static const uint8_t own[][4] = {{8, 4, 8, 0x6A}, {8, 4, 8, 0x5A}, {8, 4, 8, 0x4A}, {4, 4, 8, 0x5A}, {15, 4, 8, 0x5A},
-                                     {8, 2, 8, 0x5A}, {8, 5, 8, 0x5A}, {8, 6, 8, 0x5A}, {15, 6, 8, 0x5A}, {8, 7, 8, 0x5A},
-                                     {8, 4, 20, 0x5A}, {8, 6, 20, 0x5A}};
-    for (int again = 0; again < 3; again++)
-        for (int o = 2; o <= 8; o += 2)
-            for (int i = 0; i < 12; i++)
-                hit(aw, &(hit_t){"own", 240, o, 0, PCT, 0, -8, own[i][0], own[i][1], own[i][2], own[i][3]});
-    /* Does the exact frequency matter? */
-    for (int again = 0; again < 3; again++)
-        for (int hz = 225; hz <= 255; hz += 5)
-            for (int o = 4; o <= 8; o += 4) hit(aw, HIT("tune", hz, o, o * 0.85f, PCT, 20, -8));
+        for (int o = 0; o < 6; o++) {
+            hit(aw, HIT("now", 235, 5.64f, 0, PCT, 0, -8));
+            for (int s = 0; s < 5; s++) {
+                hit(aw, HIT("grid", 240, on[o], on[o] * stop[s], PCT, 20, -8));
+                if (s) hit(aw, HIT("grid", 248, on[o], on[o] * stop[s], PCT, 20, -8));
+                hit(aw, &(hit_t){"own", 240, on[o], on[o] * stop[s], PCT, 0, -8, 8, 6, 8, 0x5A});
+            }
+        }
 }

@@ -52,4 +52,4 @@ if __name__ == "__main__":
         spread = max(max(g[0]) for g in got) - min(max(g[0]) for g in got)
         first = max(0, round(-ear))
         print(f"{key} | n {len(got)} peak {max(env):6.1f} +-{spread / 2:4.1f} mg  25% {q}{'+' * qe} ms  10% {t}{'+' * te} ms  "
-              f"left {left}  braked to {got[0][3]:.0f} | {' '.join(f'{e:.0f}' for e in env[first::4])}")
+              f"left {left}  braked to {got[0][3]:.0f} | {' '.join(f'{e:.0f}' for e in env[first:first + 80:4])}")

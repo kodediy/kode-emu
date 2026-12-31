@@ -141,4 +141,12 @@ pub trait Chip {
     fn write(&mut self, ctx: &mut Ctx, reg: u8, v: &[u8]) -> bool;
     /// Read `v.len()` bytes from `reg` on.
     fn read(&mut self, ctx: &mut Ctx, reg: u8, v: &mut [u8]) -> bool;
+    /// Whether it acknowledges its address now.
+    fn answers(&mut self, _ctx: &mut Ctx) -> bool {
+        true
+    }
+    /// The register it is left at after `len` bytes read from `reg` on.
+    fn next(&self, reg: u8, len: usize) -> u8 {
+        reg.wrapping_add(len as u8)
+    }
 }

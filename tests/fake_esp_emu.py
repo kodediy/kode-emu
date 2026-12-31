@@ -28,7 +28,7 @@ format (48 kHz, 2 slots, 16 bits) and N frames of 1000 left, -1 right;
 every 10 ms; "i2sstat" prints "i2s_in frames F peak P", what the chips fed
 the receiver and its left slot's loudest sample. Every boot with the chips
 attached tells them of the reset (ChipReset), and paints the panel over DSI:
-its format, sleep out and display on, and a white 2x2 square at (0,0).
+its window, sleep out, display on, its format, and a white 2x2 square at (0,0).
 --control-tcp answers "ping" and "reset" with "ok"; a reset prints
 "fake: reset" and boots kodeOS again, as the board does. Its
 "read-region OFFSET LENGTH FILE" reads the flash's partition table (the
@@ -132,7 +132,7 @@ async def main() -> int:
             print("I (700) kcli console up", flush=True)
         if chips["writer"] is None:
             return
-        to_chips(ld(9, b""))                                   # ChipReset
+        to_chips(ld(9, vf(1, (1 << 55) - 1)))                  # ChipReset, every pin released
         paint()
         await chips["writer"].drain()
 
@@ -236,11 +236,15 @@ async def main() -> int:
         return out
 
     def paint():
-        """The panel over DSI: its format (410x502 RGB565), sleep out, display
-        on, and two rows whose first two pixels are white."""
+        """The panel's supply (the expander's P7), and over DSI its window on
+        the glass, sleep out, display on, its format (410x502 RGB565) and two
+        rows whose first two pixels are white."""
+        now = int(loop.time() * 1e9)
+        to_chips(vf(1, now) + ld(7, ld(2, vf(2, 0x20) + ld(3, b"\x03\x7f"))))
         to_chips(ld(36, ld(2, vf(1, 1) + vf(2, 410) + vf(3, 502) + vf(4, 1))))
-        for dcs in (0x11, 0x29):
-            to_chips(ld(36, ld(1, vf(1, 0x05) + ld(2, bytes([dcs, 0])))))
+        for ms, dt, dcs in ((0, 0x39, (0x2A, 0, 22, 1, 0xAF)), (0, 0x39, (0x2B, 0, 0, 1, 0xF5)),
+                            (0, 0x05, (0x11, 0)), (20, 0x05, (0x29, 0))):
+            to_chips(vf(1, now + ms * 1_000_000) + ld(36, ld(1, vf(1, dt) + ld(2, bytes(dcs)))))
         rows = bytearray(410 * 2 * 2)
         for y in range(2):
             rows[y * 820:y * 820 + 4] = b"\xff\xff\xff\xff"

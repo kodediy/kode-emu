@@ -205,8 +205,9 @@ async def test_the_page_s_buttons_and_finger_reach_the_board_s_chips(sim):
     await a.send_str(json.dumps({"console_in": "i2c 20 00 1"}))
     await next_json(a, lambda j: j.get("console") == "i2c 20 00: fb")          # P2, PAD_LEFT, low
     await a.send_bytes(kd.encode(kd.TOUCH, struct.pack("<BHH", 1, 300, 401)))
+    await asyncio.sleep(0.05)                                                  # it looks every 10 ms
     await a.send_str(json.dumps({"console_in": "i2c 15 01 6"}))
-    await next_json(a, lambda j: j.get("console") == "i2c 15 01: 0001812c0191")
+    await next_json(a, lambda j: j.get("console") == "i2c 15 01: 0001012c0191")          # its first report
     await close(a)
 
 

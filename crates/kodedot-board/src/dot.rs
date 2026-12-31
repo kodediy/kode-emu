@@ -11,8 +11,8 @@
 //! up in [`Dot::take_sends`], and what someone outside sees or hears in
 //! [`Dot::take_outs`]. Whoever carries the bus drains both after each call.
 
-use cosim::{gpio_drive, i2c_reply, i2s_in, register, Claim, Message, Payload};
-use kodedot_chips::{Board, Event, Motion, PIN_BUTTON_TOP, PIN_IOEXP_INT};
+use cosim::{en_drive, gpio_drive, i2c_reply, i2s_in, register, Claim, Message, Payload};
+use kodedot_chips::{Board, Event, Motion, BTN_BOT, BTN_LEFT, PIN_BUTTON_TOP, PIN_IOEXP_INT};
 
 use crate::audio::Codec;
 use crate::nfc::{self, St25r3916, Tag};
@@ -29,10 +29,15 @@ pub const PIN_NFC_IRQ: u8 = 29;
 /// one the P4 sends on, and ASDOUT, the one it reads.
 pub const PIN_I2S_DOUT: u8 = 38;
 pub const PIN_I2S_DIN: u8 = 33;
+/// The reset of the screen's panel and of its touch, active low (kbsp_pins.h).
+pub const PIN_SCREEN_RESET: u8 = 7;
 /// The USB-C port's controller, as esp-emu numbers the P4's USB-OTG ports:
 /// 0 high speed, 1 full speed. kode-sdk's TinyUSB runs on the full-speed one
 /// (TINYUSB_PORT_FULL_SPEED_0).
 pub const USB_PORT: u8 = 1;
+
+/// Back and Left held this long pull the P4's EN low (U12), whatever it runs.
+const RESTART_US: u64 = 1_000_000;
 
 /// What the board does that someone outside it sees or hears.
 #[derive(Clone, Debug, PartialEq)]
@@ -75,6 +80,10 @@ pub struct Dot {
     /// The distance sensor on J3, by its SCL and SDA.
     tof: Option<((u8, u8), Vl53l1x)>,
     five_volts: bool,
+    /// Since when Back and Left are held together, and whether they hold the
+    /// P4 in reset by now.
+    both: Option<u64>,
+    en_low: bool,
     sends: Vec<Vec<u8>>,
     seen: Vec<Out>,
 }
@@ -96,6 +105,8 @@ impl Dot {
             analog: vec![],
             tof: None,
             five_volts: true,
+            both: None,
+            en_low: false,
             sends: vec![],
             seen: vec![],
         }
@@ -124,8 +135,9 @@ impl Dot {
     pub fn claims(&mut self) -> Vec<Claim> {
         let mut claims = vec![Claim::Gpio {
             drive: (1 << PIN_IOEXP_INT) | (1 << PIN_BUTTON_TOP) | (1 << PIN_NFC_IRQ),
-            // The NFC reader's chip select: where each of its accesses begins and ends.
-            watch: 1 << nfc::PIN_CS,
+            // The NFC reader's chip select: where each of its accesses begins and
+            // ends; and the screen's reset.
+            watch: (1 << nfc::PIN_CS) | (1 << PIN_SCREEN_RESET),
             // In runs: a motor's PWM is 40 000 of them a second.
             edge: self.outs,
             // The 125 kHz front end's carrier: whether its field is on.
@@ -140,6 +152,7 @@ impl Dot {
         claims.extend(self.tof.iter().map(|((scl, sda), _)| Claim::I2c { addr: tof::ADDR, scl: *scl, sda: *sda }));
         claims.push(Claim::I2s { dout: Some(PIN_I2S_DOUT), din: Some(PIN_I2S_DIN) });
         claims.push(Claim::Dsi { vc: 0 });
+        claims.push(Claim::En);
         // The computer on the Kode Dot's USB-C port: the P4's full-speed
         // USB-OTG, its port 1 (esp-emu's own host is off it).
         claims.push(Claim::UsbHost { port: USB_PORT });
@@ -183,10 +196,18 @@ impl Dot {
                 e => self.seen.push(Out::Chip(e)),
             }
         }
+        self.panel.set_power(self.board.screen_power());
+        self.seen.extend(self.panel.take_odd().into_iter().map(Out::Chip));
+        self.seen.extend(self.panel.take_shown().into_iter().map(Out::Screen));
         if self.board.five_volts() != self.five_volts {
             self.five_volts = !self.five_volts;
             self.seen.push(Out::FiveVolts(self.five_volts));
         }
+    }
+
+    fn set_screen_reset(&mut self, held: bool) {
+        self.board.set_screen_reset(held);
+        self.panel.set_reset(held, self.board.now_us());
     }
 
     /// One message from the emulator.
@@ -194,6 +215,11 @@ impl Dot {
         let now = m.sim_time_ns;
         self.now_ns = now;
         self.board.set_now_us(now / 1000);
+        self.panel.tick(self.board.now_us());
+        if !self.en_low && self.both.is_some_and(|since| self.board.now_us() - since >= RESTART_US) {
+            self.en_low = true;
+            self.sends.push(en_drive(now, false));
+        }
         match m.payload {
             Payload::I2c(t) if t.addr == tof::ADDR && self.tof.is_some() => {
                 let read = self.tof.as_mut().map(|(_, s)| s.i2c(now, &t.write, t.read_len, t.continues));
@@ -205,17 +231,17 @@ impl Dot {
             }
             // The board did not reset, nor do its chips; the codec's
             // queues belong to the old timeline.
-            // The panel did not reset either: it keeps its picture, and
-            // whether it is lit, as kodeOS's restart relies on.
-            Payload::ChipReset { .. } => {
+            // The panel did not reset either, unless its line went with the
+            // P4's pins: it keeps its picture, and whether it is lit, as
+            // kodeOS's restart relies on.
+            Payload::ChipReset { pin_levels } => {
                 self.codec.reset(now);
+                self.panel.link_reset();
+                self.set_screen_reset(pin_levels >> PIN_SCREEN_RESET & 1 == 0);
                 self.seen.push(Out::Reset);
             }
-            Payload::Dsi(e) => {
-                if let Some(s) = self.panel.event(e) {
-                    self.seen.push(Out::Screen(s));
-                }
-            }
+            Payload::Dsi(e) => self.panel.event(e, self.board.now_us()),
+            Payload::Level { pin: PIN_SCREEN_RESET, level } => self.set_screen_reset(!level),
             p @ (Payload::UsbLink { .. } | Payload::UsbResult { .. }) => self.seen.push(Out::Usb(p)),
             Payload::Level { pin: nfc::PIN_CS, level } => self.nfc.select(!level),
             Payload::Spi(r) => {
@@ -268,6 +294,14 @@ impl Dot {
 
     pub fn set_buttons(&mut self, mask: u8) {
         self.board.set_buttons(mask);
+        if mask & BTN_BOT == 0 || mask & BTN_LEFT == 0 {
+            self.both = None;
+            if std::mem::take(&mut self.en_low) {
+                self.sends.push(en_drive(self.now_ns, true));
+            }
+        } else if self.both.is_none() {
+            self.both = Some(self.board.now_us());
+        }
         self.flush();
     }
 
@@ -369,5 +403,59 @@ mod tests {
         d.handle(msg(1, Payload::Level { pin: 11, level: true }));
         d.handle(msg(2, Payload::Level { pin: 12, level: true }));
         assert_eq!(d.take_outs(), vec![Out::Pin { pin: 11, level: true }]);
+    }
+
+    #[test]
+    fn back_and_left_held_for_a_second_restart_the_p4() {
+        let mut d = Dot::new(&[]);
+        let mut at = |ms: u64, mask: Option<u8>| {
+            d.handle(msg(ms * 1_000_000, Payload::Clock));
+            if let Some(m) = mask {
+                d.set_buttons(m);
+            }
+            let sends = d.take_sends();
+            let ns = ms * 1_000_000;
+            [sends.contains(&en_drive(ns, false)), sends.contains(&en_drive(ns, true))]
+        };
+        assert_eq!(at(1, Some(BTN_BOT | BTN_LEFT)), [false, false]);
+        assert_eq!(at(900, Some(BTN_LEFT)), [false, false]);
+        assert_eq!(at(1100, Some(BTN_BOT | BTN_LEFT)), [false, false]);
+        assert_eq!(at(2099, None), [false, false]);
+        assert_eq!(at(2100, None), [true, false]);
+        assert_eq!(at(2101, Some(BTN_BOT)), [false, true]);
+    }
+
+    #[test]
+    fn the_screen_has_its_supply_from_the_expander_and_its_reset_from_gpio7() {
+        let mut d = Dot::new(&[]);
+        let write = |d: &mut Dot, t: u64, addr: u8, write: Vec<u8>| {
+            d.handle(msg(
+                t,
+                Payload::I2c(cosim::I2cRequest { id: t, bus: 0, addr, write, read_len: 0, continues: false }),
+            ))
+        };
+        let dcs = |d: &mut Dot, ms: u64, data: &[u8]| {
+            let dt = if data.len() > 1 { 0x15 } else { 0x05 };
+            d.handle(msg(ms * 1_000_000, Payload::Dsi(cosim::Dsi::Command { dt, data: data.to_vec() })));
+        };
+        let lit = |d: &mut Dot| {
+            d.take_outs().into_iter().rev().find_map(|o| match o {
+                Out::Screen(Shown::Panel(p)) => Some(p),
+                _ => None,
+            })
+        };
+        write(&mut d, 1, 0x20, vec![0x03, 0x7F]); // P7 an output, high
+        dcs(&mut d, 150, &[0x11]);
+        dcs(&mut d, 210, &[0x51, 0xFF]);
+        dcs(&mut d, 211, &[0x29]);
+        assert_eq!(lit(&mut d), Some([1, 100]));
+        // The P4 restarts: the panel stays as it was.
+        d.handle(msg(0, Payload::ChipReset { pin_levels: !0 }));
+        d.handle(msg(1_000_000, Payload::Clock));
+        assert_eq!(lit(&mut d), None);
+        d.handle(msg(2_000_000, Payload::Level { pin: PIN_SCREEN_RESET, level: false }));
+        d.handle(msg(3_000_000, Payload::Clock));
+        assert_eq!(lit(&mut d), Some([0, 0]));
+        assert_eq!(d.board.i2c(0x15, &[], 0, false), None, "the touch is in reset too");
     }
 }

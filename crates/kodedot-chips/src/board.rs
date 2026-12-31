@@ -25,6 +25,8 @@ pub struct Board {
     pointer: [u8; 128],
     /// The codec's gain as last raised.
     gain: i32,
+    /// The time that went by before the P4's last reset.
+    before_us: u64,
 }
 
 impl Default for Board {
@@ -49,6 +51,7 @@ impl Board {
             qmc5883p: Qmc5883p::default(),
             pointer: [0; 128],
             gain: 0,
+            before_us: 0,
         };
         b.reset();
         b
@@ -92,6 +95,9 @@ impl Board {
         let ptr = self.pointer[addr as usize & 0x7F];
         let chip = self.chips().into_iter().find(|c| c.addr() == addr);
         let out = chip.and_then(|chip| {
+            if !chip.answers(&mut ctx) {
+                return None;
+            }
             if write.is_empty() && read_len == 0 {
                 return Some((ptr, vec![])); // a probe
             }
@@ -103,9 +109,10 @@ impl Board {
                 return chip.write(&mut ctx, reg, &write[1..]).then(|| (reg, vec![]));
             }
             let mut v = vec![0; read_len];
-            chip.read(&mut ctx, reg, &mut v).then(|| (reg.wrapping_add(read_len as u8), v))
+            chip.read(&mut ctx, reg, &mut v).then(|| (chip.next(reg, read_len), v))
         });
         self.ctx = ctx;
+        self.screen_wires();
         let gain = self.es8311.out_gain_q8();
         if gain != self.gain {
             self.gain = gain;
@@ -124,10 +131,30 @@ impl Board {
         self.ctx.events.push(Event::Pin { pin: crate::PIN_BUTTON_TOP, level: mask & crate::BTN_TOP == 0 });
     }
 
-    /// A finger on the glass, or none: the touch frame and its IRQ on P6.
+    /// A finger on the glass, or none: the controller finds it as it scans.
     pub fn set_touch(&mut self, pressed: bool, x: u16, y: u16) {
-        self.cst820.set_touch(pressed, x, y);
-        self.tca6408a.set_touch_irq(&mut self.ctx, pressed);
+        self.cst820.set_touch(&mut self.ctx, pressed, x, y);
+        self.screen_wires();
+    }
+
+    /// The reset line of the screen and its touch (GPIO7), held low or not.
+    pub fn set_screen_reset(&mut self, held: bool) {
+        self.cst820.set_reset(&mut self.ctx, held);
+        self.screen_wires();
+    }
+
+    /// The panel has its supply (VCI_EN), from the expander's P7.
+    pub fn screen_power(&self) -> bool {
+        self.tca6408a.screen_power()
+    }
+
+    /// The wire between the expander's P6 and the touch's INT.
+    fn screen_wires(&mut self) {
+        if self.tca6408a.pulls_touch_irq() {
+            self.cst820.int_pulled(&mut self.ctx);
+        }
+        let irq = self.cst820.irq(&self.ctx);
+        self.tca6408a.set_touch_irq(&mut self.ctx, irq);
     }
 
     pub fn set_battery(&mut self, percent: u8, usb: bool) {
@@ -144,11 +171,17 @@ impl Board {
         self.ctx.motion = motion;
     }
 
-    /// The emulated time, which the haptic FIFO drains against and the LED
-    /// blinks by.
+    /// The emulated time, which the haptic FIFO drains against, the LED
+    /// blinks by and the touch scans by. It counts from the P4's last reset;
+    /// the chips' goes on, since they did not reset.
     pub fn set_now_us(&mut self, us: u64) {
-        self.ctx.now_us = us;
+        if self.before_us + us < self.ctx.now_us {
+            self.before_us = self.ctx.now_us;
+        }
+        self.ctx.now_us = self.before_us + us;
         self.ktd2026.tick(&mut self.ctx);
+        self.cst820.tick(&mut self.ctx);
+        self.screen_wires();
     }
 
     pub fn now_us(&self) -> u64 {

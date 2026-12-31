@@ -15,6 +15,14 @@ change how kode-emu is used, and says so here.
   {"below": 10}}}`), a review's verdict has it, and so have `look` and
   `kode-emu log --is led`. The LED also stays as it is when the Kode Dot
   restarts, since its driver has no reset line.
+- **The screen, the touch and the buttons are their data sheets too** (CO5300,
+  CST820 and TCA6408A). The screen has its own memory and window, so writing
+  into it without video works, and one set up wrong looks as wrong as on the
+  Kode Dot; it is dark until the expander's P7 gives it its supply, and GPIO7
+  resets it, and the touch. The touch tells gestures, sleeps and answers after
+  its reset as the real one. What an app asks that the real chip would not do is
+  said in `look` and in a review. Back and Left held for a second restart the
+  Kode Dot, whatever it runs.
 - **The bar at the bottom has only the places**: the table, the board, the code and the
   library. The rest is where it belongs: the project's name, at the top left
   beside Kode's logo, opens another one or a recent one; your Kode Dot and the account are at the

@@ -32,6 +32,8 @@
 //! - An edge of CONT's wave is a quarter of a wave of EDGE_FRE.
 //! - TRACK_MARGIN and WAIT_NUM change nothing.
 //! - How hard it brakes: in proportion to the vibration left, BRK_GAIN and D2S_GAIN.
+//!   How much was measured on a real Kode Dot, at the one pair of gains kode-sdk uses.
+//! - GLB_STATE is 12 while it brakes: the sheet says 11, and the real chip reads 12.
 //! - The motor's voltage back is not taken off its current, which is the most it can be.
 
 use std::collections::VecDeque;
@@ -115,7 +117,7 @@ const NOT_ON: &str = "samples were written to register 0x32 while it was not pla
 const FULL: &str = "more samples were written than its FIFO has room for, and some are lost: look at FF_AFS (register 0x01, bit 3) before each burst";
 const LOCKED: &str = "its memory or its measurements were used without EN_RAMINIT (register 0x45, bit 2): set it first";
 const NO_WAVE: &str = "a wave was asked for that is not in its memory";
-const STEADY: &str = "it holds the motor with a steady voltage: that only heats it, by its data sheet, since it moves with a wave of 235 Hz";
+const STEADY: &str = "it holds the motor with a steady voltage: that only heats it, by its data sheet, since it moves with a wave at its pitch, some 240 Hz";
 
 /// Where a wave of the memory is.
 #[derive(Clone, Copy)]
@@ -281,7 +283,7 @@ impl Aw86233 {
             Play::Cont { .. } => 6,
             Play::Ram { .. } => 7,
             Play::Rtp { .. } => 8,
-            Play::Brake { .. } => 11,
+            Play::Brake { .. } => 12,
         }
     }
 
@@ -354,7 +356,7 @@ impl Aw86233 {
 
     /// The voltage of the next half wave of the brake.
     fn brakes(&self, ctx: &Ctx) -> f64 {
-        let back = 0.1 * self.motor.g() * (self.reg[BRK_GAIN] & 15) as f64 * self.d2s_gain();
+        let back = 0.024 * self.motor.g() * (self.reg[BRK_GAIN] & 15) as f64 * self.d2s_gain();
         -self.motor.bemf().signum() * back.min(Self::vdd(ctx))
     }
 

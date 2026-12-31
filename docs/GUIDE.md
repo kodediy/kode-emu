@@ -740,7 +740,7 @@ What is not in the data sheets, and so is not modelled or is a guess:
 
 The AW86233 is modelled whole, by its data sheet (Awinic, AW8623X V1.4), for
 kode-sdk, another library or an app that writes its registers. Behind it is
-the motor, an LD0832BC, by its maker's (Leader) specification: 235 Hz, 21 ohm, 1.8 V rms rated and 1.9 at most,
+the motor, an LD0832BC, by its maker's (Leader) specification: 21 ohm, 1.8 V rms rated and 1.9 at most,
 and 1 g rms there on a 100 g jig, the least that a good one gives.
 
 A full scale sample at a gain of 128 is the whole supply, some 4 V of peak, so
@@ -748,13 +748,16 @@ A full scale sample at a gain of 128 is the whole supply, some 4 V of peak, so
 gives it. It is not in `wrong`, since a short push over the rating is how these
 motors are often started; how long one stands it is not in its specification.
 
+How fast the motor starts and stops, its pitch (240 Hz) and the chip's brake are
+measured on a real Kode Dot with its accelerometer (`tools/haptic_bench`). A short
+pulse here follows the real one within some 6 % of its peak, braked or not, so
+a vibration can be drawn here and then felt once on the real one.
+
 What is not in the data sheets, and so is a guess or is not modelled:
 
-- How fast the motor starts and stops. The specification only has limits, and
-  here it takes the slowest start it allows: half the vibration in 50 ms. So a
-  click of 12 ms is weaker here than on a motor that is quicker than that.
 - How much the Kode Dot itself shakes in a hand: the g are those of the jig.
-- How hard the chip brakes the motor for each of its gains.
+- How hard the chip brakes the motor at other gains than those kode-sdk sets.
+- The tail that a long vibration leaves, which on the real one dies slower.
 - What the motor gives back is not taken off its current, which is the most it can be.
 - Its trigger and PWM pins are not modelled, since nothing on the board uses them.
 

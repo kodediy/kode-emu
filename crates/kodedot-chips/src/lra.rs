@@ -1,24 +1,26 @@
 //! The vibration motor on the haptic driver's output: a Leader LD0832BC, a
 //! linear resonant actuator, which is a mass on a spring pushed by a coil.
 //!
-//! Its maker's specification gives 235 Hz, 21 ohm, 1.8 Vrms rated and 1.9 at
-//! most, and 1.0 Grms at the rated voltage on a 100 g jig, as the least a good one does.
-//! It gives the time to rise to half the vibration only as a limit, 50 ms, and
-//! to fall to half as 80: here it takes those 50 ms both ways, the slowest it allows,
-//! which is also what goes with how narrow its response is.
+//! Its maker's specification gives 21 ohm, 1.8 Vrms rated and 1.9 at most, and
+//! 1.0 Grms at the rated voltage on a 100 g jig, as the least a good one does.
+//!
+//! Its pitch and how fast it starts and stops are what a real Kode Dot measured
+//! with its own accelerometer (tools/haptic_bench): 240 Hz, where the specification
+//! says 235, and 17 ms, where it only has limits, 50 ms to half the vibration and
+//! 80 back. Short pushes come out as they were measured, within some 6 % of the
+//! peak. A long one leaves a tail that dies slower, and this has none.
 //!
 //! The mass is one complex number that turns at the resonance and shrinks: its
 //! length is how much it vibrates, and its real part goes as the mass's speed,
 //! so as the voltage that the motor gives back (its BEMF).
 
-use std::f64::consts::{LN_2, SQRT_2, TAU as TURN};
+use std::f64::consts::{SQRT_2, TAU as TURN};
 
-pub const F0_HZ: f64 = 235.0;
+pub const F0_HZ: f64 = 240.0;
 pub const OHM: f64 = 21.0;
 const RATED_V: f64 = 1.8;
-const RISE_S: f64 = 0.050;
 /// The time constant of its vibration, in seconds.
-const TAU: f64 = RISE_S / LN_2;
+const TAU: f64 = 0.0173;
 /// The vibration, in Grms, is this times the length of `z`.
 const G: f64 = 1.0 / (RATED_V * SQRT_2 * TAU / 2.0);
 

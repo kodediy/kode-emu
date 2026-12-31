@@ -380,6 +380,11 @@ MuJoCo's own format, in metres, kilograms and radians, z up.
   library knows it. The stand-in sensors are drawn from a mesh of the project's
   called as the part, `line-sensor.stl`.
   A wire between two parts is not drawn yet.
+  A project's first opening looks for their ways, some seconds, and the table
+  waits up to 6 s for them; they are kept on this computer, so that the next
+  ones find them there until a piece or a wire changes. In `look`, `tightest_mm`
+  is the radius of each part's tightest bend: under 4 is little room for a
+  cable, often two connectors that face each other too near.
 - A print that closes a part in needs an opening for its wires. With none,
   kode-emu says so and draws no wire, rather than one through the wall.
   Wires that share an opening go beside or over each other: when they do not
@@ -561,6 +566,7 @@ What is done to it:
 | `{"battery": {"percent": 10, "usb": false, "temp_c": 40}}` | the battery so, with the USB cable in or out; what is not said stays. From there it charges and empties by itself |
 | `{"knock": "back", "times": 2}` | knocks on its glass, back, left, right, top or bottom, four a second: a tap, or a double one, for an app that has the motion sensor find them |
 | `{"walk": 12}` | so many steps with it in the hand, two a second, while the test goes on |
+| `{"shake": 1}` | shaken from side to side in the hand for so many seconds, 0.1 to 20, six times a second and up to 2 g, while the test goes on |
 | `{"part": "knob", "input": "set:position=80"}` | a hand on a part: see the table of parts |
 | `{"hand": "cube1", "to_mm": [0, 50, 80], "for_s": 1}` | a hand takes a thing of the table there, and lets it go |
 | `{"put": "post", "to_mm": [90, -172], "turn_deg": 0}` | a loose thing of the table there at once, still, and as it stood at the start; a third number is its height |

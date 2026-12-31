@@ -375,9 +375,17 @@ async def main() -> int:
             while 40 not in await message(creader):       # TimeGrant
                 pass
 
+    async def on_c5_wake(creader, cwriter):
+        """The pin that the P4 wakes the C5 by, which the fake never moves."""
+        frame = struct.pack("<H", 6) + b"@tcp:4" + ld(5, vf(1, 1) + ld(2, b"esp32p4") + vf(3, 55) + vf(5, 1))
+        cwriter.write(struct.pack("<I", len(frame)) + frame)
+        await creader.read()
+
     async def on_chips(creader, cwriter):
         while True:
             m = await message(creader)
+            if 4 in m and b"kodedot-c5-wakes" in m[4]:
+                return await on_c5_wake(creader, cwriter)
             if 4 in m and any(23 in fields(c) for c in repeated(m[4], 3)):
                 await on_clock(creader, cwriter)
             if 4 in m and any(29 in fields(c) for c in repeated(m[4], 3)):
@@ -430,6 +438,7 @@ async def main() -> int:
     async def serve_chips(creader, cwriter):
         try:
             await on_chips(creader, cwriter)
+            return
         except (asyncio.IncompleteReadError, ConnectionError):
             if chips["writer"] not in (None, cwriter):    # what was in the USB-C
                 return

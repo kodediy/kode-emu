@@ -71,6 +71,7 @@ pub fn app(bridge: Arc<Bridge>) -> Router {
         .route("/api/ai", post(ai))
         .route("/api/picture", get(picture).post(pictured))
         .route("/api/cloud", get(cloud).post(clouded))
+        .route("/api/wires/{key}", get(wires_kept).put(wires_keep))
         .route("/api/open", get(opened).post(open));
     let web = web_dir();
     if web.exists() {
@@ -317,6 +318,66 @@ async fn board(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Respons
         Ok(Err(e)) => refuse(StatusCode::NOT_FOUND, &e),
         Err(e) => refuse(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     }
+}
+
+/// Where the ways of a table's wires are kept: @key is made by the page of all
+/// that they depend on (ui/wires.js), so one that changes is another.
+fn wires_at(key: &str) -> Option<PathBuf> {
+    let plain = key.len() == 16 && key.bytes().all(|c| c.is_ascii_hexdigit());
+    plain.then(|| crate::emu::cache_dir().join("wires").join(format!("{key}.json")))
+}
+
+async fn wires_kept(
+    State(bridge): State<Arc<Bridge>>,
+    headers: HeaderMap,
+    axum::extract::Path(key): axum::extract::Path<String>,
+) -> Response {
+    if !bridge.origin_ok(origin(&headers)) {
+        return forbidden();
+    }
+    match wires_at(&key).and_then(|p| std::fs::read(p).ok()) {
+        Some(b) => ([(axum::http::header::CONTENT_TYPE, "application/json")], b).into_response(),
+        // Not an error: they have not been looked for yet.
+        None => Json(json!(null)).into_response(),
+    }
+}
+
+async fn wires_keep(
+    State(bridge): State<Arc<Bridge>>,
+    headers: HeaderMap,
+    axum::extract::Path(key): axum::extract::Path<String>,
+    body: Bytes,
+) -> Response {
+    if !bridge.origin_ok(origin(&headers)) {
+        return forbidden();
+    }
+    let Some(at) = wires_at(&key) else { return refuse(StatusCode::BAD_REQUEST, "not a key") };
+    if serde_json::from_slice::<serde_json::Value>(&body).is_err() {
+        return refuse(StatusCode::BAD_REQUEST, "not JSON");
+    }
+    match keep_wires(&at, &body) {
+        Ok(()) => Json(json!({"ok": true})).into_response(),
+        Err(e) => refuse(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    }
+}
+
+/// @body in @at, whole or not at all, and only the last ones beside it.
+fn keep_wires(at: &std::path::Path, body: &[u8]) -> std::io::Result<()> {
+    const MOST: usize = 60;
+    let dir = at.parent().expect("it is in a folder");
+    std::fs::create_dir_all(dir)?;
+    let new = at.with_extension(format!("tmp-{}", std::process::id()));
+    std::fs::write(&new, body)?;
+    std::fs::rename(&new, at)?;
+    let mut all: Vec<_> = std::fs::read_dir(dir)?
+        .flatten()
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .collect();
+    all.sort();
+    for (_, old) in all.iter().rev().skip(MOST) {
+        let _ = std::fs::remove_file(old);
+    }
+    Ok(())
 }
 
 /// A drawing of it, its 3D model or what its checks find, at `?version=`: [`crate::board::part`].
@@ -1035,5 +1096,23 @@ mod tests {
             let page = json!({"apps": [], "hasMore": true, "nextCursor": cursor, "nextCursorId": "b"});
             assert_eq!(merge_page(&mut all, &page), None, "{cursor:?}");
         }
+    }
+
+    #[test]
+    fn a_table_s_wires_are_kept_by_a_key_that_is_no_path_and_only_the_last_ones() {
+        for key in ["../../../etc/pass", "0123456789abcde", "0123456789abcdeg", "0123456789abcdef0", ""] {
+            assert!(wires_at(key).is_none(), "{key:?}");
+        }
+        assert!(wires_at("0123456789abcdef").unwrap().ends_with("wires/0123456789abcdef.json"));
+
+        let dir = std::env::temp_dir().join(format!("kode-emu-wires-{}", std::process::id()));
+        for i in 0..70 {
+            let at = dir.join(format!("{i:016x}.json"));
+            keep_wires(&at, format!("[{i}]").as_bytes()).unwrap();
+            assert_eq!(std::fs::read_to_string(&at).unwrap(), format!("[{i}]"));
+        }
+        let left = std::fs::read_dir(&dir).unwrap().count();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(left, 60);
     }
 }

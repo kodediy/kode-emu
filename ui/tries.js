@@ -22,6 +22,7 @@ export function inWords(step) {
   if (step.tilt) return t("Tilt the Kode Dot");
   if (step.knock) return t("Knock on it");
   if (step.walk) return t("Walk with it");
+  if (step.shake) return t("Shake it");
   if (step.nfc !== undefined || step.rfid !== undefined) return t("Hold a card to it");
   if (step.ir) return t("Point a remote at it");
   if (step.console !== undefined) return t("Type to the Kode Dot");

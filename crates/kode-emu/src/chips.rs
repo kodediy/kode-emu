@@ -9,12 +9,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
-use cosim::{Client, Payload};
+use cosim::{Client, Message, Payload};
 use kodedot_board::audio::Levels;
 use kodedot_board::wires::Wires;
 use kodedot_board::Dot;
 use kodedot_chips::{Battery, Event, Motion, Move, Power};
 
+use crate::pads::Between;
 use crate::parts::Sensed;
 
 use crate::p4::P4;
@@ -90,6 +91,8 @@ pub type Sink = Box<dyn FnMut(Out) + Send>;
 /// the bus and the [`Handle`]s changing it from outside.
 struct Shared {
     dot: Mutex<Dot>,
+    /// Between the P4's pads and it.
+    between: Mutex<Between>,
     sender: cosim::client::Sender,
     /// The emulated time of the last message, readable without the board's lock.
     now_ns: AtomicU64,
@@ -101,6 +104,10 @@ struct Shared {
 impl Shared {
     fn dot(&self) -> MutexGuard<'_, Dot> {
         self.dot.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn between(&self) -> MutexGuard<'_, Between> {
+        self.between.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// What the board has for the emulator, sent; what it did, to the sink.
@@ -163,6 +170,7 @@ impl Chips {
         }
         let shared = Arc::new(Shared {
             dot: Mutex::new(dot),
+            between: Mutex::default(),
             sender: client.sender(),
             now_ns: AtomicU64::new(0),
             sink: Mutex::new(sink),
@@ -200,7 +208,14 @@ impl Chips {
                 }
             }
             let mut dot = self.shared.dot();
-            dot.handle(m);
+            let mut between = self.shared.between();
+            for payload in between.passes(m.payload) {
+                dot.handle(Message { sim_time_ns: now, payload });
+            }
+            if dot.en_low() {
+                let _ = between.powered();
+            }
+            drop(between);
             self.shared.flush(&mut dot)?;
             if let Some(p4) = self.shared.p4.get().filter(|_| dot.asks_wires()) {
                 p4.sounds();
@@ -291,6 +306,16 @@ impl Handle {
     /// Is a 125 kHz reader held to it?
     pub fn rfid_is_read(&self) -> bool {
         self.shared.dot().rfid_is_read()
+    }
+
+    /// The P4 does something to its pads that esp-emu does not: @what of it the
+    /// board sees.
+    pub fn between(&self, what: impl FnOnce(&mut Between) -> Vec<Payload>) {
+        let _ = self.shared.with(|d| {
+            for payload in what(&mut self.shared.between()) {
+                d.handle(Message { sim_time_ns: d.now_ns(), payload });
+            }
+        });
     }
 
     /// The speaker's amplifier, which the C5 turns on and off.

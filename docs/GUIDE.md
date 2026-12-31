@@ -434,7 +434,8 @@ tags, a 125 kHz card, a pet's microchip, a phone, a 125 kHz reader and a remote.
 antennas are behind the upper half of the Kode Dot's back, so **the Kode Dot goes
 on top**: drag it by its case onto the thing, or press "Put the Kode Dot on it".
 With a module in it, or as part of a robot, it stays where it is, and the thing is
-the one that goes to its back.
+the one that goes to its back. Where a robot has its own body there, it is
+drawn beside the Kode Dot, and goes with it all the same.
 
 What an AI or a test holds to the Kode Dot (`nfc`, `rfid`) is seen there too, for
 as long as it is held. `kode-emu look` says what is on the table (`objects`). A
@@ -723,6 +724,16 @@ microseconds. Still not there, and said on the console when a program uses it: i
 ADC, its I2S with the voice detector, and the mailbox. Nor can it interrupt the main cores
 while they are awake, or receive by its serial port.
 
+What the ESP32-P4 has between its peripherals and its pads is there for what is plugged in
+to it: a signal turned over in the GPIO matrix, a pad on hold (`gpio_hold_en`, through a
+restart too), the sigma-delta, as a PWM of the same average, and the dedicated GPIO, whose
+instructions are on the pads each at its time. An app that reads its own pad back sees it
+without the first three, and the dedicated GPIO makes no interrupts. Not there yet: the
+glitch filters, which let every pulse through; the BitScrambler, the I3C controller and the
+UARTs' DMA, which the console says when an app uses them; the SPI and the I2C as slaves; the
+RMT's carrier; the analog comparator and the PARLIO. An MCPWM capture of the chip's own PWM
+misses edges, and one of a pulse is right.
+
 ## Making something with an AI: kode-emu mcp
 
 An AI can put an invention on the table, look at it, play a test with it and
@@ -836,8 +847,8 @@ from its back, and a shake of 1.2 s. The page works out what the chips would
 measure in the board's own axes (1 g on z flat and face up; the Earth's field
 at Madrid, 25 uT north and 38 uT down) and sends it as one `MOTION` frame
 (0x8D: accelerometer in mg, gyroscope in mdps, magnetometer in mG, three each,
-and the temperature in tenths of a degree). A knock and a walk, which are too
-quick or too long for poses, go as a `MOVE` frame (0x8F). A board that reboots
+and the temperature in tenths of a degree). A knock, a walk and a test's shake,
+which are too quick or too long for poses, go as a `MOVE` frame (0x8F). A board that reboots
 is told the pose again.
 
 The QMI8658A and the QMC5883P (`kodedot-chips`) are their data sheets, whoever
@@ -983,6 +994,8 @@ which connector the app has its USB-OTG on, and takes it to be the right one.
 | JPEG, PPA and the H.264 encoder | ✓ esp-emu's, tried with `tools/video_bench`; a JPEG does not decode to YUV |
 | The P4's light and deep sleep | ✓ in true time, woken by the timer, the pads (EXT1, GPIO, LP), the serial ports, the LP core and the C5 (above) |
 | The P4's LP core | ✓ its instructions, timer, pads, I2C, prints, and waking the main cores (above); ✗ its SPI, ADC, I2S and mailbox |
+| The P4's pads | ✓ hold, signals turned over, sigma-delta, dedicated GPIO, for what is plugged in (above); ✗ glitch filters |
+| The rest of the P4 | ✓ esp-emu's: LEDC, MCPWM, PCNT, TWAI, ADC, timers, temperature sensor, DMA; ✗ BitScrambler, I3C, UART by DMA, SPI and I2C slaves, comparator, PARLIO |
 | IMU (QMI8658A), magnetometer (QMC5883P) | ✓ the page poses the board (pitch, roll, heading), shakes it, knocks on it and brings a magnet near; the chips are their data sheets, events included (below) |
 | 125 kHz RFID | ✓ the front end as a circuit: any card or signal is read, a blank one is written, a reader reads the Kode Dot (below) |
 | NFC | ✓ the ST25R3916B whole, eleven kinds of tag read and written, a phone that reads the Kode Dot, another device to exchange data with (below) |

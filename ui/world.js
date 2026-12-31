@@ -198,6 +198,13 @@ export class World {
     return false;
   }
 
+  /** The meshes of all the pieces that go where body @i goes. */
+  joined(i) {
+    const { bodies } = this.about, root = (j) => { while (bodies[j].parent > 0) j = bodies[j].parent; return j; };
+    const its = this.bodies.filter((_, j) => root(j) === root(i));
+    return [...this.pieces.values()].flatMap((p) => p.meshes).filter((o) => o.visible && its.some((b) => under(o, b)));
+  }
+
   /** What everything joined to body @i weighs, itself too, in kg. The table (0) joins nothing. */
   massOfAll(i) {
     const { bodies } = this.about, root = (j) => { while (bodies[j].parent > 0) j = bodies[j].parent; return j; };
@@ -312,7 +319,7 @@ export class World {
       // The plain shape is what a hand takes, and is not drawn.
       p.mesh.material = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
       p.mesh.updateWorldMatrix(true, true);
-      const [x, y, z] = pins.CABLE[0], half = 0.0011;
+      const [x, y, z] = pins.CABLE[0], half = 0.00125;
       p.wires = Object.fromEntries([["GND", -half], ["5V", 0], ["SIG", half]].map(([pin, at]) => [pin,
         { at: new THREE.Vector3(x + at, -z, y).sub(new THREE.Vector3(...mesh.pos)).applyQuaternion(seat.quaternion), out: new THREE.Vector3(0, -1, 0).applyQuaternion(seat.quaternion) }]));
     }

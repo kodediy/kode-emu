@@ -68,19 +68,19 @@ static void hit(i2c_master_dev_handle_t aw, const hit_t *h)
         }
         if (!heard && esp_timer_get_time() - t0 >= h->from * 1000) { t_ear = imu_start(); heard = true; }
     }
-    int64_t b0 = 0, b1 = 0; /* when the chip said it was braking */
+    int64_t last = 0; /* when the chip was last seen out of standby */
+    uint32_t states = 0; /* and all it said it was in, a bit each */
     while (esp_timer_get_time() - t_ear < 134000) {
-        if ((r1(aw, 0x3F) & 15) == 11) {
-            b1 = esp_timer_get_time() - t0;
-            if (!b0) b0 = b1;
-        }
+        int state = r1(aw, 0x3F) & 15;
+        states |= 1 << state;
+        if (state) last = esp_timer_get_time() - t0;
         vTaskDelay(1);
     }
     for (int i = 0; i < 300 && (r1(aw, 0x3F) & 15) == 8; i++) vTaskDelay(1);
     w(aw, 0x09, 0x02);
     w(aw, 0x46, 0x42);
     if (h->brk) w(aw, 0x50, 0x04);
-    printf(" ear %lld braked %lld %lld", t_ear - t0, b0, b1);
+    printf(" ear %lld states %lu busy %lld", t_ear - t0, (unsigned long)states, last);
     imu_tell();
     ms(250);
 }

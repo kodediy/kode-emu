@@ -37,10 +37,10 @@ if __name__ == "__main__":
     text = open(sys.argv[1], errors="replace").read()
     print(*re.findall(r"BENCH (?:driver|supply|failed).*", text), sep="\n")
     kinds = defaultdict(list)
-    for key, ear, b1, n, raw in re.findall(r"BENCH hit (.*?) ear (-?\d+) braked \d+ (\d+) n (\d+) ([0-9a-f]+)", text):
+    for key, ear, states, b1, n, raw in re.findall(r"BENCH hit (.*?) ear (-?\d+) states (\d+) busy (\d+) n (\d+) ([0-9a-f]+)", text):
         hz, on, stop = map(float, re.search(r"hz ([\d.]+) on ([\d.]+) stop ([\d.]+)", key).groups())
         if int(n) == 128 and len(raw) == 1536:
-            kinds[key].append((envelope(bytes.fromhex(raw)), (on + stop) * 500 / hz, int(ear) / 1000, int(b1) / 1000))
+            kinds[key].append((envelope(bytes.fromhex(raw)), (on + stop) * 500 / hz, int(ear) / 1000, int(b1) / 1000, int(states)))
         else:
             print("left out:", key, n)
     for key, got in kinds.items():
@@ -52,4 +52,4 @@ if __name__ == "__main__":
         spread = max(max(g[0]) for g in got) - min(max(g[0]) for g in got)
         first = max(0, round(-ear))
         print(f"{key} | n {len(got)} peak {max(env):6.1f} +-{spread / 2:4.1f} mg  25% {q}{'+' * qe} ms  10% {t}{'+' * te} ms  "
-              f"left {left}  braked to {got[0][3]:.0f} | {' '.join(f'{e:.0f}' for e in env[first:first + 80:4])}")
+              f"left {left}  busy to {got[0][3]:.0f} ms, states {got[0][4]:#x} | {' '.join(f'{e:.0f}' for e in env[first:first + 80:4])}")

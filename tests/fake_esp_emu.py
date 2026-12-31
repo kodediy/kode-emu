@@ -346,9 +346,24 @@ async def main() -> int:
         finally:
             print("fake: unplugged", flush=True)
 
+    async def on_clock(creader, cwriter):
+        """Whoever holds the chip's clock (Claim.time): it says that it stands
+        still and takes what it is given. The fake keeps no clock by it."""
+        def send(msg):
+            frame = struct.pack("<H", 6) + b"@tcp:3" + msg
+            cwriter.write(struct.pack("<I", len(frame)) + frame)
+
+        send(ld(5, vf(1, 1) + ld(2, b"esp32p4") + vf(3, 55) + vf(5, 1)))
+        while True:
+            send(ld(41, b""))
+            while 40 not in await message(creader):       # TimeGrant
+                pass
+
     async def on_chips(creader, cwriter):
         while True:
             m = await message(creader)
+            if 4 in m and any(23 in fields(c) for c in repeated(m[4], 3)):
+                await on_clock(creader, cwriter)
             if 4 in m and any(29 in fields(c) for c in repeated(m[4], 3)):
                 await on_usb_device(creader, cwriter)
             if 4 in m:

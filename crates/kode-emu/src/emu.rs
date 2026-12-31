@@ -292,6 +292,8 @@ pub struct Emu {
     c5: Option<C5>,
     /// The infrared in front of the C5, once attached to it.
     ir: Arc<OnceLock<crate::ir::Ir>>,
+    /// The C5's other pins, once attached.
+    pins: Arc<OnceLock<crate::c5pins::Pins>>,
     /// The phone on the C5's Bluetooth, if Bumble is there.
     phone: Option<crate::ble::Phone>,
 }
@@ -302,8 +304,8 @@ struct C5 {
     exit: watch::Receiver<Option<i32>>,
     /// Its `--cosim-tcp`: the infrared's pins.
     cosim: String,
-    /// Its `--gdb`, where its registers are read.
-    registers: std::net::SocketAddr,
+    /// What esp-emu leaves out of it, over its `--gdb`.
+    core: Option<crate::c5core::Core>,
     /// The socket and the run's flash.
     scratch: Vec<PathBuf>,
 }
@@ -345,7 +347,7 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
     // The C5 turns the speaker's amplifier on; with no C5, it is on.
     let amp = Arc::new(Mutex::new(c5.is_none()));
     if let Some(c5) = &c5 {
-        let (cosim, registers, ir, tx) = (c5.cosim.clone(), c5.registers, ir.clone(), ev_tx.clone());
+        let (cosim, core, ir, tx) = (c5.cosim.clone(), c5.core.clone(), ir.clone(), ev_tx.clone());
         let (amp, board) = (amp.clone(), clock.clone());
         tokio::task::spawn_blocking(move || {
             let sink: crate::ir::Sink = Arc::new(move |frame| {
@@ -359,7 +361,7 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
                 }
             });
             let turned = turn.clone();
-            match crate::ir::Ir::attach(&cosim, registers, sink, Box::new(move |on| turned(on))) {
+            match crate::ir::Ir::attach(&cosim, core, sink, Box::new(move |on| turned(on))) {
                 Ok(i) => drop(ir.set(i)),
                 Err(_) => turn(true), // nobody to say how the amplifier is
             }
@@ -465,6 +467,14 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
         });
     }
 
+    let pins = Arc::new(OnceLock::new());
+    if let Some(c5) = c5.as_ref().filter(|c| c.core.is_some()) {
+        let (c5, p4, card, pins) = (c5.cosim.clone(), cosim.clone(), cfg.sd.is_some(), pins.clone());
+        tokio::task::spawn_blocking(move || match crate::c5pins::Pins::attach(&c5, &p4, card) {
+            Ok(p) => drop(pins.set(p)),
+            Err(e) => eprintln!("kode-emu: the C5's pins are loose: {e}"),
+        });
+    }
     let emu_stub = Emu {
         pid,
         cosim: cosim.clone(),
@@ -475,6 +485,7 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
         stdin: Mutex::new(stdin),
         c5,
         ir,
+        pins,
         phone: phone.map(|(_, p)| p),
     };
     let fail = |emu: Emu, e: String| async move {
@@ -644,14 +655,15 @@ async fn start_c5(exe: &std::path::Path, cfg: &Launch, ble_port: Option<u16>) ->
     let log2 = log.try_clone().map_err(|e| e.to_string())?;
     let cosim_socket = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
     let cosim = cosim_socket.local_addr().map_err(|e| e.to_string())?.to_string();
-    let registers_socket = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
-    let registers = registers_socket.local_addr().map_err(|e| e.to_string())?;
+    let gdb_socket = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+    let gdb = gdb_socket.local_addr().map_err(|e| e.to_string())?;
     let mut cmd = Command::new(exe);
     cmd.args(["--chip", "esp32c5"]).arg("--firmware").arg(&flash).arg("--elf").arg(&img.elf);
     cmd.args(["--cosim-tcp", &cosim]);
     // esp-emu takes no address for it, and it is open to the network. It serves
     // one at a time, though: kode-emu is on it at once, and stays.
-    cmd.args(["--gdb", &registers.port().to_string()]);
+    // It stands still until then.
+    cmd.args(["--gdb", &gdb.port().to_string(), "--gdb-halt"]);
     cmd.arg("--hosted").arg(format!("bridge:slave:{}", sock.display()));
     cmd.args(["--net", &net_arg(&cfg.forwards, cfg.restrict)]);
     cmd.args(["--wifi-ssid", crate::c5::SSID, "--wifi-password", ""]);
@@ -663,7 +675,7 @@ async fn start_c5(exe: &std::path::Path, cfg: &Launch, ble_port: Option<u16>) ->
         cmd.arg("--save-state");
     }
     cmd.stdin(Stdio::null()).stdout(log).stderr(log2).kill_on_drop(true);
-    drop((cosim_socket, registers_socket));
+    drop((cosim_socket, gdb_socket));
     let mut child = cmd.spawn().map_err(|e| format!("could not start the C5's {}: {e}", exe.display()))?;
     let pid = child.id().unwrap_or(0) as i32;
     LIVE.lock().unwrap_or_else(PoisonError::into_inner).push(pid);
@@ -680,7 +692,7 @@ async fn start_c5(exe: &std::path::Path, cfg: &Launch, ble_port: Option<u16>) ->
     if kept.is_none() {
         scratch.push(run);
     }
-    let c5 = C5 { pid, exit, cosim, registers, scratch };
+    let mut c5 = C5 { pid, exit, cosim, core: None, scratch };
     let deadline = tokio::time::Instant::now() + C5_WAIT;
     while !sock.exists() {
         let exited = *c5.exit.borrow();
@@ -692,7 +704,13 @@ async fn start_c5(exe: &std::path::Path, cfg: &Launch, ble_port: Option<u16>) ->
             c5.stop().await;
             return Err(format!("the C5's esp-emu never opened its SDIO socket: see {}", log_path.display()));
         }
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let (at, elf) = (c5.cosim.clone(), img.elf);
+    let core = tokio::task::spawn_blocking(move || crate::c5core::Core::attach(gdb, &at, &elf)).await;
+    match core.map_err(|e| e.to_string())? {
+        Ok(core) => c5.core = Some(core),
+        Err(e) => eprintln!("kode-emu: the C5 goes without its sleep: {e}"),
     }
     Ok(c5)
 }
@@ -754,6 +772,9 @@ impl Emu {
                 None => format!("sd eject {way}"),
             };
             self.control(&cmd, Duration::from_secs(5)).await?;
+        }
+        if let Some(pins) = self.pins.get() {
+            pins.set_card(image.is_some());
         }
         Ok(())
     }
@@ -866,6 +887,7 @@ mod tests {
             stdin: Mutex::new(None),
             c5: None,
             ir: Arc::new(OnceLock::new()),
+            pins: Arc::new(OnceLock::new()),
             phone: None,
         }
     }

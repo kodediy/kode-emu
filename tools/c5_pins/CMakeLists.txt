@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.22)
+include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+if(IDF_TARGET STREQUAL "esp32c5")
+    project(kode_c5)
+else()
+    project(c5_pins)
+endif()

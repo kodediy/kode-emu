@@ -1,5 +1,5 @@
 idf_component_register(SRCS "main.c" "feel.c" "hit.c" REQUIRES esp_driver_i2c esp_driver_gpio esp_timer)
-foreach(what HAPTIC_FEEL HAPTIC_HITS HAPTIC_SIX HAPTIC_LEVELS HAPTIC_LEVELS_FEEL HAPTIC_FINER)
+foreach(what HAPTIC_FEEL HAPTIC_HITS HAPTIC_SIX HAPTIC_LEVELS HAPTIC_LEVELS_FEEL HAPTIC_FINER HAPTIC_CURVES)
     if(DEFINED ENV{${what}})
         target_compile_definitions(${COMPONENT_LIB} PRIVATE ${what})
         target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-unused-function)

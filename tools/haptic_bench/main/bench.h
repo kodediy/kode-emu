@@ -28,3 +28,12 @@ void levels(i2c_master_dev_handle_t aw);
 void feel_levels(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw);
 /* The built-in ones against a finer version of each, for a hand. */
 void feel_finer(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw);
+
+/* kode-sdk's steps, and the wave its driver makes of them. */
+typedef struct { uint8_t ms, strength, brake; } step_t;
+int steps(int8_t *wave, const step_t *s, int n);
+/* The built-in ones to compare: as they were, and the finer ones that were chosen. */
+typedef struct { const char *name; struct { uint8_t n; step_t s[8]; } is[2]; } vibe_t;
+extern const vibe_t FINER[5];
+/* Those for the accelerometer, and single pushes that are soft, brake by half, grow or fade. */
+void curves(i2c_master_dev_handle_t aw);

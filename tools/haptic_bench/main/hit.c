@@ -139,6 +139,36 @@ void six(i2c_master_dev_handle_t aw)
             }
 }
 
+/* ---- Any steps, as kode-sdk plays them: the gain is the strongest one's, and the wave is drawn against it. */
+static void curve(i2c_master_dev_handle_t aw, const char *name, const char *which, const step_t *s, int n)
+{
+    static int8_t wave[RATE * 300 / 1000];
+    step_t of[8];
+    char what[32];
+    int most = 0;
+    for (int i = 0; i < n; i++) most = s[i].strength > most ? s[i].strength : most;
+    for (int i = 0; i < n; i++) of[i] = (step_t){s[i].ms, s[i].strength * 100 / most, s[i].brake};
+    memset(wave, 0, sizeof wave);
+    int total = steps(wave, of, n);
+    snprintf(what, sizeof what, "%s-%s", name, which);
+    for (int from = -8; from < total * 1000 / RATE + 60; from += 110)
+        played(aw, &(hit_t){what, 235, 0, 0, (PCT * most + 50) / 100, 0, from, lroundf(s[n - 1].brake * 0.08f), 6, 8, 0x5A}, wave, total);
+}
+
+void curves(i2c_master_dev_handle_t aw)
+{
+    static const struct { const char *name; uint8_t n; step_t s[6]; } ONE[] = {
+        {"click", 1, {{12, 100, 100}}}, {"soft", 1, {{12, 40, 100}}}, {"half", 1, {{21, 100, 50}}}, {"free", 1, {{21, 60, 0}}},
+        {"grows", 5, {{15, 20, 0}, {15, 40, 0}, {15, 60, 0}, {15, 80, 0}, {15, 100, 100}}},
+        {"fades", 5, {{15, 100, 0}, {15, 80, 0}, {15, 60, 0}, {15, 40, 0}, {15, 20, 0}}},
+    };
+    for (int again = 0; again < 6; again++) {
+        for (int v = 0; v < 5; v++)
+            for (int finer = 0; finer < 2; finer++) curve(aw, FINER[v].name, finer ? "new" : "old", FINER[v].is[finer].s, FINER[v].is[finer].n);
+        for (int v = 0; v < 6; v++) curve(aw, ONE[v].name, "one", ONE[v].s, ONE[v].n);
+    }
+}
+
 /* ---- One push whose stop is as strong as ours (100), weaker, or none (0): the wave, and the chip's brake as much. */
 int braked(int8_t *wave, int ms_on, int strength, int level)
 {

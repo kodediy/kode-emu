@@ -172,9 +172,7 @@ void feel_levels(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw)
 
 /* kode-sdk's steps: ms, strength and brake, 0 to 100. Those with no silence between them are one sine; the brake
  * is the last one's, drawn as kdrv_aw86233_steps_fill() does. */
-typedef struct { uint8_t ms, strength, brake; } step_t;
-
-static int steps(int8_t *wave, const step_t *s, int n)
+int steps(int8_t *wave, const step_t *s, int n)
 {
     int total = 0;
     for (int i = 0; i < n;) {
@@ -206,20 +204,21 @@ static int steps(int8_t *wave, const step_t *s, int n)
     return total;
 }
 
+const vibe_t FINER[5] = {
+    {"tick", {{1, {{6, 100, 100}}}, {1, {{6, 60, 100}}}}},
+    {"double", {{3, {{12, 100, 100}, {73, 0, 0}, {12, 100, 100}}}, {3, {{12, 100, 100}, {60, 0, 0}, {10, 70, 100}}}}},
+    {"success", {{3, {{8, 100, 100}, {87, 0, 0}, {21, 100, 100}}},
+                 {5, {{8, 60, 100}, {80, 0, 0}, {10, 40, 0}, {10, 70, 0}, {16, 100, 50}}}}},
+    {"warning", {{3, {{21, 100, 100}, {129, 0, 0}, {21, 100, 100}}},
+                 {7, {{21, 100, 100}, {110, 0, 0}, {20, 100, 0}, {10, 80, 0}, {10, 60, 0}, {10, 40, 0}, {10, 20, 0}}}}},
+    {"error", {{5, {{21, 100, 100}, {59, 0, 0}, {21, 100, 100}, {59, 0, 0}, {21, 100, 100}}},
+               {5, {{21, 100, 100}, {45, 0, 0}, {21, 100, 100}, {45, 0, 0}, {42, 100, 100}}}}},
+};
+
 /* Each built-in vibration as kode-sdk has it (blue) and drawn finer (green). The top button plays the pair of the
  * next one, a button of the cross the same pair again; holding the top one ends it. */
 void feel_finer(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw)
 {
-    static const struct { const char *name; struct { uint8_t n; step_t s[8]; } is[2]; } V[] = {
-        {"tick", {{1, {{6, 100, 100}}}, {1, {{6, 60, 100}}}}},
-        {"double", {{3, {{12, 100, 100}, {73, 0, 0}, {12, 100, 100}}}, {3, {{12, 100, 100}, {60, 0, 0}, {10, 70, 100}}}}},
-        {"success", {{3, {{8, 100, 100}, {87, 0, 0}, {21, 100, 100}}},
-                     {5, {{8, 60, 100}, {80, 0, 0}, {10, 40, 0}, {10, 70, 0}, {16, 100, 50}}}}},
-        {"warning", {{3, {{21, 100, 100}, {129, 0, 0}, {21, 100, 100}}},
-                     {7, {{21, 100, 100}, {110, 0, 0}, {20, 100, 0}, {10, 80, 0}, {10, 60, 0}, {10, 40, 0}, {10, 20, 0}}}}},
-        {"error", {{5, {{21, 100, 100}, {59, 0, 0}, {21, 100, 100}, {59, 0, 0}, {21, 100, 100}}},
-                   {5, {{21, 100, 100}, {45, 0, 0}, {21, 100, 100}, {45, 0, 0}, {42, 100, 100}}}}},
-    };
     static int8_t wave[12 * 300];
     int at = -1, held = 0;
     bool was = true;
@@ -233,11 +232,11 @@ void feel_finer(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw)
         if (top) at = (at + 1) % 5;
         ms(250); /* away from the button's own click */
         for (int finer = 0; finer < 2; finer++) {
-            const step_t *s = V[at].is[finer].s;
-            int n = V[at].is[finer].n;
+            const step_t *s = FINER[at].is[finer].s;
+            int n = FINER[at].is[finer].n;
             memset(wave, 0, sizeof wave);
             int total = steps(wave, s, n);
-            printf("BENCH %s, %s, %d samples\n", V[at].name, finer ? "finer" : "as it is", total);
+            printf("BENCH %s, %s, %d samples\n", FINER[at].name, finer ? "finer" : "as it is", total);
             light(finer ? GREEN : BLUE);
             for (int i = 0; i < 2; i++) {
                 send(wave, total, RATED, lroundf(s[n - 1].brake * 0.08f));

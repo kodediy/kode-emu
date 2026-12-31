@@ -29,6 +29,8 @@ whole, with the brake and without, read the same way. `HAPTIC_LEVELS=1` plays si
 none, a third, two thirds and all of that brake; `HAPTIC_LEVELS_FEEL=1` does it for a hand: the top
 button plays the next one, a button of the cross the same again, and holding the top one ends it.
 `HAPTIC_FINER=1` does the same with each built-in vibration as kode-sdk has it (blue light) and drawn finer (green).
+`HAPTIC_CURVES=1` plays those two of each for the accelerometer, and single pushes that are soft,
+brake by half, grow or fade, read with `read_hits.py`.
 
 Kode Emu runs it too, as any merged image, but its
 accelerometer does not feel the motor: there, `kode-emu log --is haptic` has

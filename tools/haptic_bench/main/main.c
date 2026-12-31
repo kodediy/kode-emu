@@ -195,6 +195,10 @@ void app_main(void)
         steady(0);
         six(s_aw);
         steady(-1);
+#elif defined HAPTIC_CURVES
+        steady(0);
+        curves(s_aw);
+        steady(-1);
 #else
         play(&(burst_t){"still", 51, 0, 127, 3});
         /* Where the motor answers best, softly. */

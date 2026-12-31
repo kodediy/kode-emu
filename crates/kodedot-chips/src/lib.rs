@@ -131,6 +131,9 @@ pub struct Ctx {
     pub cell: Cell,
     /// What J3 takes from its 5 V, in mA.
     pub five_volts_ma: f64,
+    /// What is taken from the board's own supply (SYS), over what the board
+    /// takes by itself, in mA.
+    pub system_ma: f64,
     pub motion: Motion,
     /// What the chips raised, oldest first, for whoever drains it.
     pub events: Vec<Event>,

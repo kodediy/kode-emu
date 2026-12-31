@@ -345,6 +345,34 @@ fn the_board_goes_off_on_battery_at_once_or_after_a_while() {
 }
 
 #[test]
+fn over_9_a_the_battery_is_cut_off_until_the_cable_goes_in() {
+    let mut b = Bench::new(80, false).ready();
+    b.bits(0x09, 0x08, 0x08); // BATFET_DLY, which does not hold it back
+    b.board.set_system_ma(8800.0);
+    b.wait(0.1);
+    assert_eq!(b.get(BQ, 0x09) & 0x20, 0);
+    assert!(!b.board.take_events().contains(&Event::PowerOff));
+
+    b.board.set_system_ma(9000.0);
+    b.wait(0.1);
+    let events = b.board.take_events();
+    assert!(events.contains(&Event::PowerOff));
+    assert!(events.iter().any(|e| matches!(e, Event::Odd { what, .. } if what.contains("9 A"))));
+    assert_eq!(b.get(BQ, 0x09) & 0x20, 0x20, "BATFET_DIS");
+
+    // The short gone, it stays cut off: nothing goes out of the cell.
+    b.board.set_system_ma(0.0);
+    b.wait(2.0);
+    assert_eq!(b.get(BQ, 0x09) & 0x20, 0x20);
+    assert_eq!(b.board.power().cell_ma, 0.0);
+
+    b.set(80, true, 25);
+    b.wait(0.5);
+    assert_eq!(b.get(BQ, 0x09) & 0x20, 0);
+    assert!(b.board.power().cell_ma > 0.0, "and it charges");
+}
+
+#[test]
 fn the_cable_brings_the_battery_back() {
     let mut b = Bench::new(50, false).ready();
     b.bits(0x09, 0x28, 0x28);

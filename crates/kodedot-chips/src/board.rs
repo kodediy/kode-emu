@@ -153,6 +153,12 @@ impl Board {
         self.ctx.five_volts_ma = ma;
     }
 
+    /// What is taken from the board's own supply, over what it takes by itself,
+    /// in mA: a short, for one. Nothing on the table does it yet.
+    pub fn set_system_ma(&mut self, ma: f64) {
+        self.ctx.system_ma = ma;
+    }
+
     pub fn power(&self) -> Power {
         Power {
             battery: self.ctx.battery,

@@ -239,6 +239,11 @@ impl Handle {
         self.shared.dot().set_amp(on);
     }
 
+    /// The line that the C5 raises to wake the P4.
+    pub fn set_c5_wake(&self, high: bool) -> io::Result<()> {
+        self.shared.with(|d| d.set_c5_wake(high))
+    }
+
     /// What the motion sensors measure.
     pub fn set_motion(&self, motion: Motion) -> io::Result<()> {
         self.shared.with(|d| d.set_motion(motion))

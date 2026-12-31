@@ -7,7 +7,8 @@
 //! is high for a whole mark. The carrier is in the RMT's registers, so it is
 //! read there as each frame starts, and put back.
 //!
-//! The speaker's amplifier is turned on by the C5 too, so it is watched here.
+//! The speaker's amplifier is turned on by the C5 too, and it has a line to wake
+//! the P4, so both are watched here.
 
 use std::io;
 use std::net::SocketAddr;
@@ -24,6 +25,8 @@ use crate::registers::Chip;
 /// The C5's IO that turns the speaker's amplifier on. Its pull-down keeps it
 /// off until the C5's firmware raises it, as it starts.
 const PIN_AMP: u8 = 4;
+/// The C5's line to the P4, which wakes it (its GPIO 2).
+const PIN_WAKE: u8 = 3;
 
 /// How near and how far somebody with a remote can be, in metres, and where
 /// they are unless told.
@@ -76,8 +79,17 @@ fn carrier_hz([conf, duty]: [u32; 2]) -> u32 {
 
 /// Whoever is told what the app sent.
 pub type Sink = Arc<dyn Fn(Sent) + Send + Sync>;
-/// The amplifier's enable, each time it changes.
-pub type AmpSink = Box<dyn Fn(bool) + Send>;
+/// The C5's lines, each time that one changes.
+pub type LineSink = Box<dyn Fn(Line, bool) + Send>;
+
+/// The C5's own lines on the board, which its infrared's connection hears too.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Line {
+    /// The speaker's amplifier.
+    Amp,
+    /// To the P4, to wake it.
+    Wake,
+}
 
 /// What is in front of the Kode Dot's infrared.
 #[derive(Clone)]
@@ -86,12 +98,12 @@ pub struct Ir(Arc<Mutex<Front>>);
 impl Ir {
     /// Connect to the C5's `--cosim-tcp` as its infrared front, and to its
     /// `--gdb` for its registers. What the app
-    /// sends goes to `sink` from a thread of its own, and the amplifier's enable to `amp`.
-    pub fn attach(cosim: &str, registers: SocketAddr, sink: Sink, amp: AmpSink) -> io::Result<Ir> {
+    /// sends goes to `sink` from a thread of its own, and the C5's lines to `lines`.
+    pub fn attach(cosim: &str, registers: SocketAddr, sink: Sink, lines: LineSink) -> io::Result<Ir> {
         let mut client = Client::connect(cosim, Duration::from_secs(10))?;
         client.send(&register(
             "kodedot-ir",
-            &[Claim::Gpio { drive: 1 << PIN_RX, watch: 1 << PIN_AMP, edge: 1 << PIN_TX, pwm: 0 }],
+            &[Claim::Gpio { drive: 1 << PIN_RX, watch: 1 << PIN_AMP | 1 << PIN_WAKE, edge: 1 << PIN_TX, pwm: 0 }],
         ))?;
         loop {
             match client.next_message()? {
@@ -129,8 +141,12 @@ impl Ir {
                     }
                 }
                 match &m.payload {
-                    Payload::Level { pin: PIN_AMP, level } => amp(*level),
-                    Payload::ChipReset { .. } => amp(false),
+                    Payload::Level { pin: PIN_AMP, level } => lines(Line::Amp, *level),
+                    Payload::Level { pin: PIN_WAKE, level } => lines(Line::Wake, *level),
+                    Payload::ChipReset { .. } => {
+                        lines(Line::Amp, false);
+                        lines(Line::Wake, false);
+                    }
                     _ => {}
                 }
                 let mut front = front.lock().unwrap_or_else(PoisonError::into_inner);

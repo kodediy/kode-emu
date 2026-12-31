@@ -350,7 +350,7 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
     let amp = Arc::new(Mutex::new(c5.is_none()));
     if let Some(c5) = &c5 {
         let (cosim, registers, ir, tx) = (c5.cosim.clone(), c5.registers, ir.clone(), ev_tx.clone());
-        let (amp, board) = (amp.clone(), clock.clone());
+        let (amp, board, awaken) = (amp.clone(), clock.clone(), clock.clone());
         tokio::task::spawn_blocking(move || {
             let sink: crate::ir::Sink = Arc::new(move |frame| {
                 let _ = tx.send(chips::Out::Ir(frame));
@@ -363,7 +363,13 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
                 }
             });
             let turned = turn.clone();
-            match crate::ir::Ir::attach(&cosim, registers, sink, Box::new(move |on| turned(on))) {
+            let lines = move |line, high| match line {
+                crate::ir::Line::Amp => turned(high),
+                crate::ir::Line::Wake => {
+                    let _ = awaken.get().map(|b| b.set_c5_wake(high));
+                }
+            };
+            match crate::ir::Ir::attach(&cosim, registers, sink, Box::new(lines)) {
                 Ok(i) => drop(ir.set(i)),
                 Err(_) => turn(true), // nobody to say how the amplifier is
             }

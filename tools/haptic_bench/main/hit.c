@@ -20,15 +20,22 @@ typedef struct { const char *what; float hz, on, stop; int gain, tail, from; uin
 
 #define HIT(...) &(hit_t){__VA_ARGS__, 0, 0, 0, 0} /* the brake off */
 
-static int make(int8_t *wave, const hit_t *h)
+/* The pushes and the stop, into a wave: how many samples. */
+int draw(int8_t *wave, float hz, float on, float stop)
 {
-    float half = RATE / h->hz / 2, whole = ceilf(h->stop - 0.001f);
-    int n = lroundf((h->on + whole) * half);
+    float half = RATE / hz / 2;
+    int n = lroundf((on + ceilf(stop - 0.001f)) * half);
     for (int i = 0; i < n; i++) {
-        float at = i / half - h->on; /* half cycles since the stop began */
-        float force = at < 0 ? 1 : -(h->stop - floorf(at) < 1 ? h->stop - floorf(at) : 1);
+        float at = i / half - on; /* half cycles since the stop began */
+        float force = at < 0 ? 1 : -(stop - floorf(at) < 1 ? stop - floorf(at) : 1);
         wave[i] = lroundf(127 * force * sinf((float)M_PI * i / half));
     }
+    return n;
+}
+
+static int make(int8_t *wave, const hit_t *h)
+{
+    int n = draw(wave, h->hz, h->on, h->stop);
     memset(wave + n, 0, h->tail * RATE / 1000);
     return n + h->tail * RATE / 1000;
 }

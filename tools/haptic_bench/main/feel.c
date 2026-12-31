@@ -1,9 +1,11 @@
 /* SPDX-License-Identifier: MIT */
-/* Each built-in vibration of kode-sdk v0.1.6, twice as it is (blue light), twice
- * as proposed (green), three times over, then the next one, for ever. It waits
- * for a button of the cross to begin; one pauses and goes on; the top one ends. */
+/* Each built-in vibration of kode-sdk, twice at the motor's rated volts as they
+ * are (blue light), twice made of hits that stop (green), three times over, then
+ * the next one, for ever. It waits for a button of the cross to begin; one pauses
+ * and goes on; the top one ends. */
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 #include "bench.h"
 #include "driver/gpio.h"
 #include "esp_timer.h"
@@ -15,13 +17,18 @@
 #define LIMIT_US (30 * 60 * 1000000LL)
 enum { OFF, GREEN, BLUE = 4, WHITE = 21 };
 
-static const struct { const char *name; uint8_t n, now, next; uint16_t seg[5]; } VIBE[] = {
-    {"click", 1, 60, 100, {12}},
-    {"tick", 1, 40, 80, {6}},
-    {"double", 3, 60, 100, {12, 80, 12}},
-    {"success", 3, 60, 100, {20, 60, 40}},
-    {"warning", 5, 70, 100, {40, 80, 40, 80, 40}},
-    {"error", 5, 80, 100, {60, 60, 60, 60, 120}},
+#define BEST_HZ 245 /* the motor's best, as measured */
+#define RATED 99 /* of the gain, 1.8 V rms against the 3.3 V reference */
+
+/* Now: on and off in ms. Next: half cycles that push, then some that stop, from a time in ms. */
+typedef struct { uint16_t at; float on, stop; } push_t;
+static const struct { const char *name; uint8_t n, pct; uint16_t seg[5]; uint8_t hits; push_t hit[3]; } VIBE[] = {
+    {"tick", 1, 80, {6}, 1, {{0, 3, 1.5f}}},
+    {"click", 1, 100, {12}, 1, {{0, 6, 2.4f}}},
+    {"double", 3, 100, {12, 80, 12}, 2, {{0, 6, 2.4f}, {85, 6, 2.4f}}},
+    {"success", 3, 100, {20, 60, 40}, 2, {{0, 4, 2}, {95, 10, 4}}},
+    {"warning", 5, 100, {40, 80, 40, 80, 40}, 2, {{0, 10, 4}, {150, 10, 4}}},
+    {"error", 5, 100, {60, 60, 60, 60, 120}, 3, {{0, 10, 4}, {80, 10, 4}, {160, 10, 4}}},
 };
 static i2c_master_dev_handle_t s_aw, s_led, s_exp;
 static bool s_end, s_paused;
@@ -48,30 +55,40 @@ static void wait(int n)
 
 static void vibrate(int which, bool next)
 {
-    /* Now: per cent x 0.8 of 255, a sine at 0.8 of full. Next: per cent of 1.8 V, against 3.3 V. */
-    int pct = next ? VIBE[which].next : VIBE[which].now, gain = next ? pct * 99 / 100 : pct * 80 / 100 * 255 / 100;
-    float peak = next ? 127 : 101.6f;
-    uint8_t chunk[64];
-    int fill = 0, turn = 0;
-    w(s_aw, 0x4F, next ? 0x04 : 0x24);
-    w(s_aw, 0x4E, next ? 0x40 : 0x00);
-    w(s_aw, 0x46, 0x02);
-    w(s_aw, 0x07, gain);
-    w(s_aw, 0x08, 0x01);
-    w(s_aw, 0x09, 0x01);
-    ms(1);
-    for (int s = 0; s < VIBE[which].n; s++) {
-        for (int left = VIBE[which].seg[s] * 12; left; left--) {
-            chunk[fill++] = s & 1 ? 0 : (uint8_t)(int8_t)lroundf(peak * sinf(2 * (float)M_PI * (turn * 235 % 12000) / 12000));
-            turn = s & 1 ? 0 : turn + 1;
-            if (fill == 64 || (left == 1 && s == VIBE[which].n - 1)) {
-                while (r1(s_aw, 0x01) & 0x08) vTaskDelay(1);
-                put(s_aw, 0x32, chunk, fill);
-                fill = 0;
-            }
+    static int8_t wave[12 * 400];
+    int total = 0;
+    memset(wave, 0, sizeof wave);
+    if (next) {
+        for (int h = 0; h < VIBE[which].hits; h++) {
+            const push_t *p = &VIBE[which].hit[h];
+            total = p->at * 12 + draw(wave + p->at * 12, BEST_HZ, p->on, p->stop);
+        }
+    } else {
+        for (int s = 0; s < VIBE[which].n; s++) {
+            int n = VIBE[which].seg[s] * 12;
+            for (int i = 0; i < n && !(s & 1); i++)
+                wave[total + i] = lroundf(127 * sinf(2 * (float)M_PI * (i * 235 % 12000) / 12000));
+            total += n;
         }
     }
-    for (int i = 0; i < 500 && (r1(s_aw, 0x3F) & 15) == 8; i++) vTaskDelay(1);
+    w(s_aw, 0x4F, 0x04);
+    w(s_aw, 0x4E, 0x40);
+    w(s_aw, 0x46, 0x02);
+    w(s_aw, 0x07, next ? RATED : VIBE[which].pct * RATED / 100);
+    w(s_aw, 0x1B, 8); /* the chip's own brake, for what the stop leaves */
+    w(s_aw, 0x50, 6);
+    w(s_aw, 0x20, 8);
+    w(s_aw, 0x19, 0x5A);
+    w(s_aw, 0x08, next ? 0x05 : 0x01);
+    w(s_aw, 0x09, 0x01);
+    ms(1);
+    for (int sent = 0; sent < total;) {
+        int n = total - sent > 64 ? 64 : total - sent;
+        while (r1(s_aw, 0x01) & 0x08) vTaskDelay(1);
+        put(s_aw, 0x32, (uint8_t *)wave + sent, n);
+        sent += n;
+    }
+    for (int i = 0; i < 500 && (r1(s_aw, 0x3F) & 15); i++) vTaskDelay(1);
     w(s_aw, 0x09, 0x02);
     w(s_aw, 0x46, 0x42);
 }

@@ -9,7 +9,9 @@ void w(i2c_master_dev_handle_t d, uint8_t r, uint8_t v);
 uint8_t r1(i2c_master_dev_handle_t d, uint8_t r);
 void ms(int n);
 
-/* The vibrations of an app, as kode-sdk plays them today and as proposed, in turns, for a hand. */
+int draw(int8_t *wave, float hz, float on, float stop);
+
+/* The built-in vibrations, as kode-sdk plays them and made of hits that stop, in turns, for a hand. */
 void feel(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw);
 
 /* The accelerometer's 128 samples from now on (it says when that was), and what they were. */

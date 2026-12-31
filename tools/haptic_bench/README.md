@@ -18,8 +18,8 @@ python read.py bench.log
 ```
 
 With `HAPTIC_FEEL=1` when it is built, it plays each built-in vibration for a
-hand instead, as kode-sdk v0.1.6 has it (blue light) and within the motor's
-rated voltage (green). A button of the cross begins, pauses and goes on; the
+hand instead, as kode-sdk has it at the motor's rated volts (blue light) and
+made of hits that stop (green). A button of the cross begins, pauses and goes on; the
 top one ends it. Give `run.py` 1900 seconds.
 
 With `HAPTIC_HITS=1` when it is built, it plays single hits instead, with no

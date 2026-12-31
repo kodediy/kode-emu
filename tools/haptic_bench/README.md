@@ -22,6 +22,10 @@ hand instead, as kode-sdk v0.1.6 has it (blue light) and within the motor's
 rated voltage (green). A button of the cross begins, pauses and goes on; the
 top one ends it. Give `run.py` 1900 seconds.
 
+With `HAPTIC_HITS=1` when it is built, it plays single hits instead, with no
+brake, with the chip's own and with one drawn in the wave, to see how short they
+get; `read_hits.py` reads those.
+
 Kode Emu runs it too, as any merged image, but its
 accelerometer does not feel the motor: there, `kode-emu log --is haptic` has
 the volts.

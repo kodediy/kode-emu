@@ -25,7 +25,8 @@ gone.
 | ESP32-C5 over SDIO (WiFi, BLE) | esp-emu (1.1.0): Kode's kode_slave_c5, carried built in `radio/`, in a second esp-emu, `--hosted`; esp-emu's open soft AP "kode-emu". Its BLE controller is Bumble's virtual link (`--ble-hci`), with a phone on it in the window (`ble.rs`) | - |
 | The C5's infrared | the C5's RMT, in esp-emu; kode-emu reads IO24's edges over the C5's `--cosim-tcp`, and the carrier from its registers, and plays any signal into IO23 as a TSOP75338 gives it (`kodedot-board`'s `ir.rs`) | - |
 | The C5's 32 kHz crystal and its sleep | missing in esp-emu | - |
-| The P4's light and deep sleep, its 32 kHz crystal | esp-emu (1.6.0); not yet tried by kode-emu's tests | - |
+| The P4's light and deep sleep | esp-emu (1.6.0) sleeps and has the timer and a GPIO; kode-emu holds its clock to true time (`pace.rs`) and wakes it by EXT1, the LP pads and the UARTs, over `--gdb` (`sleep.rs`); tried with `tools/sleep_bench` | - |
+| The P4's 32 kHz crystal | esp-emu (1.6.0) | - |
 | esp-emu's source and terms | - | [esp-emulator#10](https://github.com/espressif/esp-emulator/issues/10) |
 | IMU, magnetometer | `kodedot-chips` (QMI8658A, QMC5883P), whole by their data sheets, posed from the page (`MOTION`, `MOVE`) | - |
 | USB-OTG (the USB-C port) | esp-emu (1.3.0): the firmware's own TinyUSB on the P4's full-speed USB-OTG, in every binary; kode-emu is the computer on the cable over the co-simulation's USB host (`--usb-host cosim`, `usblink.rs`): mass storage, keyboards and mice, and a CDC-ACM serial port (kodeOS's dock console), which the console's input then goes through. No isochronous (UVC). Since 1.7.0 the app can be the host too: a keyboard, a mouse, a drive or a serial port with its own supply (`usbc.rs`); esp-emu does not look at which pads the controller is on | - |

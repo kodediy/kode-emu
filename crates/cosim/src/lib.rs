@@ -50,6 +50,9 @@ pub enum Claim {
     /// each [`Payload::UsbToken`] is answered with [`usb_reply`]. It is in the
     /// port for as long as its consumer is connected (esp-emu 1.7.0).
     UsbDevice { port: u8 },
+    /// The chip's clock: it runs as far as [`time_grant`] lets it, asleep or
+    /// awake, and says so when it gets there ([`Payload::TimeWaiting`]).
+    Time,
 }
 
 /// What a USB device answers a [`Payload::UsbToken`] (UsbHandshake).
@@ -251,6 +254,8 @@ pub enum Payload {
     },
     /// The host asks something of the device plugged in.
     UsbToken(UsbToken),
+    /// The chip used up what a [`Claim::Time`] gave it and stands still.
+    TimeWaiting,
     Other,
 }
 
@@ -390,6 +395,7 @@ pub fn register(name: &str, claims: &[Claim]) -> Vec<u8> {
                 ld(&mut inner, 24, &usb);
             }
             Claim::En => ld(&mut inner, 19, &[]),
+            Claim::Time => ld(&mut inner, 23, &[]),
             Claim::UsbDevice { port } => {
                 let mut usb = vec![];
                 vf(&mut usb, 1, port as u64);
@@ -412,6 +418,16 @@ pub fn gpio_drive(at_ns: u64, pin: u8, level: bool) -> Vec<u8> {
     let mut out = vec![];
     vf(&mut out, 1, at_ns);
     ld(&mut out, 6, &g);
+    out
+}
+
+/// EmulatorMessage{time_grant}: `advance_ns` more for the chip to run, from
+/// where the last grant ended.
+pub fn time_grant(advance_ns: u64) -> Vec<u8> {
+    let mut grant = vec![];
+    vf(&mut grant, 1, advance_ns);
+    let mut out = vec![];
+    ld(&mut out, 40, &grant);
     out
 }
 
@@ -675,6 +691,7 @@ pub fn decode(buf: &[u8]) -> Option<Message> {
                 }
                 m.payload = Payload::PwmState { pin, period_ns, high_ns };
             }
+            41 => m.payload = Payload::TimeWaiting,
             43 => {
                 let f = fields(b)?;
                 let varint = |k: u32| f.iter().find(|x| x.0 == k).map_or(0, |x| x.1);

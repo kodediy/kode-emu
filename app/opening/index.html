@@ -15,6 +15,9 @@
   small { color: #615E5B; min-height: 1.4em; }
   pre { max-width: 80vw; max-height: 34vh; overflow: auto; font: 12px/1.5 ui-monospace, monospace; background: #EFEBE6; padding: 14px 16px;
         border-radius: 12px; white-space: pre-wrap; user-select: text; }
+  pre::-webkit-scrollbar { width: 10px; }
+  pre::-webkit-scrollbar-track { margin: 8px 0; }
+  pre::-webkit-scrollbar-thumb { border: 3px solid transparent; border-radius: 99px; background: #19191938 content-box; }
   button { font: inherit; font-weight: 700; border: 0; background: #FFAC00; color: #191919; padding: 9px 18px; border-radius: 99px; cursor: pointer; }
   .failed .dot { animation: none; transform: rotate(82deg); }
   @media (prefers-reduced-motion: reduce) { .dot { animation: none; } }

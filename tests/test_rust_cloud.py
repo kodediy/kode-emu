@@ -109,7 +109,7 @@ def test_what_the_project_has_in_the_account_stays(exe, inside, project):
     r = inside.revisions[-1]
     inside.revisions.append({**r, "id": "rev_b", "parent": r["id"], "sources": {**r["sources"], "firmware/dimmer/CMakeLists.txt": other}})
     no = compiled(exe, project)
-    assert no.returncode == 1 and "has changes this folder doesn't have" in no.stderr
+    assert no.returncode == 1 and "that this folder doesn't have" in no.stderr
     assert inside.revisions[-1]["id"] == "rev_b"
 
 

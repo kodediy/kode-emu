@@ -6,9 +6,10 @@
 //! computer with a code that is worth nothing without the secret kept here,
 //! and this Kode Emu gets a key of its own. It never touches another's.
 //!
-//! What goes up is the app's folder and the project's blueprint.json: no other
-//! file of the project leaves the computer, and nothing else that the project
-//! has in the account changes.
+//! What goes up to be compiled is the app's folder and the project's
+//! blueprint.json: no other file of the project leaves the computer, and nothing
+//! else that the project has in the account changes. Its views and data are
+//! apart (cloud/views.rs).
 
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
@@ -26,6 +27,8 @@ use crate::open::{name, said, Said};
 
 pub mod here;
 mod kodes;
+pub mod upload;
+pub mod views;
 
 /// How long the browser is waited for.
 const APPROVAL: Duration = Duration::from_secs(10 * 60);
@@ -254,7 +257,7 @@ fn start(settings: &str) -> Result<std::process::Child, Said> {
     Ok(c)
 }
 
-fn unreachable() -> Said {
+pub fn unreachable() -> Said {
     said!("Can't reach Kode's cloud. Are you connected to the internet?")
 }
 
@@ -460,13 +463,10 @@ impl Cloud {
         self.account().ok_or_else(signed_out)?;
         step(Step("sending", None));
         let files = files(root, &folder)?;
-        let mut ours = Manifest::new();
-        for (at, path) in &files {
-            let bytes = std::fs::read(path).map_err(|e| said!("{0} cannot be read: {1}", at, e))?;
-            ours.insert(at.clone(), hex(&Sha256::digest(bytes)));
-        }
+        let ours = hashed(&files)?;
         let (project, made) = self.project(root)?;
-        let revision = self.push(root, &project, made, &folder, &files, ours)?;
+        let inside = format!("{folder}/");
+        let revision = self.push(root, &project, made, &|k| k.starts_with(&inside), &files, ours)?;
         // The same app compiled already, or being compiled since before this was closed: that one, and nothing is spent.
         let builds = self.get(&format!("/projects/{project}/builds"))?;
         let same = |b: &&Value| {
@@ -546,13 +546,13 @@ impl Cloud {
         Err(refused(409, &json!({"error": "project_limit_reached"})))
     }
 
-    /// The app as @ours has it on top of what the project has: the revision to compile.
+    /// What is @own as @ours has it, on top of what the project has: the new revision.
     fn push(
         &self,
         root: &Path,
         project: &str,
         made: bool,
-        folder: &str,
+        own: &dyn Fn(&str) -> bool,
         files: &Files,
         ours: Manifest,
     ) -> Result<String, Failed> {
@@ -569,8 +569,7 @@ impl Cloud {
         };
         let of = |v: &Value| serde_json::from_value::<Manifest>(v.clone()).unwrap_or_default();
         let app = |m: &Manifest| -> Manifest {
-            let inside = format!("{folder}/");
-            m.iter().filter(|(k, _)| k.starts_with(&inside)).map(|(k, v)| (k.clone(), v.clone())).collect()
+            m.iter().filter(|(k, _)| own(k)).map(|(k, v)| (k.clone(), v.clone())).collect()
         };
         let here = json_of(&root.join(".kode/head"));
         let here = here["revision"].as_str().filter(|_| here["projectId"] == project);
@@ -583,7 +582,7 @@ impl Cloud {
             let base = here.map(&revision).transpose()?.flatten().map(|b| app(&of(&b["sources"])));
             if base.as_ref() != Some(&theirs) {
                 return Err(said!(
-                    "The app in your Kode account has changes this folder doesn't have. Bring them here first"
+                    "This project has changes in your Kode account that this folder doesn't have. Bring them here first"
                 )
                 .into());
             }
@@ -591,7 +590,7 @@ impl Cloud {
         all.retain(|k, _| !theirs.contains_key(k));
         for (k, v) in &ours {
             // What the project says of itself there stays.
-            if k.starts_with(folder) || !all.contains_key(k) {
+            if own(k) || !all.contains_key(k) {
                 all.insert(k.clone(), v.clone());
             }
         }
@@ -652,6 +651,15 @@ impl Cloud {
         let lines: Vec<&str> = log.trim_end().lines().collect();
         Failed { why, errors: errors.collect(), log: lines[lines.len().saturating_sub(40)..].join("\n") }
     }
+}
+
+/// The hash of each.
+fn hashed(files: &Files) -> Result<Manifest, Said> {
+    let of = |(at, path): (&String, &PathBuf)| {
+        let bytes = std::fs::read(path).map_err(|e| said!("{0} cannot be read: {1}", at, e))?;
+        Ok((at.clone(), hex(&Sha256::digest(bytes))))
+    };
+    files.iter().map(of).collect()
 }
 
 /// @bin, the project's @app compiled, where kode-emu finds it.
@@ -735,15 +743,29 @@ fn which(root: &Path, app: Option<&str>) -> Result<String, Said> {
     }
 }
 
-/// What is sent: the app's files and the project's blueprint.json, without
-/// what a build makes and what may be secret, as the cloud's own rule says.
+/// What is sent to be compiled: the app's files and the project's blueprint.json.
 fn files(root: &Path, folder: &str) -> Result<Files, Said> {
+    let mut out = under(root, folder)?;
+    let about = root.join("blueprint.json");
+    if !about.is_file() {
+        // The cloud takes no project without one.
+        let text = json!({"blueprint": 1, "name": slug(&name(root)), "description": "", "networks": []});
+        std::fs::write(&about, format!("{text:#}\n"))
+            .map_err(|e| said!("{0} cannot be read: {1}", "blueprint.json", e))?;
+    }
+    out.insert("blueprint.json".into(), about);
+    Ok(out)
+}
+
+/// All in the project's @folder, "" for the whole of it, without what a build
+/// makes and what may be secret, as the cloud's own rule says.
+fn under(root: &Path, folder: &str) -> Result<Files, Said> {
     let mut out = Files::new();
     let mut folders = vec![folder.to_string()];
     while let Some(at) = folders.pop() {
         for e in std::fs::read_dir(root.join(&at)).into_iter().flatten().flatten() {
             let own = e.file_name().to_string_lossy().into_owned();
-            let (path, low) = (format!("{at}/{own}"), own.to_lowercase());
+            let (path, low) = (if at.is_empty() { own.clone() } else { format!("{at}/{own}") }, own.to_lowercase());
             // A link may go out of the folder.
             let Ok(kind) = e.file_type() else { continue };
             if kind.is_dir() {
@@ -757,7 +779,8 @@ fn files(root: &Path, folder: &str) -> Result<Files, Said> {
                 || low.ends_with(".env")
                 || low.contains(".env.");
             let made = ["sdkconfig", "sdkconfig.old", "dependencies.lock", ".ds_store"].contains(&low.as_str())
-                || low.ends_with(".bin");
+                || low.ends_with(".bin")
+                || path == "blueprint.state.json";
             if !kind.is_file() || secret || made {
                 continue;
             }
@@ -767,14 +790,6 @@ fn files(root: &Path, folder: &str) -> Result<Files, Said> {
             out.insert(path, e.path());
         }
     }
-    let about = root.join("blueprint.json");
-    if !about.is_file() {
-        // The cloud takes no project without one.
-        let text = json!({"blueprint": 1, "name": slug(&name(root)), "description": "", "networks": []});
-        std::fs::write(&about, format!("{text:#}\n"))
-            .map_err(|e| said!("{0} cannot be read: {1}", "blueprint.json", e))?;
-    }
-    out.insert("blueprint.json".into(), about);
     Ok(out)
 }
 
@@ -880,6 +895,10 @@ struct Now {
     failed: Option<Value>,
     /// The app going into a Kode, or the last that went: its `serial`, what it `does`, and `failed`.
     kode: Option<Value>,
+    /// Whether a project's views are going up.
+    publishing: bool,
+    /// The project that is being uploaded whole, by its path.
+    uploading: Option<PathBuf>,
 }
 
 impl Now {
@@ -899,14 +918,15 @@ impl Desk {
     /// Whether there is something to follow closely.
     pub fn busy(&self) -> bool {
         let n = self.now();
-        n.step.is_some() || n.entering.is_some() || n.sending()
+        n.step.is_some() || n.entering.is_some() || n.sending() || n.publishing || n.uploading.is_some()
     }
 
     pub fn json(&self) -> Value {
         let (who, compiles) = (Cloud::new().who(), here::json());
         let n = self.now();
         let step = n.step.as_ref().map(|(s, at)| json!({"does": s.0, "place": s.1, "seconds": at.elapsed().as_secs()}));
-        json!({"account": who, "entering": n.entering, "build": step, "failed": n.failed, "kode": n.kode, "compiles": compiles})
+        json!({"account": who, "entering": n.entering, "build": step, "failed": n.failed, "kode": n.kode, "compiles": compiles,
+            "publishing": n.publishing, "uploading": n.uploading, "views": if views::chosen() { "kode" } else { "here" }})
     }
 
     /// Start signing in: the address for the browser.
@@ -949,6 +969,48 @@ impl Desk {
         n.failed = None;
     }
 
+    /// The project in @root's views and data into the account. False: they are going already.
+    pub fn publish(&self, root: PathBuf) -> bool {
+        {
+            let mut n = self.now();
+            if n.publishing {
+                return false;
+            }
+            (n.publishing, n.failed) = (true, None);
+        }
+        let me = self.clone();
+        std::thread::spawn(move || {
+            let went = Cloud::new().publish(&root);
+            let mut n = me.now();
+            n.publishing = false;
+            if let Err(why) = went {
+                n.failed = Some(about("views", &why));
+            }
+        });
+        true
+    }
+
+    /// The whole project in @root into the account. False: one is going already.
+    pub fn upload(&self, root: PathBuf) -> bool {
+        {
+            let mut n = self.now();
+            if n.uploading.is_some() {
+                return false;
+            }
+            (n.uploading, n.failed) = (Some(root.clone()), None);
+        }
+        let me = self.clone();
+        std::thread::spawn(move || {
+            let went = Cloud::new().upload(&root);
+            let mut n = me.now();
+            n.uploading = None;
+            if let Err(why) = went {
+                n.failed = Some(about("upload", &why));
+            }
+        });
+        true
+    }
+
     /// @app into the Kode @serial, by itself. False: one is going already.
     pub fn send(&self, serial: String, app: PathBuf, root: Option<PathBuf>) -> bool {
         {
@@ -960,8 +1022,9 @@ impl Desk {
         }
         let me = self.clone();
         std::thread::spawn(move || {
-            let went = Cloud::new().send_app(&serial, &app, root.as_deref(), |(does, pct)| {
-                me.now().kode = Some(json!({"serial": serial, "does": does, "pct": pct}));
+            let went = Cloud::new().send_app(&serial, &app, root.as_deref(), |mut is| {
+                is["serial"] = json!(serial);
+                me.now().kode = Some(is);
             });
             me.now().kode = Some(json!({"serial": serial, "failed": went.err().map(|f| f.why.json())}));
         });

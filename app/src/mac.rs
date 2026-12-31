@@ -46,6 +46,14 @@ fn speak(code: &str) {
     }
 }
 
+/// @url in the person's own browser.
+pub fn browse(url: &tauri::Url) {
+    let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    if let Err(e) = Command::new(opener).arg(url.as_str()).spawn() {
+        eprintln!("kode-emu-app: {url} does not open: {e}");
+    }
+}
+
 /// The page's garbage, cleaned up now: WebKit leaves it, hundreds of MB, until the Mac needs the room. It has no
 /// other way to ask for it than the one of its own tests; without it, all goes on as it would.
 #[cfg(target_os = "macos")]

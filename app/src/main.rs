@@ -308,6 +308,12 @@ fn may_go(served: Option<&tauri::Url>, url: &tauri::Url) -> bool {
     view || served.is_none_or(|table| table.origin() == url.origin())
 }
 
+/// Where a `kode-emu://browse?url=…` leads: a web page, never a file nor another app.
+fn goes_out(url: &tauri::Url) -> Option<tauri::Url> {
+    let to: tauri::Url = url.query_pairs().find(|(k, _)| k == "url")?.1.parse().ok()?;
+    matches!(to.scheme(), "http" | "https").then_some(to)
+}
+
 fn main() {
     let app = tauri::Builder::default()
         .menu(menu)
@@ -340,6 +346,12 @@ fn main() {
                     match (url.host_str(), h.get_webview_window("table")) {
                         (Some("open"), Some(w)) => pick(&w),
                         (Some("copy"), Some(w)) => pick_place(&w),
+                        // A link to somewhere else (ui/main.js): the window itself never leaves the table.
+                        (Some("browse"), _) => {
+                            if let Some(to) = goes_out(url) {
+                                mac::browse(&to);
+                            }
+                        }
                         // Not in here: the page has not been told yet that it goes nowhere.
                         (Some("language"), Some(w)) => {
                             let app = h.clone();
@@ -407,7 +419,19 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::may_go;
+    use super::{goes_out, may_go};
+
+    #[test]
+    fn only_a_web_page_goes_to_the_browser() {
+        let to = |s: &str| goes_out(&format!("kode-emu://browse?{s}").parse().unwrap()).map(String::from);
+        assert_eq!(
+            to("url=https%3A%2F%2Fapp.kode.diy%2Fusage%3Fa%3D1%26b").as_deref(),
+            Some("https://app.kode.diy/usage?a=1&b")
+        );
+        assert_eq!(to("url=file%3A%2F%2F%2FApplications%2FCalculator.app"), None);
+        assert_eq!(to("url=-a%20Calculator"), None);
+        assert_eq!(to(""), None);
+    }
 
     #[test]
     fn back_does_not_leave_the_table() {

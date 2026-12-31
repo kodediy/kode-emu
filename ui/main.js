@@ -206,6 +206,7 @@ function crashed() {
   return el("p", {}, el("b", {}, t("The app crashed")), `: ${said(c.why)}`, there ? " · " : "", there ?? "");
 }
 function show() {
+  if (account) view.told();
   if (now.opening) status(t("Opening {x}…", now.opening));
   else if (now.state === "lost") status(t("Lost the emulator. Reconnecting…"));
   else if (account?.doing()) status(account.doing(), account.stops(), "asks");
@@ -266,11 +267,12 @@ async function put(file) {
 const opener = new Opener(now, show, put);
 opener.oncode = () => code && cover(code);
 new Project(now, opener);
-account = new Account(now, show, code, opener, () => settings(sound, connect.state(), () => { account.close(); connect.open(); }, placeName(account.is.compiles?.at), () => { account.close(); where.open(); }, (title, why) => opener.notice(title, [why], t("Got it"))));
+account = new Account(now, show, code, opener, () => settings(sound, connect.state(), () => { account.close(); connect.open(); }, placeName(account.is.compiles?.at, account.is.views), () => { account.close(); where.open(); }, (title, why) => opener.notice(title, [why], t("Got it"))));
 account.oncode = async () => { cover(code); await code.shown; };
 new Kodes(now, account);
 const sheet = new Sheet(), where = new Where(sheet, account);
 account.askWhere = () => where.ask();
+view.account = account;
 const projects = new Projects(sheet, account, opener, now);
 account.onprojects = () => projects.open();
 
@@ -290,6 +292,12 @@ if (opened?.kind === "project" && !opened.carried && !new URLSearchParams(locati
 link.on("show", (to) => { (to.board && !plate.hidden ? board.see(to.board) : null, cover(to.library ? shelf : to.code ? code : to.board && !plate.hidden ? board : null)); if (typeof to.library === "string") shelf.bring(to.library); });
 // In the app its menus change too, so it is the app that starts the page again (app/src/main.rs).
 link.on("language", () => { if (window.inApp) location.href = "kode-emu://language"; else location.reload(); });
+
+// The app's window goes nowhere else: a link out of it is opened by the app, in the person's browser.
+if (window.inApp) addEventListener("click", (e) => {
+  const to = e.target.closest?.("a[target=_blank]");
+  if (to) { e.preventDefault(); location.href = `kode-emu://browse?url=${encodeURIComponent(to.href)}`; }
+});
 
 tidy(stage);
 

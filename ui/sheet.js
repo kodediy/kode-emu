@@ -27,7 +27,7 @@ export class Sheet {
     if (!this.shown) this.before = document.activeElement;
     this.box.style.setProperty("--w", `${wide}px`);
     this.box.setAttribute("aria-label", title);
-    this.box.replaceChildren(el("header", {}, el("h2", {}, title), el("button.shut", { onclick: () => this.close(), "aria-label": t("Close") }, "✕")), ...inside);
+    this.box.replaceChildren(el("header", {}, el("h2", {}, title), el("button.shut", { onclick: () => this.close(), "aria-label": t("Close") }, "✕")), el("div.in", {}, ...inside));
     this.veil.hidden = false;
     this.box.focus();
   }

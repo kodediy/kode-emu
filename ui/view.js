@@ -1,6 +1,8 @@
 // The app's view: a page of the project's (blueprint.json's `views`), in a
 // window of its own over the table that is moved about and closed. kode-emu
 // serves it, with the room it shares with the app (crates/kode-emu/src/room.rs).
+// For whoever wants it in Kode too (where.js), under it is how that is, and what
+// publishes it: only then does it leave this computer.
 
 import { el } from "./make.js";
 import { t } from "./words.js";
@@ -30,10 +32,10 @@ export class View {
 
   /** What /api/stats says of the room; null, there is none. */
   hear(room) {
-    const views = room?.views ?? [], key = JSON.stringify([views, room?.more]);
+    const views = room?.views ?? [], key = JSON.stringify([views, room?.more, room?.kode]);
     if (key === this.key) return;
     const first = this.key === undefined || !this.views.length;
-    Object.assign(this, { key, views, more: room?.more });
+    Object.assign(this, { key, views, more: room?.more, kode: room?.kode });
     this.button.hidden = !views.length;
     if (this.at >= views.length) this.at = 0;
     if (!views.length) this.show(false, true);
@@ -52,7 +54,7 @@ export class View {
   draw() {
     const is = this.views[this.at];
     const does = (icon, name, act) => el("button", { title: name, "aria-label": name, onclick: act }, svg(ICON[icon]));
-    const go = el("a", { href: is.url, target: "_blank", rel: "noopener", title: t("Open in the browser"), "aria-label": t("Open in the browser") }, svg(ICON.out));
+    const go = el("a", { href: is.out ?? is.url, target: "_blank", rel: "noopener", title: t("Open in the browser"), "aria-label": t("Open in the browser") }, svg(ICON.out));
     const name = this.views.length < 2 ? el("b", {}, is.label) : el("select", { "aria-label": t("App view"), onchange: (e) => { this.at = e.target.selectedIndex; kept.set("at", this.at); this.draw(); } }, ...this.views.map((v, i) => el("option", { selected: i === this.at }, v.label)));
     const head = el("header", {}, name,
       does(this.wide ? "phone" : "wide", this.wide ? t("As on a phone") : t("Wider"), () => { this.wide = !this.wide; kept.set("wide", this.wide ? "yes" : "no"); this.draw(); this.stay(); }),
@@ -62,11 +64,38 @@ export class View {
     this.box.querySelector("header")?.remove();
     this.box.prepend(head);
     if (!this.page.isConnected) this.box.append(this.page);
-    this.box.querySelector("p")?.remove();
-    if (this.more) this.box.append(el("p", {}, t("Its functions and collections only work in Kode.")));
+    this.box.querySelector("footer")?.remove();
+    const foot = this.foot(is);
+    if (foot) this.box.append(foot);
     // The file changed, or it is another: only then does it start again.
-    const src = `${is.url}?${is.made}`;
+    const src = `${is.url}?${is.made}${this.kode && this.kode !== "out" ? "-kode" : ""}`;
     if (src !== this.src) this.page.src = this.src = src;
+  }
+
+  /** What there is to know under it: where it is, and what is missing for it to be in Kode. */
+  foot(is) {
+    const { account: who, publishing } = this.account?.is ?? {};
+    if (!this.kode) return this.more ? el("footer", {}, el("p", {}, t("Its functions and collections only work in Kode."))) : null;
+    const go = (name, act) => el("button.go", { disabled: !!publishing, onclick: act }, publishing ? t("Publishing…") : name);
+    if (!who) return el("footer", {}, el("p", {}, t("To open it on your phone, sign in to Kode.")), el("button.go", { onclick: () => this.account.enter() }, t("Sign in")));
+    if (this.kode === "out") return el("footer", {}, el("p", {}, t("It's only here for now. Publish it to open it on your phone: only you will see it.")), go(t("Publish"), () => this.publish()));
+    if (this.kode === "changed") return el("footer", {}, el("p", {}, t("You've changed it since you published it.")), go(t("Publish again"), () => this.publish()));
+    return el("footer", {}, el("p", {}, t("It's in your account. Open it and scan its code with your phone.")), is.out ? el("a.soft", { href: is.out, target: "_blank", rel: "noopener" }, t("Open")) : "");
+  }
+
+  async publish() {
+    try {
+      await this.account.ask({ do: "publish" });
+      this.account.is = { ...this.account.is, publishing: true };
+      this.draw(); this.account.follow();
+    } catch (e) { this.account.failed({ of: "views", said: { text: e.message, with: [] } }); }
+  }
+
+  /** Who is signed in, or what goes up, is another. */
+  told() {
+    const { account: who, publishing } = this.account.is, key = `${!!who} ${!!publishing}`;
+    if (key !== this.is && !this.box.hidden) this.draw();
+    this.is = key;
   }
 
   move(head, e) {

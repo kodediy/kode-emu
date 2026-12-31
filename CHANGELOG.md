@@ -100,8 +100,18 @@ change how kode-emu is used, and says so here.
   `between`, how near two things are and came.
 - **docs/ARCHITECTURE.md**: how the pieces fit, on your computer and in a tab.
 
+- **An app's views and data in Kode, for whoever wants it** (the account's menu,
+  Compile and cloud): the view opens on the person's phone and with their real
+  Kode Dot. Nothing goes up until "Publish" is pressed, under the view; then the
+  Kode Dot here and the window share that room. They stay on this computer
+  until the person says otherwise.
+- "Upload to Kode" on each project of "My projects" is made, and off for now.
+
 ### Changed
 
+- **"My projects" is wider than tall**: its title stays put, those on this computer
+  and those only in the account are apart, and all of a project is what is pressed.
+  What scrolls in the window has a thin bar of its own.
 - **The microSD is a 32 GB card**, the size people buy, laid out as one comes
   from its shop, and it still takes only the room of what is in it. Whoever had the 1 GB one
   finds its files in the new one, and the old one kept beside it as `card-1gb.img`.
@@ -236,6 +246,9 @@ change how kode-emu is used, and says so here.
 
 ### Fixed
 
+- **The links to the web open in the app**, in the person's own browser: "My plan
+  and usage", a project of the account, a part's data sheet. Nothing happened, as
+  the app's window only goes to its own table.
 - **A picture of the 3D table is right with its window covered**: it came out
   empty, as the system does not draw a covered window, and the Kode Dot's screen
   was left out of its place in one that loaded so.

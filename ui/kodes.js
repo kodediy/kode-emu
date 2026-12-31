@@ -66,6 +66,8 @@ export class Kodes {
 
   /** What it does now, in words. */
   doing({ does, pct }) {
+    if (does === "joining") return t("Joining your app's room…");
+    if (does === "approving") return t("Approve your Kode Dot in the browser…");
     if (does === "uploading") return t("Uploading the app…");
     return does === "installing" && pct != null ? t("Installing… {x}", percent(pct)) : does === "installing" ? t("Installing…") : t("Sending the app…");
   }
@@ -112,6 +114,8 @@ export class Kodes {
       el(`i.there${mine.does ? ".busy" : k.online ? ".on" : ""}`),
       el("div", {}, el("b", {}, k.name || k.serial), el(`small${mine.failed ? ".wrong" : ""}`, { role: "status" }, words)),
       can ? el("button.go", { "data-of": k.serial, onclick: () => this.send(k) }, mine.failed ? t("Try again") : went ? t("Send again") : t("Send app")) : "",
+      // Its page may have been closed.
+      mine.url ? el("a.soft", { "data-of": k.serial, href: mine.url, target: "_blank", rel: "noopener" }, t("Open")) : "",
       mine.does ? el("div.bar", {}, el("i", { style: `width: ${mine.pct ?? 0}%` })) : "");
   }
 }

@@ -5,6 +5,10 @@
 //! compiled is there already and goes by a link to its build. Any other is
 //! kept first in the person's account as a private draft, which is what the
 //! `kode` CLI does too; a draft of Kode Emu's own, never an app they made there.
+//!
+//! An app whose views and data are in Kode (views.rs) finds its room by itself:
+//! the Kode is told of it first, over the same line. To come in it needs a key
+//! of its own, which can do nothing else, and the person approves it once.
 
 use std::io::{BufRead, BufReader};
 
@@ -13,8 +17,10 @@ use super::*;
 /// The api gives an install 10 minutes; this waits a little longer for its word.
 const INSTALL: u32 = 11 * 60;
 
-/// How an app's going is: a word, and how much of 100 the Kode has, if it says.
-pub type Going = (&'static str, Option<u64>);
+/// How often it is asked whether the person approved it, and for how long.
+const POLL: Duration = Duration::from_secs(5);
+/// As many keys as kodeOS lists.
+const LISTED: usize = 24;
 
 impl Cloud {
     /// The account's Kodes: each one's `serial`, `name`, whether it is `online`, and when it was last `seen`.
@@ -25,17 +31,21 @@ impl Cloud {
     }
 
     /// @app into the Kode @serial, which opens it. @root: its project, if it is one's.
-    pub fn send_app(&self, serial: &str, app: &Path, root: Option<&Path>, step: impl Fn(Going)) -> Result<(), Failed> {
+    /// @step is told what it `does`, with the `pct` of 100 the Kode has, or the `url` to approve it.
+    pub fn send_app(&self, serial: &str, app: &Path, root: Option<&Path>, step: impl Fn(Value)) -> Result<(), Failed> {
         if serial.is_empty() || !serial.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
             return Err(refuse_kode(404, "not_found"));
         }
-        step(("uploading", None));
+        step(json!({"does": "uploading"}));
         let bin = std::fs::read(app).map_err(|e| said!("{0} cannot be read: {1}", name(app), e))?;
         let what = match root.and_then(|r| self.built(r, &hex(&Sha256::digest(bin)))) {
             Some(link) => link,
             None => json!({"appId": self.draft(app)?}),
         };
-        step(("sending", None));
+        if let Some(there) = root.and_then(views::there) {
+            self.tell(serial, app, &there.net, &step)?;
+        }
+        step(json!({"does": "sending"}));
         self.install(serial, &what, step)
     }
 
@@ -90,7 +100,75 @@ impl Cloud {
         Ok(a.json()["id"].as_str().ok_or_else(unreachable)?.to_string())
     }
 
-    fn install(&self, serial: &str, what: &Value, step: impl Fn(Going)) -> Result<(), Failed> {
+    /// The Kode @serial knows of the room @net of @app's: what is missing in it, and nothing written over but that.
+    fn tell(&self, serial: &str, app: &Path, net: &str, step: &impl Fn(Value)) -> Result<(), Failed> {
+        let Some(room) = room_key(&crate::open::names(app)?.0) else { return Ok(()) };
+        step(json!({"does": "joining"}));
+        let say = |line: &str| -> Result<Value, Failed> {
+            let is = self.call_or(("POST", &format!("/kodes/{serial}/send"), Some(json!({"line": line}))), no)?.json();
+            if is["ok"] == true {
+                return Ok(is);
+            }
+            Err(why(is["reason"].as_str().or(is["msg"].as_str()).unwrap_or("broker_unreachable")).into())
+        };
+        let set = |key: &str, value: &str| say(&format!("nvs_set key=\"{key}\" value=\"{value}\"")).map(|_| ());
+        // The names of what it keeps, and not what they say: one of them is its key.
+        let list = say("nvs_list")?;
+        let list: Vec<&str> = records(&list).filter_map(|f| f["key"].as_str()).collect();
+        let has = |key: &str| -> Result<bool, Failed> {
+            if list.contains(&key) || list.len() < LISTED {
+                return Ok(list.contains(&key));
+            }
+            let is = say(&format!("nvs_get key=\"{key}\""))?;
+            let has = records(&is).any(|f| f["value"].is_string());
+            Ok(has)
+        };
+        let named = self.kodes()?.into_iter().find(|k| k["serial"] == serial).unwrap_or_default();
+        let peer = peer(named["name"].as_str().unwrap_or(""), serial);
+        if !has("pat")? {
+            set("pat", &self.key_for(&peer, step)?)?;
+            step(json!({"does": "joining"}));
+        }
+        if !has("name")? {
+            set("name", &peer)?;
+        }
+        set(&room, net)
+    }
+
+    /// A key for the Kode called @peer, which only lets it into its rooms: the person approves it in the browser.
+    fn key_for(&self, peer: &str, step: &impl Fn(Value)) -> Result<String, Failed> {
+        let is =
+            self.call_or(("POST", "/auth/cli/start", Some(json!({"kind": "board", "deviceName": peer}))), no)?.json();
+        let (Some(code), Some(url)) = (is["deviceCode"].as_str(), is["verificationUriComplete"].as_str()) else {
+            return Err(unreachable().into());
+        };
+        // It is opened in the person's browser: nowhere but in Kode.
+        if !url.starts_with(&format!("{}/", self.apps)) {
+            return Err(unreachable().into());
+        }
+        crate::window::browse(url);
+        step(json!({"does": "approving", "url": url}));
+        let until = Instant::now() + Duration::from_secs(is["expiresIn"].as_u64().unwrap_or(600)).min(APPROVAL);
+        let mut every = is["interval"].as_u64().map_or(POLL, Duration::from_secs);
+        while Instant::now() < until {
+            std::thread::sleep(every);
+            // A line that is lost for a moment is not a no.
+            let Ok(a) = self.ask(None, ("POST", "/auth/cli/token", Some(json!({"deviceCode": code})))) else {
+                continue;
+            };
+            let is = a.json();
+            match (is["key"].as_str(), is["error"].as_str().unwrap_or("")) {
+                (Some(key), _) if a.0 < 300 => return Ok(key.into()),
+                (_, "slow_down") => every += POLL,
+                (_, "access_denied") => return Err(said!("It wasn't approved in the browser").into()),
+                (_, "expired_token") => break,
+                _ => {}
+            }
+        }
+        Err(said!("It was never approved in the browser").into())
+    }
+
+    fn install(&self, serial: &str, what: &Value, step: impl Fn(Value)) -> Result<(), Failed> {
         let c = format!(
             "url = {}\nrequest = POST\nno-buffer\nwrite-out = \"\\n%{{http_code}}\\n\"\n{}\
              header = \"content-type: application/json\"\nheader = \"accept: application/x-ndjson\"\ndata-raw = {}\n",
@@ -105,7 +183,7 @@ impl Cloud {
                 Ok(Value::Number(n)) => status = n.as_u64().unwrap_or(0) as u16,
                 Ok(j @ Value::Object(_)) => {
                     if j["phase"] == "installing" {
-                        step(("installing", j["pct"].as_u64().map(|p| p.min(100))));
+                        step(json!({"does": "installing", "pct": j["pct"].as_u64().map(|p| p.min(100))}));
                     }
                     // Without the lines it asked for, the answer is one: the outcome.
                     if j["done"] == true || j["ok"].is_boolean() {
@@ -124,6 +202,41 @@ impl Cloud {
             // It may be going on by itself: only its screen knows.
             None => Err(lost().into()),
         }
+    }
+}
+
+/// What each line of a Kode's answer has.
+fn records(is: &Value) -> impl Iterator<Item = &Value> {
+    is["records"].as_array().into_iter().flatten().map(|r| &r["fields"])
+}
+
+/// Where the Kode Dot keeps the room of the app called @project, as its own
+/// firmware looks for it: 15 letters are all that a name may have there.
+fn room_key(project: &str) -> Option<String> {
+    let fits = |b: u8| b.is_ascii_graphic() && !b"=\"\\".contains(&b);
+    if project.is_empty() || !project.bytes().all(fits) {
+        return None;
+    }
+    if project.len() <= 13 {
+        return Some(format!("n.{project}"));
+    }
+    let fnv = project.bytes().fold(0x811c_9dc5u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193));
+    Some(format!("n.{}~{:04x}", &project[..8], fnv & 0xffff))
+}
+
+/// What a Kode is called in a room: up to 12 of `[a-z0-9_]`.
+fn peer(name: &str, serial: &str) -> String {
+    let clean = |s: &str| -> String {
+        let s: String = s.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { ' ' }).collect();
+        s.split_whitespace().collect::<Vec<_>>().join("_")
+    };
+    let is: String = clean(name).chars().take(12).collect();
+    match is.trim_end_matches('_') {
+        "" => {
+            let of = clean(serial).replace('_', "");
+            format!("kode_{}", &of[of.len().saturating_sub(4)..])
+        }
+        is => is.into(),
     }
 }
 
@@ -173,6 +286,7 @@ fn refuse_kode(status: u16, code: &str) -> Failed {
         (_, "not_found") => said!("That Kode Dot isn't in your account any more").into(),
         (_, "usb_only") => said!("This app is too big to install over Wi-Fi").into(),
         (429, _) => said!("Kode's cloud is busy. Try again in a minute").into(),
+        (_, "broker_unreachable") => why(code).into(),
         (500.., _) => said!("Kode's cloud isn't answering right now. Try again later").into(),
         _ => said!("Kode's cloud refused it ({0})", if code.is_empty() { status.to_string() } else { code.into() })
             .into(),
@@ -189,6 +303,17 @@ mod tests {
         assert_eq!(app_slug("__Leaf & Latte!"), "kode-emu-leaf-latte");
         assert_eq!(app_slug("ñ"), "kode-emu");
         assert!(app_slug(&"a".repeat(200)).len() <= 64);
+    }
+
+    #[test]
+    fn a_room_is_where_the_firmware_looks_for_it() {
+        assert_eq!(room_key("lampnet").unwrap(), "n.lampnet");
+        assert_eq!(room_key("thirteen_char").unwrap(), "n.thirteen_char");
+        assert_eq!(room_key("line_follower_lift").unwrap(), "n.line_fol~2b16");
+        assert!(room_key("with space").is_none() && room_key("").is_none());
+        assert_eq!(peer("Ada's Kode", "KD-1"), "ada_s_kode");
+        assert_eq!(peer("The Kode of the lab", "KD-1"), "the_kode_of");
+        assert_eq!(peer("ñ", "KD-00a1F"), "kode_0a1f");
     }
 
     #[test]

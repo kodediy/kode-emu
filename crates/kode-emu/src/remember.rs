@@ -90,6 +90,18 @@ pub fn compile(at: &str) -> std::io::Result<()> {
     })
 }
 
+/// Where the person chose their apps' views and data to be: "here" or "kode".
+pub fn views() -> Option<String> {
+    read(&kept())["views"].as_str().map(str::to_string)
+}
+
+pub fn view(at: &str) -> std::io::Result<()> {
+    change(|is| {
+        is["views"] = json!(at);
+        Some(())
+    })
+}
+
 fn before(is: &Value, now: Option<&str>) -> Vec<Value> {
     let there = |r: &&Value| r["path"].as_str().is_some_and(|p| Some(p) != now && Path::new(p).exists());
     is["recent"].as_array().into_iter().flatten().filter(there).cloned().collect()

@@ -8,6 +8,10 @@ change how kode-emu is used, and says so here.
 
 ### Added
 
+- **The ESP32-P4 sleeps and wakes as the board's.** Five seconds asleep last five
+  seconds, and it wakes by its pads (EXT1, a GPIO, an LP pad) and serial ports, no
+  longer by its timer alone, light or deep. So kodeOS that was switched off comes back
+  with the bottom button, and with the cable out it sleeps light.
 - **Why an app crashed**, in the window and to an AI, and no longer only that it
   did: it used memory that is not there, a check of its own failed, it ran out of
   stack... With the app compiled on this computer, the line too, and a press on it

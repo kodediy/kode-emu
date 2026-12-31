@@ -626,6 +626,14 @@ Power works as on the board: unplug USB on the page, then `sleep`, and the
 Kode Dot switches itself off (the BQ25896's BATFET opens); the bottom button
 (its QON) or the page's button switches it on again - a cold boot.
 
+Asleep, the ESP32-P4 lets the true time go by and wakes as the board does: by its timer,
+its pads (EXT1, a GPIO, an LP pad) and its serial ports, in light and in deep sleep, and
+the firmware is told which one it was. A press is noticed some hundredths of a second late. With the
+cable out there is no computer on the USB-Serial/JTAG: kodeOS sleeps light then,
+and an app that uses its driver is not heard on the console, as with no cable on the
+board. Still not there: waking by touch, by the USB, by the LP core or by the LP UART. A
+serial port wakes it with any byte, where the chip counts edges and loses that first byte.
+
 ## Making something with an AI: kode-emu mcp
 
 An AI can put an invention on the table, look at it, play a test with it and
@@ -864,8 +872,8 @@ against a real Kode Dot.
 | ESP32-C5: BLE | ✓ a phone in the window (below) |
 | The C5's infrared | ✓ as its circuit: any signal in and out, with its carrier, through the receiver of its data sheet (above) |
 | The C5's 32 kHz crystal | ✗ |
-| JPEG and PPA | ~ esp-emu's (not decoding to YUV); not yet tried by kode-emu's tests |
-| Light sleep | ~ the P4's is in esp-emu (woken by the timer or a GPIO), not yet tried by kode-emu's tests; ✗ the C5's |
+| JPEG, PPA and the H.264 encoder | ✓ esp-emu's, tried with `tools/video_bench`; a JPEG does not decode to YUV |
+| Light and deep sleep | ✓ the P4's, in true time, woken by the timer, the pads (EXT1, GPIO, LP) and the serial ports (above); ✗ the C5's |
 | IMU (QMI8658A), magnetometer (QMC5883P) | ✓ the page poses the board (pitch, roll, heading), shakes it, knocks on it and brings a magnet near; the chips are their data sheets, events included (below) |
 | 125 kHz RFID | ✓ the front end as a circuit: any card or signal is read, a blank one is written, a reader reads the Kode Dot (below) |
 | NFC | ✓ the ST25R3916B whole, eleven kinds of tag read and written, a phone that reads the Kode Dot, another device to exchange data with (below) |

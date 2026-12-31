@@ -29,6 +29,8 @@ pub const SDA: u8 = 4;
 pub const SCL: u8 = 5;
 /// The ST25R3916B's IRQ, driven by the reader's model.
 pub const PIN_NFC_IRQ: u8 = 29;
+/// From the C5, which raises it to wake the P4.
+pub const PIN_C5_WAKE: u8 = 2;
 /// The ES8311's I2S data pads (kbsp_pins.h), from the P4's end: DSDIN, the
 /// one the P4 sends on, and ASDOUT, the one it reads.
 pub const PIN_I2S_DOUT: u8 = 38;
@@ -193,6 +195,7 @@ impl Dot {
             // The NFC reader's MISO too: in its transparent mode it is what
             // the antenna hears, and MOSI, below, its field.
             drive: (1 << PIN_IOEXP_INT)
+                | (1 << PIN_C5_WAKE)
                 | (1 << PIN_BUTTON_TOP)
                 | (1 << PIN_NFC_IRQ)
                 | (1 << rfid::PIN_FIELD)
@@ -228,6 +231,7 @@ impl Dot {
         let claims = self.claims();
         self.sends.push(register(name, &claims));
         self.sends.push(gpio_drive(0, PIN_NFC_IRQ, false));
+        self.sends.push(gpio_drive(0, PIN_C5_WAKE, false));
         self.sends.push(gpio_drive(0, PIN_BUTTON_TOP, true));
         self.sends.push(gpio_drive(0, rfid::PIN_FIELD, true));
         self.seen.push(Out::FiveVolts(self.five_volts));
@@ -416,6 +420,11 @@ impl Dot {
     /// The speaker's amplifier, which the C5 turns on and off.
     pub fn set_amp(&mut self, on: bool) {
         self.codec.set_amp(on, self.now_ns);
+    }
+
+    /// The C5's line to wake the P4.
+    pub fn set_c5_wake(&mut self, high: bool) {
+        self.sends.push(gpio_drive(self.now_ns, PIN_C5_WAKE, high));
     }
 
     // ---- From outside the bus: the page's buttons, finger, battery, motion ----

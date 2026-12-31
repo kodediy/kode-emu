@@ -55,6 +55,9 @@ pub enum Claim {
     /// edges ([`Payload::UartTx`], [`uart_rx`]). A device whose `rx` is where
     /// another one listens is heard by it, whatever the chip has there.
     Uart { tx: u8, rx: u8 },
+    /// The chip's clock: it runs as far as [`time_grant`] lets it, asleep or
+    /// awake, and says so when it gets there ([`Payload::TimeWaiting`]).
+    Time,
 }
 
 /// What a USB device answers a [`Payload::UsbToken`] (UsbHandshake).
@@ -259,6 +262,8 @@ pub enum Payload {
     /// What was said on the line that a [`Claim::Uart`] listens to: 128 bytes
     /// at most, so that a longer burst comes in several.
     UartTx(Vec<u8>),
+    /// The chip used up what a [`Claim::Time`] gave it and stands still.
+    TimeWaiting,
     Other,
 }
 
@@ -404,6 +409,7 @@ pub fn register(name: &str, claims: &[Claim]) -> Vec<u8> {
                 vf(&mut uart, 2, rx as u64);
                 ld(&mut inner, 4, &uart);
             }
+            Claim::Time => ld(&mut inner, 23, &[]),
             Claim::UsbDevice { port } => {
                 let mut usb = vec![];
                 vf(&mut usb, 1, port as u64);
@@ -426,6 +432,16 @@ pub fn gpio_drive(at_ns: u64, pin: u8, level: bool) -> Vec<u8> {
     let mut out = vec![];
     vf(&mut out, 1, at_ns);
     ld(&mut out, 6, &g);
+    out
+}
+
+/// EmulatorMessage{time_grant}: `advance_ns` more for the chip to run, from
+/// where the last grant ended.
+pub fn time_grant(advance_ns: u64) -> Vec<u8> {
+    let mut grant = vec![];
+    vf(&mut grant, 1, advance_ns);
+    let mut out = vec![];
+    ld(&mut out, 40, &grant);
     out
 }
 
@@ -701,6 +717,7 @@ pub fn decode(buf: &[u8]) -> Option<Message> {
                 }
                 m.payload = Payload::PwmState { pin, period_ns, high_ns };
             }
+            41 => m.payload = Payload::TimeWaiting,
             43 => {
                 let f = fields(b)?;
                 let varint = |k: u32| f.iter().find(|x| x.0 == k).map_or(0, |x| x.1);

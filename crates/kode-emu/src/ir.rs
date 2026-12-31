@@ -7,8 +7,8 @@
 //! is high for a whole mark. The carrier is in the RMT's registers, so it is
 //! read there as each frame starts, and put back.
 //!
-//! The speaker's amplifier and J3's 3.3 V are turned on by the C5 too, so they
-//! are watched here.
+//! The speaker's amplifier and J3's 3.3 V are turned on by the C5 too, and it
+//! has a line to wake the P4, so all three are watched here.
 
 use std::io;
 use std::net::SocketAddr;
@@ -28,6 +28,8 @@ const PIN_AMP: u8 = 4;
 /// The C5's IO that turns J3's 3.3 V off (U18's EN). Its pull-up keeps them
 /// on until the C5 drives it low, and esp-emu says high of a pin let go.
 const PIN_HEADER: u8 = 5;
+/// The C5's line to the P4, which wakes it (its GPIO 2).
+const PIN_WAKE: u8 = 3;
 
 /// How near and how far somebody with a remote can be, in metres, and where
 /// they are unless told.
@@ -80,16 +82,19 @@ fn carrier_hz([conf, duty]: [u32; 2]) -> u32 {
 
 /// Whoever is told what the app sent.
 pub type Sink = Arc<dyn Fn(Sent) + Send + Sync>;
-/// What the C5 turns on and off of the board's, each time it changes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Switch {
-    /// The speaker's amplifier.
-    Amp(bool),
-    /// J3's 3.3 V.
-    Header(bool),
-}
+/// The C5's lines, each time that one changes.
+pub type LineSink = Box<dyn Fn(Line, bool) + Send>;
 
-pub type SwitchSink = Box<dyn Fn(Switch) + Send>;
+/// The C5's own lines on the board, which its infrared's connection hears too.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Line {
+    /// The speaker's amplifier.
+    Amp,
+    /// J3's 3.3 V.
+    Header,
+    /// To the P4, to wake it.
+    Wake,
+}
 
 /// What is in front of the Kode Dot's infrared.
 #[derive(Clone)]
@@ -98,12 +103,17 @@ pub struct Ir(Arc<Mutex<Front>>);
 impl Ir {
     /// Connect to the C5's `--cosim-tcp` as its infrared front, and to its
     /// `--gdb` for its registers. What the app
-    /// sends goes to `sink` from a thread of its own, and what the C5 turns on and off to `turned`.
-    pub fn attach(cosim: &str, registers: SocketAddr, sink: Sink, turned: SwitchSink) -> io::Result<Ir> {
+    /// sends goes to `sink` from a thread of its own, and the C5's lines to `lines`.
+    pub fn attach(cosim: &str, registers: SocketAddr, sink: Sink, lines: LineSink) -> io::Result<Ir> {
         let mut client = Client::connect(cosim, Duration::from_secs(10))?;
         client.send(&register(
             "kodedot-ir",
-            &[Claim::Gpio { drive: 1 << PIN_RX, watch: 1 << PIN_AMP | 1 << PIN_HEADER, edge: 1 << PIN_TX, pwm: 0 }],
+            &[Claim::Gpio {
+                drive: 1 << PIN_RX,
+                watch: 1 << PIN_AMP | 1 << PIN_HEADER | 1 << PIN_WAKE,
+                edge: 1 << PIN_TX,
+                pwm: 0,
+            }],
         ))?;
         loop {
             match client.next_message()? {
@@ -141,11 +151,13 @@ impl Ir {
                     }
                 }
                 match &m.payload {
-                    Payload::Level { pin: PIN_AMP, level } => turned(Switch::Amp(*level)),
-                    Payload::Level { pin: PIN_HEADER, level } => turned(Switch::Header(*level)),
+                    Payload::Level { pin: PIN_AMP, level } => lines(Line::Amp, *level),
+                    Payload::Level { pin: PIN_HEADER, level } => lines(Line::Header, *level),
+                    Payload::Level { pin: PIN_WAKE, level } => lines(Line::Wake, *level),
                     Payload::ChipReset { .. } => {
-                        turned(Switch::Amp(false));
-                        turned(Switch::Header(true));
+                        lines(Line::Amp, false);
+                        lines(Line::Header, true);
+                        lines(Line::Wake, false);
                     }
                     _ => {}
                 }

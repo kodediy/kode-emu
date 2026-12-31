@@ -26,6 +26,14 @@ fn a_pin_is_driven_at_an_emulated_time() {
 }
 
 #[test]
+fn the_clock_is_claimed_and_given_out() {
+    assert_eq!(hex(&register("pace", &[Claim::Time])), "220d0801120470616365".to_owned() + "1a03ba0100");
+    assert_eq!(hex(&time_grant(5_000_000)), "c2020508c096b102");
+    let waiting = decode(&[0x08, 0x05, 0xca, 0x02, 0x00]).unwrap();
+    assert_eq!(waiting, Message { sim_time_ns: 5, payload: Payload::TimeWaiting });
+}
+
+#[test]
 fn an_i2c_answer_carries_its_data_or_a_nack() {
     assert_eq!(hex(&i2c_reply(7, Some(&[0xA0, 0x01]))), "420a080710011a02a0012001");
     assert_eq!(hex(&i2c_reply(8, None)), "4206080810002001");

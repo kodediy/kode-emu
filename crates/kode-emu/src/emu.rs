@@ -25,7 +25,7 @@ use tokio::process::Command;
 use tokio::sync::{mpsc, watch};
 
 use crate::chips;
-use crate::ir::Switch;
+use crate::ir::Line;
 use crate::p4::P4;
 
 /// The esp-emu kode-emu runs: the first with MIPI-DSI, SDMMC and a C5 as
@@ -356,19 +356,12 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
     let amp = Arc::new(Mutex::new(c5.is_none()));
     if let Some(c5) = &c5 {
         let (cosim, registers, ir, tx) = (c5.cosim.clone(), c5.registers, ir.clone(), ev_tx.clone());
-        let (amp, board, header) = (amp.clone(), clock.clone(), ev_tx.clone());
+        let (amp, board, awaken, header) = (amp.clone(), clock.clone(), clock.clone(), ev_tx.clone());
         tokio::task::spawn_blocking(move || {
             let sink: crate::ir::Sink = Arc::new(move |frame| {
                 let _ = tx.send(chips::Out::Ir(frame));
             });
             let turn = Arc::new(move |on| {
-                let on = match on {
-                    Switch::Amp(on) => on,
-                    Switch::Header(on) => {
-                        let _ = header.send(chips::Out::HeaderSupply(on));
-                        return;
-                    }
-                };
                 let mut amp = amp.lock().unwrap_or_else(PoisonError::into_inner);
                 *amp = on;
                 if let Some(b) = board.get() {
@@ -376,9 +369,18 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
                 }
             });
             let turned = turn.clone();
-            match crate::ir::Ir::attach(&cosim, registers, sink, Box::new(move |on| turned(on))) {
+            let lines = move |line, high| match line {
+                Line::Amp => turned(high),
+                Line::Header => {
+                    let _ = header.send(chips::Out::HeaderSupply(high));
+                }
+                Line::Wake => {
+                    let _ = awaken.get().map(|b| b.set_c5_wake(high));
+                }
+            };
+            match crate::ir::Ir::attach(&cosim, registers, sink, Box::new(lines)) {
                 Ok(i) => drop(ir.set(i)),
-                Err(_) => turn(Switch::Amp(true)), // nobody to say how the amplifier is
+                Err(_) => turn(true), // nobody to say how the amplifier is
             }
         });
     }
@@ -451,13 +453,17 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
         tx
     });
 
+    let (sleep, sleeps) = crate::sleep::Sleep::new();
+    let sleep_heard = sleep.clone();
     let (drained_tx, mut drained_rx) = watch::channel(false);
     std::thread::spawn(move || {
         let mut r = BufReader::new(out_r);
         let mut raw = Vec::new();
         while matches!(r.read_until(b'\n', &mut raw), Ok(n) if n > 0) {
             let line = String::from_utf8_lossy(&raw).trim_end_matches(['\r', '\n']).to_string();
-            on_line(line);
+            if sleep_heard.heard(&line) {
+                on_line(line);
+            }
             raw.clear();
         }
         let _ = drained_tx.send(true);
@@ -514,7 +520,11 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
         let _ = ev_tx.send(o);
     });
     let (outputs, sensed) = (cfg.outputs.clone(), cfg.sensed.clone());
-    let attach = tokio::task::spawn_blocking(move || chips::Chips::attach(&cosim, sink, &outputs, &sensed));
+    let attach = tokio::task::spawn_blocking(move || {
+        let chips = chips::Chips::attach(&cosim, sink, &outputs, &sensed)?;
+        crate::pace::hold(&cosim)?;
+        Ok::<_, std::io::Error>(chips)
+    });
     let attached = match tokio::time::timeout(CHIPS_WAIT, attach).await {
         Ok(Ok(Ok(c))) => c,
         Ok(Ok(Err(_))) if exit_rx.borrow().is_some() => {
@@ -534,6 +544,14 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
     let board = attached.board();
     // The P4's registers, for whoever does what esp-emu does not.
     let chip = crate::registers::Chip::connect(registers).ok();
+    if let Some(chip) = chip.clone() {
+        let (flash, control) = (cfg.firmware.clone(), control.clone());
+        let read = Box::new(move |len| read_flash(&control, len));
+        let watched = tokio::task::spawn_blocking(move || sleeps.watch(chip, &flash, read)).await;
+        if let Err(e) = watched.map_err(io::Error::other).and_then(|w| w) {
+            return fail(emu_stub, format!("esp-emu's debugger did not answer: {e}")).await;
+        }
+    }
     let touch = chip.clone().and_then(|chip| crate::touch_pads::Touch::serve(chip).ok());
     // Without it the panel's reads get zeros, and the app is told.
     let link = Box::new(move |o| {
@@ -561,7 +579,10 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
             let _ = match i {
                 Input::Buttons(m) => board.set_buttons(m),
                 Input::Touch { pressed, x, y, second } => board.set_fingers(pressed.then_some((x, y)), second),
-                Input::Battery(b) => board.set_battery(b),
+                Input::Battery(b) => {
+                    sleep.cable(b.usb);
+                    board.set_battery(b)
+                }
                 Input::Mic(pcm) => {
                     board.heard(&pcm);
                     Ok(())
@@ -586,6 +607,21 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
     *emu_stub.inputs.lock().unwrap_or_else(PoisonError::into_inner) = Some(in_tx);
     unlaunched.pid = 0;
     Ok((Arc::new(emu_stub), Wiring { chips: ev_rx }))
+}
+
+/// The first @len bytes of the flash, as it now is.
+fn read_flash(control: &str, len: usize) -> io::Result<Vec<u8>> {
+    use std::io::{BufRead, Write};
+    let port = control.rsplit(':').next().unwrap_or_default();
+    let to = std::env::temp_dir().join(format!("kode-emu-flash-{port}.bin"));
+    let mut s = std::net::TcpStream::connect(control)?;
+    s.set_read_timeout(Some(Duration::from_secs(5)))?;
+    writeln!(s, "read-region 0 0x{len:x} {}", to.display())?;
+    let mut said = String::new();
+    std::io::BufReader::new(s).read_line(&mut said)?;
+    let flash = if said.starts_with("ok") { std::fs::read(&to) } else { Err(io::Error::other(said)) };
+    let _ = std::fs::remove_file(&to);
+    flash
 }
 
 /// An esp-emu started but not yet handed over: dropped, it is stopped.

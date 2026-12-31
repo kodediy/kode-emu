@@ -3,6 +3,7 @@
 
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { breath, compiled } from "./breath.js";
 import { light } from "./light.js";
 import { mat, sizeFor, THICK } from "./mat.js";
 import { screen } from "./screen.js";
@@ -120,7 +121,7 @@ export class Stage {
     this.warming = true;
     try {
       const r = this.renderer, pictures = new Set(), shapes = new Set();
-      await r.compileAsync(this.scene, this.camera);
+      await compiled(r, this.scene, this.camera);
       this.scene.traverse((o) => {
         if (o.isMesh) shapes.add(o.geometry);
         for (const m of [o.material ?? []].flat()) for (const v of Object.values(m)) if (v?.isTexture && v.image && !v.isRenderTargetTexture) pictures.add(v);
@@ -129,7 +130,7 @@ export class Stage {
       // Not a requestAnimationFrame: a covered window has none, and would never open.
       const breathe = async () => {
         if (performance.now() - from < 8) return;
-        await new Promise((next) => setTimeout(next));
+        await breath();
         from = performance.now();
       };
       for (const p of pictures) { r.initTexture(p); await breathe(); }

@@ -9,6 +9,7 @@
 // and z as KiCad's y.
 
 import * as THREE from "three";
+import { breath, compiled, done } from "./breath.js";
 import { arc } from "./pane.js";
 
 /** The paint over the bare board and over copper, as numbers of light and not of a screen. */
@@ -29,17 +30,6 @@ const FINE = 4096, HEIGHTS = 1024;
 const sheet = (width, height) => Object.assign(document.createElement("canvas"), { width, height });
 const V = (...a) => new THREE.Vector3(...a);
 
-/** The window goes on between a piece of work and the next. Not a requestAnimationFrame: a covered window has none. */
-const breath = () => new Promise((next) => setTimeout(next));
-
-/** The graphics card is through with all it has been told; or it has been waited for long enough: some never say so. */
-async function done(gl) {
-  const s = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0), until = performance.now() + 500;
-  gl.flush();
-  do await breath(); while (gl.clientWaitSync(s, 0, 0) === gl.TIMEOUT_EXPIRED && performance.now() < until);
-  gl.deleteSync(s);
-}
-
 /** One picture, drawn by the graphics card itself from others. */
 async function drawn(renderer, w, h, fragment, uniforms, wanted, options) {
   const to = new THREE.WebGLRenderTarget(w, h, { depthBuffer: false, minFilter: THREE.LinearMipmapLinearFilter, generateMipmaps: true, ...options });
@@ -48,7 +38,7 @@ async function drawn(renderer, w, h, fragment, uniforms, wanted, options) {
   const whole = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), m), was = renderer.getRenderTarget(), scene = new THREE.Scene().add(whole);
   whole.frustumCulled = false;
   const eye = new THREE.Camera(), draw = (f) => { renderer.setRenderTarget(to); try { return f(scene, eye); } finally { renderer.setRenderTarget(was); } };
-  await draw((...a) => renderer.compileAsync(...a));
+  await draw((...a) => compiled(renderer, ...a));
   for (const t of Object.values(uniforms)) if (t.isTexture && !t.isRenderTargetTexture) { renderer.initTexture(t); await breath(); }
   // A strip at a time, each once the one before is there: the graphics card draws the window too.
   const strips = 8;

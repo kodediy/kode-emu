@@ -15,6 +15,7 @@
 // light that crossed the case to get to it, too.
 
 import * as THREE from "three";
+import { breath } from "./breath.js";
 import { GRAIN as RELIEF } from "./finish.js";
 import { creased } from "./crease.js";
 
@@ -182,7 +183,7 @@ vec3 kept( vec2 uv, float wide ) {
     });
     let from = performance.now();
     for (const o of one.values()) {
-      if (performance.now() - from > 8) { await new Promise((next) => setTimeout(next)); from = performance.now(); }
+      if (performance.now() - from > 8) { await breath(); from = performance.now(); }
       const seen = [o, through, ...lights], were = seen.map((x) => x.frustumCulled), { mask } = camera.layers;
       for (const x of seen) { x.layers.enable(ALONE); x.frustumCulled = false; }
       through.material = clear;

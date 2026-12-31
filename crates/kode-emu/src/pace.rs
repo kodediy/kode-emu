@@ -5,6 +5,7 @@
 //! asleep or awake.
 
 use std::io;
+use std::sync::mpsc::{channel, Sender};
 use std::time::{Duration, Instant};
 
 use cosim::{register, time_grant, Claim, Client, Payload};
@@ -15,9 +16,20 @@ const STEP: Duration = Duration::from_millis(5);
 /// stood still longer than this leaves the chip later, not in a rush.
 const CATCH_UP: Duration = Duration::from_millis(50);
 
+/// The clock of a chip that stands still: it runs once this says so.
+pub struct Held(Sender<()>);
+
+impl Held {
+    pub fn go(self) {
+        let _ = self.0.send(());
+    }
+}
+
 /// Hold the clock of the chip whose `--cosim-tcp` is at @cosim until its
-/// esp-emu goes. Returns once the clock is held.
-pub fn hold(cosim: &str) -> io::Result<()> {
+/// esp-emu goes. Returns once the clock is held, with the chip standing still:
+/// what it runs before its reset stays in its flash. A kodeOS that had started
+/// an app by then would take the reset for the end of that app.
+pub fn hold(cosim: &str) -> io::Result<Held> {
     let mut client = Client::connect(cosim, Duration::from_secs(10))?;
     client.send(&register("kodedot-clock", &[Claim::Time]))?;
     loop {
@@ -30,8 +42,11 @@ pub fn hold(cosim: &str) -> io::Result<()> {
             },
         }
     }
+    let (go, gone) = channel();
     std::thread::Builder::new().name("pace".into()).spawn(move || {
-        // It waits from the start: with nothing given, it stands still.
+        if gone.recv().is_err() {
+            return;
+        }
         let mut due = Instant::now();
         while let Ok(Some(m)) = client.next_message() {
             if m.payload != Payload::TimeWaiting {
@@ -45,7 +60,7 @@ pub fn hold(cosim: &str) -> io::Result<()> {
             }
         }
     })?;
-    Ok(())
+    Ok(Held(go))
 }
 
 /// When the step after the one that was due at @due is.

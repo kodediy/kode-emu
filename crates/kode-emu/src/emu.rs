@@ -499,8 +499,8 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
 
     let pins = Arc::new(OnceLock::new());
     if let Some(c5) = c5.as_ref().filter(|c| c.core.is_some()) {
-        let (c5, card, pins) = (c5.cosim.clone(), cfg.sd.is_some(), pins.clone());
-        tokio::task::spawn_blocking(move || match crate::c5pins::Pins::attach(&c5, card) {
+        let (c5, p4, card, pins) = (c5.cosim.clone(), cosim.clone(), cfg.sd.is_some(), pins.clone());
+        tokio::task::spawn_blocking(move || match crate::c5pins::Pins::attach(&c5, &p4, card) {
             Ok(p) => drop(pins.set(p)),
             Err(e) => eprintln!("kode-emu: the C5's pins are loose: {e}"),
         });
@@ -539,10 +539,9 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
     let (outputs, sensed) = (cfg.outputs.clone(), cfg.sensed.clone());
     let attach = tokio::task::spawn_blocking(move || {
         let chips = chips::Chips::attach(&cosim, sink, &outputs, &sensed)?;
-        crate::pace::hold(&cosim)?;
-        Ok::<_, std::io::Error>(chips)
+        Ok::<_, std::io::Error>((chips, crate::pace::hold(&cosim)?))
     });
-    let attached = match tokio::time::timeout(CHIPS_WAIT, attach).await {
+    let (attached, clock) = match tokio::time::timeout(CHIPS_WAIT, attach).await {
         Ok(Ok(Ok(c))) => c,
         Ok(Ok(Err(_))) if exit_rx.borrow().is_some() => {
             let rc = exit_rx.borrow().unwrap_or(-1);
@@ -596,6 +595,7 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
     if let Err(e) = emu_stub.reset().await {
         return fail(emu_stub, format!("esp-emu did not reset with the chips attached: {e}")).await;
     }
+    clock.go();
     let (in_tx, in_rx) = std::sync::mpsc::channel::<Input>();
     std::thread::spawn(move || {
         for i in in_rx {

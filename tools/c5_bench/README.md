@@ -18,7 +18,8 @@ cd ../.. && ESP_EMU=esp-emu C5_APP=$PWD/tools/c5_bench/build/$part C5_SECS=25 \
 - `network`: scans and joins `kode-emu` at 2.4 GHz, at 5 GHz and at both.
 - `power`: connected, with ESP-IDF's own light sleep between one tick and another.
 
-`../c5_pins` is the C5's two wires, built for both chips: the C5 raises IO3 and
-tells the card's switch, and the P4 sleeps until its GPIO2 rises. Build it with
+`../c5_pins` is the C5's wires, built for both chips: the C5 raises IO3 and
+tells the card's switch, and the P4 sleeps until its GPIO2 rises; then the P4 raises
+GPIO3 and the C5 sleeps until its IO2 does. Build it with
 `-D IDF_TARGET=esp32c5` and with `esp32p4`, and run it with `$KODE_EMU_C5` at the
 first: `KODE_EMU_C5=.../esp32c5 kode-emu run --firmware .../esp32p4/merged-binary.bin`.

@@ -246,7 +246,7 @@ in the browser's tab:
 - **The pins the core looks at by itself** (ESP-IDF's dedicated GPIO).
 
 Its pins that have something of the Kode Dot at the other end: IO3 is the P4's
-GPIO2, so the C5 wakes a sleeping P4; IO4 is the amplifier's; IO6 is the card
+GPIO2, so the C5 wakes a sleeping P4, and IO2 its GPIO3, so the P4 wakes the C5; IO4 is the amplifier's; IO6 is the card
 slot's switch, low with a card in (as such slots are, not measured on a board);
 IO23 and IO24 are the infrared.
 

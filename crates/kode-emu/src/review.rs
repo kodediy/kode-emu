@@ -251,7 +251,7 @@ enum Thing {
     Servo,
     Motor,
     Part,
-    /// Something of the Kode Dot itself: its LED.
+    /// Something of the Kode Dot itself: its LED, or its vibration motor.
     Dot,
     /// Two bodies, and how far they are from each other.
     Pair,
@@ -272,6 +272,8 @@ const OF_MOTOR: [&str; 4] = ["rpm", "current_mA", "torque_mNm", "stalled_ms"];
 
 /// …and of the Kode Dot's LED: see [`Bridge::led`].
 const OF_LED: [&str; 5] = ["on", "red_mA", "green_mA", "blue_mA", "most_mA"];
+/// …and of its motor: see [`Bridge::haptic`].
+const OF_HAPTIC: [&str; 7] = ["on", "V", "mA", "vibration_g", "most_V", "most_g", "buzzes"];
 
 const OF_PAIR: [&str; 2] = ["mm", "closest_mm"];
 /// Between the two names of a pair, in one.
@@ -300,8 +302,8 @@ impl Expect {
                     .into(),
             );
         };
-        if kind == Thing::Dot && name != "led" {
-            return Err(format!("of the \"dot\" itself, \"led\" can be asked for, not {name:?}"));
+        if kind == Thing::Dot && !["led", "haptic"].contains(&name) {
+            return Err(format!("of the \"dot\" itself, \"led\" or \"haptic\" can be asked for, not {name:?}"));
         }
         let mut wants = vec![];
         for (k, v) in o.iter().filter(|(k, _)| *k != key) {
@@ -310,6 +312,7 @@ impl Expect {
                 Thing::Servo => &OF_SERVO,
                 Thing::Motor => &OF_MOTOR,
                 Thing::Part => &[],
+                Thing::Dot if name == "haptic" => &OF_HAPTIC,
                 Thing::Dot => &OF_LED,
                 Thing::Pair => &OF_PAIR,
             };
@@ -1026,7 +1029,7 @@ impl Run {
                 });
                 json!({"parts": parts.collect::<serde_json::Map<_, _>>()})
             }
-            (Thing::Dot, _) => json!({"dot": {"led": self.bridge.led()}}),
+            (Thing::Dot, _) => json!({"dot": {"led": self.bridge.led(), "haptic": self.bridge.haptic()}}),
             (_, Some(t)) => json!({"table": t.state(false).await}),
             (_, None) => {
                 return Err("there is nothing on the table: the project has no scene, or it does not load".into())
@@ -1267,7 +1270,7 @@ async fn review_in(
         Some(t) => t.state(false).await,
         None => Value::Null,
     };
-    let led = bridge.led();
+    let (led, haptic) = (bridge.led(), bridge.haptic());
     bridge.close().await;
 
     let said: Vec<(f64, String)> = r.lines.lock().unwrap().clone();
@@ -1292,6 +1295,7 @@ async fn review_in(
         "checks": r.checks,
         "screenshots": r.shots,
         "led": led,
+        "haptic": haptic,
         "log": "console.log",
         "duration_s": (t0.elapsed().as_secs_f64() * 10.0).round() / 10.0,
     });
@@ -1579,6 +1583,8 @@ mod tests {
         assert_eq!(met(json!({"dot": "led", "most_mA": {"below": 10}})), Ok(false));
         assert!(read(json!({"dot": "screen", "on": true})).is_err());
         assert!(read(json!({"dot": "led", "volts": {"below": 3}})).is_err());
+        assert!(read(json!({"dot": "haptic", "most_V": {"below": 1.9}, "buzzes": {"above": 0}})).is_ok());
+        assert!(read(json!({"dot": "haptic", "red_mA": {"below": 3}})).is_err());
     }
 
     #[test]

@@ -563,7 +563,7 @@ function haptic(strength, ms) {
   kdSay("haptic", { strength, ms });
   clearTimeout(shakeTimer);
   if (!strength) { device.classList.remove("shake"); return; }
-  device.style.setProperty("--amp", `${(1 + strength / 12).toFixed(1)}px`);
+  device.style.setProperty("--amp", `${(1 + Math.min(strength, 100) / 12).toFixed(1)}px`);
   device.classList.add("shake");
   shakeTimer = setTimeout(() => device.classList.remove("shake"), Math.max(ms, 60));
 }

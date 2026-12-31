@@ -115,7 +115,7 @@ export class Dot {
     link.on("panel", ({ on, brightness }) => this.glassMaterial.color.setScalar(on ? Math.pow(brightness / 100, 0.6) : 0));
     link.on("led", (rgb) => { this.rgb = rgb; this.light(); });
     link.on("button", (b) => this.press(b));
-    link.on("haptic", ({ strength, ms }) => { this.buzz = { mm: 0.06 + strength / 1275, until: strength ? performance.now() + Math.max(ms, 60) : 0 }; });
+    link.on("haptic", ({ strength, ms }) => { this.buzz = { mm: 0.14 * Math.sqrt(strength / 100), until: strength ? performance.now() + Math.max(ms, 60) : 0 }; });
     stage.moving.push((dt) => this.move(dt));
   }
 

@@ -17,6 +17,8 @@ pub const PANEL: u8 = 0x11;
 /// Three u16 LE: the current through the LED's red, green and blue die, in
 /// microamperes (24 000 at most).
 pub const LED: u8 = 0x20;
+/// strength u8, ms u16 LE: how much the motor vibrates, 100 at the voltage it
+/// is rated for (it can be driven harder), and for how long that is good.
 pub const HAPTIC: u8 = 0x21;
 /// rate u32, ch u8, then s16le: the speaker, kode-emu to the page.
 pub const PCM_OUT: u8 = 0x30;

@@ -29,13 +29,6 @@ fn last_led(ctx: &Ctx) -> Option<[u16; 3]> {
     })
 }
 
-fn last_haptic(ctx: &Ctx) -> Option<(u8, u16)> {
-    ctx.events.iter().rev().find_map(|e| match e {
-        Event::Haptic { strength, ms } => Some((*strength, *ms)),
-        _ => None,
-    })
-}
-
 fn pin(ctx: &Ctx, n: u8) -> Option<bool> {
     ctx.events.iter().rev().find_map(|e| match e {
         Event::Pin { pin, level } if *pin == n => Some(*level),
@@ -294,39 +287,309 @@ fn cst820_irq_ctl_after_reset() {
     assert_eq!(r1(&mut c, &mut ctx, 0xFA), 0x60); // touch and change, as from the factory
 }
 
-fn aw86233_in_rtp() -> (Aw86233, Ctx) {
+/// The haptic driver with these registers written, at 5 s, on a full cell or @percent of one.
+fn aw(percent: u8, regs: &[(u8, u8)]) -> (Aw86233, Ctx) {
     let (mut c, mut ctx) = fresh::<Aw86233>();
-    assert_eq!(r1(&mut c, &mut ctx, 0x57), 0x23);
-    assert_eq!(r1(&mut c, &mut ctx, 0x69), 0x30);
-    w1(&mut c, &mut ctx, 0x46, 0x02); // out of standby, 12 kHz
-    w1(&mut c, &mut ctx, 0x07, 128); // gain: half
-    w1(&mut c, &mut ctx, 0x08, 0x01); // RTP
-    w1(&mut c, &mut ctx, 0x09, 0x01); // GO
-    assert_eq!(r1(&mut c, &mut ctx, 0x3F) & 0x0F, 0x08);
+    ctx.battery.percent = percent;
+    ctx.now_us = 5_000_000;
+    c.tick(&mut ctx);
+    for &(r, v) in regs {
+        w1(&mut c, &mut ctx, r, v);
+    }
     (c, ctx)
 }
 
-#[test]
-fn aw86233_play_emits_haptic() {
-    let (mut c, mut ctx) = aw86233_in_rtp();
-    let pcm: Vec<u8> = (0..64).map(|i| if i & 1 == 1 { 127i8 as u8 } else { -127i8 as u8 }).collect();
-    assert!(c.write(&mut ctx, 0x32, &pcm));
-    let (strength, _) = last_haptic(&ctx).unwrap();
-    assert!((45..=55).contains(&strength)); // full swing at half gain
-    w1(&mut c, &mut ctx, 0x09, 0x02); // STOP
-    assert_eq!(last_haptic(&ctx).map(|h| h.0), Some(0));
+/// Told by it: mV, mA, thousandths of g, and for how many ms it was driven.
+type Buzz = (u16, u16, u16, u16);
+
+fn buzzes(ctx: &mut Ctx) -> Vec<Buzz> {
+    let of = |e| match e {
+        Event::Haptic { mv, ma, mg, ms } => Some((mv, ma, mg, ms)),
+        _ => None,
+    };
+    std::mem::take(&mut ctx.events).into_iter().filter_map(of).collect()
+}
+
+fn later(c: &mut Aw86233, ctx: &mut Ctx, ms: u64) {
+    for _ in 0..ms {
+        ctx.now_us += 1000;
+        c.tick(ctx);
+    }
+}
+
+/// @ms of a wave of @hz, of this peak, sent as the FIFO takes it, at 12 kHz.
+fn stream(c: &mut Aw86233, ctx: &mut Ctx, hz: f64, peak: f64, ms: usize) -> Vec<Buzz> {
+    let at = |i: usize| (peak * (std::f64::consts::TAU * hz * i as f64 / 12_000.0).sin()).round() as i8 as u8;
+    let pcm: Vec<u8> = (0..ms * 12).map(at).collect();
+    for burst in pcm.chunks(64) {
+        while r1(c, ctx, 0x01) & 0x08 != 0 {
+            later(c, ctx, 1);
+        }
+        assert!(c.write(ctx, 0x32, burst));
+    }
+    while r1(c, ctx, 0x3F) == 8 {
+        later(c, ctx, 1);
+    }
+    buzzes(ctx)
+}
+
+const RTP: [(u8, u8); 3] = [(0x46, 0x02), (0x08, 0x01), (0x09, 0x01)];
+/// What a code of 128 of 128 puts out with a full cell.
+const FULL_V: f64 = 4.2;
+
+fn close(got: f64, want: f64, by: f64) {
+    assert!((got - want).abs() <= want.abs() * by, "{got}, not {want}");
+}
+
+fn odd(ctx: &Ctx) -> usize {
+    ctx.events.iter().filter(|e| matches!(e, Event::Odd { chip: "AW86233", .. })).count()
 }
 
 #[test]
-fn aw86233_fifo_fills_and_drains() {
-    let (mut c, mut ctx) = aw86233_in_rtp();
-    let pcm = [0u8; 64];
-    for _ in 0..64 {
-        assert!(c.write(&mut ctx, 0x32, &pcm)); // 64 bursts of 64 = 4096 bytes, at t=0
+fn aw86233_comes_up_as_its_data_sheet_has_it() {
+    let (mut c, mut ctx) = fresh::<Aw86233>();
+    let mut first = [0; 8];
+    assert!(c.read(&mut ctx, 0x07, &mut first));
+    assert_eq!(first, [0x80, 0x04, 0, 1, 0, 0, 0, 0]);
+    assert_eq!((r1(&mut c, &mut ctx, 0x57), r1(&mut c, &mut ctx, 0x69)), (0x23, 0x30));
+    assert_eq!((r1(&mut c, &mut ctx, 0x01), r1(&mut c, &mut ctx, 0x3F)), (0x10, 0), "an empty FIFO, at rest");
+    w1(&mut c, &mut ctx, 0x57, 9);
+    w1(&mut c, &mut ctx, 0x07, 9);
+    assert_eq!((r1(&mut c, &mut ctx, 0x57), r1(&mut c, &mut ctx, 0x07)), (0x23, 9));
+    w1(&mut c, &mut ctx, 0x00, 0xAA);
+    assert_eq!(r1(&mut c, &mut ctx, 0x07), 0x80);
+}
+
+#[test]
+fn aw86233_the_motor_gets_to_what_its_maker_says() {
+    // Its rated 1.8 Vrms, for a second: 1 g, and half of it at 50 ms.
+    let (mut c, mut ctx) = aw(100, &RTP);
+    let told = stream(&mut c, &mut ctx, 235.0, 1.8 * 2f64.sqrt() / FULL_V * 128.0, 1000);
+    let (mv, ma, mg, _) = told[told.len() / 2 + 10];
+    close(mv as f64, 1800.0, 0.02);
+    close(ma as f64, 83.0, 0.03);
+    close(mg as f64, 1000.0, 0.02);
+    let half = told.iter().position(|b| b.2 > 500).unwrap();
+    assert!((2..=3).contains(&half), "in the window of 43 to 64 ms: {half}");
+    assert!((1000..=1001).contains(&told.last().unwrap().3), "{:?}", told.last());
+    // Then it rings, and it is said to be still, once.
+    later(&mut c, &mut ctx, 1000);
+    let rings = buzzes(&mut ctx);
+    assert!(rings.iter().all(|b| b.0 == 0 && b.3 == 0) && rings.windows(2).all(|w| w[1].2 < w[0].2));
+    assert_eq!(rings.last(), Some(&(0, 0, 0, 0)));
+    assert!((12..20).contains(&rings.len()), "{}", rings.len());
+}
+
+#[test]
+fn aw86233_moves_only_near_its_resonance() {
+    let mg = |hz| {
+        let (mut c, mut ctx) = aw(100, &RTP);
+        let told = stream(&mut c, &mut ctx, hz, 64.0, 500);
+        assert_eq!(odd(&ctx), 0);
+        told[20].2
+    };
+    let (at, near, far) = (mg(235.0), mg(230.0), mg(170.0));
+    assert!(near < at / 2 && near > at / 4 && far < at / 20, "{at} {near} {far}");
+}
+
+#[test]
+fn aw86233_more_than_the_supply_is_cut() {
+    let mv = |percent, gain, peak| {
+        let (mut c, mut ctx) = aw(percent, &[(0x07, gain)]);
+        RTP.iter().for_each(|&(r, v)| w1(&mut c, &mut ctx, r, v));
+        stream(&mut c, &mut ctx, 235.0, peak, 200)[5].0 as f64 / 1000.0
+    };
+    close(mv(100, 0x80, 64.0), FULL_V / 2.0 / 2f64.sqrt(), 0.02);
+    close(mv(0, 0x80, 64.0), 3.3 / 2.0 / 2f64.sqrt(), 0.02);
+    // Twice as much, of what was already all: flat most of the time, and never over the supply.
+    let cut = mv(100, 0xFF, 127.0);
+    assert!(cut > 1.1 * FULL_V / 2f64.sqrt() && cut < FULL_V, "{cut}");
+}
+
+#[test]
+fn aw86233_rtp_waits_for_its_first_sample_and_ends_with_the_last() {
+    let (mut c, mut ctx) = aw(100, &RTP);
+    later(&mut c, &mut ctx, 500);
+    assert_eq!((r1(&mut c, &mut ctx, 0x3F), buzzes(&mut ctx).len()), (8, 0), "for ever");
+    c.write(&mut ctx, 0x32, &[100; 1536]);
+    assert_eq!(r1(&mut c, &mut ctx, 0x01), 0x08, "almost full");
+    later(&mut c, &mut ctx, 100);
+    assert_eq!(r1(&mut c, &mut ctx, 0x01), 0x10, "almost empty: 336 of 512");
+    later(&mut c, &mut ctx, 30);
+    assert_eq!((r1(&mut c, &mut ctx, 0x3F), r1(&mut c, &mut ctx, 0x01)), (0, 0x11), "done");
+    assert_eq!((r1(&mut c, &mut ctx, 0x02), r1(&mut c, &mut ctx, 0x02)), (0x19, 0x11), "all of it, until it is read");
+    let before = odd(&ctx);
+    c.write(&mut ctx, 0x32, &[0; 64]);
+    assert_eq!((before, odd(&ctx)), (1, 2), "a steady voltage; and samples when it is not on");
+}
+
+#[test]
+fn aw86233_says_what_does_not_fit_and_what_is_parked() {
+    let (mut c, mut ctx) = aw(100, &RTP);
+    c.write(&mut ctx, 0x32, &[0; 2048]);
+    assert_eq!(odd(&ctx), 0);
+    c.write(&mut ctx, 0x32, &[0; 2]);
+    assert_eq!(odd(&ctx), 1);
+    w1(&mut c, &mut ctx, 0x46, 0x42); // STANDBY, in the middle of it
+    assert_eq!(r1(&mut c, &mut ctx, 0x3F), 0);
+    w1(&mut c, &mut ctx, 0x09, 1);
+    assert_eq!((r1(&mut c, &mut ctx, 0x3F), odd(&ctx)), (0, 2));
+}
+
+#[test]
+fn aw86233_auto_dynamic_sine() {
+    let (mut c, mut ctx) = aw(100, &[(0x31, 0x04), (0x08, 0x01), (0x09, 0x01)]);
+    let w = std::f64::consts::TAU * 235.0 / 48_000.0;
+    let [sh, sl] = ((65536.0 * w.sin()) as u16).to_be_bytes();
+    let [ch, cl] = ((65536.0 * w.cos()) as u16).to_be_bytes();
+    for _ in 0..94 {
+        c.write(&mut ctx, 0x32, &[sh, sl, ch, cl, 64]);
     }
-    assert_ne!(r1(&mut c, &mut ctx, 0x01) & 0x08, 0); // almost full
-    ctx.now_us = 1_000_000; // a second at 12 kHz drains it
-    assert_eq!(r1(&mut c, &mut ctx, 0x01) & 0x08, 0);
+    later(&mut c, &mut ctx, 300);
+    let told = buzzes(&mut ctx);
+    close(told[5].0 as f64 / 1000.0, FULL_V / 2.0 / 2f64.sqrt(), 0.02);
+    assert!(told[6].2 > 600, "at the motor's pitch: {:?}", told[6]);
+    assert!(told.iter().any(|b| (200..=202).contains(&b.3)), "94 halves of 235 Hz: {told:?}");
+}
+
+/// The memory with these waves, each from its first address on.
+fn with_waves(c: &mut Aw86233, ctx: &mut Ctx, waves: &[&[u8]]) {
+    let mut at = 0x800 + 1 + 4 * waves.len();
+    let mut all = vec![0x01];
+    for w in waves {
+        all.extend([at as u16, (at + w.len() - 1) as u16].iter().flat_map(|a| a.to_be_bytes()));
+        at += w.len();
+    }
+    waves.iter().for_each(|w| all.extend(*w));
+    w1(c, ctx, 0x45, 0x77);
+    c.write(ctx, 0x40, &[0x08, 0x00]);
+    all.chunks(30).for_each(|v| assert!(c.write(ctx, 0x42, v)));
+    c.write(ctx, 0x40, &[0x08, 0x00]);
+    let mut back = vec![0; all.len()];
+    assert!(c.read(ctx, 0x42, &mut back) && back == all);
+    w1(c, ctx, 0x45, 0x73);
+}
+
+/// How long it plays this sequence: the registers from WAVCFG1 on.
+fn sequence(regs: &[(u8, u8)], stop_at: Option<u64>) -> u16 {
+    let (mut c, mut ctx) = aw(100, &[(0x46, 0x00)]);
+    with_waves(&mut c, &mut ctx, &[&[50; 240], &[20; 480]]); // 10 and 20 ms at 24 kHz
+    w1(&mut c, &mut ctx, 0x00, 0xAA); // which leaves the memory as it is
+    w1(&mut c, &mut ctx, 0x08, 0x00);
+    regs.iter().for_each(|&(r, v)| w1(&mut c, &mut ctx, r, v));
+    w1(&mut c, &mut ctx, 0x09, 0x01);
+    assert_eq!(r1(&mut c, &mut ctx, 0x3F), 7);
+    later(&mut c, &mut ctx, stop_at.unwrap_or(400));
+    if stop_at.is_some() {
+        w1(&mut c, &mut ctx, 0x09, 0x02);
+        later(&mut c, &mut ctx, 100);
+    }
+    assert_eq!(r1(&mut c, &mut ctx, 0x3F), 0);
+    buzzes(&mut ctx).iter().map(|b| b.3).max().unwrap()
+}
+
+#[test]
+fn aw86233_plays_the_waves_of_its_memory() {
+    let near = |got: u16, want: u16| assert!(got.abs_diff(want) <= 1, "{got} ms, not {want}");
+    near(sequence(&[], None), 10);
+    near(sequence(&[(0x0B, 2)], None), 30);
+    // The first one three times; then a wait of 6 of 64 samples, and the second.
+    near(sequence(&[(0x12, 0x20), (0x16, 0x20), (0x0B, 0x86), (0x0C, 2)], None), 30 + 16 + 20);
+    near(sequence(&[(0x0B, 2), (0x16, 0x01)], None), 60);
+    // For ever, until it is told: at the end of the wave, or at once.
+    near(sequence(&[(0x12, 0xF0)], Some(95)), 100);
+    near(sequence(&[(0x16, 0x0F)], Some(95)), 100);
+    near(sequence(&[(0x12, 0xF0), (0x08, 0x08)], Some(95)), 95);
+}
+
+#[test]
+fn aw86233_a_wave_that_is_not_there_is_said_and_ends() {
+    let (mut c, mut ctx) = aw(100, &[(0x08, 0x00), (0x12, 0xF0), (0x16, 0x0F), (0x09, 0x01)]);
+    later(&mut c, &mut ctx, 10);
+    assert_eq!((r1(&mut c, &mut ctx, 0x3F), odd(&ctx), buzzes(&mut ctx).len()), (0, 1, 0));
+    let (mut c, mut ctx) = aw(100, &[(0x42, 0x01)]);
+    assert_eq!((r1(&mut c, &mut ctx, 0x42), odd(&ctx)), (0, 1), "nor is its memory open");
+}
+
+/// As Kode's validation of the board plays it, for these half waves of each drive.
+const CONT: [(u8, u8); 7] =
+    [(0x46, 0x80), (0x08, 0x06), (0x18, 102), (0x19, 0x60), (0x1C, 0xE0), (0x1D, 0xE0), (0x1F, 0x5A)];
+
+#[test]
+fn aw86233_cont_follows_the_motor_and_finds_its_resonance() {
+    for (start, det) in [(102, 0), (0x8D, 0), (102, 0x20)] {
+        let (mut c, mut ctx) = aw(100, &CONT);
+        w1(&mut c, &mut ctx, 0x18, start);
+        w1(&mut c, &mut ctx, 0x17, 0x1E | det);
+        w1(&mut c, &mut ctx, 0x09, 0x01);
+        later(&mut c, &mut ctx, 100);
+        assert_eq!(r1(&mut c, &mut ctx, 0x3F), 6);
+        later(&mut c, &mut ctx, 300);
+        let told = buzzes(&mut ctx);
+        assert!(told[5].2 > 1000 && told[5].0 > 2200, "{:?}", told[5]);
+        assert!(told.iter().any(|b| (199..=222).contains(&b.3)), "94 halves: {told:?}");
+        let mut f0 = [0; 4];
+        c.read(&mut ctx, 0x24, &mut f0);
+        let hz = |i: usize| 384_000.0 / u16::from_be_bytes([f0[i], f0[i + 1]]) as f64;
+        close(hz(2), 235.0, 0.001);
+        assert!(if det > 0 { (hz(0) - 235.0).abs() < 0.2 } else { f0[0] == 0 });
+    }
+    // Not following it, at DRV_WIDTH's 250 Hz, it hardly moves.
+    let (mut c, mut ctx) = aw(100, &CONT);
+    w1(&mut c, &mut ctx, 0x1C, 0x60);
+    w1(&mut c, &mut ctx, 0x09, 0x01);
+    later(&mut c, &mut ctx, 200);
+    assert!(buzzes(&mut ctx)[6].2 < 400);
+}
+
+#[test]
+fn aw86233_brakes_the_motor() {
+    let rings = |brk: u8| {
+        let (mut c, mut ctx) = aw(100, &[(0x46, 0x02), (0x08, 0x01 | brk), (0x20, 16), (0x19, 0x60), (0x09, 0x01)]);
+        stream(&mut c, &mut ctx, 235.0, 77.0, 300);
+        later(&mut c, &mut ctx, 60);
+        assert_eq!(r1(&mut c, &mut ctx, 0x3F), 0);
+        buzzes(&mut ctx).last().unwrap().2
+    };
+    let (alone, braked) = (rings(0), rings(4));
+    assert!(alone > 350 && braked < alone / 4, "{alone} {braked}");
+}
+
+#[test]
+fn aw86233_measures_its_supply_and_the_motor() {
+    let (mut c, mut ctx) = aw(100, &[(0x45, 0x77), (0x50, 0x00), (0x4F, 0x25)]);
+    later(&mut c, &mut ctx, 3);
+    let mut v = [0; 2];
+    c.read(&mut ctx, 0x51, &mut v);
+    close(6.1 * ((v[0] & 3) as f64 * 256.0 + v[1] as f64) / 1023.0, 4.2, 0.002);
+    w1(&mut c, &mut ctx, 0x50, 0x3 << 3 | 5); // the motor, at a gain of 10
+    w1(&mut c, &mut ctx, 0x4F, 0x25);
+    later(&mut c, &mut ctx, 3);
+    c.read(&mut ctx, 0x51, &mut v);
+    close(610.0 * ((v[0] & 3) as f64 * 256.0 + v[1] as f64) / (1023.0 * 10.0), 21.0, 0.005);
+}
+
+#[test]
+fn aw86233_goes_on_when_the_kode_dot_restarts() {
+    let (mut c, mut ctx) = aw(100, &CONT);
+    w1(&mut c, &mut ctx, 0x09, 0x01);
+    later(&mut c, &mut ctx, 50);
+    ctx.now_us = 0; // its time begins again
+    later(&mut c, &mut ctx, 50);
+    assert_eq!(r1(&mut c, &mut ctx, 0x3F), 6);
+    later(&mut c, &mut ctx, 200);
+    assert_eq!(r1(&mut c, &mut ctx, 0x3F), 0);
+}
+
+#[test]
+fn a_read_of_a_fifo_in_pieces_goes_on_at_it() {
+    let mut board = Board::new();
+    board.i2c(0x5A, &[0x45, 0x77], 0, false);
+    board.i2c(0x5A, &[0x40, 0, 0], 0, false);
+    board.i2c(0x5A, &[0x42, 1, 2, 3, 4], 0, false);
+    board.i2c(0x5A, &[0x40, 0, 0], 0, false);
+    assert_eq!(board.i2c(0x5A, &[0x42], 2, false), Some(vec![1, 2]));
+    assert_eq!(board.i2c(0x5A, &[], 2, true), Some(vec![3, 4]));
 }
 
 #[test]

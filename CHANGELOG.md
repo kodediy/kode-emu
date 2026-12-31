@@ -15,6 +15,13 @@ change how kode-emu is used, and says so here.
   {"below": 10}}}`), a review's verdict has it, and so have `look` and
   `kode-emu log --is led`. The LED also stays as it is when the Kode Dot
   restarts, since its driver has no reset line.
+- **The Kode Dot's vibration is its driver's data sheet too**, with the motor
+  behind it: the AW86233 plays samples, the waves of its memory and its own
+  wave that follows the motor, and brakes it, for any library. The motor takes
+  its time to start and to stop, and hardly moves away from 235 Hz. Its
+  voltage, current and vibration are in `look`, in a review's verdict and for
+  tests (`{"expect": {"dot": "haptic", "most_V": {"below": 1.9}}}`), and each
+  buzz is in `kode-emu log --is haptic`.
 - **The bar at the bottom has only the places**: the table, the board, the code and the
   library. The rest is where it belongs: the project's name, at the top left
   beside Kode's logo, opens another one or a recent one; your Kode Dot and the account are at the

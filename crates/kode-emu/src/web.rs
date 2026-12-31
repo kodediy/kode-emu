@@ -616,7 +616,8 @@ async fn cloud(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Respons
 /// `copy` leaves the open project's folder in the one it is told, `to`: to open there.
 /// `where` is the person's choice of where to compile, `at`, or where their apps' views and data are, `of` "views".
 /// `publish` puts those of the open project in the account. `weigh` says how much of the project in `path` would go
-/// up whole, and `upload` does it, once it can be used. `projects`, theirs here and in the account.
+/// up whole, and `upload` does it, once it can be used. `projects`, theirs here and in the account;
+/// with `known`, at once: the account's are those of the last time, or null.
 /// `build` compiles the open project's app and opens it again with it.
 async fn clouded(
     State(bridge): State<Arc<Bridge>>,
@@ -703,9 +704,14 @@ async fn clouded(
             }
         }
         "projects" => {
-            connecting(|| {
+            let known = asked["known"] == true;
+            connecting(move || {
                 let cloud = crate::cloud::Cloud::new();
                 let mut said = json!({"ok": true, "here": crate::cloud::here_are(), "account": [], "uploads": crate::cloud::upload::on()});
+                if known {
+                    said["account"] = json!(cloud.who().map_or(Some(vec![]), |_| cloud.projects_before()));
+                    return Ok(said);
+                }
                 // Those here are listed all the same.
                 match cloud.who().map(|_| cloud.projects()) {
                     Some(Ok(all)) => said["account"] = json!(all),

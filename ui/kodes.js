@@ -95,14 +95,14 @@ export class Kodes {
     if (!this.who) return [
       el("h2", {}, t("Sign in to Kode")), el("p", {}, t("To see your Kodes and send them your apps.")),
       el("button.go", { onclick: () => { this.show(false); this.account.enter(); } }, t("Sign in with the browser"))];
-    if (!this.all) return [el("h2", {}, t("Your Kodes")), wrong || el("p", {}, t("Looking for them…"))];
+    const head = [el("h2", {}, app ? t("Send {x} to…", app) : t("Your Kodes")), app ? "" : el("p", {}, t("Compile the app first and you can send it to them."))];
+    // While they are looked for, the place of one: nothing moves when it comes.
+    if (!this.all) return wrong ? [head[0], wrong] : [...head, el("ul", { "aria-busy": "true" }, el("li.soon", {}, el("i.there"), el("div", {}, el("b", {}, t("Looking for them…")), el("small", {}, "\u00a0"))))];
     if (!this.all.length) return [
       el("h2", {}, t("You don't have a Kode yet")), el("p", {}, t("Add your Kode Dot to your account and it shows up here.")), wrong,
       el("a.go", { href: "https://app.kode.diy/kodes", target: "_blank", rel: "noopener" }, t("Add my Kode Dot"))];
     return [
-      el("h2", {}, app ? t("Send {x} to…", app) : t("Your Kodes")),
-      app ? "" : el("p", {}, t("Compile the app first and you can send it to them.")),
-      wrong, el("ul", {}, ...this.all.map((k) => this.row(k, app))),
+      ...head, wrong, el("ul", {}, ...this.all.map((k) => this.row(k, app))),
       this.all.some((k) => k.online) ? "" : el("p.help", {}, t("Turn your Kode Dot on, leave the app it has open and connect it to Wi-Fi. It shows up here by itself."))];
   }
 

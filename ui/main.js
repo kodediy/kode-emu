@@ -286,6 +286,7 @@ account.askWhere = () => where.ask();
 view.account = account;
 const projects = new Projects(sheet, account, opener, now);
 account.onprojects = () => projects.open();
+account.onopen = () => projects.know();
 
 const seen = new Look(link, stage, world, now, () => $("status").hidden ? "" : $("status").textContent, shelf, code, board, objects);
 // For the person's list: as it stands when it has settled, with all of it in view.

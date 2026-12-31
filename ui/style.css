@@ -495,6 +495,14 @@ body:has(#library.held) #corner { display: none; }
 /* What needs more room than a menu, over all of it (sheet.js). */
 #veil { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; padding: 20px; background: #19191926; }
 #sheet { width: min(var(--w), 100%); max-height: min(620px, calc(100vh - 40px)); display: flex; flex-direction: column; overflow: hidden; border-radius: 26px; background: var(--paper); box-shadow: var(--shade); animation: pop .22s var(--ease); outline: none; }
+/* As big with little in it as with much, and before it is known. */
+#sheet.tall { height: min(620px, calc(100vh - 40px)); }
+#sheet.tall > .in { flex: 1; }
+#sheet .empty { height: 100%; display: grid; place-content: center; text-align: center; }
+/* What is not known yet: only if it takes a moment is it seen to wait. */
+.soon { animation: arrive .3s .15s both, breathe 1s .45s ease-in-out infinite alternate; }
+@keyframes breathe { to { opacity: .55; } }
+#kodes .soon b { color: var(--kode-text-muted); }
 #sheet > header { display: flex; align-items: center; gap: 12px; padding: 22px 24px 6px; }
 /* Only this moves, under its title, and what is cut fades out. Room for its bar is always kept. */
 #sheet > .in { min-height: 0; overflow: hidden scroll; padding: 8px 14px 24px 24px; -webkit-mask: linear-gradient(transparent, #000 8px calc(100% - 20px), transparent); mask: linear-gradient(transparent, #000 8px calc(100% - 20px), transparent); }
@@ -513,6 +521,7 @@ body:has(#library.held) #corner { display: none; }
 #sheet .pick small { font-size: 13px; color: var(--kode-text-muted); }
 #sheet h3 { margin: 22px 0 10px; font-size: 14px; font-weight: 700; color: var(--kode-text-muted); }
 #sheet h3:first-of-type { margin-top: 0; }
+#sheet h3 .wrong { margin-left: 10px; font-weight: 400; color: #A33B3F; }
 #sheet .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px; }
 #sheet .tile { display: flex; flex-direction: column; padding: 0; border-radius: 18px; background: #1919190a; overflow: hidden; text-align: left; color: inherit; text-decoration: none; transition: background .12s; }
 #sheet .tile:is(button, a):hover { background: #19191917; }

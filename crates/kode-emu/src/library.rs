@@ -3,18 +3,29 @@
 //! options it is bought with, and its figures with where each comes from. The
 //! reading of a project, the design's weights, the guide of an AI and the page
 //! all go by it, so nothing of a part is said twice.
+//!
+//! What it does not have, a project brings in its own `hardware/own-parts/`, in
+//! files like these, and asks for it with `"part": "own:soil-sensor"` ([`Own`]).
 
 use std::path::Path;
 use std::sync::OnceLock;
 
 use serde_json::{json, Map, Value};
 
+use crate::open::{said, Said};
 use crate::parts::{self, Kind};
 
 const PREFIX: &str = "kode:";
+/// Where a project has the parts that are its own, one file each.
+const OWNS: &str = "hardware/own-parts";
+const OWN: &str = "own:";
+/// What its file may say: the same as Kode's, but what only Kode's need.
+const FIELDS: [&str; 7] = ["name", "summary", "kind", "acts_as", "pins", "options", "figures"];
+/// What it may be. A board or a module is not its own: the Kode Dot takes them whole.
+const SORTS: [&str; 8] = ["sensor", "motor", "light", "input", "passive", "mechanical", "power", "accessory"];
 
 /// In the order they are shown.
-const FILES: [(&str, &str); 16] = [
+const FILES: [(&str, &str); 14] = [
     ("dot", include_str!("../../../library/dot.json")),
     ("maker", include_str!("../../../library/maker.json")),
     ("robotics", include_str!("../../../library/robotics.json")),
@@ -25,8 +36,6 @@ const FILES: [(&str, &str); 16] = [
     ("servo", include_str!("../../../library/servo.json")),
     ("tt-motor", include_str!("../../../library/tt-motor.json")),
     ("tt-wheel", include_str!("../../../library/tt-wheel.json")),
-    ("line-sensor", include_str!("../../../library/line-sensor.json")),
-    ("distance-sensor", include_str!("../../../library/distance-sensor.json")),
     ("led", include_str!("../../../library/led.json")),
     ("button", include_str!("../../../library/button.json")),
     ("potentiometer", include_str!("../../../library/potentiometer.json")),
@@ -37,7 +46,8 @@ const FILES: [(&str, &str); 16] = [
 #[derive(Debug)]
 pub struct Part {
     /// Its name in the library, `servo`: what a project's id begins with.
-    pub short: &'static str,
+    pub short: String,
+    prefix: &'static str,
     file: Value,
 }
 
@@ -46,7 +56,8 @@ pub fn all() -> &'static [Part] {
     static ALL: OnceLock<Vec<Part>> = OnceLock::new();
     ALL.get_or_init(|| {
         let read = |(short, text): &(&'static str, &str)| Part {
-            short,
+            short: (*short).to_string(),
+            prefix: PREFIX,
             file: serde_json::from_str(text).unwrap_or_else(|e| panic!("library/{short}.json: {e}")),
         };
         FILES.iter().map(read).collect()
@@ -61,10 +72,88 @@ pub fn part(part: &str) -> Option<&'static Part> {
     all().iter().find(|p| p.short == short)
 }
 
+/// The parts that a project describes itself: those of its parts.json, read
+/// from its folder.
+#[derive(Debug, Default)]
+pub struct Own(Vec<Part>);
+
+impl Own {
+    /// Those that @parts, a parts.json, asks for, of the project in @root.
+    pub fn read(root: &Path, parts: &Value, notes: &mut Vec<Said>) -> Result<Own, Said> {
+        let mut own = Own::default();
+        for asked in parts["parts"].as_array().into_iter().flatten().filter_map(|p| p["part"].as_str()) {
+            let Some(short) = asked.strip_prefix(OWN).filter(|_| own.part(asked).is_none()) else { continue };
+            let at = format!("{OWNS}/{short}.json");
+            if !crate::format::tidy(short) || !root.join(&at).is_file() {
+                return Err(said!("{0} is not described in the project: it needs its file, {1}", asked, at));
+            }
+            let file = crate::kode_project::read(root, &at)?;
+            own.0.push(Part { short: short.to_string(), prefix: OWN, file: checked(file, short, &at, notes)? });
+        }
+        Ok(own)
+    }
+
+    /// The part called @name, the project's or Kode's.
+    pub fn part(&self, name: &str) -> Option<&Part> {
+        match name.strip_prefix(OWN) {
+            Some(short) => self.0.iter().find(|p| p.short == short),
+            None => part(name),
+        }
+    }
+
+    /// Their files, for a page.
+    pub fn said(&self) -> Vec<Value> {
+        self.0.iter().map(|p| p.said(Path::new(""))).collect()
+    }
+}
+
+/// @file, which describes the project's own part @short and is at @at, with
+/// what it leaves out filled in. What does not fit is said in @notes.
+fn checked(mut file: Value, short: &str, at: &str, notes: &mut Vec<Said>) -> Result<Value, Said> {
+    crate::format::unknown(at, &file, &FIELDS, notes);
+    let Some(is) = file.as_object_mut() else { return Err(said!("{0} is not a part: it has no fields", at)) };
+    is.retain(|k, _| FIELDS.contains(&k.as_str()));
+    is.insert("part".into(), json!(format!("{OWN}{short}")));
+    if !is.get("name").is_some_and(Value::is_string) {
+        is.insert("name".into(), json!(crate::format::words(short)));
+    }
+    if !is.get("options").is_some_and(Value::is_object) {
+        is.insert("options".into(), json!({}));
+    }
+    let pins = is.entry("pins").or_insert(json!([]));
+    let good = |p: &Value| p["name"].as_str().is_some_and(|n| !n.is_empty());
+    if !pins.as_array().is_some_and(|all| all.iter().all(good)) {
+        return Err(said!("{0}: its pins are a list, and each has a name", at));
+    }
+    // As far as a metre from its middle: it was written in millimetres.
+    let places = pins.as_array().into_iter().flatten().filter_map(|p| p["at"].as_array()).flatten();
+    if places.filter_map(Value::as_array).flatten().filter_map(Value::as_f64).any(|v| v.abs() >= 1.0) {
+        return Err(said!("{0}: where its pins are is said in metres, 0.005 for 5 mm", at));
+    }
+    let kind = is.get("kind").and_then(Value::as_str).unwrap_or("accessory").to_string();
+    if !SORTS.contains(&kind.as_str()) {
+        notes.push(said!("{0}: its kind cannot be {1}. It can be: {2}", at, kind, SORTS.join(", ")));
+    }
+    is.insert("kind".into(), json!(if SORTS.contains(&kind.as_str()) { &kind } else { "accessory" }));
+    let acts = is.get("acts_as").and_then(Value::as_str).map(str::to_string);
+    if let Some(acts) = acts.filter(|a| !behaviours().any(|k| k == a)) {
+        let known: Vec<&str> = behaviours().collect();
+        notes.push(said!("{0}: Kode Emu does not know how to act as {1}. It knows: {2}", at, acts, known.join(", ")));
+        is.insert("acts_as".into(), Value::Null);
+    }
+    Ok(file)
+}
+
+/// What a part of a project may act as: all but the modules.
+fn behaviours() -> impl Iterator<Item = &'static str> {
+    let module = |id: &str| all().iter().any(|p| p.kind() == "module" && p.file["acts_as"] == id);
+    parts::kinds().map(|k| k.id).filter(move |id| !module(id))
+}
+
 impl Part {
-    /// `kode:servo`.
+    /// `kode:servo`, or `own:soil-sensor`.
     pub fn name(&self) -> String {
-        format!("{PREFIX}{}", self.short)
+        format!("{}{}", self.prefix, self.short)
     }
 
     /// What people call it.
@@ -205,7 +294,7 @@ mod tests {
             .map(|f| f.file_stem().unwrap().to_string_lossy().into_owned())
             .collect();
         there.sort();
-        let mut known: Vec<&str> = all().iter().map(|p| p.short).collect();
+        let mut known: Vec<&str> = all().iter().map(|p| p.short.as_str()).collect();
         known.sort_unstable();
         assert_eq!(there, known);
         const TYPES: [&str; 8] = ["supply", "ground", "pwm", "digital", "analog", "i2c", "motor", "passive"];

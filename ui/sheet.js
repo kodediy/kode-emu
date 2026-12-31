@@ -25,6 +25,7 @@ export class Sheet {
   /** @title over what is @inside, @wide pixels at most. */
   open(title, wide, ...inside) {
     if (!this.shown) this.before = document.activeElement;
+    this.box.className = "";
     this.box.style.setProperty("--w", `${wide}px`);
     this.box.setAttribute("aria-label", title);
     this.box.replaceChildren(el("header", {}, el("h2", {}, title), el("button.shut", { onclick: () => this.close(), "aria-label": t("Close") }, "✕")), el("div.in", {}, ...inside));

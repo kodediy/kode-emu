@@ -96,6 +96,7 @@ export class Account {
       el("button.go", { onclick: () => this.enter() }, t("Sign in with the browser")),
     ]), this.settings());
     this.box.hidden = false;
+    this.onopen?.();
     this.box.querySelector(".go, nav > *").focus({ focusVisible: false });
   }
 

@@ -165,7 +165,8 @@ change how kode-emu is used, and says so here.
   opening a project leaves behind goes back to the system.
 - **"My projects" is wider than tall**: its title stays put, those on this computer
   and those only in the account are apart, and all of a project is what is pressed.
-  What scrolls in the window has a thin bar of its own.
+  What scrolls in the window has a thin bar of its own. It opens at its size, with what
+  was known the last time, and nothing jumps when the account answers.
 - **The microSD is a 32 GB card**, the size people buy, laid out as one comes
   from its shop, and it still takes only the room of what is in it. Whoever had the 1 GB one
   finds its files in the new one, and the old one kept beside it as `card-1gb.img`.

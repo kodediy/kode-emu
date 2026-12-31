@@ -27,6 +27,8 @@ gone.
 | The C5's 32 kHz crystal and its sleep | missing in esp-emu | - |
 | The P4's light and deep sleep | esp-emu (1.6.0) sleeps and has the timer and a GPIO; kode-emu holds its clock to true time (`pace.rs`) and wakes it by EXT1, the LP pads and the UARTs, over `--gdb` (`sleep.rs`); tried with `tools/sleep_bench` | - |
 | The P4's LP core | missing in esp-emu; kode-emu runs it (`crates/p4-lp`) and reaches the chip over `--gdb` (`lp_core.rs`); tried with `tools/lp_bench`. No LP SPI, ADC, I2S or mailbox, and no interrupt to the main cores awake | - |
+| The P4's pads | esp-emu turns over a peripheral's signal; kode-emu does so with a plain output's, and the holds, the sigma-delta and the dedicated GPIO (`pads.rs`), over `--gdb`; tried with `tools/pads_bench` | - |
+| The P4's other peripherals | esp-emu; tried one by one with `tools/p4_survey`. Missing: the BitScrambler, I3C, UHCI, SPI and I2C slaves, the glitch filters, the RMT's carrier, the comparator, the PARLIO | [esp-emulator#116](https://github.com/espressif/esp-emulator/issues/116), [#117](https://github.com/espressif/esp-emulator/issues/117) |
 | The P4's 32 kHz crystal | esp-emu (1.6.0) | - |
 | esp-emu's source and terms | - | [esp-emulator#10](https://github.com/espressif/esp-emulator/issues/10) |
 | IMU, magnetometer | `kodedot-chips` (QMI8658A, QMC5883P), whole by their data sheets, posed from the page (`MOTION`, `MOVE`) | - |

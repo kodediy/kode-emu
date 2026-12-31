@@ -125,6 +125,74 @@ impl Store {
     }
 }
 
+/// An instruction that leaves the address of some registers in one of the core's
+/// own, for others to reach them by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Address {
+    pub at: u32,
+    word: u32,
+}
+
+impl Address {
+    /// The core stands at it: it gets @instead.
+    pub fn is(self, s: &mut Stopped, instead: u32) -> io::Result<()> {
+        if !(Special { at: self.at, word: self.word }).is_there(s)? {
+            return Ok(());
+        }
+        s.set_register(self.word >> 7 & 31, instead)?;
+        s.set_register(crate::registers::PC, self.at + 4)
+    }
+}
+
+/// An instruction that reads or writes one of the core's own registers (a CSR).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Special {
+    pub at: u32,
+    word: u32,
+}
+
+impl Special {
+    /// The register it is about.
+    pub fn of(self) -> u32 {
+        self.word >> 20
+    }
+
+    /// Where it leaves what there was: 0, nowhere.
+    pub fn to(self) -> u32 {
+        self.word >> 7 & 31
+    }
+
+    /// The core stands at it: is it, and not another image's code?
+    pub fn is_there(self, s: &mut Stopped) -> io::Result<bool> {
+        let mut is = [0; 4];
+        for (i, byte) in is.iter_mut().enumerate() {
+            *byte = s.bytes(self.at + i as u32, 1)?[0];
+        }
+        Ok(is == self.word.to_le_bytes())
+    }
+
+    /// What it writes with, if it writes.
+    pub fn gives(self, s: &mut Stopped) -> io::Result<Option<u32>> {
+        let from = self.word >> 15 & 31;
+        // Setting or clearing nothing is reading.
+        Ok(match (self.word >> 12 & 7, from) {
+            (2 | 3 | 6 | 7, 0) => None,
+            (5.., n) => Some(n),
+            (_, 0) => Some(0),
+            (_, n) => Some(s.register(n)?),
+        })
+    }
+
+    /// What it makes of @old with @by.
+    pub fn makes(self, old: u32, by: u32) -> u32 {
+        match self.word >> 12 & 3 {
+            1 => by,
+            2 => old | by,
+            _ => old & !by,
+        }
+    }
+}
+
 /// An image in the flash.
 pub struct Image<'a> {
     /// Where it starts to run.
@@ -160,7 +228,7 @@ impl Image<'_> {
     /// Each instruction that reads @register.
     pub fn loads(&self, register: u32) -> Vec<Load> {
         let mut found = vec![];
-        self.near(register, |base, at, word| {
+        self.near(register, |base, _, at, word| {
             let load = Load { at, word };
             let reads = |(_, from, offset): (u32, u32, u32)| from == base && offset == register & 0xfff;
             if load.parts().is_some_and(reads) && !found.contains(&load) {
@@ -175,7 +243,7 @@ impl Image<'_> {
     pub fn stores(&self, register: u32) -> Vec<Store> {
         const SP: u32 = 2;
         let mut found = vec![];
-        self.near(register, |_, at, word| {
+        self.near(register, |_, _, at, word| {
             let store = Store { at, word };
             let writes = |(_, to, offset): (u32, u32, u32)| to != SP && offset == register & 0xfff;
             if store.parts().is_some_and(writes) && !found.contains(&store) {
@@ -185,9 +253,53 @@ impl Image<'_> {
         found
     }
 
+    /// Each instruction that leaves @register's address somewhere.
+    pub fn addresses(&self, register: u32) -> Vec<Address> {
+        let mut found = vec![];
+        self.near(register, |base, _, at, word| {
+            let address = Address { at, word };
+            let leaves = word & 0x707f == 0x13 && word >> 15 & 31 == base && word >> 20 == register & 0xfff;
+            if leaves && !found.contains(&address) {
+                found.push(address);
+            }
+        });
+        found
+    }
+
+    /// Each `lui` that is the start of the page of registers at @page, and not
+    /// of what is before it.
+    pub fn pages(&self, page: u32) -> Vec<u32> {
+        // What first uses it says whether it goes on or back from there.
+        let mut found: Vec<(u32, Option<bool>)> = vec![];
+        self.near(page, |base, lui, at, word| {
+            if found.last().is_none_or(|f| f.0 != lui) {
+                found.push((lui, None));
+            }
+            let uses = [0x03, 0x13, 0x23].contains(&(word & 0x7f)) && word >> 15 & 31 == base && at > lui;
+            if let Some((_, before)) = found.last_mut().filter(|f| uses && f.1.is_none()) {
+                *before = Some(word >> 31 != 0);
+            }
+        });
+        found.into_iter().filter(|f| f.1 != Some(true)).map(|f| f.0).collect()
+    }
+
+    /// Each instruction that has to do with one of @registers, the core's own.
+    pub fn specials(&self, registers: &[u32]) -> Vec<Special> {
+        let mut found = vec![];
+        for (to, code) in &self.code {
+            for (i, w) in code.windows(4).enumerate().step_by(2) {
+                let word = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
+                if word & 0x7f == 0x73 && word >> 12 & 3 != 0 && registers.contains(&(word >> 20)) {
+                    found.push(Special { at: to + i as u32, word });
+                }
+            }
+        }
+        found
+    }
+
     /// What comes after each `lui` of @register's page: the register it is in,
-    /// where, and the instruction.
-    fn near(&self, register: u32, mut what: impl FnMut(u32, u32, u32)) {
+    /// where that `lui` is, where this is, and the instruction.
+    fn near(&self, register: u32, mut what: impl FnMut(u32, u32, u32, u32)) {
         let upper = register.wrapping_add(0x800) & 0xffff_f000;
         for (to, code) in &self.code {
             for i in (0..code.len().saturating_sub(3)).step_by(2) {
@@ -199,7 +311,7 @@ impl Image<'_> {
                 let Some(lui) = word(i).filter(|w| w & 0xffff_f07f == upper | 0x37) else { continue };
                 for at in (i + 4..i + 4 + NEAR).step_by(2) {
                     let Some(word) = word(at) else { break };
-                    what(lui >> 7 & 31, to + at as u32, word);
+                    what(lui >> 7 & 31, to + i as u32, to + at as u32, word);
                 }
             }
         }
@@ -250,5 +362,37 @@ pub(crate) mod tests {
         let stores = images(&flash)[0].stores(0x5011_519c);
         assert_eq!((stores.len(), stores[0].at), (1, 0x4000_0026));
         assert_eq!(stores[0].parts(), Some((14, 15, 412)));
+    }
+
+    #[test]
+    fn where_a_register_s_address_is_kept_is_found() {
+        // lui a4,0x500e1 ; addi a5,a4,-256 ; addi a5,a4,-252
+        let code: Vec<u8> = [0x500e_1737u32, 0xf007_0793, 0xf047_0793].iter().flat_map(|w| w.to_le_bytes()).collect();
+        let flash = app(0x4000_0020, &code);
+        let all = images(&flash)[0].addresses(0x500e_0f00);
+        assert_eq!(all, [Address { at: 0x4000_0024, word: 0xf007_0793 }]);
+    }
+
+    #[test]
+    fn a_page_of_registers_is_not_the_end_of_the_one_before() {
+        // lui a5,0x500a3 ; mv a5,a5 ; addi a5,a5,-2048 ; and: lui a4,0x500a3 ; nop ; addi a4,a4,-2048
+        let (is, not) = ([0x500a_37b7u32, 0x0007_8793, 0x8007_8793], [0x500a_3737u32, 0x0000_0013, 0x8007_0713]);
+        for (words, found) in [(is, vec![0x4000_0020]), (not, vec![])] {
+            let code: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+            let flash = app(0x4000_0020, &code);
+            assert_eq!(images(&flash)[0].pages(0x500a_3000), found);
+        }
+    }
+
+    #[test]
+    fn the_core_s_own_registers_are_found_where_they_are_used() {
+        // csrr a5,0x804 ; csrs 0x805,a4 ; csrrci a3,0x803,5 ; csrr a5,0x342
+        let words = [0x8040_27f3u32, 0x8057_2073, 0x8032_f6f3, 0x3420_27f3];
+        let code: Vec<u8> = [0x01, 0x00].into_iter().chain(words.iter().flat_map(|w| w.to_le_bytes())).collect();
+        let flash = app(0x4000_0020, &code);
+        let all = images(&flash)[0].specials(&[0x803, 0x804, 0x805]);
+        let is: Vec<_> = all.iter().map(|x| (x.at, x.of(), x.to())).collect();
+        assert_eq!(is, [(0x4000_0022, 0x804, 15), (0x4000_0026, 0x805, 0), (0x4000_002a, 0x803, 13)]);
+        assert_eq!((all[1].makes(1, 6), all[2].makes(7, 5)), (7, 2));
     }
 }

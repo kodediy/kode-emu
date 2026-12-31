@@ -538,8 +538,11 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
         let read = Box::new(move |len| read_flash(&control, len));
         let (board, calls) = (board.clone(), sleep.clone());
         let watched = tokio::task::spawn_blocking(move || {
+            let pads = crate::pads::Pads::new(chip.clone(), board.clone())?;
+            pads.watch(&chip)?;
+            let missing = crate::missing::Missing::new(says.clone());
             let lp = crate::lp_core::LpCore::new(chip.clone(), board, says, Box::new(move || calls.called()))?;
-            sleeps.watch(chip, &flash, read, lp)
+            sleeps.watch(chip, &flash, read, (lp, pads, missing))
         })
         .await;
         if let Err(e) = watched.map_err(io::Error::other).and_then(|w| w) {
@@ -798,6 +801,7 @@ impl Emu {
     /// A chip reset, as the board's EN line gives one: the firmware boots
     /// again from flash as it now is, apps installed since included.
     pub async fn reset(&self) -> io::Result<()> {
+        let _ = self.clock.get().map(|b| b.between(crate::pads::Between::powered));
         self.control("reset", Duration::from_secs(5)).await.map(|_| ())
     }
 

@@ -264,6 +264,11 @@ impl Dot {
                 self.set_screen_reset(pin_levels >> PIN_SCREEN_RESET & 1 == 0);
                 self.rfid.reset(now);
                 self.seen.push(Out::Reset);
+                // It lets go of its pads, and what is on them has nothing.
+                for pin in (0..64).filter(|p| self.outs >> p & 1 != 0) {
+                    self.seen.push(Out::Pwm { pin, at_ns: now, period_ns: 0, high_ns: 0 });
+                    self.seen.push(Out::Pin { pin, level: false });
+                }
             }
             Payload::Dsi(e) => self.panel.event(e, self.board.now_us()),
             Payload::Level { pin: PIN_SCREEN_RESET, level } => self.set_screen_reset(!level),
@@ -347,6 +352,11 @@ impl Dot {
     /// The C5's line to wake the P4.
     pub fn set_c5_wake(&mut self, high: bool) {
         self.sends.push(gpio_drive(self.now_ns, PIN_C5_WAKE, high));
+    }
+
+    /// Back and Left hold the P4 without its EN: nothing of it is left.
+    pub fn en_low(&self) -> bool {
+        self.en_low
     }
 
     // ---- From outside the bus: the page's buttons, finger, battery, motion ----

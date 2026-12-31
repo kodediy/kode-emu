@@ -34,8 +34,9 @@ enum { AS_IT_IS, CHIP_EQ, SOFT_EQ, WAYS, SOFT_LIMITED };
 #endif
 
 static i2c_master_dev_handle_t s_codec, s_exp;
-static i2s_chan_handle_t s_tx;
+static i2s_chan_handle_t s_tx, s_rx;
 static const int16_t *s_sounds;
+static volatile bool s_again; // from its beginning
 static volatile int s_way, s_piece, s_down_db = DOWN_DB;
 
 static void w(uint8_t reg, uint8_t val)
@@ -49,7 +50,8 @@ static void codec(void)
     // As esp_codec_dev leaves it, with MCLK of 256 a frame; the volume at 0 dB.
     static const uint8_t set[][2] = {{0x00, 0x1F}, {0x00, 0x00}, {0x00, 0x80}, {0x01, 0x3F}, {0x02, 0x00}, {0x03, 0x10}, {0x04, 0x10},
         {0x05, 0x00}, {0x06, 0x03}, {0x07, 0x00}, {0x08, 0xFF}, {0x09, 0x0C}, {0x0A, 0x0C}, {0x0B, 0x00}, {0x0C, 0x00},
-        {0x10, 0x1F}, {0x11, 0x7F}, {0x0D, 0x01}, {0x0E, 0x02}, {0x12, 0x00}, {0x13, 0x10}, {0x31, 0x00}, {0x32, 0xBF},
+        {0x10, 0x1F}, {0x11, 0x7F}, {0x0D, 0x01}, {0x0E, 0x02}, {0x12, 0x00}, {0x13, 0x10}, {0x14, 0x14}, {0x15, 0x00},
+        {0x16, 0x00}, {0x17, 0xBF}, {0x1B, 0x0A}, {0x1C, 0x6A}, {0x31, 0x00}, {0x32, 0xBF},
         {0x34, 0x00}, {0x37, 0x08}, {0x44, 0x08}, {0x45, 0x00}};
     for (int i = 0; i < sizeof set / 2; i++) w(set[i][0], set[i][1]);
     for (int i = 0; i < 3; i++)
@@ -60,13 +62,15 @@ static void i2s_up(void)
 {
     i2s_chan_config_t c = I2S_CHANNEL_DEFAULT_CONFIG(0, I2S_ROLE_MASTER);
     c.auto_clear = true; c.dma_desc_num = 6; c.dma_frame_num = 240;
-    ESP_ERROR_CHECK(i2s_new_channel(&c, &s_tx, NULL));
+    ESP_ERROR_CHECK(i2s_new_channel(&c, &s_tx, &s_rx));
     i2s_std_config_t s = {
         .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(48000),
         .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO),
-        .gpio_cfg = {.mclk = 36, .bclk = 34, .ws = 37, .dout = 38, .din = I2S_GPIO_UNUSED},
+        .gpio_cfg = {.mclk = 36, .bclk = 34, .ws = 37, .dout = 38, .din = 33},
     };
     ESP_ERROR_CHECK(i2s_channel_init_std_mode(s_tx, &s));
+    ESP_ERROR_CHECK(i2s_channel_init_std_mode(s_rx, &s));
+    ESP_ERROR_CHECK(i2s_channel_enable(s_rx));
     ESP_ERROR_CHECK(i2s_channel_enable(s_tx));
 }
 
@@ -103,13 +107,13 @@ static void play(void *arg)
     float ramp = 0, volume = 1;
     const int16_t *from = s_sounds;
     for (;;) {
-        bool change = way != s_way || piece != s_piece;
+        bool change = way != s_way || piece != s_piece || s_again;
         if (change && ramp == 0 && ++still > 12) {
-            if (piece != s_piece || way < 0) {
+            if (piece != s_piece || way < 0 || s_again) {
                 piece = s_piece; at = 0; from = s_sounds;
                 for (int i = 0; i < piece; i++) from += LONG[i];
             }
-            way = s_way; still = 0;
+            way = s_way; still = 0; s_again = false;
             w(0x37, way == CHIP_EQ ? 0x00 : 0x08);
             memset(held, 0, sizeof held);
             change = false;
@@ -142,6 +146,7 @@ static void play(void *arg)
 #ifdef INSIDE
 extern const uint8_t inside[] asm("_binary_sounds_pcm_start");
 static bool load(int bytes) { s_sounds = (const int16_t *)inside; return true; }
+static int asked(void) { return getchar(); }
 #else
 // From run.py, a part at a time and each answered, so that none is lost.
 static bool load(int bytes)
@@ -167,7 +172,64 @@ static bool load(int bytes)
     s_sounds = (const int16_t *)to;
     return true;
 }
+static int asked(void)
+{
+    uint8_t c;
+    return usb_serial_jtag_read_bytes(&c, 1, 0) == 1 ? c : -1;
+}
 #endif
+
+// What its own microphone hears of each, in thirds of an octave from 100 Hz to
+// 16 kHz: 5 s of the same sound each time, in dB of its full scale.
+#define N 2048
+#define THIRDS 23
+static void measure(void)
+{
+    static float re[N], im[N];
+    static int16_t in[960];
+    for (int piece = 0; piece < PIECES; piece++) for (int way = 0; way < WAYS; way++) {
+        s_piece = piece; s_way = way; s_again = true;
+        glass_show(way, piece, s_down_db);
+        while (s_again) vTaskDelay(1);
+        size_t got;
+        for (int i = 0; i < 30; i++) i2s_channel_read(s_rx, in, sizeof in, &got, 100);
+        double sum[THIRDS] = {0};
+        int turns = 5 * 48000 / N;
+        for (int t = 0; t < turns; t++) {
+            for (int n = 0; n < N;) {
+                int want = N - n < 480 ? N - n : 480;
+                i2s_channel_read(s_rx, in, want * 4, &got, 100);
+                for (int i = 0; i < want; i++, n++) {
+                    re[n] = in[2 * i] / 32768.0f * (0.5f - 0.5f * cosf(6.2831853f * n / N));
+                    im[n] = 0;
+                }
+            }
+            for (int i = 1, j = 0; i < N; i++) {
+                int b = N >> 1;
+                for (; j & b; b >>= 1) j ^= b;
+                j ^= b;
+                if (i < j) { float x = re[i]; re[i] = re[j]; re[j] = x; }
+            }
+            for (int len = 2; len <= N; len <<= 1) for (int k = 0; k < len / 2; k++) {
+                float c = cosf(6.2831853f * k / len), s = -sinf(6.2831853f * k / len);
+                for (int i = k; i < N; i += len) {
+                    int j = i + len / 2;
+                    float x = re[j] * c - im[j] * s, y = re[j] * s + im[j] * c;
+                    re[j] = re[i] - x; im[j] = im[i] - y;
+                    re[i] += x; im[i] += y;
+                }
+            }
+            for (int k = 1; k < N / 2; k++) {
+                int b = lrintf(3 * log2f(k * 48000.0f / N / 100));
+                if (b >= 0 && b < THIRDS) sum[b] += re[k] * re[k] + im[k] * im[k];
+            }
+        }
+        printf("M %d %d", piece, way);
+        for (int b = 0; b < THIRDS; b++) printf(" %.1f", 10 * log10(sum[b] / turns * 16 / 3 / N / N + 1e-12));
+        printf("\n");
+    }
+    printf("LISTEN measured\n");
+}
 
 static uint8_t expander(uint8_t reg)
 {
@@ -220,6 +282,13 @@ void app_main(void)
     uint8_t was = 0xFF;
     for (;;) {
         vTaskDelay(15);
+        if (asked() == 'm') {
+            int was_db = s_down_db;
+            s_down_db = 0;
+            measure();
+            s_down_db = was_db;
+            glass_show(s_way, s_piece, s_down_db);
+        }
         uint8_t now = (expander(0) & 0x7F) | gpio_get_level(TOP) << 7, went = was & ~now;
         was = now;
         if (went & 0x80) s_way = (s_way + 1) % WAYS;

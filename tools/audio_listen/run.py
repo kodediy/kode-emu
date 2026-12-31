@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""The listening test on a real Kode Dot: `python run.py PORT IMAGE.bin [MINUTES]`.
+"""The listening test on a real Kode Dot: `python run.py PORT IMAGE.bin [MINUTES [measure]]`.
 
 The image goes to its RAM and the sounds to its PSRAM: nothing to its flash. It
 stays for the minutes (30), or until Ctrl+C, and the Kode Dot starts again, into
-kodeOS."""
+kodeOS. With `measure` it first plays each one for 5 s at the most volume, and its
+own microphone tells how loud it hears it, by thirds of an octave."""
 import lzma
 import re
 import subprocess
@@ -66,6 +67,10 @@ try:
     if int(until(rb"LISTEN sum ([0-9a-f]{8})", 10)[1], 16) != total:
         sys.exit("the sounds did not get there whole")
     until(rb"LISTEN way", 30)
+    if len(sys.argv) > 4:
+        s.write(b"m")
+        for _ in range(9):
+            print(until(rb"M [0-9. -]+\s", 20)[0].decode(), end="", flush=True)
     print("It plays. Its top button changes the equalizer.", flush=True)
     end = time.monotonic() + minutes * 60
     while time.monotonic() < end:

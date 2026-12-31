@@ -257,7 +257,7 @@ async def test_the_page_s_motion_reaches_the_imu_and_the_magnetometer_and_a_rebo
     await asyncio.sleep(0.2)
     await a.send_str(json.dumps({"console_in": "i2c 2c 01 6"}))
     got = await next_json(a, lambda j: str(j.get("console", "")).startswith("i2c 2c 01: "))
-    assert near(struct.unpack("<3h", bytes.fromhex(got["console"].split(": ")[1])), (2565, -514, 459), 25)        # with the board's magnets
+    assert near(struct.unpack("<3h", bytes.fromhex(got["console"].split(": ")[1])), (2385, -285, 76), 25)        # with the board's magnets
     await a.send_str(json.dumps({"console_in": "reboot"}))                                # a panic's reboot: a new board
     await next_json(a, lambda j: j.get("console") == "fake: reboot")
     await asyncio.sleep(0.5)

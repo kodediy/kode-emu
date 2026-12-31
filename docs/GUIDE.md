@@ -330,6 +330,8 @@ Limits:
 - The Kode Dot plays a card by loading its antenna with GPIO45, from any
   peripheral that esp-emu has, such as the RMT. esp-emu 1.7.0 has no PARLIO,
   and kode-sdk's `kdrv_rfid` plays cards with it: that job waits forever there.
+- esp-emu 1.7.0 has no analog comparator either. An app that reads GPIO54 with
+  it, and not with the ADC, as Kode's RFID app does, never sees a card there.
 - With a reader in front, the emulation runs about five times slower: its
   field is a square wave on GPIO46 for as long as it is there.
 - GPIO46 does not follow the Kode Dot's own carrier, only a reader's.

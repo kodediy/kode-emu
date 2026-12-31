@@ -31,9 +31,9 @@ gone.
 | USB-OTG (the USB-C port) | esp-emu (1.3.0): the firmware's own TinyUSB on the P4's full-speed USB-OTG, in every binary; kode-emu is the computer on the cable over the co-simulation's USB host (`--usb-host cosim`, `usblink.rs`): mass storage, keyboards and mice, and a CDC-ACM serial port (kodeOS's dock console), which the console's input then goes through. No isochronous (UVC) | - |
 | Console | the firmware's USB-Serial/JTAG through esp-emu's stdin and stdout, whose receive FIFO has held its sender back since 1.4.0. With the computer plugged in, through kodeOS's USB serial port instead, at USB's pace | - |
 | Clock | set from the network, as on a board; with no network it stays unset | - |
-| 125 kHz RFID | kode-emu (`rfid.rs`): the carrier's PWM on GPIO47 says when the field is on, and an EM4100 card's envelope is played into GPIO54's ADC (`AnalogWave`); reading only, no writing or emulating | - |
+| 125 kHz RFID | kode-emu (`rfid/`): the circuit, from the carrier on GPIO47 to the voltage on GPIO54's ADC (`AnalogWave`), with any card or signal in front, a T5577 to write and a reader that reads the Kode Dot. kode-sdk plays cards with the PARLIO, which esp-emu 1.7.0 does not have | - |
 | Expansion header J3 | esp-emu's own `.wasm` parts (`--cosim-board`), from Espressif's examples kit for the pinned esp-emu, on the positions the page picks (`parts.rs`). Since 1.4.0 they go in and out while it runs; a LED restarts the Kode Dot. Kode's Camera and Robotics modules are parts too (`parts/`). Serial parts reach UART0 and UART1 only | - |
-| NFC | kode-emu (`nfc.rs`): the ST25R3916B on SPI (its chip select a GPIO the driver drives, watched for each access's bounds) and an ISO 14443-3A Type 2 tag; reading a UID and NDEF only, no card emulation, no other tag types | - |
+| NFC | kode-emu (`nfc/`): the ST25R3916B whole on SPI (its chip select a GPIO the driver drives, watched for each access's bounds), eleven kinds of tag, read and written, and a phone that reads the Kode Dot | - |
 
 ## Releases
 

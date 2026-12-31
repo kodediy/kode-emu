@@ -41,7 +41,7 @@ impl Emitter {
     }
 
     /// One period of the carrier: whether it loads the antenna in it.
-    pub fn next(&mut self) -> bool {
+    pub fn step(&mut self) -> bool {
         let Some(&bit) = self.bits.get(self.at) else { return false };
         let before = self.bits[(self.at + self.bits.len() - 1) % self.bits.len()];
         let (p, start, half) = (self.period, self.period == 0, self.period >= self.rate / 2);
@@ -142,7 +142,10 @@ pub enum Said {
     Em4100([u8; 5]),
     /// The 44 bits.
     Hid(u64),
-    FdxB { country: u16, animal: u64 },
+    FdxB {
+        country: u16,
+        animal: u64,
+    },
 }
 
 /// The signal as runs of so many periods each, one loaded and one not, over
@@ -170,7 +173,7 @@ fn manchester(runs: &[u32], rate: u32) -> Option<Said> {
     let h = halves(runs, rate)?;
     for phase in 0..2 {
         let pairs: Vec<Option<bool>> =
-            h[phase.min(h.len())..].chunks_exact(2).map(|p| (p[0] != p[1]).then_some(p[1])).collect();
+            h[phase.min(h.len())..].as_chunks::<2>().0.iter().map(|p| (p[0] != p[1]).then_some(p[1])).collect();
         for piece in pairs.split(Option::is_none) {
             for turned in [false, true] {
                 let bits: Vec<bool> = piece.iter().flatten().map(|b| b ^ turned).collect();
@@ -198,13 +201,12 @@ fn em4100_id(w: &[bool]) -> Option<[u8; 5]> {
 fn animal(runs: &[u32]) -> Option<Said> {
     let h = halves(runs, 32)?;
     for phase in 0..2 {
-        let bits: Vec<bool> = h[phase.min(h.len())..].chunks_exact(2).map(|p| p[0] == p[1]).collect();
+        let bits: Vec<bool> = h[phase.min(h.len())..].as_chunks::<2>().0.iter().map(|p| p[0] == p[1]).collect();
         for w in bits.windows(128) {
             if w[..10].iter().any(|b| *b) || !w[10] {
                 continue;
             }
-            let bytes: Vec<u8> =
-                w[11..101].chunks(9).map(|n| (0..8).fold(0, |v, i| v | u8::from(n[i]) << i)).collect();
+            let bytes: Vec<u8> = w[11..101].chunks(9).map(|n| (0..8).fold(0, |v, i| v | u8::from(n[i]) << i)).collect();
             let word = u64::from_le_bytes(bytes[..8].try_into().expect("ten of them"));
             if crc_kermit(&bytes[..8]).to_le_bytes() == bytes[8..10] {
                 let (country, animal) = ((word >> 38 & 0x3FF) as u16, word & 0x3F_FFFF_FFFF);
@@ -217,7 +219,7 @@ fn animal(runs: &[u32]) -> Option<Said> {
 
 /// HID Prox: cycles of eight periods and of ten, 50 periods a bit.
 fn prox(runs: &[u32]) -> Option<Said> {
-    let cycles: Vec<u32> = runs.get(1..)?.chunks_exact(2).map(|c| c[0] + c[1]).collect();
+    let cycles: Vec<u32> = runs.get(1..)?.as_chunks::<2>().0.iter().map(|c| c[0] + c[1]).collect();
     if cycles.len() < 100 || cycles.iter().any(|c| !(6..=13).contains(c)) {
         return None;
     }
@@ -245,7 +247,7 @@ mod tests {
     use super::*;
 
     fn runs(mut e: Emitter, periods: usize) -> Vec<u32> {
-        let load: Vec<bool> = (0..periods).map(|_| e.next()).collect();
+        let load: Vec<bool> = (0..periods).map(|_| e.step()).collect();
         load.chunk_by(|a, b| a == b).map(|r| r.len() as u32).collect()
     }
 

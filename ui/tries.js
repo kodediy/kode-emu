@@ -15,7 +15,7 @@ export function inWords(step) {
   if (step.button) return t("Press {x}", t(BUTTON[step.button] ?? step.button));
   if (step.tap) return t("Touch the screen");
   if (step.wait !== undefined) return t("Wait {x} s", num(step.wait, step.wait % 1 ? 1 : 0));
-  if (step.expect) { const e = step.expect; return t("Check {x}", e.body ?? e.servo ?? e.part); }
+  if (step.expect) { const e = step.expect; return t("Check {x}", e.body ?? e.servo ?? e.part ?? "Kode Dot"); }
   if (step.expect_console !== undefined) return t("Check what the app says");
   if (step.part) return t("Use {x}", step.part);
   if (step.hand) return t("Move {x} by hand", step.hand);

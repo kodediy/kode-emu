@@ -120,7 +120,7 @@ fn a_reader_in_front_squares_its_field_and_reads_the_dot_s_pulls() {
     r.put(0, Front::Reader(125.0));
     assert!(r.tick(0).len() >= 3, "edges, some ms ahead");
     let mut e = Emitter::new(code::em4100(ID), 64, Modulation::Manchester);
-    let load: Vec<bool> = (0..20_000).map(|_| e.next()).collect();
+    let load: Vec<bool> = (0..20_000).map(|_| e.step()).collect();
     let widths: Vec<u32> = load.chunk_by(|a, b| a == b).map(|r| r.len() as u32 * 8000).collect();
     r.pull(1_000_000, load[0], &widths);
     assert_eq!(r.take_said(), vec![Said::Em4100(ID)]);

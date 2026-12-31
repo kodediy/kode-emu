@@ -62,7 +62,7 @@ impl Tech {
 
 /// The parity bit that makes the ones of a byte and itself odd.
 pub fn odd(b: u8) -> bool {
-    b.count_ones() % 2 == 0
+    b.count_ones().is_multiple_of(2)
 }
 
 /// One frame. Bits go lowest first in each byte, as they do on the air.

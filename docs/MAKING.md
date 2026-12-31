@@ -551,8 +551,8 @@ What is done to it:
 | `{"part": "knob", "input": "set:position=80"}` | a hand on a part: see the table of parts |
 | `{"hand": "cube1", "to_mm": [0, 50, 80], "for_s": 1}` | a hand takes a thing of the table there, and lets it go |
 | `{"put": "post", "to_mm": [90, -172], "turn_deg": 0}` | a loose thing of the table there at once, still, and as it stood at the start; a third number is its height |
-| `{"nfc": {"uid": "04a1b2c3", "text": "hello"}}` | an NFC tag on the Kode Dot; `null` takes it away |
-| `{"rfid": {"em4100": "0123456789"}}` | a 125 kHz card on it; `null` takes it away |
+| `{"nfc": {"uid": "04a1b2c3", "text": "hello"}}` | an NFC tag on the Kode Dot, of the `"kind"` you want, or `{"phone": true}` ([all of them](GUIDE.md#an-nfc-tag)); `null` takes it away |
+| `{"rfid": {"em4100": "0123456789"}}` | a 125 kHz card on it, a blank one, a reader or any signal ([all of them](GUIDE.md#a-125-khz-card)); `null` takes it away |
 | `{"ir": {"nec": {"addr": 4, "cmd": 8}}}` | a remote control pointed at it |
 | `{"console": "text"}` | a line typed at its console |
 | `{"wait": 2}` | seconds go by |
@@ -585,6 +585,10 @@ What is checked. The test ends at the first check that fails:
   has taken for 5 ms or more since the Kode Dot was turned on. So
   `{"expect": {"dot": "led", "most_mA": {"below": 10}}}` at the end says that
   the app never went over 10 mA, whatever library it uses.
+- `"dot": "nfc"` and `"dot": "rfid"`: what is held to each antenna: `says`,
+  its text or its number, also after the app has written it, and the `uid` of
+  an NFC tag. With a phone or a reader there, it is what they have read of the
+  Kode Dot: `{"expect": {"dot": "nfc", "says": "hello"}}`.
 
 A measure is `{"above": a, "below": b}`, either or both. Pictures:
 

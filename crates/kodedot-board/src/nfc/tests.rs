@@ -305,14 +305,18 @@ fn a_raw_frame_has_its_parity_in_the_fifo_both_ways() {
     let bytes: Vec<u8> =
         bits.chunks(8).map(|e| e.iter().enumerate().fold(0, |v, (i, x)| v | u8::from(*x) << i)).collect();
     let nonce = b.send_bits(&bytes, bits.len(), false);
-    assert_eq!((nonce.len(), b.seen[2], b.read(0x1F, 1)[0] & 0x0E), (5, 0, 4 << 1), "36 bits: four bytes and their parity");
+    assert_eq!(
+        (nonce.len(), b.seen[2], b.read(0x1F, 1)[0] & 0x0E),
+        (5, 0, 4 << 1),
+        "36 bits: four bytes and their parity"
+    );
 }
 
 /// A reader of MIFARE Classic, over the air.
 struct Keyed(Tag, Crypto1);
 
 impl Keyed {
-    fn open(mut t: Tag, uid: [u8; 4], key: [u8; 6], what: [u8; 2]) -> Result<Keyed, Tag> {
+    fn open(mut t: Tag, uid: [u8; 4], key: [u8; 6], what: [u8; 2]) -> Result<Keyed, Box<Tag>> {
         for d in [&[0x93, 0x20][..], &[0x93, 0x70]] {
             if d[1] == 0x20 {
                 t.hear(&Frame::short(7, 0x52)).unwrap();
@@ -340,7 +344,7 @@ impl Keyed {
                 assert_eq!(c.over(&a.frame.bytes).0, successor(nonce, 96));
                 Ok(Keyed(t, c))
             }
-            _ => Err(t),
+            _ => Err(Box::new(t)),
         }
     }
 
@@ -366,7 +370,7 @@ fn a_classic_opens_with_its_key_and_is_written_and_counts() {
     let ndef = [0xD3, 0xF7, 0xD3, 0xF7, 0xD3, 0xF7];
     let t = tag("classic1k", &uid, "hola");
     let t = Keyed::open(t, uid, [0xFF; 6], [0x60, 4]).err().expect("another key");
-    let mut k = Keyed::open(t, uid, ndef, [0x60, 4]).ok().expect("its key");
+    let mut k = Keyed::open(*t, uid, ndef, [0x60, 4]).expect("its key");
     assert_eq!(&k.ask(&[0x30, 4])[..4], &[3, 11, 0xD1, 1]);
     let mut value = [0u8; 16];
     value[..12].copy_from_slice(&[5, 0, 0, 0, 0xFA, 0xFF, 0xFF, 0xFF, 5, 0, 0, 0]);
@@ -403,13 +407,13 @@ fn a_felica_is_polled_read_and_written() {
     let id = [2, 0xFE, 1, 2, 3, 4, 5, 6];
     let mut b = Bus::reader(vec![tag("felica", &id, "hola")]);
     b.write(0x03, &[0x18, 0x11]);
-    assert_eq!(b.ask(&[6, 0, 0xFF, 0xFF, 1, 0])[2..10], id);
-    let read = [&[16, 6], &id[..], &[1, 0x0B, 0, 1, 0x80, 1]].concat();
+    assert_eq!(b.ask(&[0, 0xFF, 0xFF, 1, 0])[2..10], id);
+    let read = [&[6], &id[..], &[1, 0x0B, 0, 1, 0x80, 1]].concat();
     assert_eq!(b.ask(&read)[10..15], [0, 0, 1, 0xD1, 1]);
-    let write = [&[32, 8], &id[..], &[1, 0x09, 0, 1, 0x80, 2], &[7; 16]].concat();
+    let write = [&[8], &id[..], &[1, 0x09, 0, 1, 0x80, 2], &[7; 16]].concat();
     assert_eq!(b.ask(&write)[10..], [0, 0]);
     b.write(0x04, &[0x22]);
-    assert!(b.send(&[6, 0, 0xFF, 0xFF, 1, 0], true).len() > 2, "at 424 kbit/s too");
+    assert!(b.send(&[0, 0xFF, 0xFF, 1, 0], true).len() > 2, "at 424 kbit/s too");
 }
 
 /// ISO 15693 in pulses, one of four, as drivers code it.
@@ -429,7 +433,7 @@ fn manchester(s: &[u8]) -> Vec<u8> {
     let mut i = 5;
     loop {
         let eight: Vec<u8> = (0..8).map(|k| bit(i + 2 * k) | bit(i + 2 * k + 1) << 1).collect();
-        if eight.iter().any(|m| *m == 3) {
+        if eight.contains(&3) {
             return Tech::V.checked(&out).expect("its CRC").to_vec();
         }
         out.push(eight.iter().enumerate().fold(0, |v, (k, m)| v | (m >> 1) << k));

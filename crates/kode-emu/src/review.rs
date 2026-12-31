@@ -1032,7 +1032,7 @@ impl Run {
             }
             (Thing::Dot, _) => {
                 json!({"dot": {"led": self.bridge.led(), "nfc": self.bridge.held("nfc"), "rfid": self.bridge.held("rfid")}})
-            },
+            }
             (_, Some(t)) => json!({"table": t.state(false).await}),
             (_, None) => {
                 return Err("there is nothing on the table: the project has no scene, or it does not load".into())
@@ -1585,6 +1585,19 @@ mod tests {
         assert_eq!(met(json!({"dot": "led", "most_mA": {"below": 10}})), Ok(false));
         assert!(read(json!({"dot": "screen", "on": true})).is_err());
         assert!(read(json!({"dot": "led", "volts": {"below": 3}})).is_err());
+    }
+
+    #[test]
+    fn what_a_card_says_is_asked_for() {
+        let how = json!({"dot": {"nfc": {"uid": "04A1B2C3", "says": "hello"}, "rfid": {"says": null}}});
+        let met = |what: Value| {
+            let e = Expect::read(&what).unwrap();
+            e.among(&how).map(|it| e.met(&it).0)
+        };
+        assert_eq!(met(json!({"dot": "nfc", "says": "hello", "uid": "04A1B2C3"})), Ok(true));
+        assert_eq!(met(json!({"dot": "nfc", "says": "hola"})), Ok(false));
+        assert_eq!(met(json!({"dot": "rfid", "says": "0102030405"})), Ok(false));
+        assert!(Expect::read(&json!({"dot": "nfc", "most_mA": {"below": 3}})).is_err());
     }
 
     #[test]

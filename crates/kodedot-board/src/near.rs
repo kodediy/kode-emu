@@ -67,7 +67,11 @@ fn blocks(card: &T5577) -> Vec<String> {
 fn rfid(j: &Value) -> Result<(Front, Value), String> {
     let none = (Front::Nothing, json!({"em4100": null}));
     let Some((what, v)) = j.as_object().and_then(|o| o.iter().next()) else {
-        return if j.is_null() { Ok(none) } else { Err("a card says what it is, as {\"em4100\": \"0102030405\"}".into()) };
+        return if j.is_null() {
+            Ok(none)
+        } else {
+            Err("a card says what it is, as {\"em4100\": \"0102030405\"}".into())
+        };
     };
     Ok(match (what.as_str(), v) {
         (_, Value::Null) => none,
@@ -83,7 +87,7 @@ fn rfid(j: &Value) -> Result<(Front, Value), String> {
                 _ => None,
             };
             let raw = raw.ok_or("a HID card is {\"site\": 0-255, \"card\": 0-65535}, or its 44 bits in hex")?;
-            (Front::hid(raw), json!({"hid": format!("{raw:010X}")}))
+            (Front::hid(raw), json!({"hid": format!("{raw:010X}"), "says": said(&Said::Hid(raw))}))
         }
         ("fdx_b", _) => {
             let n = v.as_str().filter(|n| n.len() == 15 && n.bytes().all(|b| b.is_ascii_digit()));
@@ -219,7 +223,7 @@ mod tests {
         h.hold("rfid", &json!({"em4100": "01:02:03:04:05"})).unwrap();
         assert_eq!(h.figures("rfid"), json!({"says": "0102030405"}));
         h.hold("rfid", &json!({"hid": {"site": 118, "card": 1603}})).unwrap();
-        assert_eq!(h.said("rfid"), json!({"rfid": {"hid": "2006EC0C86"}}));
+        assert_eq!(h.said("rfid"), json!({"rfid": {"hid": "2006EC0C86", "says": "118 01603"}}));
         for (what, no) in [
             ("nfc", json!({"uid": "0102"})),
             ("nfc", json!({"uid": "01020304", "kind": "bus ticket"})),
@@ -230,7 +234,7 @@ mod tests {
         ] {
             assert!(h.hold(what, &no).is_err(), "{no}");
         }
-        assert_eq!(h.said("rfid"), json!({"rfid": {"hid": "2006EC0C86"}}), "what was there stays");
+        assert_eq!(h.said("rfid"), json!({"rfid": {"hid": "2006EC0C86", "says": "118 01603"}}), "what was there stays");
         h.hold("rfid", &json!({"em4100": null})).unwrap();
         assert_eq!(h.said("rfid"), json!({"rfid": {"em4100": null}}));
     }

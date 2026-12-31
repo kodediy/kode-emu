@@ -157,7 +157,7 @@ impl T5577 {
             }
             return false;
         }
-        !self.asks && self.says.next()
+        !self.asks && self.says.step()
     }
 
     /// So long without a gap was a bit.

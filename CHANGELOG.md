@@ -15,6 +15,15 @@ change how kode-emu is used, and says so here.
   {"below": 10}}}`), a review's verdict has it, and so have `look` and
   `kode-emu log --is led`. The LED also stays as it is when the Kode Dot
   restarts, since its driver has no reset line.
+- **The NFC reader is the whole ST25R3916B**, and not only what kode-sdk uses
+  of it. It reads and writes eleven kinds of tag (NTAG213, 215 and 216,
+  Ultralight, Mifare Classic, Type 4, FeliCa, ISO 15693 and Topaz), several at
+  once, and a phone can read the card that the Kode Dot is being.
+- **The 125 kHz RFID is its circuit**, so it is not a list of cards: any signal
+  can be in front, such as an EM4100, a HID card, a pet's microchip or a
+  recording. The app can write a blank card, and a reader can read the Kode
+  Dot. A test can ask what a tag or a card says (`{"expect": {"dot": "rfid",
+  "says": "0102030405"}}`).
 - **The bar at the bottom has only the places**: the table, the board, the code and the
   library. The rest is where it belongs: the project's name, at the top left
   beside Kode's logo, opens another one or a recent one; your Kode Dot and the account are at the

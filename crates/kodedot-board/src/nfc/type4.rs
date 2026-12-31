@@ -105,8 +105,7 @@ impl App {
         file.resize(NDEF_MOST, 0);
         let size = (NDEF_MOST as u16).to_be_bytes();
         // Version 2.0, 246 bytes at a time each way, free to read and to write.
-        let cc =
-            vec![0, 15, 0x20, 0, 0xF6, 0, 0xF6, 0x04, 0x06, 0xE1, 0x04, size[0], size[1], 0, 0];
+        let cc = vec![0, 15, 0x20, 0, 0xF6, 0, 0xF6, 0x04, 0x06, 0xE1, 0x04, size[0], size[1], 0, 0];
         Some(App { cc, file, chosen: false, open: 0 })
     }
 
@@ -295,4 +294,3 @@ impl Type4b {
         }
     }
 }
-

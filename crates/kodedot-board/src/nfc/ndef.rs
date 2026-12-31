@@ -6,7 +6,7 @@ const PREFIXES: [&str; 7] = ["", "http://www.", "https://www.", "http://", "http
 /// A message of one record: a link when it looks like one, else text in English.
 pub fn message(says: &str) -> Vec<u8> {
     let (kind, payload) = match (1..PREFIXES.len()).find(|i| says.starts_with(PREFIXES[*i])) {
-        Some(i) => (b'U', [&[i as u8], says[PREFIXES[i].len()..].as_bytes()].concat()),
+        Some(i) => (b'U', [&[i as u8], &says.as_bytes()[PREFIXES[i].len()..]].concat()),
         None => (b'T', [b"\x02en", says.as_bytes()].concat()),
     };
     match u8::try_from(payload.len()) {

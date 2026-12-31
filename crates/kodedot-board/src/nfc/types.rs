@@ -153,7 +153,11 @@ impl Type3 {
         for _ in 0..*count {
             let head = *list.get(at)?;
             let short = head & 0x80 != 0;
-            let n = if short { usize::from(*list.get(at + 1)?) } else { usize::from(u16::from_le_bytes([*list.get(at + 1)?, *list.get(at + 2)?])) };
+            let n = if short {
+                usize::from(*list.get(at + 1)?)
+            } else {
+                usize::from(u16::from_le_bytes([*list.get(at + 1)?, *list.get(at + 2)?]))
+            };
             at += if short { 2 } else { 3 };
             asked.push(n);
         }
@@ -314,11 +318,11 @@ impl Type5 {
                     return no(0x10);
                 }
                 let mut said = vec![0];
-                for b in from..to {
+                for (b, block) in self.blocks.iter().enumerate().take(to).skip(from) {
                     if options {
                         said.push(secure(b));
                     }
-                    said.extend(self.blocks[b]);
+                    said.extend(block);
                 }
                 say(T1, &said)
             }

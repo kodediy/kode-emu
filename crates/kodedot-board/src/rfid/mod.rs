@@ -134,7 +134,7 @@ impl Circuit {
                 if field && !self.awake {
                     card.restart();
                 }
-                field && card.next()
+                field && card.step()
             }
             Front::Blank(card) => {
                 // It keeps its charge for some time; past it, it starts over.
@@ -258,7 +258,8 @@ impl Rfid {
     pub fn put(&mut self, now: u64, front: Front) {
         self.writes = (0, 0);
         self.written = false;
-        (self.told, self.since, self.edges_to) = (None, now, now);
+        // What edges are already sent play out first.
+        (self.told, self.since, self.edges_to) = (None, now, self.edges_to.max(now));
         self.runs.clear();
         let c = self.at(now);
         c.front = front;
@@ -345,7 +346,7 @@ impl Rfid {
         }
         let periods: Vec<u32> = self.runs.drain(..).map(|ns| (ns as f64 / period).round() as u32).collect();
         // A long silence is where a card came, not a part of what it says.
-        let heard = periods.split(|p| *p > 200).filter_map(code::read).last();
+        let heard = periods.split(|p| *p > 200).filter_map(code::read).next_back();
         if heard.is_some() && heard != self.told {
             self.told = heard.clone();
             self.said.extend(heard);
@@ -410,7 +411,11 @@ impl Rfid {
             self.queue(now, t, &mut out);
         }
         if let Front::Reader(khz) = self.known[0].1.front {
-            let half = 500_000.0 / f64::from(khz);
+            let half = 500_000.0 / khz;
+            // A waveform that starts late stays late.
+            if self.edges_to < now {
+                self.edges_to = now + 1_000_000;
+            }
             while self.edges_to < now + EDGES_AHEAD_NS {
                 let widths: Vec<u32> =
                     (1..=500).map(|i| ((f64::from(i) * half) as u32) - (f64::from(i - 1) * half) as u32).collect();

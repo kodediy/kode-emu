@@ -189,7 +189,10 @@ enum Access {
 enum Field {
     Off,
     /// Listening for another's, until then; its guard time after.
-    Avoiding { until: u64, guard: u64 },
+    Avoiding {
+        until: u64,
+        guard: u64,
+    },
     Guard(u64),
     On,
 }
@@ -699,7 +702,7 @@ impl St25r3916 {
         match addr {
             IRQ..=0x1D => std::mem::take(&mut self.irq[addr - IRQ]),
             FIFO_STATUS1 => self.fifo.len() as u8,
-            FIFO_STATUS2 => (self.fifo.len() >> 8) as u8 * 0x40 | self.fifo_flags,
+            FIFO_STATUS2 => ((self.fifo.len() >> 8) as u8 * 0x40) | self.fifo_flags,
             TARGET_STATE => self.played.as_ref().map_or(0, LayerA::code),
             NFCIP_RATE => {
                 let on = [self.mask_rx, self.no_response, self.general, self.ppon2];
@@ -742,15 +745,7 @@ impl St25r3916 {
                 self.begin();
                 let f = Frame::short(7, if c == 0xC6 { 0x26 } else { 0x52 });
                 let at = self.now + f.time();
-                self.sending = Some(Sending {
-                    bits: 7,
-                    gone: f.bytes,
-                    crc: false,
-                    at,
-                    byte: 0,
-                    tail: 0,
-                    ending: true,
-                });
+                self.sending = Some(Sending { bits: 7, gone: f.bytes, crc: false, at, byte: 0, tail: 0, ending: true });
             }
             0xC8 | 0xC9 => {
                 if self.outside {
@@ -968,8 +963,7 @@ impl St25r3916 {
                 (byte, f.head(), f.time() - f.head() - f.byte() + crc)
             }
         };
-        self.sending =
-            Some(Sending { bits, gone: vec![], crc, at: self.now + head, byte, tail, ending: false });
+        self.sending = Some(Sending { bits, gone: vec![], crc, at: self.now + head, byte, tail, ending: false });
         if bits == 0 {
             let s = self.sending.as_mut().expect("just put");
             (s.ending, s.at) = (true, s.at + s.tail);
@@ -1039,12 +1033,18 @@ impl St25r3916 {
                 }
             }
             Some(t) => {
-                let rate = if t == Tech::F && targ { self.regs[NFCIP_RATE] >> 4 & 3 } else { self.regs[BIT_RATE] >> 4 & 3 };
+                let rate =
+                    if t == Tech::F && targ { self.regs[NFCIP_RATE] >> 4 & 3 } else { self.regs[BIT_RATE] >> 4 & 3 };
                 if t == Tech::A && self.regs[ISO14443A] & NO_TX_PAR != 0 {
                     // The FIFO has every bit of it, parity and all.
-                    let bits: Vec<bool> = (0..s.bits.min(gone.len() * 8)).map(|i| gone[i / 8] >> (i % 8) & 1 == 1).collect();
+                    let bits: Vec<bool> =
+                        (0..s.bits.min(gone.len() * 8)).map(|i| gone[i / 8] >> (i % 8) & 1 == 1).collect();
                     from_air(&bits).at(rate)
                 } else {
+                    if t == Tech::F && !gone.is_empty() {
+                        // The chip puts the length of the frame before it.
+                        gone.insert(0, gone.len() as u8 + 1);
+                    }
                     let mut f = Frame::new(t, if s.crc { t.with_crc(&gone) } else { gone }).at(rate);
                     f.last = if s.crc { 0 } else { last };
                     f
@@ -1093,7 +1093,9 @@ impl St25r3916 {
                 return;
             }
             let Some(stream) = to_stream(&f, self.regs[STREAM]) else {
-                self.odd("ISO 15693 answers are heard with a subcarrier of 424 kHz (scf = 01): this stream has another");
+                self.odd(
+                    "ISO 15693 answers are heard with a subcarrier of 424 kHz (scf = 01): this stream has another",
+                );
                 return;
             };
             (bytes, last) = stream;
@@ -1108,19 +1110,15 @@ impl St25r3916 {
             if raw {
                 let bits = to_air(&f);
                 last = (bits.len() % 8) as u8;
-                bytes = bits
-                    .chunks(8)
-                    .map(|e| e.iter().enumerate().fold(0, |v, (i, b)| v | u8::from(*b) << i))
-                    .collect();
+                bytes =
+                    bits.chunks(8).map(|e| e.iter().enumerate().fold(0, |v, (i, b)| v | u8::from(*b) << i)).collect();
             } else if f.first > 0 && self.regs[ISO14443A] & ANTCL == 0 {
                 // Without anticollision they land from the first bit on.
                 let bits: Vec<bool> =
                     (usize::from(f.first)..bytes.len() * 8).map(|i| bytes[i / 8] >> (i % 8) & 1 == 1).collect();
                 last = (bits.len() % 8) as u8;
-                bytes = bits
-                    .chunks(8)
-                    .map(|e| e.iter().enumerate().fold(0, |v, (i, b)| v | u8::from(*b) << i))
-                    .collect();
+                bytes =
+                    bits.chunks(8).map(|e| e.iter().enumerate().fold(0, |v, (i, b)| v | u8::from(*b) << i)).collect();
             }
             if clash.is_none() && !raw && !f.parity_holds() {
                 fail(I_PAR);
@@ -1356,5 +1354,6 @@ fn to_stream(f: &Frame, stream: u8) -> Option<(Vec<u8>, u8)> {
     halves.extend([true, false, true, true, true, false, false, false]);
     let bits: Vec<bool> = halves.iter().flat_map(|h| std::iter::repeat_n(*h, times)).collect();
     let bytes = bits.chunks(8).map(|e| e.iter().enumerate().fold(0, |v, (i, b)| v | u8::from(*b) << i)).collect();
-    Some((bytes, (bits.len() % 8) as u8))
+    // A stream is taken in whole bytes, the last one's rest with no pulses.
+    Some((bytes, 0))
 }

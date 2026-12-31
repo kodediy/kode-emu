@@ -84,8 +84,14 @@ impl Classic {
         for s in 0..sectors {
             blocks[trailer_of(s)] = trailer([0xFF; 6], [0xFF, 0x07, 0x80, 0x69]);
         }
-        let mut card =
-            Classic { blocks, cipher: None, open: None, doing: Doing::Nothing, value: None, nonce: [0x01, 0x20, 0x01, 0x45] };
+        let mut card = Classic {
+            blocks,
+            cipher: None,
+            open: None,
+            doing: Doing::Nothing,
+            value: None,
+            nonce: [0x01, 0x20, 0x01, 0x45],
+        };
         if let Some(m) = message {
             card.say(m, &trailer);
         }
@@ -116,9 +122,9 @@ impl Classic {
         for s in used.iter().filter(|s| **s < 16) {
             (mad[2 * s - 1], mad[2 * s]) = (0x03, 0xE1);
         }
-        let crc = mad.iter().fold(0xC7u8, |c, b| {
-            (0..8).fold(c ^ b, |c, _| if c & 0x80 != 0 { (c << 1) ^ 0x1D } else { c << 1 })
-        });
+        let crc = mad
+            .iter()
+            .fold(0xC7u8, |c, b| (0..8).fold(c ^ b, |c, _| if c & 0x80 != 0 { (c << 1) ^ 0x1D } else { c << 1 }));
         self.blocks[1][0] = crc;
         self.blocks[1][1..].copy_from_slice(&mad[..15]);
         self.blocks[2].copy_from_slice(&mad[15..]);
@@ -131,10 +137,7 @@ impl Classic {
 
     pub fn message(&self) -> Option<Vec<u8>> {
         let sectors = sector_of(self.blocks.len() - 1) + 1;
-        let area: Vec<u8> = (1..sectors)
-            .filter(|s| *s != 16)
-            .flat_map(|s| self.blocks[data_of(s)].concat())
-            .collect();
+        let area: Vec<u8> = (1..sectors).filter(|s| *s != 16).flat_map(|s| self.blocks[data_of(s)].concat()).collect();
         ndef::from_tlv(&area).map(<[u8]>::to_vec)
     }
 
@@ -154,7 +157,7 @@ impl Classic {
 
     /// Whether key B can be read: then it opens nothing.
     fn b_shows(&self, sector: usize) -> bool {
-        matches!(self.access(trailer_of(sector)), Some(0 | 1 | 2))
+        matches!(self.access(trailer_of(sector)), Some(0..=2))
     }
 
     /// Whether @what (r, w, i: up, d: down and the rest) is allowed there now.
@@ -216,7 +219,8 @@ impl Classic {
     fn may_write(&self, block: usize) -> bool {
         match self.open {
             Some((sector, b)) if block < self.blocks.len() && block == trailer_of(sector) => {
-                !(b && self.b_shows(sector)) && matches!((self.access(block), b), (Some(0 | 1), false) | (Some(3..=5), true))
+                !(b && self.b_shows(sector))
+                    && matches!((self.access(block), b), (Some(0 | 1), false) | (Some(3..=5), true))
             }
             _ => block != 0 && self.may(block, b'w'),
         }
@@ -312,7 +316,7 @@ impl Classic {
                 self.doing = Doing::Writing(usize::from(block));
                 self.say_four(f, 0, ACK)
             }
-            [op @ (0xC0 | 0xC1 | 0xC2), block]
+            [op @ (0xC0..=0xC2), block]
                 if self.may(usize::from(block), if op == 0xC1 { b'i' } else { b'd' })
                     && value_of(&self.blocks[usize::from(block)]).is_some() =>
             {

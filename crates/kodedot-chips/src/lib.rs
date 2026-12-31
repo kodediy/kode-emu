@@ -17,6 +17,7 @@ mod cst820;
 mod cw2217;
 mod es8311;
 mod ktd2026;
+mod lra;
 mod qmc5883p;
 mod qmi8658a;
 mod tca6408a;
@@ -55,8 +56,11 @@ pub enum Event {
     Led { ua: [u16; 3], most_ua: u16 },
     /// A chip used in a way its data sheet warns of, said once.
     Odd { chip: &'static str, what: &'static str },
-    /// How hard the motor is driven (0-100) and for how long it has samples.
-    Haptic { strength: u8, ms: u16 },
+    /// How the vibration motor has been in the last moment, while it is driven
+    /// or rings: the voltage on it (mV) and its current (mA), both rms, how
+    /// much it vibrates (thousandths of g, rms, on its maker's 100 g jig), and
+    /// for how long it has been driven since it was told to play, 0 once it is not.
+    Haptic { mv: u16, ma: u16, mg: u16, ms: u16 },
     /// A pin a chip drives on the P4, such as the expander's INT.
     Pin { pin: u8, level: bool },
     /// The BATFET opened on battery, or the cell ran flat: the board is off.
@@ -140,6 +144,11 @@ pub struct Ctx {
 pub trait Chip {
     fn addr(&self) -> u8;
     fn reset(&mut self, ctx: &mut Ctx);
+    /// Whether all the bytes of an access that gets to @reg are its own: the
+    /// address does not go on to the next one, as at a FIFO's.
+    fn stays(&self, _reg: u8) -> bool {
+        false
+    }
     /// Write `v` from `reg` on.
     fn write(&mut self, ctx: &mut Ctx, reg: u8, v: &[u8]) -> bool;
     /// Read `v.len()` bytes from `reg` on.

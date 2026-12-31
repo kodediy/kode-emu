@@ -589,6 +589,12 @@ What is checked. The test ends at the first check that fails:
 - `"dot": "battery"`: `percent`, `usb`, `temp_c`, `mV`, `mA` (into the battery; out of
   it, below 0), `charging` and `five_volts` (whether J3 has them). `mA` counts a board
   that does nothing, and the motors and servos: not the screen, the sound nor the radio.
+- `"dot": "haptic"`: its vibration motor: `on` (it is being driven), the voltage
+  on it now, `V`, its current, `mA`, and how much it vibrates, `vibration_g`,
+  all rms; `most_V` and `most_g` since the Kode Dot was turned on, and `buzzes`,
+  how many times it was driven. `{"expect": {"dot": "haptic", "buzzes":
+  {"above": 0}}}` says that the app has made it vibrate. The motor is
+  rated for 1.8 V, 1.9 at most, and gives 1 g there.
 
 A measure is `{"above": a, "below": b}`, either or both. Pictures:
 
@@ -671,6 +677,7 @@ Four more are figures, and are only given when they are asked for:
 | `table` | ten times a second, what has changed. `bodies`: x, y, z in mm, where it faces and how far it leans in degrees. `servos`: sent and angle. `motors`: rpm. `sensors`: a distance sensor's mm (-1, nothing in reach), an eye's mV. `near`: mm between two things |
 | `led` | how the Kode Dot's LED is from `ms` on, each time it settles: `red_mA`, `green_mA` and `blue_mA` |
 | `battery` | each time its percentage changes by itself: the same as `"dot": "battery"` of a test |
+| `haptic` | each time the vibration motor stops being driven: `lasted_ms`, `most_V` and `most_g` |
 | `pictures` | each second, `per_second`, the longest one was waited for (`worst_ms`) and the most the window worked in one (`ours_ms`) |
 
 ```sh

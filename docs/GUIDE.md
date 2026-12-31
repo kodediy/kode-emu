@@ -22,10 +22,10 @@ Everything the [README](../README.md) leaves out: how the emulator is put togeth
 
 The board's chips are esp-emu's virtual parts: kode-emu answers the P4's
 I2C and drives its GPIOs over esp-emu's `--cosim-tcp`, in-process, as the
-real chips do - the KTD2026 LED, and the BQ25896 charger and the CW2217 gauge
-sharing one battery, whole, by their data sheets, and as far as the
+real chips do - whole, by their data sheets, the KTD2026 LED, the BQ25896 charger and
+the CW2217 gauge sharing one battery, and the AW86233 haptic; and as far as the
 kode-sdk drivers use them the TCA6408A with
-five buttons and the touch IRQ, the CST820 touch, the AW86233 haptic, and the ES8311
+five buttons and the touch IRQ, the CST820 touch, and the ES8311
 codec, and the QMI8658A IMU and the QMC5883P magnetometer, which measure
 what the page's "Motion" card poses. The codec's sound is esp-emu's I2S
 too: kode-emu is the codec's end of the data pads, so what the firmware plays
@@ -680,7 +680,7 @@ stop talking, not the cable go.
 | Touch (CST820 via the expander's P6) | ✓ |
 | Six buttons (GPIO35 + TCA6408A) | ✓ |
 | RGB LED (KTD2026) | ✓ all of its registers, by its data sheet: currents, flashes, fades, sleep (below) |
-| Haptic (AW86233, RTP) | ✓ shake on the page |
+| Haptic (AW86233) | ✓ RTP, auto sine, its memory, CONT, brake and measurements, by its data sheet, and the motor behind it (below); shake on the page |
 | Speaker / microphone (ES8311) | ✓ through the Mac, on esp-emu's I2S; your computer's microphone with "Computer's microphone" |
 | Charger (BQ25896), gauge (CW2217) and battery | ✓ all of their registers, by their data sheets, on a cell that charges and empties with the emulated time (below); slider and USB switch |
 | Storage (FAT on flash) | ✓ within one run |
@@ -767,6 +767,32 @@ What is not in it, or is a guess:
   charger's is wired, and a test can set the temperature.
 - The charger's own heat, and a cell that ages or is weaker in the cold.
 - With the Kode Dot off, the chips forget their registers and the battery stays as it was.
+
+## The vibration
+
+The AW86233 is modelled whole, by its data sheet (Awinic, AW8623X V1.4), for
+kode-sdk, another library or an app that writes its registers. Behind it is
+the motor, an LD0832BC, by its maker's (Leader) specification: 235 Hz, 21 ohm, 1.8 V rms rated and 1.9 at most,
+and 1 g rms there on a 100 g jig, the least that a good one gives.
+
+A full scale sample at a gain of 128 is the whole supply, some 4 V of peak, so
+**it can give the motor more than its 1.9 V**. `most_V` says how much an app
+gives it. It is not in `wrong`, since a short push over the rating is how these
+motors are often started; how long one stands it is not in its specification.
+
+What is not in the data sheets, and so is a guess or is not modelled:
+
+- How fast the motor starts and stops. The specification only has limits, and
+  here it takes the slowest start it allows: half the vibration in 50 ms. So a
+  click of 12 ms is weaker here than on a motor that is quicker than that.
+- How much the Kode Dot itself shakes in a hand: the g are those of the jig.
+- How hard the chip brakes the motor for each of its gains.
+- What the motor gives back is not taken off its current, which is the most it can be.
+- Its trigger and PWM pins are not modelled, since nothing on the board uses them.
+
+`wrong` says so when an app plays with the chip in standby, writes more
+samples than fit or when it is not playing, uses its memory without opening it,
+asks for a wave that is not there, or holds the motor with a steady voltage.
 
 ## Adding a chip
 

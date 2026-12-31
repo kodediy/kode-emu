@@ -99,10 +99,10 @@ pub fn em4100_id(text: &str) -> Option<[u8; 5]> {
 pub fn to_page(o: &Out) -> Option<(u8, Vec<u8>)> {
     Some(match o {
         Out::Chip(Event::Led { ua, .. }) => (proto::LED, ua.iter().flat_map(|v| v.to_le_bytes()).collect()),
-        Out::Chip(Event::Haptic { strength, ms }) => {
-            let mut p = vec![*strength];
-            p.extend_from_slice(&ms.to_le_bytes());
-            (proto::HAPTIC, p)
+        // Told again well before that time is over, while it lasts.
+        Out::Chip(Event::Haptic { mg, .. }) => {
+            let strength = (mg / 10).min(255) as u8;
+            (proto::HAPTIC, vec![strength.max((*mg > 0) as u8), if *mg > 0 { 60 } else { 0 }, 0])
         }
         Out::Chip(Event::PowerOff) => (proto::POWER_OFF, vec![]),
         Out::Sound(p) => (proto::PCM_OUT, p.clone()),

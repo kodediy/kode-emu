@@ -113,7 +113,8 @@ impl Board {
                 return chip.write(&mut ctx, reg, &write[1..]).then(|| (reg, vec![]));
             }
             let mut v = vec![0; read_len];
-            chip.read(&mut ctx, reg, &mut v).then(|| (reg.wrapping_add(read_len as u8), v))
+            let next = if chip.stays(reg) { reg } else { reg.wrapping_add(read_len as u8) };
+            chip.read(&mut ctx, reg, &mut v).then_some((next, v))
         });
         self.ctx = ctx;
         let gain = self.es8311.out_gain_q8();
@@ -204,12 +205,13 @@ impl Board {
         self.ctx.motion = motion;
     }
 
-    /// The emulated time, which the haptic FIFO drains against and the LED
+    /// The emulated time, which the vibration motor moves and the LED
     /// blinks by.
     pub fn set_now_us(&mut self, us: u64) {
         self.ctx.now_us = us;
         self.ktd2026.tick(&mut self.ctx);
         self.run_power();
+        self.aw86233.tick(&mut self.ctx);
     }
 
     pub fn now_us(&self) -> u64 {

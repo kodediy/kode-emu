@@ -76,7 +76,7 @@ impl Cell {
     }
 
     /// As a person sets it. The same percentage again leaves it as it was.
-    pub(crate) fn set(&mut self, percent: u8) {
+    pub fn set(&mut self, percent: u8) {
         if percent != self.percent() {
             self.level = percent as f64;
         }

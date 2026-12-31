@@ -334,6 +334,50 @@ impl Light {
     }
 }
 
+/// The Kode Dot's vibration motor, each of its figures rms.
+#[derive(Default)]
+struct Shake {
+    mv: u16,
+    ma: u16,
+    mg: u16,
+    /// For how long it is being driven, 0 when it is not.
+    ms: u16,
+    /// The most since the Kode Dot was turned on, and how many times it was driven.
+    most: (u16, u16),
+    buzzes: u32,
+    /// The most of this time.
+    peak: (u16, u16),
+}
+
+impl Shake {
+    /// It is so now, at @at; and how it was driven, once that is over, for the journal.
+    fn now(&mut self, (mv, ma, mg, ms): (u16, u16, u16, u16), at: u64) -> Option<Value> {
+        // It may be over and driven again before anyone is told.
+        let over = (self.ms > 0 && ms < self.ms).then(|| {
+            let (v, g) = self.peak;
+            json!({"is": "haptic", "ms": at, "lasted_ms": self.ms, "most_V": of_1000(v), "most_g": of_1000(g)})
+        });
+        if ms > 0 && (self.ms == 0 || over.is_some()) {
+            self.buzzes += 1;
+            self.peak = (0, 0);
+        }
+        (self.mv, self.ma, self.mg, self.ms) = (mv, ma, mg, ms);
+        for most in [&mut self.peak, &mut self.most] {
+            *most = (most.0.max(mv), most.1.max(mg));
+        }
+        over
+    }
+
+    fn figures(&self) -> Value {
+        json!({"on": self.ms > 0, "V": of_1000(self.mv), "mA": self.ma, "vibration_g": of_1000(self.mg),
+               "most_V": of_1000(self.most.0), "most_g": of_1000(self.most.1), "buzzes": self.buzzes})
+    }
+}
+
+fn of_1000(v: u16) -> f64 {
+    v as f64 / 1000.0
+}
+
 struct State {
     state: String,
     detail: String,
@@ -342,6 +386,7 @@ struct State {
     led: Option<Vec<u8>>,
     /// How the LED is, in figures, and has been.
     light: Light,
+    shake: Shake,
     /// What a data sheet warns of in how the app uses its chip.
     odd: Vec<String>,
     /// The Mac's microphone (MIC_START's rate and channels), while a page
@@ -753,6 +798,7 @@ impl Bridge {
                 panel: None,
                 led: None,
                 light: Light::default(),
+                shake: Shake::default(),
                 odd: vec![],
                 mic: None,
                 mic_rate: 48000,
@@ -822,6 +868,11 @@ impl Bridge {
     /// How the battery is; with the Kode Dot on, how its current goes too.
     pub fn battery(&self) -> Value {
         self.lock().battery_figures()
+    }
+
+    /// The Kode Dot's vibration motor, in figures.
+    pub fn haptic(&self) -> Value {
+        self.lock().shake.figures()
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
@@ -929,6 +980,7 @@ impl Bridge {
             st.panel = None;
             st.led = None;
             st.light = Light::default();
+            st.shake = Shake::default();
             st.odd.clear();
             st.mic = None;
             st.powering_off = false;
@@ -1372,10 +1424,11 @@ impl Bridge {
                         me.lock().odd.push(format!("{chip}: {what}"));
                         continue;
                     }
-                    Out::Chip(Event::Haptic { strength, ms }) => {
-                        let mut p = vec![strength];
-                        p.extend_from_slice(&ms.to_le_bytes());
-                        (proto::HAPTIC, p)
+                    Out::Chip(e @ Event::Haptic { mv, ma, mg, ms }) => {
+                        let at = me.sim_ms();
+                        let was = me.lock().shake.now((mv, ma, mg, ms), at);
+                        was.into_iter().for_each(|w| me.cfg.journal.put(w));
+                        kodedot_board::page::to_page(&kodedot_board::Out::Chip(e)).expect("the page shakes")
                     }
                     Out::Chip(Event::Battery(b)) => {
                         let how = {
@@ -1902,7 +1955,7 @@ impl Bridge {
             "version": env!("CARGO_PKG_VERSION"),
             "dot": st.state, "app": st.app, "sim_ms": sim_ms,
             "project": self.cfg.about.as_ref().map(|about| about["title"].clone()),
-            "led": st.light.figures(), "battery": st.battery_figures(), "parts": parts, "table": table, "wrong": wrong,
+            "led": st.light.figures(), "battery": st.battery_figures(), "haptic": st.shake.figures(), "parts": parts, "table": table, "wrong": wrong,
             "console": st.recent.iter().skip(tail).collect::<Vec<_>>(),
         })
     }
@@ -2728,6 +2781,23 @@ mod tests {
         led.settled(310);
         let how = led.figures();
         assert_eq!((how["on"].as_bool(), how["most_mA"].as_f64()), (Some(false), Some(5.0)));
+    }
+
+    #[test]
+    fn the_buzzes_are_counted_and_each_is_told_once_over() {
+        let mut m = Shake::default();
+        assert_eq!(m.now((1500, 69, 200, 21), 100), None);
+        assert_eq!(m.now((2000, 92, 400, 40), 120), None);
+        let said = m.now((0, 0, 300, 0), 141).unwrap();
+        assert_eq!(said, json!({"is": "haptic", "ms": 141, "lasted_ms": 40, "most_V": 2.0, "most_g": 0.4}),);
+        assert_eq!(m.now((0, 0, 0, 0), 300), None);
+        m.now((1000, 46, 100, 21), 400);
+        assert!(m.now((1000, 46, 200, 9), 430).is_some(), "driven again at once");
+        let how = m.figures();
+        assert_eq!(
+            (how["buzzes"].as_u64(), how["most_V"].as_f64(), how["on"].as_bool()),
+            (Some(3), Some(2.0), Some(true))
+        );
     }
 
     #[test]

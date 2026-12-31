@@ -611,22 +611,22 @@ fn aw86233_comes_up_as_its_data_sheet_has_it() {
 
 #[test]
 fn aw86233_the_motor_gets_to_what_its_maker_says() {
-    // Its rated 1.8 Vrms, for a second: 1 g, and half of it at 50 ms.
+    // Its rated 1.8 Vrms, for a second: 1 g, and half of it well before the 50 ms it allows.
     let (mut c, mut ctx) = aw(100, &RTP);
-    let told = stream(&mut c, &mut ctx, 235.0, 1.8 * 2f64.sqrt() / FULL_V * 128.0, 1000);
+    let told = stream(&mut c, &mut ctx, 240.0, 1.8 * 2f64.sqrt() / FULL_V * 128.0, 1000);
     let (mv, ma, mg, _) = told[told.len() / 2 + 10];
     close(mv as f64, 1800.0, 0.02);
     close(ma as f64, 83.0, 0.03);
     close(mg as f64, 1000.0, 0.02);
     let half = told.iter().position(|b| b.2 > 500).unwrap();
-    assert!((2..=3).contains(&half), "in the window of 43 to 64 ms: {half}");
+    assert!(half <= 1, "within 42 ms: {half}");
     assert!((1000..=1001).contains(&told.last().unwrap().3), "{:?}", told.last());
     // Then it rings, and it is said to be still, once.
     later(&mut c, &mut ctx, 1000);
     let rings = buzzes(&mut ctx);
     assert!(rings.iter().all(|b| b.0 == 0 && b.3 == 0) && rings.windows(2).all(|w| w[1].2 < w[0].2));
     assert_eq!(rings.last(), Some(&(0, 0, 0, 0)));
-    assert!((12..20).contains(&rings.len()), "{}", rings.len());
+    assert!((3..8).contains(&rings.len()), "{}", rings.len());
 }
 
 #[test]
@@ -637,8 +637,8 @@ fn aw86233_moves_only_near_its_resonance() {
         assert_eq!(odd(&ctx), 0);
         told[20].2
     };
-    let (at, near, far) = (mg(235.0), mg(230.0), mg(170.0));
-    assert!(near < at / 2 && near > at / 4 && far < at / 20, "{at} {near} {far}");
+    let (at, near, far) = (mg(240.0), mg(220.0), mg(170.0));
+    assert!(near < at / 2 && near > at / 4 && far < at / 5, "{at} {near} {far}");
 }
 
 #[test]
@@ -646,7 +646,7 @@ fn aw86233_more_than_the_supply_is_cut() {
     let mv = |percent, gain, peak| {
         let (mut c, mut ctx) = aw(percent, &[(0x07, gain)]);
         RTP.iter().for_each(|&(r, v)| w1(&mut c, &mut ctx, r, v));
-        stream(&mut c, &mut ctx, 235.0, peak, 200)[5].0 as f64 / 1000.0
+        stream(&mut c, &mut ctx, 240.0, peak, 200)[5].0 as f64 / 1000.0
     };
     close(mv(100, 0x80, 64.0), FULL_V / 2.0 / 2f64.sqrt(), 0.02);
     close(mv(0, 0x80, 64.0), 3.3 / 2.0 / 2f64.sqrt(), 0.02);
@@ -688,7 +688,7 @@ fn aw86233_says_what_does_not_fit_and_what_is_parked() {
 #[test]
 fn aw86233_auto_dynamic_sine() {
     let (mut c, mut ctx) = aw(100, &[(0x31, 0x04), (0x08, 0x01), (0x09, 0x01)]);
-    let w = std::f64::consts::TAU * 235.0 / 48_000.0;
+    let w = std::f64::consts::TAU * 240.0 / 48_000.0;
     let [sh, sl] = ((65536.0 * w.sin()) as u16).to_be_bytes();
     let [ch, cl] = ((65536.0 * w.cos()) as u16).to_be_bytes();
     for _ in 0..94 {
@@ -698,7 +698,7 @@ fn aw86233_auto_dynamic_sine() {
     let told = buzzes(&mut ctx);
     close(told[5].0 as f64 / 1000.0, FULL_V / 2.0 / 2f64.sqrt(), 0.02);
     assert!(told[6].2 > 600, "at the motor's pitch: {:?}", told[6]);
-    assert!(told.iter().any(|b| (200..=202).contains(&b.3)), "94 halves of 235 Hz: {told:?}");
+    assert!(told.iter().any(|b| (195..=197).contains(&b.3)), "94 halves of 240 Hz: {told:?}");
 }
 
 /// The memory with these waves, each from its first address on.
@@ -776,15 +776,16 @@ fn aw86233_cont_follows_the_motor_and_finds_its_resonance() {
         later(&mut c, &mut ctx, 300);
         let told = buzzes(&mut ctx);
         assert!(told[5].2 > 1000 && told[5].0 > 2200, "{:?}", told[5]);
-        assert!(told.iter().any(|b| (199..=222).contains(&b.3)), "94 halves: {told:?}");
+        assert!(told.iter().any(|b| (195..=222).contains(&b.3)), "94 halves: {told:?}");
         let mut f0 = [0; 4];
         c.read(&mut ctx, 0x24, &mut f0);
         let hz = |i: usize| 384_000.0 / u16::from_be_bytes([f0[i], f0[i + 1]]) as f64;
-        close(hz(2), 235.0, 0.001);
-        assert!(if det > 0 { (hz(0) - 235.0).abs() < 0.2 } else { f0[0] == 0 });
+        close(hz(2), 240.0, 0.001);
+        assert!(if det > 0 { (hz(0) - 240.0).abs() < 0.2 } else { f0[0] == 0 });
     }
-    // Not following it, at DRV_WIDTH's 250 Hz, it hardly moves.
+    // Not following it, at the 160 Hz of DRV_WIDTH, it hardly moves.
     let (mut c, mut ctx) = aw(100, &CONT);
+    w1(&mut c, &mut ctx, 0x19, 150);
     w1(&mut c, &mut ctx, 0x1C, 0x60);
     w1(&mut c, &mut ctx, 0x09, 0x01);
     later(&mut c, &mut ctx, 200);
@@ -795,13 +796,13 @@ fn aw86233_cont_follows_the_motor_and_finds_its_resonance() {
 fn aw86233_brakes_the_motor() {
     let rings = |brk: u8| {
         let (mut c, mut ctx) = aw(100, &[(0x46, 0x02), (0x08, 0x01 | brk), (0x20, 16), (0x19, 0x60), (0x09, 0x01)]);
-        stream(&mut c, &mut ctx, 235.0, 77.0, 300);
+        stream(&mut c, &mut ctx, 240.0, 77.0, 300);
         later(&mut c, &mut ctx, 60);
         assert_eq!(r1(&mut c, &mut ctx, 0x3F), 0);
         buzzes(&mut ctx).last().unwrap().2
     };
     let (alone, braked) = (rings(0), rings(4));
-    assert!(alone > 350 && braked < alone / 4, "{alone} {braked}");
+    assert!(alone > 150 && braked < alone / 4, "{alone} {braked}");
 }
 
 #[test]

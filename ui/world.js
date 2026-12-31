@@ -312,7 +312,7 @@ export class World {
       // The plain shape is what a hand takes, and is not drawn.
       p.mesh.material = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
       p.mesh.updateWorldMatrix(true, true);
-      const [x, y, z] = pins.CABLE[0], half = 0.0011;
+      const [x, y, z] = pins.CABLE[0], half = 0.00125;
       p.wires = Object.fromEntries([["GND", -half], ["5V", 0], ["SIG", half]].map(([pin, at]) => [pin,
         { at: new THREE.Vector3(x + at, -z, y).sub(new THREE.Vector3(...mesh.pos)).applyQuaternion(seat.quaternion), out: new THREE.Vector3(0, -1, 0).applyQuaternion(seat.quaternion) }]));
     }

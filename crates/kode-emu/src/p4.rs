@@ -21,6 +21,9 @@ const CARD: u8 = 16;
 /// How often what the PARLIO plays is looked at, while a reader is in front:
 /// some 4 ms of the chip's each time.
 const PLAYS: Duration = Duration::from_millis(100);
+/// The code of an app that starts is looked for before it reads the panel: with
+/// its flash out of reach, this soon again.
+const SOON: Duration = Duration::from_micros(200);
 /// A chip that crashed cannot be reached for a while.
 const AGAIN: Duration = Duration::from_millis(20);
 
@@ -56,13 +59,16 @@ impl P4 {
                 }
                 while wanted.load(Ordering::SeqCst) != 0 {
                     let (all, reads, board) = (wanted.clone(), reads.clone(), board.clone());
-                    let job = move |s: &mut Stopped| {
-                        does(s, all.swap(0, Ordering::SeqCst), &reads, &board);
-                        Ok(())
-                    };
+                    let job = move |s: &mut Stopped| Ok(does(s, all.swap(0, Ordering::SeqCst), &reads, &board));
                     // What fails is not done, and the program goes on.
                     match chip.at_once(job) {
-                        Ok(()) => {}
+                        Ok(0) => {}
+                        Ok(later) => {
+                            // One that restarted meanwhile runs another code.
+                            let again = |now| (now & RESTARTED == 0).then_some(now | later);
+                            let _ = wanted.try_update(Ordering::SeqCst, Ordering::SeqCst, again);
+                            std::thread::sleep(SOON);
+                        }
                         Err(e) if matches!(e.kind(), ErrorKind::BrokenPipe | ErrorKind::UnexpectedEof) => return,
                         Err(_) => std::thread::sleep(AGAIN),
                     }
@@ -79,6 +85,7 @@ impl P4 {
 
     /// The P4 restarts: what runs next is another code.
     pub fn restarts(&self) {
+        self.wanted.fetch_and(!APP, Ordering::SeqCst);
         self.ask(RESTARTED);
     }
 
@@ -98,13 +105,15 @@ impl P4 {
     }
 }
 
-fn does(s: &mut Stopped, wanted: u8, reads: &Reads, board: &Handle) {
+/// Says what could not be done yet.
+fn does(s: &mut Stopped, wanted: u8, reads: &Reads, board: &Handle) -> u8 {
+    let mut later = 0;
     if wanted & RESTARTED != 0 {
         let _ = reads.forget(s);
         let _ = parlio::make_ready(s);
     }
-    if wanted & APP != 0 {
-        let _ = reads.look(s);
+    if wanted & APP != 0 && reads.look(s).is_err_and(|e| e.kind() == ErrorKind::WouldBlock) {
+        later = APP;
     }
     if wanted & VIDEO != 0 {
         let _ = reads.measure(s);
@@ -117,4 +126,5 @@ fn does(s: &mut Stopped, wanted: u8, reads: &Reads, board: &Handle) {
             let _ = board.play_rfid(played); // or it has gone
         }
     }
+    later
 }

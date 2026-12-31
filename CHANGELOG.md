@@ -285,6 +285,8 @@ change how kode-emu is used, and says so here.
 
 ### Fixed
 
+- **A Kode Dot no longer crashes now and then as it starts** ("Cache error"): Kode Emu
+  read the app's code while the app had its flash out of reach.
 - **The links to the web open in the app**, in the person's own browser: "My plan
   and usage", a project of the account, a part's data sheet. Nothing happened, as
   the app's window only goes to its own table.

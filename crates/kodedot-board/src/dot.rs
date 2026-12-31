@@ -11,7 +11,7 @@
 //! up in [`Dot::take_sends`], and what someone outside sees or hears in
 //! [`Dot::take_outs`]. Whoever carries the bus drains both after each call.
 
-use cosim::{en_drive, gpio_drive, i2c_reply, i2s_in, register, Claim, Message, Payload};
+use cosim::{en_drive, gpio_drive, i2c_reply, i2s_in, pulse_drive, register, Claim, Message, Payload};
 use kodedot_chips::{Battery, Board, Event, Motion, Move, Power, BTN_BOT, BTN_LEFT, PIN_BUTTON_TOP, PIN_IOEXP_INT};
 
 use crate::audio::{Codec, Levels};
@@ -208,6 +208,15 @@ impl Dot {
         for e in self.board.take_events() {
             match e {
                 Event::Pin { pin, level } => self.sends.push(gpio_drive(self.now_ns, pin, level)),
+                Event::Pulse { pin, level, in_us, widths_us } => {
+                    let at = self.now_ns + in_us * 1000;
+                    if widths_us.is_empty() {
+                        self.sends.push(gpio_drive(at, pin, level));
+                    } else {
+                        let widths: Vec<u32> = widths_us.iter().map(|us| us * 1000).collect();
+                        self.sends.push(pulse_drive(at, pin, level, &widths));
+                    }
+                }
                 e => self.seen.push(Out::Chip(e)),
             }
         }

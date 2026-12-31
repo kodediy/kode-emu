@@ -226,12 +226,19 @@ fn ktd2026_says_when_the_bus_could_shut_it_down() {
     assert_eq!(odd(&ctx.events), 0);
 }
 
+/// The expander's buttons, as `BTN_*`, with no bounce.
+fn press(c: &mut Tca6408a, ctx: &mut Ctx, mask: u8) {
+    for b in [BTN_BOT, BTN_LEFT, BTN_RIGHT, BTN_UP, BTN_DOWN] {
+        c.set_button(ctx, b, mask & b != 0);
+    }
+}
+
 #[test]
 fn tca_button_press_pulls_int_low_until_read() {
     let (mut c, mut ctx) = fresh::<Tca6408a>();
     assert_eq!(r1(&mut c, &mut ctx, 0x00), 0x7F); // nothing pressed: pulled up, but P7
     assert_eq!(pin(&ctx, PIN_IOEXP_INT), None); // at rest, as it was
-    c.set_buttons(&mut ctx, BTN_BOT | BTN_UP);
+    press(&mut c, &mut ctx, BTN_BOT | BTN_UP);
     assert_eq!(pin(&ctx, PIN_IOEXP_INT), Some(false)); // INT asserted (active low)
     let input = r1(&mut c, &mut ctx, 0x00);
     assert_eq!(input & 0x01, 0); // P0 bottom, active low
@@ -286,7 +293,7 @@ fn tca_inverts_inputs_only_and_that_raises_nothing() {
     w1(&mut c, &mut ctx, 0x02, 0xFF);
     assert_eq!(pin(&ctx, PIN_IOEXP_INT), None);
     assert_eq!(r1(&mut c, &mut ctx, 0x00), 0x80);
-    c.set_buttons(&mut ctx, BTN_BOT);
+    press(&mut c, &mut ctx, BTN_BOT);
     assert_eq!(pin(&ctx, PIN_IOEXP_INT), Some(false));
     assert_eq!(r1(&mut c, &mut ctx, 0x00), 0x81);
 }
@@ -294,10 +301,10 @@ fn tca_inverts_inputs_only_and_that_raises_nothing() {
 #[test]
 fn tca_int_is_let_go_by_the_pin_going_back_and_only_the_input_port_s_read() {
     let (mut c, mut ctx) = fresh::<Tca6408a>();
-    c.set_buttons(&mut ctx, BTN_UP);
+    press(&mut c, &mut ctx, BTN_UP);
     r1(&mut c, &mut ctx, 0x01);
     assert_eq!(pin(&ctx, PIN_IOEXP_INT), Some(false));
-    c.set_buttons(&mut ctx, 0);
+    press(&mut c, &mut ctx, 0);
     assert_eq!(pin(&ctx, PIN_IOEXP_INT), Some(true));
 }
 
@@ -318,7 +325,7 @@ fn tca_a_pressed_button_wins_over_an_output() {
     let (mut c, mut ctx) = fresh::<Tca6408a>();
     w1(&mut c, &mut ctx, 0x03, 0x00);
     assert_eq!(r1(&mut c, &mut ctx, 0x00) & 2, 2);
-    c.set_buttons(&mut ctx, BTN_UP);
+    press(&mut c, &mut ctx, BTN_UP);
     assert_eq!(r1(&mut c, &mut ctx, 0x00) & 2, 0, "shorted by the button");
 }
 
@@ -329,7 +336,7 @@ fn tca_its_reset_and_address_pins() {
     c.set_addr(true);
     assert_eq!(c.addr(), 0x21);
     w1(&mut c, &mut ctx, 0x03, 0x7F);
-    c.set_buttons(&mut ctx, BTN_UP);
+    press(&mut c, &mut ctx, BTN_UP);
     assert_eq!(pin(&ctx, PIN_IOEXP_INT), Some(false));
     c.set_reset(&mut ctx, true);
     assert!(!c.answers(&mut ctx) && !c.screen_power());

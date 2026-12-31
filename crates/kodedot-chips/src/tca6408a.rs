@@ -120,10 +120,10 @@ impl Tca6408a {
         self.update_int(ctx);
     }
 
-    /// The five expander buttons, as `BTN_*` (TOP is a P4 pin, not here).
-    pub fn set_buttons(&mut self, ctx: &mut Ctx, mask: u8) {
-        for (btn, bit) in BUTTON_BITS {
-            self.drive(ctx, bit, mask & btn == 0);
+    /// The contact of an expander button, a `BTN_*`, closed or open.
+    pub fn set_button(&mut self, ctx: &mut Ctx, button: u8, closed: bool) {
+        if let Some((_, bit)) = BUTTON_BITS.iter().find(|(b, _)| *b == button) {
+            self.drive(ctx, *bit, !closed);
         }
     }
 

@@ -7,8 +7,8 @@
 //! that chip left off, as a read the driver split in pieces does on the wire.
 
 use crate::{
-    cell, Aw86233, Battery, Bq25896, Chip, Cst820, Ctx, Cw2217, Es8311, Event, Ktd2026, Motion, Move, Power, Qmc5883p,
-    Qmi8658a, Tca6408a,
+    cell, contacts::Contacts, Aw86233, Battery, Bq25896, Chip, Cst820, Ctx, Cw2217, Es8311, Event, Ktd2026, Motion,
+    Move, Power, Qmc5883p, Qmi8658a, Tca6408a,
 };
 
 /// The power is worked out this often, and in no longer steps.
@@ -28,6 +28,7 @@ pub struct Board {
     pub es8311: Es8311,
     pub qmi8658a: Qmi8658a,
     pub qmc5883p: Qmc5883p,
+    contacts: Contacts,
     /// Each chip's register pointer, for a read that continues.
     pointer: [u8; 128],
     /// Up to when the power has been worked out.
@@ -56,6 +57,7 @@ impl Board {
             es8311: Es8311::default(),
             qmi8658a: Qmi8658a::default(),
             qmc5883p: Qmc5883p::default(),
+            contacts: Contacts::default(),
             pointer: [0; 128],
             powered_us: 0,
             before_us: 0,
@@ -126,12 +128,24 @@ impl Board {
         })
     }
 
-    /// The five expander buttons and TOP, as `BTN_*`; TOP is a P4 pin, so it
-    /// comes out as an [`Event::Pin`] on 35 (active low).
+    /// The five expander buttons and TOP, as `BTN_*`, which bounce; TOP is a
+    /// P4 pin, so it comes out as an [`Event::Pulse`] on 35 (active low).
     pub fn set_buttons(&mut self, mask: u8) {
-        self.tca6408a.set_buttons(&mut self.ctx, mask);
+        for (button, at_us, widths_us) in self.contacts.set(mask, self.ctx.now_us) {
+            if button == crate::BTN_TOP {
+                let (pin, level) = (crate::PIN_BUTTON_TOP, mask & button == 0);
+                self.ctx.events.push(Event::Pulse { pin, level, in_us: at_us - self.ctx.now_us, widths_us });
+            }
+        }
         self.bq25896.qon(&self.ctx, mask & crate::BTN_BOT != 0);
-        self.ctx.events.push(Event::Pin { pin: crate::PIN_BUTTON_TOP, level: mask & crate::BTN_TOP == 0 });
+        self.run_contacts();
+    }
+
+    /// The expander's buttons, up to now.
+    fn run_contacts(&mut self) {
+        while let Some((button, closed)) = self.contacts.next(self.ctx.now_us) {
+            self.tca6408a.set_button(&mut self.ctx, button, closed);
+        }
     }
 
     /// A finger on the glass, or none: the controller finds it as it scans.
@@ -251,6 +265,7 @@ impl Board {
             self.before_us = self.ctx.now_us;
         }
         self.ctx.now_us = self.ctx.now_us.max(self.before_us + us);
+        self.run_contacts();
         self.ktd2026.tick(&mut self.ctx);
         self.run_power();
         self.aw86233.tick(&mut self.ctx);

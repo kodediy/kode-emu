@@ -961,6 +961,9 @@ app without kode-sdk has to do, here as there:
 A restart of the P4 resets neither the expander nor, by itself, the screen: the picture
 stays until something pulls GPIO7 low.
 
+The pins that the Kode Dot leaves unconnected are in the models too, for another board: the
+expander's RESET and ADDR, the screen's tearing effect line and its QSPI interface.
+
 What an app asks of them that the real ones do not do, or that is not modelled,
 is said once in `wrong` and in a review. The notes at the top of each chip's file
 have every choice made where a data sheet does not say. Not modelled, or a guess:
@@ -969,8 +972,7 @@ have every choice made where a data sheet does not say. Not modelled, or a guess
   it reads anything but its ID or its state.
 - The maker's own registers (pages of `FEh` other than 0), its current limit and
   its sunlight mode, which change how the picture looks and not what it is.
-- The tearing effect line, which goes nowhere on the Kode Dot, and dimming, which is
-  a jump here.
+- Dimming, which is a jump here.
 - There is no public data sheet of the CST820. Its registers are its family's,
   and how far a slide or how long a long press is are guesses.
 

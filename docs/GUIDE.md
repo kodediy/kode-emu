@@ -255,6 +255,7 @@ Not the same as on the board:
 - What the C5 draws from the battery is not worked out, asleep or awake.
 - Asleep, its radio is not switched off: a packet that comes wakes it at once, and
   none is lost. A key that wakes it by the console is not lost either.
+- Anything but its timer wakes it up to 20 ms late: it is looked at that often.
 - The network is 802.11a/g: no 802.11n, ac or ax rates.
 - A scan of 5 GHz alone, the first one after leaving the network at 2.4 GHz, may
   not find it; the next one does, and connecting works.

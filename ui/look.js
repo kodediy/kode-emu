@@ -64,7 +64,7 @@ export class Look {
   keep(link, at) {
     const s = this.second ??= { from: at, last: at, n: 0, worst: 0, ours: 0, errors: errors.length };
     const gap = at - s.last, ours = this.front.took;
-    if (gap > LATE_MS) link.ask({ log: { is: "slow", for_ms: Math.round(gap), ours_ms: Math.round(ours) } });
+    if (gap > LATE_MS) link.ask({ log: { is: "slow", for_ms: Math.round(gap), ours_ms: Math.round(ours), seen: this.shelf.open ? "library" : this.board.open ? "board" : "table" } });
     if (errors.length > s.errors) link.ask({ log: { is: "page_error", text: errors.at(-1) } });
     s.last = at;
     s.n++;

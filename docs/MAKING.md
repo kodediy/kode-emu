@@ -656,7 +656,7 @@ the computer's clock.
 | `step` | a test's step began or ended |
 | `chip` | the app uses a `chip` of the Kode Dot in a way that its data sheet warns of: `text`. It is in `wrong` too, of `look` |
 | `note` | what was seen to be wrong, missing or odd as the project opened. The window says only what changes what the person sees |
-| `slow` | a picture of the window came late: after `for_ms`, of which its own work was `ours_ms` |
+| `slow` | a picture of the window came late: after `for_ms`, of which its own work was `ours_ms`, with the `table`, the `board` or the `library` in front (`seen`) |
 | `view_error` | something failed in the app's view |
 | `page_error`, `hidden` | something failed in the window; it was covered (it draws nothing then), or seen again |
 

@@ -149,6 +149,11 @@ fn follow(w: &WebviewWindow, said: impl std::io::Read, turn: u32) {
                 Some(url) if e.served.is_none() => {
                     e.served =
                         format!("{url}ui/").parse().ok().filter(|url: &tauri::Url| w.navigate(url.clone()).is_ok());
+                    let served = e.served.is_some();
+                    drop(e);
+                    if served {
+                        update::opened(w.app_handle());
+                    }
                     continue;
                 }
                 _ => e.served.is_some(),
@@ -176,6 +181,7 @@ fn follow(w: &WebviewWindow, said: impl std::io::Read, turn: u32) {
 }
 
 fn failed(w: &WebviewWindow, why: &str) {
+    update::failed(w.app_handle());
     // `kode-emu mcp`, which may have opened this window, waits for it (agent.rs).
     eprintln!("kode-emu: the Kode Dot is not on");
     // The opening page may not be there yet.
@@ -308,7 +314,18 @@ fn may_go(served: Option<&tauri::Url>, url: &tauri::Url) -> bool {
     view || served.is_none_or(|table| table.origin() == url.origin())
 }
 
+/// Where a `kode-emu://browse?url=…` leads: a web page, never a file nor another app.
+fn goes_out(url: &tauri::Url) -> Option<tauri::Url> {
+    let to: tauri::Url = url.query_pairs().find(|(k, _)| k == "url")?.1.parse().ok()?;
+    matches!(to.scheme(), "http" | "https").then_some(to)
+}
+
 fn main() {
+    // An update asks it before it takes this one's place.
+    if std::env::args().nth(1).is_some_and(|a| a == "--version") {
+        println!("kode-emu-app {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     let app = tauri::Builder::default()
         .menu(menu)
         .on_menu_event(|app, e| {
@@ -320,9 +337,10 @@ fn main() {
             }
         })
         .setup(|app| {
-            if place::moved() {
+            if place::moved() || update::back(app.handle()) {
                 std::process::exit(0);
             }
+            app.manage(update::Updates::default());
             let h = app.handle().clone();
             let w = WebviewWindowBuilder::new(app, "table", WebviewUrl::App("index.html".into()))
                 .title("Kode Emu")
@@ -340,6 +358,12 @@ fn main() {
                     match (url.host_str(), h.get_webview_window("table")) {
                         (Some("open"), Some(w)) => pick(&w),
                         (Some("copy"), Some(w)) => pick_place(&w),
+                        // A link to somewhere else (ui/main.js): the window itself never leaves the table.
+                        (Some("browse"), _) => {
+                            if let Some(to) = goes_out(url) {
+                                mac::browse(&to);
+                            }
+                        }
                         // Not in here: the page has not been told yet that it goes nowhere.
                         (Some("language"), Some(w)) => {
                             let app = h.clone();
@@ -386,7 +410,6 @@ fn main() {
                     _ => {}
                 }
             });
-            app.manage(update::Updates::default());
             let shown = w.clone();
             update::watch(app.handle(), move |version| tell_update(&shown, version));
             // Something given on the command line, or the example it comes with.
@@ -407,7 +430,19 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::may_go;
+    use super::{goes_out, may_go};
+
+    #[test]
+    fn only_a_web_page_goes_to_the_browser() {
+        let to = |s: &str| goes_out(&format!("kode-emu://browse?{s}").parse().unwrap()).map(String::from);
+        assert_eq!(
+            to("url=https%3A%2F%2Fapp.kode.diy%2Fusage%3Fa%3D1%26b").as_deref(),
+            Some("https://app.kode.diy/usage?a=1&b")
+        );
+        assert_eq!(to("url=file%3A%2F%2F%2FApplications%2FCalculator.app"), None);
+        assert_eq!(to("url=-a%20Calculator"), None);
+        assert_eq!(to(""), None);
+    }
 
     #[test]
     fn back_does_not_leave_the_table() {

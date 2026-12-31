@@ -3,6 +3,8 @@
 
 import * as THREE from "three";
 import { el, slider, toggle } from "./make.js";
+import { CARDS, PHONES, TAGS, card, inHex, says, sixteen, uidFor } from "./near.js";
+import { THINGS } from "./things.js";
 import { idOf, num, percent, weight, t } from "./words.js";
 
 const deg = (r) => r * 180 / Math.PI;
@@ -10,16 +12,21 @@ const deg = (r) => r * 180 / Math.PI;
 const LAMPS = { red: "#FF4B3E", green: "#35C759", blue: "#2F7DFF", yellow: "#FFC400", white: "#FFF6DC" };
 
 export class Cards {
-  constructor(stage, link, dot, world, now) {
-    Object.assign(this, { stage, link, dot, world, now, id: null });
+  constructor(stage, link, dot, world, now, objects) {
+    Object.assign(this, { stage, link, dot, world, now, objects, id: null });
+    objects.onchange = (id) => { if (id === this.id) this.again(); };
+    objects.onopen = (id) => { if (id !== this.id) this.open(id); };
+    objects.card = () => this.id;
     this.box = document.getElementById("card");
     stage.moving.push(() => this.follow());
   }
 
+  piece(id) { return this.world?.pieces.get(id) ?? this.objects.all.get(id); }
+
   title(id) {
     if (id === "dot") return t("Kode Dot");
     if (id === "maker") return t(this.dot.module === "robotics" ? "Robotics module" : "Maker module");
-    return this.world?.pieces.get(id)?.title ?? "";
+    return this.piece(id)?.title ?? "";
   }
 
   /** Open the card of piece @id; the one open, closed; null closes it. */
@@ -29,8 +36,8 @@ export class Cards {
     this.live = null;
     this.box.hidden = !id;
     if (!id) return;
-    const piece = this.world?.pieces.get(id);
-    const [note, ...inside] = id === "dot" ? this.ofDot() : id === "maker" ? this.ofMaker() : piece.servo !== undefined ? this.ofServo(piece) : this.ofBody(piece);
+    const piece = this.piece(id);
+    const [note, ...inside] = id === "dot" ? this.ofDot() : id === "maker" ? this.ofMaker() : this.objects.all.has(id) ? this.ofThing(piece) : piece.servo !== undefined ? this.ofServo(piece) : this.ofBody(piece);
     this.box.replaceChildren(
       el("header", {}, el("div", { style: "flex:1" }, el("h2", {}, this.title(id)), note && el("p.note", {}, note)),
         el("button.shut", { onclick: () => this.open(null), "aria-label": t("Close") }, "✕")), ...inside);
@@ -39,9 +46,19 @@ export class Cards {
     this.follow();
   }
 
-  /** The middle of a piece on the table, and how wide it is. */
+  /** The one that is open, as it is now; what is being written in it stays as it is. */
+  again() {
+    if (this.box.contains(document.activeElement) && document.activeElement.matches("input")) return;
+    const { id } = this;
+    this.id = null;
+    this.open(id);
+    this.box.style.animation = "none";
+  }
+
+  /** The middle of a piece on the table, and how wide it is. A thing's card is over neither it nor the Kode Dot. */
   spot() {
-    const b = new THREE.Box3(), piece = this.world?.pieces.get(this.id);
+    const b = new THREE.Box3(), piece = this.piece(this.id);
+    if (this.objects.all.has(this.id)) b.setFromObject(this.dot.glass);
     if (piece) piece.meshes.forEach((m) => b.expandByObject(m));
     else b.setFromObject(this.id === "maker" ? this.dot.maker : this.dot.glass);
     return b;
@@ -78,29 +95,82 @@ export class Cards {
       lean(at(e.clientY, r.top, r.height) * 45, at(e.clientX, r.left, r.width) * 45);
     };
     pad.onpointerup = pad.onpointercancel = () => { pad.classList.remove("held"); lean(0, 0); };
-    const shake = () => {
-      const from = performance.now();
-      const go = () => {
-        const left = 1 - (performance.now() - from) / 1000;
-        link.motion(0, 0, Math.max(0, left));
-        dot.asked.roll = left > 0 ? Math.sin(performance.now() / 26) * 16 * left : 0;
-        dot.asked.up = left > 0 ? 24 : 0;
-        if (left > 0) setTimeout(go, 30);
-      };
-      go();
-    };
     const hears = toggle(t("It can hear you"), now.ears.on, (on) => { now.ears.ask(on); why.textContent = ""; }), why = el("p.note");
     now.ears.onchange = () => { hears.querySelector("button").setAttribute("aria-checked", String(now.ears.on)); why.textContent = now.ears.wrong ? t(now.ears.wrong) : ""; };
     const battery = () => link.battery(now.battery.percent, now.battery.usb);
     return [t("Touch its screen, press its buttons."), pad,
-      el("div.two", {}, el("button.soft", { onclick: shake }, t("Shake it")),
-        el("button.soft", { onclick: () => link.knock() }, t("Knock on it"))),
-      now.near.box(),
       hears, why,
       slider(t("Battery"), 0, 100, now.battery.percent, percent, (v) => { now.battery.percent = v; battery(); }),
       toggle(t("USB cable"), now.battery.usb, (on) => { now.battery.usb = on; battery(); }),
-      toggle(t("microSD card inserted"), now.sd, (on) => link.ask({ sd: on })),
+      toggle(t("microSD card"), now.sd, (on) => link.ask({ sd: on })),
       el("button.soft.wide", { onclick: () => link.ask({ power: "reset" }) }, t("Restart"))];
+  }
+
+  /** A line to write in; @set gets what is written and says whether it can be. */
+  line(name, value, set) {
+    const i = el("input", { type: "text", value, spellcheck: false, autocomplete: "off", "aria-label": name });
+    i.oninput = () => i.classList.toggle("bad", !set(i.value));
+    i.onkeydown = (e) => { if (e.key === "Enter") { i.blur(); (i.closest(".any, .two") ?? i.closest(".near")).querySelector("button")?.click(); } };
+    return el("label", {}, el("span", {}, name), i);
+  }
+
+  /** Which one of @all it is, to choose; @set gets it. */
+  pick(all, is, set) {
+    const names = Object.entries(all).map(([value, [name]]) => el("option", { value, selected: value === is }, t(name)));
+    return el("label", {}, el("span", {}, t("Kind")), el("select", { "aria-label": t("Kind"), onchange: (e) => { set(e.target.value); this.again(); } }, ...names));
+  }
+
+  /** Something from the library that is on the table. */
+  ofThing(p) {
+    const { objects } = this, { kind, is } = p, off = el("button.off", { onclick: () => objects.drop(p) }, t("Take it off the table"));
+    if (kind === "remote") {
+      const heard = objects.hears(p);
+      // Either of them can move with the card open.
+      this.live = () => { if (objects.hears(p) !== heard) this.again(); };
+      return [heard ? t("Press its keys on the table.") : t("The Kode Dot doesn't hear it from here: its infrared window is on its right side."),
+        el("div.near", {}, heard ? null : el("button.soft.wide.go", { onclick: () => { p.to.at.copy(objects.beside(p)); objects.settle(); this.again(); } }, t("Put it in front of its window")), ...this.ofRemote(p), off)];
+    }
+    const hold = p.near ? el("button.soft.wide", { onclick: () => objects.leave([p]) }, t("Take it away"))
+      : el("button.soft.wide.go", { onclick: () => objects.bring(p) }, objects.free ? t("Put the Kode Dot on it") : t("Hold it to its back"));
+    const note = p.near ? (objects.rides ? t("At the Kode Dot's back.") : t("Under the Kode Dot.")) : objects.free ? t("Or drag the Kode Dot onto it.") : t("Or drag it to the Kode Dot.");
+    return [note, el("div.near", {}, ...(p.near || kind === "reader" ? this.asItIs(p) : this.toWrite(p)), hold, off)];
+  }
+
+  /** What a thing says, and what came of it once the app has read or written. */
+  asItIs(p) {
+    const { kind, is } = p, number = says(p);
+    if (kind === "phone" && is.kind !== "reads") return [el("p.note", {}, t("It exchanges data with your app.")), el("p.note", {}, `${t(PHONES[is.kind][0])}: ${number}`), p.read ? el("p.note", {}, t("It has read {x}", p.read)) : null];
+    const name = { tag: () => TAGS[is.kind]?.[0] ?? is.kind, card: () => (is.kind === "load_us" ? t("A recorded card") : t(CARDS[is.kind][0])), chip: () => t("Number") }[kind]?.();
+    return [el("p.note", {}, !name ? t(THINGS[kind].summary) : number ? `${name}: ${number}` : name),
+      p.wrote ? el("p.note", {}, t("The app has written it")) : null, p.read ? el("p.note", {}, t("It has read {x}", p.read)) : null];
+  }
+
+  /** What is written in a thing, to be changed. It is then no longer what the app left there. */
+  toWrite(p) {
+    const { kind, is } = p, change = (more) => { Object.assign(is, more, { told: null }); p.wrote = false; this.objects.settle(); };
+    if (kind === "tag") {
+      return [this.pick(TAGS, is.kind, (k) => change({ kind: k, uid: uidFor(k, is.uid) })), this.line(t("What it says"), is.text, (text) => { change({ text }); return true; }),
+        this.line(t("Number"), is.uid, (v) => { const uid = inHex(v, ...TAGS[is.kind].slice(1)); if (uid) change({ uid }); return uid; })];
+    }
+    if (kind === "phone") {
+      return [this.pick(PHONES, is.kind, (k) => change({ kind: k })), is.kind === "reads" ? el("p.note", {}, t(THINGS.phone.summary)) : this.line(t("What it says"), is.text, (text) => { change({ text }); return true; })];
+    }
+    const written = is.written[is.kind], number = written === null || written === undefined ? null
+      : this.line(t("Number"), written, (v) => { const good = card(is.kind, v); if (good) { change({ written: { ...is.written, [is.kind]: v } }); p.show(); } return good; });
+    if (kind === "chip") return [number];
+    const all = is.kind === "load_us" ? { load_us: ["A recorded card"], ...CARDS } : CARDS;
+    return [this.pick(all, is.kind, (k) => { change({ kind: k }); p.show(); }), number, p.wrote ? el("p.note", {}, t("The app has written it")) : null];
+  }
+
+  ofRemote(p) {
+    const { objects } = this, { is } = p;
+    const any = this.line(t("Any signal"), is.any, (v) => { is.any = v; return true; });
+    any.querySelector("input").placeholder = "raw 38000 9000 4500 560";
+    any.title = t("What the Kode Dot learned from a remote, a Pronto code, or how long its light is on and off, in microseconds");
+    return [el("div.two", {}, this.line(t("Address"), is.addr, (v) => { is.addr = v; return sixteen(v) !== null; }), this.line(t("Command"), is.cmd, (v) => { is.cmd = v; return sixteen(v) !== null; }),
+      el("button.soft.go", { onclick: () => objects.sendKey(p) }, t("Send"))),
+    el("div.any", {}, any, el("button.soft", { onclick: () => { if (is.any.trim()) objects.send(p, { signal: is.any }); } }, t("Send"))),
+    objects.note ? el("p.note", {}, objects.note) : null];
   }
 
   ofMaker() {

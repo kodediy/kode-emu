@@ -1,0 +1,120 @@
+//! What the board needs done to the P4 as it runs, over its debugger
+//! ([`crate::registers`]): the panel's answers ([`crate::reads`]), the codec's
+//! wires ([`crate::wires`]) and the PARLIO sender ([`crate::parlio`]).
+
+use std::io::{self, ErrorKind};
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{mpsc, Arc};
+use std::time::Duration;
+
+use crate::chips::Handle;
+use crate::reads::{Reads, Sink};
+use crate::registers::{Chip, Stopped};
+use crate::{parlio, wires};
+
+const RESTARTED: u8 = 1;
+const APP: u8 = 2;
+const VIDEO: u8 = 4;
+const SOUND: u8 = 8;
+const CARD: u8 = 16;
+
+/// How often what the PARLIO plays is looked at, while a reader is in front:
+/// some 4 ms of the chip's each time.
+const PLAYS: Duration = Duration::from_millis(100);
+/// A chip that crashed cannot be reached for a while.
+const AGAIN: Duration = Duration::from_millis(20);
+
+/// Asked from the board's thread, which never waits for it.
+#[derive(Clone)]
+pub struct P4 {
+    wanted: Arc<AtomicU8>,
+    asks: mpsc::Sender<()>,
+}
+
+impl P4 {
+    pub fn serve(chip: Chip, board: Handle, sink: Sink) -> io::Result<P4> {
+        let (asks, asked) = mpsc::channel();
+        let p4 = P4 { wanted: Arc::default(), asks };
+        let wanted = p4.wanted.clone();
+        std::thread::Builder::new().name("p4".into()).spawn(move || {
+            let reads = Reads::new(board.clone(), sink);
+            let mut plays = false;
+            loop {
+                // Until its esp-emu goes.
+                match asked.recv_timeout(PLAYS) {
+                    Ok(()) => {}
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        let read = board.rfid_is_read();
+                        if read {
+                            wanted.fetch_or(CARD, Ordering::SeqCst);
+                        } else if plays && board.play_rfid(None).is_err() {
+                            return;
+                        }
+                        plays = read;
+                    }
+                    Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                }
+                while wanted.load(Ordering::SeqCst) != 0 {
+                    let (all, reads, board) = (wanted.clone(), reads.clone(), board.clone());
+                    let job = move |s: &mut Stopped| {
+                        does(s, all.swap(0, Ordering::SeqCst), &reads, &board);
+                        Ok(())
+                    };
+                    // What fails is not done, and the program goes on.
+                    match chip.at_once(job) {
+                        Ok(()) => {}
+                        Err(e) if matches!(e.kind(), ErrorKind::BrokenPipe | ErrorKind::UnexpectedEof) => return,
+                        Err(_) => std::thread::sleep(AGAIN),
+                    }
+                }
+            }
+        })?;
+        Ok(p4)
+    }
+
+    fn ask(&self, what: u8) {
+        self.wanted.fetch_or(what, Ordering::SeqCst);
+        let _ = self.asks.send(()); // or its esp-emu has gone
+    }
+
+    /// The P4 restarts: what runs next is another code.
+    pub fn restarts(&self) {
+        self.ask(RESTARTED);
+    }
+
+    /// An app has started.
+    pub fn starts(&self) {
+        self.ask(APP);
+    }
+
+    /// The video starts.
+    pub fn streams(&self) {
+        self.ask(VIDEO);
+    }
+
+    /// The codec's wires have to be read again.
+    pub fn sounds(&self) {
+        self.ask(SOUND);
+    }
+}
+
+fn does(s: &mut Stopped, wanted: u8, reads: &Reads, board: &Handle) {
+    if wanted & RESTARTED != 0 {
+        let _ = reads.forget(s);
+        let _ = parlio::make_ready(s);
+    }
+    if wanted & APP != 0 {
+        let _ = reads.look(s);
+    }
+    if wanted & VIDEO != 0 {
+        let _ = reads.measure(s);
+    }
+    if wanted & SOUND != 0 {
+        board.set_wires(wires::read(s));
+    }
+    if wanted & CARD != 0 {
+        if let Ok(played) = parlio::played(s) {
+            let _ = board.play_rfid(played); // or it has gone
+        }
+    }
+}

@@ -3,13 +3,16 @@
 //! the same in kode-emu and in a browser's tab.
 //!
 //! - `{"nfc": {"kind": "ntag213", "uid": "04A1B2C3D4E5F6", "text": "hello"}}`,
-//!   a list of them, `{"nfc": {"phone": true}}`, or null.
+//!   a list of them, `{"nfc": {"phone": true}}`,
+//!   `{"nfc": {"peer": {"text": "hello", "starts": true, "kbps": 424}}}`, or null.
 //! - `{"rfid": {"em4100": "0102030405"}}`, `{"hid": {"site": 118, "card": 1603}}`
 //!   or its 44 bits in hex, `{"fdx_b": "724098100123456"}`, `{"blank": true}`
 //!   or a list of its blocks in hex, `{"load_us": [256, 256]}`,
 //!   `{"reader_khz": 125}`, or null.
 //!
 //! What pages are told is the same, with what came of it: `written`, `read`.
+
+use std::collections::HashMap;
 
 use serde_json::{json, Value};
 
@@ -24,10 +27,17 @@ use crate::rfid::{Front, T5577};
 pub struct Held {
     pub nfc: (Near, Value),
     pub rfid: (Front, Value),
+    /// The tags that have been near, by their UID, with all that an app wrote on them.
+    been: HashMap<String, Tag>,
 }
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02X}")).collect()
+}
+
+/// Each of the tags in `j`, one or a list of them.
+fn tags(j: &Value) -> impl Iterator<Item = &Value> {
+    j.as_array().map_or(std::slice::from_ref(j), Vec::as_slice).iter()
 }
 
 fn tag_of(j: &Value) -> Result<(Tag, Value), String> {
@@ -52,6 +62,18 @@ fn nfc(j: &Value) -> Result<(Near, Value), String> {
             (Near::Tags(tags), Value::Array(shown))
         }
         _ if j["phone"] == json!(true) => (Near::Phone, json!({"phone": true})),
+        _ if !j["peer"].is_null() => {
+            let p = &j["peer"];
+            let text = p.get("text").map_or(Some(""), Value::as_str).filter(|t| t.len() <= 200);
+            let text = text.ok_or("what another device says is a text of up to 200 bytes")?;
+            let starts = p.get("starts").map_or(Some(false), Value::as_bool);
+            let starts = starts.ok_or("whether another device starts is true or false")?;
+            let kbps = p.get("kbps").map_or(Some(106), Value::as_u64);
+            let rate = kbps.and_then(|k| [106, 212, 424].iter().position(|r| *r == k));
+            let rate = rate.ok_or("another device speaks at 106, 212 or 424 kbps")? as u8;
+            let near = Near::Peer { text: text.to_string(), starts, rate };
+            (near, json!({"peer": {"text": text, "starts": starts, "kbps": kbps}}))
+        }
         _ => {
             let (tag, shown) = tag_of(j)?;
             (Near::Tags(vec![tag]), shown)
@@ -146,9 +168,25 @@ pub fn said(s: &Said) -> String {
 
 impl Held {
     /// Something else to hold, by a page's `nfc` or `rfid`; what is wrong with it.
+    /// A tag that says `"again": true` is the one there was with that UID, as the app left it.
     pub fn hold(&mut self, what: &str, j: &Value) -> Result<(), String> {
         match what {
-            "nfc" => self.nfc = nfc(j)?,
+            "nfc" => {
+                let mut held = nfc(j)?;
+                if let Near::Tags(were) = &self.nfc.0 {
+                    let uids = tags(&self.nfc.1).filter_map(|t| t["uid"].as_str().map(str::to_string));
+                    self.been.extend(uids.zip(were.iter().cloned()));
+                }
+                if let Near::Tags(new) = &mut held.0 {
+                    for (tag, asked) in new.iter_mut().zip(tags(j)).filter(|(_, asked)| asked["again"] == json!(true)) {
+                        let uid = asked["uid"].as_str().and_then(hex_bytes).map(|u| hex(&u)).unwrap_or_default();
+                        if let Some(was) = self.been.get(&uid) {
+                            *tag = was.clone();
+                        }
+                    }
+                }
+                self.nfc = held;
+            }
             _ => self.rfid = rfid(j)?,
         }
         Ok(())
@@ -192,7 +230,12 @@ impl Held {
             Out::NfcRead(r) => {
                 let says = r.says.clone().unwrap_or_default();
                 self.nfc.1["read"] = json!({"uid": hex(&r.uid), "sak": r.sak, "text": says});
-                ("nfc", format!("NFC: the phone read a tag, {}, that says {says:?}", hex(&r.uid)))
+                let id = hex(&r.uid);
+                let line = match self.nfc.0 {
+                    Near::Peer { .. } => format!("NFC: the Kode Dot, {id}, told the other device {says:?}"),
+                    _ => format!("NFC: the phone read a tag, {id}, that says {says:?}"),
+                };
+                ("nfc", line)
             }
             Out::RfidWritten(card) => {
                 self.rfid = (Front::Blank(card.clone()), blank(card));
@@ -227,6 +270,7 @@ mod tests {
         for (what, no) in [
             ("nfc", json!({"uid": "0102"})),
             ("nfc", json!({"uid": "01020304", "kind": "bus ticket"})),
+            ("nfc", json!({"peer": {"kbps": 848}})),
             ("rfid", json!({"em4100": "0102"})),
             ("rfid", json!({"fdx_b": "12"})),
             ("rfid", json!({"load_us": [0]})),
@@ -250,5 +294,27 @@ mod tests {
         let tag = Tag::of("ntag213", vec![5, 6, 7, 8], Some("b")).unwrap();
         h.heard(&Out::NfcWritten { at: 1, tag }).unwrap();
         assert_eq!(h.said("nfc")["nfc"][1]["text"], "b");
+        h.hold("nfc", &json!({"peer": {"text": "hi", "starts": true, "kbps": 424}})).unwrap();
+        let said = Out::NfcRead(crate::nfc::Reading { uid: vec![1; 10], sak: None, says: Some("hello".into()) });
+        assert!(h.heard(&said).unwrap().1.contains("told the other device \"hello\""));
+        assert_eq!(h.figures("nfc")["says"], "hello");
+    }
+
+    #[test]
+    fn a_tag_that_comes_back_has_all_that_was_written_on_it() {
+        let mut h = Held::default();
+        h.hold("nfc", &json!({"uid": "01020304", "text": "a"})).unwrap();
+        let tag = Tag::of("ntag213", vec![1, 2, 3, 4], Some("b")).unwrap();
+        h.heard(&Out::NfcWritten { at: 0, tag }).unwrap();
+        // It is asked for with no text: what says "b" is the tag itself.
+        let there = |h: &Held| matches!(&h.nfc.0, Near::Tags(t) if t.iter().any(|t| t.says().as_deref() == Some("b")));
+        h.hold("nfc", &json!([{"uid": "05060708"}, {"uid": "01020304", "again": true}])).unwrap();
+        assert!(there(&h));
+        h.hold("nfc", &Value::Null).unwrap();
+        h.hold("nfc", &json!({"uid": "01020304", "again": true})).unwrap();
+        assert!(there(&h));
+        // Not told that it is the same, it is another one with that UID.
+        h.hold("nfc", &json!({"uid": "01020304"})).unwrap();
+        assert!(!there(&h));
     }
 }

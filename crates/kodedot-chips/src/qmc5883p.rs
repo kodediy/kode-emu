@@ -3,12 +3,14 @@
 //! and not only what kode-sdk's kdrv_qmc5883p does with it. It is not the
 //! QMC5883L: neither its address nor its registers are.
 //!
-//! What it measures is [`Motion`](crate::Motion)'s field, on the board's axes,
-//! in the range that CTRL2 chose: counts clipped to 16 bits, and OVFL past
+//! What it measures is [`Motion`](crate::Motion)'s field and that of the board's
+//! own magnets, on its own axes: its x looks to the glass's bottom and its y to
+//! its right, as kode-sdk's board map has it. In the range that CTRL2 chose: counts clipped to 16 bits, and OVFL past
 //! 30 000 of them. Normal mode measures at CTRL1's rate, continuous mode as
 //! fast as it can, single mode once. The data stays until the next.
 //!
 //! Where the data sheet does not say:
+//! - OSR2 is the mean of the last measurements, as a real one's noise shows.
 //! - The first measurement is one period after the mode is set.
 //! - Continuous mode goes at 1500 Hz, the most its table gives, whatever OSR1.
 //! - The self-test's data comes 4 ms after it is asked for (it says to wait
@@ -17,8 +19,17 @@
 //!   and the axes here are those; without it, that is told.
 //! - Its other registers: they read 0 and take nothing.
 //!
-//! It has no noise, and no offset that set and reset would take away.
+//! The magnets (the speaker's and the back connector's) and the noise are those
+//! of a real Kode Dot (tools/motion_bench); another one has others. The iron
+//! round it bent the field by less than 2 %, and the vibration motor did not
+//! move it: neither is here.
+//!
+//! It has no offset that set and reset would take away. Of its pins, only the
+//! bus does anything a program sees: it has no interrupt and one address.
 
+use std::collections::VecDeque;
+
+use crate::noise::Noise;
 use crate::{Chip, Ctx, Event};
 
 const CHIP_ID: u8 = 0x00;
@@ -41,6 +52,12 @@ const SOFT_RESET: u8 = 0x80;
 const OVER: i64 = 30_000;
 const FASTEST_HZ: u64 = 1500;
 const SELF_TEST_US: u64 = 4_000;
+/// What the magnets of the board add, milligauss.
+/// The same board has read another amount too: see tools/motion_bench.
+const MAGNETS_MG: [f64; 3] = [385.0, -385.0, -224.0];
+/// Its noise at the most of OSR1, milligauss, rms, and what each step less multiplies it by.
+const NOISE_MG: [f64; 3] = [4.3, 4.0, 6.8];
+const NOISIER: f64 = 1.3;
 /// What the self-test adds, milligauss: the data sheet's arithmetic subtracts X the other way round.
 const STIMULUS_MG: [i32; 3] = [-1500, 1500, 1500];
 
@@ -50,19 +67,39 @@ const ODD_SELF_TEST: &str =
     "a self-test was asked for outside continuous mode, the only one that has it: nothing happens";
 const ODD_SIGN: &str = "it measures without 06h in register 29h, which every example of its data sheet writes first: the signs of the axes may be others";
 
-#[derive(Default)]
 pub struct Qmc5883p {
     ctrl1: u8,
     ctrl2: u8,
     sign: u8,
     status: u8,
     data: [i16; 3],
+    /// The last eight measured, for OSR2.
+    last: VecDeque<[f64; 3]>,
     /// When the mode was set, and the measurements since.
     began: u64,
     n: u64,
     /// When the self-test's data comes.
     test_at: Option<u64>,
+    noise: Noise,
     said: Vec<&'static str>,
+}
+
+impl Default for Qmc5883p {
+    fn default() -> Self {
+        Qmc5883p {
+            ctrl1: 0,
+            ctrl2: 0,
+            sign: 0,
+            status: 0,
+            data: [0; 3],
+            last: VecDeque::new(),
+            began: 0,
+            n: 0,
+            test_at: None,
+            noise: Noise::new(0x5883),
+            said: vec![],
+        }
+    }
 }
 
 impl Qmc5883p {
@@ -82,6 +119,11 @@ impl Qmc5883p {
         [1000, 2500, 3750, 15000][((self.ctrl2 >> 2) & 3) as usize]
     }
 
+    /// OSR2: how many of its last measurements each one is the mean of.
+    fn averaged(&self) -> u64 {
+        1 << (self.ctrl1 >> 6)
+    }
+
     fn odd(&mut self, ctx: &mut Ctx, what: &'static str) {
         if !self.said.contains(&what) {
             self.said.push(what);
@@ -90,7 +132,17 @@ impl Qmc5883p {
     }
 
     fn measure(&mut self, ctx: &Ctx, add: [i32; 3]) {
-        let v = [0, 1, 2].map(|i| (ctx.motion.mag_mg[i] as i64 + add[i] as i64) * self.lsb_per_g() / 1000);
+        let n = self.noise.three();
+        let noisier = NOISIER.powi(((self.ctrl1 >> 4) & 3) as i32);
+        let own = [0, 1, 2].map(|i| if ctx.perfect { 0.0 } else { MAGNETS_MG[i] + n[i] * NOISE_MG[i] * noisier });
+        let [x, y, z] = ctx.motion.mag_mg;
+        let field = [-y, x, z];
+        self.last.push_front([0, 1, 2].map(|i| (field[i] + add[i]) as f64 + own[i]));
+        self.last.truncate(self.averaged() as usize);
+        let v = [0, 1, 2].map(|i| {
+            let mg = self.last.iter().map(|v| v[i]).sum::<f64>() / self.last.len() as f64;
+            (mg * self.lsb_per_g() as f64 / 1000.0).round() as i64
+        });
         self.data = v.map(|v| v.clamp(i16::MIN as i64, i16::MAX as i64) as i16);
         self.status |= DRDY;
         if v.iter().any(|v| v.abs() > OVER) {
@@ -115,8 +167,10 @@ impl Qmc5883p {
         }
         let n = ctx.now_us.saturating_sub(self.began) * self.rate_hz() / 1_000_000;
         if n > self.n {
+            for _ in 0..(n - self.n).min(self.averaged()) {
+                self.measure(ctx, [0; 3]);
+            }
             self.n = n;
-            self.measure(ctx, [0; 3]);
             if self.mode() == SINGLE {
                 self.ctrl1 &= !MODE;
             }
@@ -157,6 +211,7 @@ impl Qmc5883p {
                 if was != v || to == SINGLE {
                     self.began = ctx.now_us;
                     self.n = 0;
+                    self.last.clear();
                 }
             }
             CTRL2 if v & SOFT_RESET != 0 => {

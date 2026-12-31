@@ -20,6 +20,7 @@ const V = (...a) => new THREE.Vector3(...a);
 /** The trays, and the kinds of part that go in each. One with nothing in it is not there. */
 const TRAYS = [
   { name: "Kode", kinds: ["board", "module", "accessory"] },
+  { name: "Objects", kinds: ["object"] },
   { name: "Motors", kinds: ["motor", "mechanical"] },
   { name: "Sensors", kinds: ["sensor"] },
   { name: "Electronics", kinds: ["input", "light", "passive"] },
@@ -83,13 +84,15 @@ const small = () => innerWidth <= 760;
 const still = matchMedia("(prefers-reduced-motion: reduce)");
 
 export class Library {
-  /** @parts as kode-emu gives them; @under is the project's table; @leave is called to go back to the project's table. */
-  constructor(parts, under, leave) {
+  /** @parts as kode-emu gives them, and things.js's; @under is the project's table; @leave is called to go back to the
+   *  project's table, and @onput with one of things.js's that goes to it. */
+  constructor(parts, under, leave, onput) {
     // Those with a model that is the part's own, and not a stand-in for one still to be chosen.
     this.parts = parts.filter((p) => p.model && !p.provisional);
     this.box = document.getElementById("library");
     this.under = under;
     this.leave = leave;
+    this.onput = onput;
     this.pieces = [];
     this.trays = [];
     this.tray = null;
@@ -202,8 +205,8 @@ export class Library {
   }
 
   async piece(about) {
-    const { scene: model } = await loader.loadAsync(`../models/${about.model}`), inner = new THREE.Group(), group = new THREE.Group();
-    model.scale.setScalar(1000);
+    const model = about.make ? about.make() : (await loader.loadAsync(`../models/${about.model}`)).scene, inner = new THREE.Group(), group = new THREE.Group();
+    if (!about.make) model.scale.setScalar(1000);   // things.js draws in mm
     inner.add(model); group.add(inner);
     const box = new THREE.Box3().setFromObject(model), middle = box.getCenter(V()), size = box.getSize(V());
     model.position.sub(middle);   // it turns about its middle
@@ -212,8 +215,8 @@ export class Library {
     inner.quaternion.copy(lies);
     const p = { about, lies, as, model, inner, group, size, middle, to: lies.clone(), rest: V(0, as.y / 2 + 0.3, 0) };
     const servo = about.part === "kode:servo";
-    model.traverse((o) => { if (o.isMesh) { o.castShadow = o.receiveShadow = !servo || SERVO_OUTSIDE.test(o.name); o.userData.piece = p; } });
-    if (servo) this.smoke.add(model); else await finish(model, about.model.replace(".glb", ""));
+    model.traverse((o) => { if (o.isMesh) { o.castShadow = o.receiveShadow = about.make ? !o.shy && !o.material.transparent : !servo || SERVO_OUTSIDE.test(o.name); o.userData.piece = p; } });
+    if (servo) this.smoke.add(model); else if (!about.make) await finish(model, about.model.replace(".glb", ""));
     if (about.part === "kode:dot") this.off(model);
     p.tag = el("button", { onclick: () => this.take(p) }, t(about.name));
     p.tag.onpointerenter = () => this.hover(p); p.tag.onpointerleave = () => this.hover(null);
@@ -389,9 +392,10 @@ export class Library {
       el("header", {}, el("h2", {}, t(a.name)), el("button.shut", { onclick: () => this.drop(), "aria-label": t("Put it back") }, "✕")),
       el("p", {}, t(a.summary)),
       a.shown_only && el("div.aside", {}, t("For now you can only look at it: Kode Emu can't run it in a project yet.")),
+      a.make && el("button.soft.wide.put", { onclick: () => this.onput(a.part) }, t("Put it on the table")),
       play, el("dl", {}, row(t("Size"), `${size} mm`)), ...figures(a), a.note && el("div.aside", {}, t(a.note)),
       ...(a.pins.length ? [el("h3", {}, t("Pins")), el("div.pins", {}, ...[...groups].flatMap(([g, all]) => [g && el("b", {}, title(g)), ...all.map(pin)].filter(Boolean)))] : []),
-      el("h3", {}, t("Its name in a project")), el("div.code", {}, el("span", {}, a.part), copy)].filter(Boolean));
+      ...(a.make ? [] : [el("h3", {}, t("Its name in a project")), el("div.code", {}, el("span", {}, a.part), copy)])].filter(Boolean));
     this.sheet.hidden = false;
     this.sheet.scrollTop = 0;
   }

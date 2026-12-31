@@ -150,9 +150,11 @@ export class Stage {
     } finally { this.warming = false; }
   }
 
-  /** Kode's mat under what stands on @box, of the smallest size it all fits on. */
+  /** Kode's mat under what stands on @box, of the smallest size it all fits on; in place of the one there was. */
   lay(box) {
     const size = sizeFor(box), c = box.getCenter(new THREE.Vector3());
+    if (this.mat) { this.scene.remove(this.mat); this.mat.traverse((o) => { o.geometry?.dispose(); o.material?.map?.dispose(); o.material?.dispose(); }); }
+    this.laid = { ...size, x: c.x, z: c.z };
     this.mat = mat(size, this.renderer.capabilities.getMaxAnisotropy());
     this.mat.position.set(c.x, 0, c.z);
     this.scene.add(this.mat);
@@ -164,7 +166,8 @@ export class Stage {
     // A big one is seen from further, and has shadows to its corners.
     this.controls.maxDistance = Math.max(1300, size.w * 3.5);
     const far = Math.max(300, size.w * 0.65), cam = this.sun.shadow.camera;
-    this.sun.position.multiplyScalar(far / 300).add(new THREE.Vector3(c.x, 0, c.z));
+    this.sunny ??= this.sun.position.clone();
+    this.sun.position.copy(this.sunny).multiplyScalar(far / 300).add(new THREE.Vector3(c.x, 0, c.z));
     this.sun.target.position.set(c.x, 0, c.z);
     this.sun.target.updateMatrixWorld();
     Object.assign(cam, { left: -far, right: far, top: far, bottom: -far, far: far * 3.4 });

@@ -11,8 +11,12 @@
 //! up in [`Dot::take_sends`], and what someone outside sees or hears in
 //! [`Dot::take_outs`]. Whoever carries the bus drains both after each call.
 
-use cosim::{en_drive, gpio_drive, i2c_reply, i2s_in, register, Claim, Message, Payload};
-use kodedot_chips::{Battery, Board, Event, Motion, Move, Power, BTN_BOT, BTN_LEFT, PIN_BUTTON_TOP, PIN_IOEXP_INT};
+use std::collections::BTreeMap;
+
+use cosim::{en_drive, gpio_drive, i2c_reply, i2s_in, pulse_drive, register, Claim, Message, Payload};
+use kodedot_chips::{
+    Battery, Board, Chip, Event, Motion, Move, Power, BTN_BOT, BTN_LEFT, PIN_BUTTON_TOP, PIN_IOEXP_INT,
+};
 
 use crate::audio::{Codec, Levels};
 use crate::nfc::{self, Reading, St25r3916, Tag};
@@ -25,6 +29,8 @@ pub const SDA: u8 = 4;
 pub const SCL: u8 = 5;
 /// The ST25R3916B's IRQ, driven by the reader's model.
 pub const PIN_NFC_IRQ: u8 = 29;
+/// From the C5, which raises it to wake the P4.
+pub const PIN_C5_WAKE: u8 = 2;
 /// The ES8311's I2S data pads (kbsp_pins.h), from the P4's end: DSDIN, the
 /// one the P4 sends on, and ASDOUT, the one it reads.
 pub const PIN_I2S_DOUT: u8 = 38;
@@ -37,6 +43,8 @@ pub const PIN_SCREEN_RESET: u8 = 7;
 pub const USB_PORT: u8 = 1;
 
 /// Back and Left held this long pull the P4's EN low (U12), whatever it runs.
+/// A codec set up a register at a time is taken as set after this long.
+const CODEC_SETTLES_US: u64 = 20_000;
 const RESTART_US: u64 = 1_000_000;
 
 /// What the board does that someone outside it sees or hears.
@@ -80,12 +88,21 @@ pub enum Near {
     Tags(Vec<Tag>),
     /// A phone, which reads whatever the Dot says it is.
     Phone,
+    /// Another device of NFCIP-1's active mode, that says a text: it calls the
+    /// Dot, at 106, 212 or 424 kbit/s (0, 1, 2), or waits for the Dot to.
+    Peer {
+        text: String,
+        starts: bool,
+        rate: u8,
+    },
 }
 
 pub struct Dot {
     board: Board,
     now_ns: u64,
     codec: Codec,
+    /// When the codec's serial port was last written to, until it is seen to.
+    codec_set_us: Option<u64>,
     panel: Panel,
     rfid: Rfid,
     nfc: Nfc,
@@ -93,6 +110,9 @@ pub struct Dot {
     outs: u64,
     /// The pins the caller's own sensors put a voltage on ([`Dot::plug`]).
     analog: Vec<u8>,
+    /// …and what each gives, in mV; with no 3.3 V on J3, none does.
+    gives: BTreeMap<u8, u32>,
+    header_supply: bool,
     /// The distance sensor on J3, by its SCL and SDA.
     tof: Option<((u8, u8), Vl53l1x)>,
     five_volts: bool,
@@ -112,11 +132,14 @@ impl Dot {
             board: Board::new(),
             now_ns: 0,
             codec: Codec::new(),
+            codec_set_us: None,
             panel: Panel::default(),
             rfid: Rfid::default(),
             nfc: Nfc::default(),
             outs: outputs.iter().fold(0, |m, p| m | (1u64 << p)),
             analog: vec![],
+            gives: BTreeMap::new(),
+            header_supply: true,
             tof: None,
             five_volts: true,
             both: None,
@@ -135,7 +158,34 @@ impl Dot {
 
     /// What a sensor of [`Dot::plug`] gives, in mV.
     pub fn set_analog(&mut self, pin: u8, mv: u32) {
-        self.sends.push(cosim::analog_drive(self.now_ns, pin, mv));
+        self.gives.insert(pin, mv);
+        if self.header_supply {
+            self.sends.push(cosim::analog_drive(self.now_ns, pin, mv));
+        }
+    }
+
+    /// 5 V come in by the magnetic connector, or no longer do.
+    pub fn set_magnet(&mut self, on: bool) {
+        self.board.set_magnet(on);
+        self.flush();
+    }
+
+    /// J3's 3.3 V, which feed the sensors of [`Dot::plug`]: without them they
+    /// give nothing, and with them again they start from the beginning.
+    pub fn set_header_supply(&mut self, on: bool) {
+        if std::mem::replace(&mut self.header_supply, on) == on {
+            return;
+        }
+        for pin in &self.analog {
+            // One that has seen nothing yet gives nothing when it is back either.
+            let mv = if on { self.gives.get(pin).copied() } else { Some(0) };
+            self.sends.extend(mv.map(|mv| cosim::analog_drive(self.now_ns, *pin, mv)));
+        }
+        if let Some((_, t)) = &mut self.tof {
+            let sees = t.sees;
+            *t = Vl53l1x::default();
+            t.sees = sees;
+        }
     }
 
     /// What the distance sensor has in front, in mm.
@@ -148,14 +198,21 @@ impl Dot {
     /// What the board claims when it registers.
     pub fn claims(&mut self) -> Vec<Claim> {
         let mut claims = vec![Claim::Gpio {
-            drive: (1 << PIN_IOEXP_INT) | (1 << PIN_BUTTON_TOP) | (1 << PIN_NFC_IRQ) | (1 << rfid::PIN_FIELD),
+            // The NFC reader's MISO too: in its transparent mode it is what
+            // the antenna hears, and MOSI, below, its field.
+            drive: (1 << PIN_IOEXP_INT)
+                | (1 << PIN_C5_WAKE)
+                | (1 << PIN_BUTTON_TOP)
+                | (1 << PIN_NFC_IRQ)
+                | (1 << rfid::PIN_FIELD)
+                | (1 << nfc::PIN_MISO),
             // The NFC reader's chip select: where each of its accesses begins and
             // ends; and the screen's reset.
             watch: (1 << nfc::PIN_CS) | (1 << PIN_SCREEN_RESET),
             // In runs: a motor's PWM is 40 000 of them a second.
             // And so the 125 kHz front end's: its carrier, and what loads its
             // antenna when the Dot is a card.
-            edge: self.outs | (1 << rfid::PIN_CARRIER) | (1 << rfid::PIN_PULL),
+            edge: self.outs | (1 << rfid::PIN_CARRIER) | (1 << rfid::PIN_PULL) | (1 << nfc::PIN_MOSI),
             pwm: self.outs,
         }];
         // The NFC reader on its SPI, its chip select a GPIO the driver drives.
@@ -180,6 +237,7 @@ impl Dot {
         let claims = self.claims();
         self.sends.push(register(name, &claims));
         self.sends.push(gpio_drive(0, PIN_NFC_IRQ, false));
+        self.sends.push(gpio_drive(0, PIN_C5_WAKE, false));
         self.sends.push(gpio_drive(0, PIN_BUTTON_TOP, true));
         self.sends.push(gpio_drive(0, rfid::PIN_FIELD, true));
         self.seen.push(Out::FiveVolts(self.five_volts));
@@ -220,6 +278,16 @@ impl Dot {
         }
     }
 
+    /// Whether the P4 can be handed what the panel answers to its reads.
+    pub fn panel_answers(&mut self, yes: bool) {
+        self.panel.answers = yes;
+    }
+
+    /// Four bytes of it.
+    pub fn panel_word(&mut self, command: u8, first: bool) -> u32 {
+        self.panel.read_word(command, first)
+    }
+
     fn set_screen_reset(&mut self, held: bool) {
         self.board.set_screen_reset(held);
         self.panel.set_reset(held, self.board.now_us());
@@ -239,11 +307,20 @@ impl Dot {
         self.nfc.advance(now, before);
         match m.payload {
             Payload::I2c(t) if t.addr == tof::ADDR && self.tof.is_some() => {
-                let read = self.tof.as_mut().map(|(_, s)| s.i2c(before + now, &t.write, t.read_len, t.continues));
+                let on = self.header_supply;
+                let read = self
+                    .tof
+                    .as_mut()
+                    .filter(|_| on)
+                    .map(|(_, s)| s.i2c(before + now, &t.write, t.read_len, t.continues));
                 self.sends.push(i2c_reply(t.id, read.as_deref()));
             }
             Payload::I2c(t) => {
-                let answer = self.board.i2c(t.addr, &t.write, t.read_len, t.continues);
+                // The codec's clocks and its serial port.
+                if t.addr == self.board.es8311.addr() && t.write.len() > 1 && t.write[0] <= 0x0A {
+                    self.codec_set_us = Some(self.board.now_us());
+                }
+                let answer = self.i2c(t.addr, &t.write, t.read_len, t.continues);
                 self.sends.push(i2c_reply(t.id, answer.as_deref()));
             }
             // The board did not reset, nor do its chips; the codec's
@@ -252,7 +329,7 @@ impl Dot {
             // P4's pins: it keeps its picture, and whether it is lit, as
             // kodeOS's restart relies on.
             Payload::ChipReset { pin_levels } => {
-                self.codec.reset(now);
+                self.codec.reset(&mut self.board.es8311, now);
                 self.panel.link_reset();
                 self.set_screen_reset(pin_levels >> PIN_SCREEN_RESET & 1 == 0);
                 self.rfid.reset(now);
@@ -264,6 +341,9 @@ impl Dot {
             Payload::Level { pin: nfc::PIN_CS, level } => {
                 self.nfc.chip.select(!level);
                 self.nfc.touched = true;
+            }
+            Payload::GpioEdges { pin: nfc::PIN_MOSI, first_level, widths_ns } => {
+                self.nfc.mosi(now, first_level, &widths_ns);
             }
             Payload::Spi(r) => {
                 let mut answer = self.nfc.chip.transfer(&r.tx);
@@ -304,6 +384,11 @@ impl Dot {
             _ => {}
         }
         self.flush();
+        if self.codec_set_us.is_some_and(|at| self.board.now_us() > at + CODEC_SETTLES_US) {
+            self.codec_set_us = None;
+            self.codec.set_up();
+        }
+        self.codec.set_supply(self.board.sys_v());
         // Every message moves emulated time on: the receiver is kept fed,
         // and so is the 125 kHz envelope.
         if let Some(pcm) = self.codec.supply(&mut self.board.es8311, now) {
@@ -321,14 +406,37 @@ impl Dot {
 
     /// Sound goes through the codec, out or in: what is odd in how it is set.
     fn odd_sound(&mut self, out: bool) {
-        if let Some(what) = self.board.es8311.odd(self.now_ns / 1000, out) {
+        let es = &mut self.board.es8311;
+        if let Some(what) = es.odd(self.now_ns / 1000, out).or_else(|| self.codec.odd(es)) {
             self.seen.push(Out::Chip(Event::Odd { chip: "ES8311", what }));
         }
+    }
+
+    /// Whether the P4's side of the codec's wires has to be read again, for
+    /// [`Dot::set_wires`]: asked once each time.
+    pub fn asks_wires(&mut self) -> bool {
+        self.codec.asks()
+    }
+
+    /// The P4's side of the codec's wires, as its registers have it now.
+    pub fn set_wires(&mut self, wires: Option<crate::wires::Wires>) {
+        self.codec.wired(&mut self.board.es8311, wires);
     }
 
     /// The speaker's amplifier, which the C5 turns on and off.
     pub fn set_amp(&mut self, on: bool) {
         self.codec.set_amp(on, self.now_ns);
+    }
+
+    /// A transfer with one of the board's chips, by whoever has its bus: what
+    /// was read, or None when nobody answers.
+    pub fn i2c(&mut self, addr: u8, write: &[u8], read: usize, more: bool) -> Option<Vec<u8>> {
+        self.board.i2c(addr, write, read, more)
+    }
+
+    /// The C5's line to wake the P4.
+    pub fn set_c5_wake(&mut self, high: bool) {
+        self.sends.push(gpio_drive(self.now_ns, PIN_C5_WAKE, high));
     }
 
     // ---- From outside the bus: the page's buttons, finger, battery, motion ----
@@ -346,8 +454,8 @@ impl Dot {
         self.flush();
     }
 
-    pub fn set_touch(&mut self, pressed: bool, x: u16, y: u16) {
-        self.board.set_touch(pressed, x, y);
+    pub fn set_fingers(&mut self, first: Option<(u16, u16)>, second: Option<(u16, u16)>) {
+        self.board.set_fingers(first, second);
         self.flush();
     }
 
@@ -379,20 +487,32 @@ impl Dot {
 
     /// What is held to the NFC antenna.
     pub fn set_nfc(&mut self, near: Near) {
-        let (tags, phone) = match near {
-            Near::Nothing => (vec![], false),
-            Near::Tags(tags) => (tags, false),
-            Near::Phone => (vec![], true),
-        };
+        let phone = matches!(near, Near::Phone);
+        let peer =
+            if let Near::Peer { text, starts, rate } = &near { Some((text.clone(), *starts, *rate)) } else { None };
+        let tags = if let Near::Tags(tags) = near { tags } else { vec![] };
         self.nfc.said = tags.iter().map(Tag::says).collect();
         self.nfc.chip.set_tags(tags);
-        self.nfc.chip.set_phone(phone);
+        match peer {
+            Some((text, starts, rate)) => self.nfc.chip.set_peer(&text, starts, rate),
+            None => self.nfc.chip.set_phone(phone),
+        }
         self.nfc.touched = true;
     }
 
     /// What is held to the 125 kHz antenna.
     pub fn set_rfid(&mut self, front: Front) {
         self.rfid.put(self.now_ns, front);
+    }
+
+    /// What the P4 plays by itself on the pin that loads that antenna.
+    pub fn play_rfid(&mut self, played: Option<rfid::Played>) {
+        self.rfid.play(self.now_ns, played);
+    }
+
+    /// Is a 125 kHz reader held to it?
+    pub fn rfid_is_read(&self) -> bool {
+        self.rfid.is_read()
     }
 
     /// What a microphone outside heard: mono i16 samples at the rate of
@@ -406,7 +526,7 @@ impl Dot {
         use crate::page::Input;
         match input {
             Input::Buttons(m) => self.set_buttons(m),
-            Input::Touch { pressed, x, y } => self.set_touch(pressed, x, y),
+            Input::Touch { pressed, x, y, second } => self.set_fingers(pressed.then_some((x, y)), second),
             Input::Battery(b) => self.set_battery(b),
             Input::Motion(m) => self.set_motion(m),
             Input::Move(m) => self.make(m),
@@ -464,8 +584,32 @@ impl Nfc {
         self.chip.advance(before + now);
     }
 
+    /// MOSI in the transparent mode: from @now on, so long at each level.
+    fn mosi(&mut self, now: u64, first: bool, widths_ns: &[u32]) {
+        let (mut t, mut level) = (self.before + now, first);
+        self.chip.mosi(t, level);
+        for w in widths_ns {
+            t += u64::from(*w);
+            level = !level;
+            self.chip.mosi(t, level);
+        }
+        self.touched = true;
+    }
+
+    /// What MISO does in the transparent mode, as waveforms: one that gets to
+    /// the P4 late starts late, and its cycles keep their length.
+    fn miso_plays(&mut self, sends: &mut Vec<Vec<u8>>) {
+        let edges = self.chip.take_miso();
+        for run in edges.chunks(400) {
+            let (from, first) = run[0];
+            let widths: Vec<u32> = run.windows(2).map(|w| (w[1].0 - w[0].0).try_into().unwrap_or(u32::MAX)).collect();
+            sends.push(pulse_drive(from.saturating_sub(self.before), nfc::PIN_MISO, first, &widths));
+        }
+    }
+
     fn tick(&mut self, now: u64, sends: &mut Vec<Vec<u8>>, seen: &mut Vec<Out>) {
         let (before, now) = (self.before, self.before + now);
+        self.miso_plays(sends);
         let mut put_right = false;
         self.wrong.retain(|t| {
             put_right |= *t <= now;
@@ -545,6 +689,33 @@ mod tests {
         assert!(d.take_sends().contains(&i2c_reply(7, expected.as_deref())));
         d.handle(msg(6, Payload::ChipReset { pin_levels: 0 }));
         assert!(d.take_outs().contains(&Out::Reset));
+    }
+
+    #[test]
+    fn j3_s_sensors_go_with_its_3_3_v() {
+        let mut d = Dot::new(&[]);
+        d.plug(&[16], Some((8, 9)));
+        d.set_analog(16, 1200);
+        let id = |d: &mut Dot| {
+            let ask = cosim::I2cRequest {
+                id: 7,
+                bus: 0,
+                addr: tof::ADDR,
+                write: vec![1, 0x0F],
+                read_len: 2,
+                continues: false,
+            };
+            d.handle(msg(5, Payload::I2c(ask)));
+            d.take_sends()
+        };
+        let there = id(&mut d);
+        d.set_header_supply(false);
+        d.set_analog(16, 900);
+        assert_eq!(d.take_sends(), [cosim::analog_drive(5, 16, 0)]);
+        assert_eq!(id(&mut d), [i2c_reply(7, None)]);
+        d.set_header_supply(true);
+        assert_eq!(d.take_sends(), [cosim::analog_drive(5, 16, 900)], "what it sees now");
+        assert!(there.contains(&id(&mut d)[0]), "and the laser answers as at first");
     }
 
     #[test]

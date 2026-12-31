@@ -7,13 +7,15 @@
 //! a wave of its own that follows the motor (CONT); and it brakes the motor
 //! afterwards if it is told to. It also measures the motor's resonance and
 //! resistance and its own supply. A full scale sample at a gain of 1 (128) is
-//! the whole supply, and nothing gets over that: more is cut flat.
+//! the whole supply, and nothing gets over that: more is cut flat. A real Kode Dot
+//! does so too, with the correction for the supply and without it (tools/haptic_bench).
 //!
 //! What comes out, every [`WINDOW_S`] while it plays or the motor rings, is
 //! the voltage on the motor, its current and how much it vibrates.
 //!
-//! On the board its TRIG pins and INTN go nowhere, and RSTN is tied to the supply, so the trigger and PWM modes are only
-//! registers here, and a restart of the Kode Dot does not stop it. Its supply
+//! Its pins are [`Aw86233::trig`], [`Aw86233::pwm`] and [`Aw86233::intn`]. On the Kode Dot none is
+//! wired, so nothing calls them but the tests, and they are there for a board that does. RSTN is tied
+//! to the supply, so a restart of the Kode Dot does not stop it. Its supply
 //! is the cell's voltage, so it is never under 2.7 V; nor is there a short or
 //! too much heat to tell.
 //!
@@ -31,6 +33,15 @@
 //! - An edge of CONT's wave is a quarter of a wave of EDGE_FRE.
 //! - TRACK_MARGIN and WAIT_NUM change nothing.
 //! - How hard it brakes: in proportion to the vibration left, BRK_GAIN and D2S_GAIN.
+//!   How much was measured on a real Kode Dot, at the one pair of gains kode-sdk uses.
+//! - GLB_STATE is 12 while it brakes: the sheet says 11, and the real chip reads 12.
+//! - A trigger by level plays its wave again and again while it lasts, and ends with a wave,
+//!   or at once with TRGx_STOP. STANDBY keeps the pins from playing too.
+//! - With the same priority, TRIG1 goes before TRIG2, TRIG3 and GO, as in the defaults, and
+//!   one starts again what it was itself playing.
+//! - PWM for an LRA is a wave that follows the motor, as big as the duty is over one half, and
+//!   against the motor under it (Figures 11 and 23); for an ERM, that same voltage held. PWMCFG's
+//!   protections cut what is held, so only the ERM's. GLB_STATE has no code for it: TRIG's.
 //! - The motor's voltage back is not taken off its current, which is the most it can be.
 
 use std::collections::VecDeque;
@@ -41,6 +52,7 @@ use crate::{Chip, Ctx, Event};
 const RSTCFG: usize = 0x00;
 const SYSST: usize = 0x01;
 const SYSINT: usize = 0x02;
+const SYSINTM: usize = 0x03;
 const SYSST2: usize = 0x04;
 const PLAYCFG2: usize = 0x07;
 const PLAYCFG3: usize = 0x08;
@@ -63,11 +75,17 @@ const FIFO_AEL: usize = 0x2F;
 const FIFO_AFL: usize = 0x30;
 const RTPCFG6: usize = 0x31;
 const RTPDATA: usize = 0x32;
+const TRGCFG1: usize = 0x33;
+const TRGCFG7: usize = 0x39;
+const GLBCFG4: usize = 0x3E;
 const GLBRD5: usize = 0x3F;
 const RAMADDR: usize = 0x40;
 const RAMDATA: usize = 0x42;
+const TRG_GAIN: usize = 0x43;
 const SYSCTRL1: usize = 0x45;
 const SYSCTRL2: usize = 0x46;
+const PWMCFG1: usize = 0x4A;
+const PWMCFG3: usize = 0x4C;
 const VBATCTRL: usize = 0x4E;
 const DETCFG1: usize = 0x4F;
 const DETCFG2: usize = 0x50;
@@ -79,11 +97,11 @@ const CHIPID_L: usize = 0x69;
 /// What a reset leaves, where it is not 0.
 #[rustfmt::skip]
 const DEFAULTS: [(usize, u8); 39] = [
-    (0x03, 0x3F), (SYSST2, 0x09), (PLAYCFG2, 0x80), (PLAYCFG3, 0x04), (WAVCFG1, 0x01), (CONTCFG1, 0x1E),
+    (SYSINTM, 0x3F), (SYSST2, 0x09), (PLAYCFG2, 0x80), (PLAYCFG3, 0x04), (WAVCFG1, 0x01), (CONTCFG1, 0x1E),
     (F_PRE, 0x8D), (DRV_WIDTH, 0x6A), (0x1A, 0x06), (BRK_GAIN, 0x08), (DRV1_LVL, 0xFF), (0x1D, 0xD0),
     (DRV1_TIME, 0x04), (0x1F, 0x06), (BRK_TIME, 0x08), (0x21, 0x11), (BASE_ADDR, 0x38), (FIFO_HIGH, 0x26),
-    (0x33, 0x01), (0x34, 0x01), (0x35, 0x01), (0x36, 0x01), (0x37, 0x01), (0x38, 0x01), (0x39, 0x09), (0x3A, 0x08),
-    (0x3C, 0x08), (0x3E, 0x1B), (0x43, 0x80), (SYSCTRL1, 0x73), (0x4A, 0xA0), (0x4B, 0x28), (0x4C, 0xBF), (0x4D, 0x32),
+    (TRGCFG1, 0x01), (0x34, 0x01), (0x35, 0x01), (0x36, 0x01), (0x37, 0x01), (0x38, 0x01), (TRGCFG7, 0x09), (0x3A, 0x08),
+    (0x3C, 0x08), (GLBCFG4, 0x1B), (TRG_GAIN, 0x80), (SYSCTRL1, 0x73), (PWMCFG1, 0xA0), (0x4B, 0x28), (PWMCFG3, 0xBF), (0x4D, 0x32),
     (DETCFG1, 0x24), (DETCFG2, 0x04), (CHIPID_H, 0x23), (CHIPID_L, 0x30), (0x72, 0x13),
 ];
 
@@ -106,6 +124,8 @@ const BRIDGE_OHM: f64 = 0.63;
 
 /// How often what it does is told: five turns of the motor.
 const WINDOW_S: f64 = 5.0 / F0_HZ;
+/// How often the accelerometer hears of it while something drives it, in microseconds.
+const SHAKE_US: f64 = 250.0;
 /// Under this it is still.
 const STILL_G: f64 = 0.01;
 
@@ -114,7 +134,8 @@ const NOT_ON: &str = "samples were written to register 0x32 while it was not pla
 const FULL: &str = "more samples were written than its FIFO has room for, and some are lost: look at FF_AFS (register 0x01, bit 3) before each burst";
 const LOCKED: &str = "its memory or its measurements were used without EN_RAMINIT (register 0x45, bit 2): set it first";
 const NO_WAVE: &str = "a wave was asked for that is not in its memory";
-const STEADY: &str = "it holds the motor with a steady voltage: that only heats it, by its data sheet, since it moves with a wave of 235 Hz";
+const TOO_SLOW: &str = "a PWM signal out of 24 to 250 kHz is on its PWM/TRIG1 pin, and is not played";
+const STEADY: &str = "it holds the motor with a steady voltage: that only heats it, by its data sheet, since it moves with a wave at its pitch, some 240 Hz";
 
 /// Where a wave of the memory is.
 #[derive(Clone, Copy)]
@@ -142,6 +163,19 @@ enum Play {
         halves: u32,
         t: f64,
         sign: f64,
+    },
+    /// The pin that plays it (0 to 2), the wave's next sample and where it begins and ends.
+    Trig {
+        pin: usize,
+        at: usize,
+        start: usize,
+        end: usize,
+    },
+    /// The steps of this half wave, its sign, and for how long it has held a voltage up.
+    Pwm {
+        t: f64,
+        sign: f64,
+        held: f64,
     },
     Brake {
         halves: u32,
@@ -190,8 +224,13 @@ pub struct Aw86233 {
     /// For how long it has driven since GO, in seconds.
     played: f64,
     shown: bool,
+    /// When the accelerometer last heard of it.
+    shaken: f64,
     /// When a measurement ends.
     detects: Option<u64>,
+    /// The levels on TRIG1 to 3, and the duty of the PWM on the first.
+    pins: [bool; 3],
+    duty: f64,
     said: Vec<&'static str>,
 }
 
@@ -209,7 +248,10 @@ impl Default for Aw86233 {
             window: Window::default(),
             played: 0.0,
             shown: false,
+            shaken: 0.0,
             detects: None,
+            pins: [false; 3],
+            duty: 0.0,
             said: vec![],
         };
         c.registers();
@@ -243,7 +285,7 @@ impl Aw86233 {
             0 => vdd,
             _ => VBAT_REF[(self.reg[DETCFG1] >> 4) as usize & 7],
         };
-        (full * part).clamp(-vdd, vdd)
+        (full * part.clamp(-1.0, 1.0)).clamp(-vdd, vdd)
     }
 
     fn sample(&self, ctx: &Ctx, byte: u8) -> f64 {
@@ -285,7 +327,8 @@ impl Aw86233 {
             Play::Cont { .. } => 6,
             Play::Ram { .. } => 7,
             Play::Rtp { .. } => 8,
-            Play::Brake { .. } => 11,
+            Play::Trig { .. } | Play::Pwm { .. } => 9,
+            Play::Brake { .. } => 12,
         }
     }
 
@@ -300,12 +343,19 @@ impl Aw86233 {
         if self.reg[SYSCTRL2] & STANDBY != 0 {
             return self.odd(ctx, PARKED);
         }
+        if !self.goes_first(3) {
+            return;
+        }
         self.play = match self.reg[PLAYCFG3] & 3 {
             0 => Play::Ram { slot: 0, times: 0, rounds: 0, piece: None },
             1 => Play::Rtp { begun: false, half: None },
             2 => Play::Cont { halves: 0, t: 0.0, sign: 1.0 },
             _ => return,
         };
+        self.begins(ctx);
+    }
+
+    fn begins(&mut self, ctx: &Ctx) {
         self.fifo.clear();
         self.ending = false;
         self.played = 0.0;
@@ -314,10 +364,85 @@ impl Aw86233 {
         self.at = ctx.now_us as f64 + START_US;
     }
 
+    /// Whether what @who asks for (TRIG1 to 3, or 3 for GO) goes before what is playing.
+    fn goes_first(&self, who: usize) -> bool {
+        let rank = |who: usize| ((self.reg[GLBCFG4] >> (2 * who)) & 3, 3 - who);
+        match self.play {
+            Play::Standby | Play::Brake { .. } => true,
+            Play::Trig { pin, .. } => rank(who) >= rank(pin),
+            Play::Pwm { .. } => rank(who) >= rank(0),
+            _ => rank(who) >= rank(3),
+        }
+    }
+
+    /// TRGCFG7 and 8 for this pin: its polarity, whether it goes by level, its brake, and whether it stops at once.
+    fn trigger(&self, pin: usize) -> (bool, bool, bool, bool) {
+        let bits = self.reg[TRGCFG7 + pin / 2] >> [3, 0, 3][pin];
+        (bits & 4 != 0, bits & 2 != 0, bits & 1 != 0, self.reg[TRGCFG7 + 1] & [4, 2, 1][pin] != 0)
+    }
+
+    fn trig1_mode(&self) -> u8 {
+        self.reg[SYSCTRL1] >> 4 & 7
+    }
+
+    /// The level on TRIG@n, 1 to 3.
+    pub fn trig(&mut self, ctx: &mut Ctx, n: usize, high: bool) {
+        self.tick(ctx);
+        let pin = n - 1;
+        if std::mem::replace(&mut self.pins[pin], high) == high || (pin == 0 && self.trig1_mode() != 3) {
+            return;
+        }
+        let (low, by_level, _, _) = self.trigger(pin);
+        let wave = self.reg[TRGCFG1 + pin + if high { 0 } else { 3 }];
+        if if by_level { high == low } else { wave & 0x80 == 0 } {
+            return; // one that ends, or that nobody asked for
+        }
+        if self.reg[SYSCTRL2] & STANDBY != 0 {
+            return self.odd(ctx, PARKED);
+        }
+        if !self.goes_first(pin) {
+            return;
+        }
+        match self.wave(wave as usize & 0x7F) {
+            Some((at, end)) => {
+                self.play = Play::Trig { pin, at, start: at, end };
+                self.begins(ctx);
+            }
+            None => self.odd(ctx, NO_WAVE),
+        }
+    }
+
+    /// A PWM signal on PWM/TRIG1, of this duty (0 to 1): 0 is the pin at rest.
+    pub fn pwm(&mut self, ctx: &mut Ctx, hz: f64, duty: f64) {
+        self.tick(ctx);
+        if self.trig1_mode() > 1 {
+            return;
+        }
+        if duty > 0.0 && !(24_000.0..=250_000.0).contains(&hz) {
+            return self.odd(ctx, TOO_SLOW);
+        }
+        self.duty = duty.clamp(0.0, 1.0);
+        if self.duty > 0.0 && !matches!(self.play, Play::Pwm { .. }) {
+            if self.reg[SYSCTRL2] & STANDBY != 0 {
+                return self.odd(ctx, PARKED);
+            }
+            if self.goes_first(0) {
+                self.play = Play::Pwm { t: 0.0, sign: 1.0, held: 0.0 };
+                self.begins(ctx);
+            }
+        }
+    }
+
+    /// Its INTN pin, which it pulls low while SYSINT has something that SYSINTM lets out.
+    pub fn intn(&self) -> bool {
+        self.reg[SYSCTRL1] & 1 == 0 || (self.reg[SYSINT] & !self.reg[SYSINTM] & 0x3F) == 0
+    }
+
     fn stop(&mut self, ctx: &mut Ctx) {
         match self.play {
             Play::Standby => {}
             Play::Ram { .. } if self.reg[PLAYCFG3] & 0x08 == 0 => self.ending = true,
+            Play::Trig { pin, .. } if !self.trigger(pin).3 => self.ending = true,
             Play::Brake { .. } => self.rest(ctx),
             _ => self.finish(ctx),
         }
@@ -330,8 +455,13 @@ impl Aw86233 {
         if finds && self.reg[PLAYCFG3] & BRK_EN != 0 && self.motor.g() > STILL_G {
             self.found(DET_F0);
         }
+        let its_own = match self.play {
+            Play::Trig { pin, .. } => self.trigger(pin).2,
+            Play::Pwm { .. } => false, // its duty is what brakes
+            _ => true,
+        };
         self.fifo.clear();
-        if self.reg[PLAYCFG3] & BRK_EN != 0 && self.reg[BRK_TIME] > 0 && !finds {
+        if its_own && self.reg[PLAYCFG3] & BRK_EN != 0 && self.reg[BRK_TIME] > 0 && !finds {
             self.play = Play::Brake { halves: 0, t: 0.0, volts: self.brakes(ctx) };
         } else {
             self.rest(ctx);
@@ -358,8 +488,16 @@ impl Aw86233 {
 
     /// The voltage of the next half wave of the brake.
     fn brakes(&self, ctx: &Ctx) -> f64 {
-        let back = 0.1 * self.motor.g() * (self.reg[BRK_GAIN] & 15) as f64 * self.d2s_gain();
+        let back = 0.041 * self.motor.g() * (self.reg[BRK_GAIN] & 15) as f64 * self.d2s_gain();
         -self.motor.bemf().signum() * back.min(Self::vdd(ctx))
+    }
+
+    /// Where wave @n of its memory begins and ends.
+    fn wave(&self, n: usize) -> Option<(usize, usize)> {
+        let head = self.base() + 1 + n.checked_sub(1)? * 4;
+        let v = self.ram.get(head..head + 4)?;
+        let (at, end) = ((v[0] as usize) << 8 | v[1] as usize, (v[2] as usize) << 8 | v[3] as usize);
+        (at <= end && end < RAM_BYTES && at > 0).then_some((at, end))
     }
 
     /// The next piece of the sequence: None at its end.
@@ -395,13 +533,7 @@ impl Aw86233 {
                     return Some(Piece::Wait(n as u32 * unit));
                 }
             } else {
-                let head = self.base() + 1 + (n - 1) * 4;
-                let word = |i: usize| match self.ram.get(head + i..head + i + 2) {
-                    Some(v) => (v[0] as usize) << 8 | v[1] as usize,
-                    None => usize::MAX,
-                };
-                let (at, end) = (word(0), word(2));
-                if at <= end && end < RAM_BYTES && at > 0 {
+                if let Some((at, end)) = self.wave(n) {
                     return Some(Piece::Wave { at, end });
                 }
                 self.odd(ctx, NO_WAVE);
@@ -435,6 +567,22 @@ impl Aw86233 {
                     }
                 }
             },
+            Play::Trig { pin, at, start, end } => {
+                let (low, by_level, _, at_once) = self.trigger(*pin);
+                let lasts = by_level && self.pins[*pin] != low;
+                if *at > *end && lasts && !self.ending {
+                    *at = *start;
+                }
+                if *at > *end || (by_level && !lasts && at_once) {
+                    Out::Over
+                } else {
+                    *at += 1;
+                    Out::Volts(
+                        self.volts(ctx, self.ram[*at - 1] as i8 as f64 / 128.0 * self.reg[TRG_GAIN] as f64 / 128.0),
+                    )
+                }
+            }
+            Play::Pwm { t, sign, held } => self.pulsed(ctx, t, sign, held),
             Play::Cont { halves, t, sign } => self.cont(ctx, halves, t, sign),
             Play::Brake { halves, t, volts } => {
                 // Its half wave ends when the mass turns, which it looks at once the drive is off.
@@ -520,6 +668,31 @@ impl Aw86233 {
         Out::Volts(*sign * self.volts(ctx, shape * level as f64 / 128.0))
     }
 
+    fn pulsed(&self, ctx: &Ctx, t: &mut f64, sign: &mut f64, held: &mut f64) -> Out {
+        if self.duty == 0.0 {
+            return Out::Over;
+        }
+        let part = 0.99 * (2.0 * self.duty - 1.0);
+        if self.trig1_mode() == 1 {
+            *held += 1.0;
+            // The most its input and its output may be held, each if it is on, in thirds of a millisecond.
+            let cut = |r: usize, over: bool, thirds: u8| {
+                self.reg[r] & 0x80 != 0 && over && *held > thirds as f64 / 3000.0 * CLOCK_HZ
+            };
+            let level = (self.reg[PWMCFG3] & 0x7F) as f64 / 127.0;
+            let input = cut(PWMCFG3, part.abs() > level, self.reg[PWMCFG3 + 1]);
+            let output = cut(PWMCFG1, part.abs() > 0.98, self.reg[PWMCFG1] & 0x7F);
+            return Out::Volts(if input || output { 0.0 } else { self.volts(ctx, part) });
+        }
+        let half = self.reg[F_PRE].max(1) as f64;
+        if *t >= half * 1.5 || (*t > half / 2.0 && self.motor.bemf() * *sign <= 0.0) {
+            (*t, *sign) = (0.0, -*sign);
+        }
+        *t += 1.0;
+        let shape = (std::f64::consts::PI * *t * F0_HZ * 2.0 / CLOCK_HZ).min(std::f64::consts::PI).sin();
+        Out::Volts(*sign * self.volts(ctx, part * shape))
+    }
+
     /// All that has happened up to now.
     fn advance(&mut self, ctx: &mut Ctx) {
         let now = ctx.now_us as f64;
@@ -533,7 +706,7 @@ impl Aw86233 {
             }
             let hz = match self.play {
                 Play::Rtp { .. } if !self.auto_sine() => self.wave_hz(),
-                Play::Ram { .. } => self.wave_hz(),
+                Play::Ram { .. } | Play::Trig { .. } => self.wave_hz(),
                 _ => CLOCK_HZ,
             } * self.clock();
             if self.step.dt() != 1.0 / hz {
@@ -551,6 +724,9 @@ impl Aw86233 {
                     w.driven += dt;
                     w.volts += v * dt;
                     w.square += v * v * dt;
+                    if self.at >= self.shaken + SHAKE_US {
+                        self.shakes(ctx);
+                    }
                     self.lasts(ctx, dt);
                 }
                 Out::Waits => {
@@ -578,6 +754,12 @@ impl Aw86233 {
         self.at = now;
     }
 
+    /// Tell the accelerometer how it goes.
+    fn shakes(&mut self, ctx: &mut Ctx) {
+        self.shaken = self.at;
+        ctx.shakes.push((self.at as u64, self.motor.shake()));
+    }
+
     fn lasts(&mut self, ctx: &mut Ctx, dt: f64) {
         let w = &mut self.window;
         w.s += dt;
@@ -602,6 +784,9 @@ impl Aw86233 {
         if w.driven == 0.0 && self.motor.g() < STILL_G {
             self.motor.still();
             g = 0.0;
+        }
+        if self.shown || w.driven > 0.0 {
+            self.shakes(ctx);
         }
         let on = w.driven > 0.0 || g > 0.0;
         if on || self.shown {

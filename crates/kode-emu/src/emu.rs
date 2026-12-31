@@ -25,6 +25,8 @@ use tokio::process::Command;
 use tokio::sync::{mpsc, watch};
 
 use crate::chips;
+use crate::ir::Line;
+use crate::p4::P4;
 
 /// The esp-emu kode-emu runs: the first with MIPI-DSI, SDMMC and a C5 as
 /// the ESP-Hosted slave. Kept in
@@ -211,6 +213,8 @@ pub fn net_arg(forwards: &[(u16, u16)], restrict: bool) -> String {
 /// What to run, and how.
 #[derive(Clone, Debug)]
 pub struct Launch {
+    /// The parts that talk through a serial port ([`crate::parts::serial`]).
+    pub serial: Vec<(u8, u8)>,
     pub firmware: PathBuf,
     /// The app's ELF, for esp-emu's symbols; an image from elsewhere (a
     /// factory flash) may come without one.
@@ -250,12 +254,15 @@ pub struct Measured {
 /// What the page changes on the board itself, for its chips.
 #[derive(Clone, Debug)]
 pub enum Input {
+    /// 5 V come in by the magnetic connector, or no longer do.
+    Magnet(bool),
     /// BTN_* bits.
     Buttons(u8),
     Touch {
         pressed: bool,
         x: u16,
         y: u16,
+        second: Option<(u16, u16)>,
     },
     Battery(Battery),
     /// What the Mac's microphone heard: mono i16 LE at the receiver's rate.
@@ -291,6 +298,14 @@ pub struct Emu {
     c5: Option<C5>,
     /// The infrared in front of the C5, once attached to it.
     ir: Arc<OnceLock<crate::ir::Ir>>,
+    /// The P4's registers and memory: held, so that nobody else has them.
+    chip: Option<crate::registers::Chip>,
+    uarts: Mutex<Option<crate::uarts::Uarts>>,
+    touch: Option<crate::touch_pads::Touch>,
+    /// The C5's other pins, once attached.
+    pins: Arc<OnceLock<crate::c5pins::Pins>>,
+    /// Held for as long as the P4 runs.
+    _freed_i2c: Option<crate::freed_i2c::Freed>,
     /// The phone on the C5's Bluetooth, if Bumble is there.
     phone: Option<crate::ble::Phone>,
 }
@@ -301,8 +316,8 @@ struct C5 {
     exit: watch::Receiver<Option<i32>>,
     /// Its `--cosim-tcp`: the infrared's pins.
     cosim: String,
-    /// Its `--gdb`, where its registers are read.
-    registers: std::net::SocketAddr,
+    /// What esp-emu leaves out of it, over its `--gdb`.
+    core: Option<crate::c5core::Core>,
     /// The socket and the run's flash.
     scratch: Vec<PathBuf>,
 }
@@ -323,6 +338,8 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
     let reserve = || TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string());
     let control_socket = reserve()?;
     let cosim_socket = reserve()?;
+    let registers_socket = reserve()?;
+    let registers = registers_socket.local_addr().map_err(|e| e.to_string())?;
     let control = control_socket.local_addr().map_err(|e| e.to_string())?.to_string();
     let cosim = cosim_socket.local_addr().map_err(|e| e.to_string())?.to_string();
     // An esp-emu that is not there says so before the C5 is built for it.
@@ -344,8 +361,8 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
     // The C5 turns the speaker's amplifier on; with no C5, it is on.
     let amp = Arc::new(Mutex::new(c5.is_none()));
     if let Some(c5) = &c5 {
-        let (cosim, registers, ir, tx) = (c5.cosim.clone(), c5.registers, ir.clone(), ev_tx.clone());
-        let (amp, board) = (amp.clone(), clock.clone());
+        let (cosim, core, ir, tx) = (c5.cosim.clone(), c5.core.clone(), ir.clone(), ev_tx.clone());
+        let (amp, board, awaken, header) = (amp.clone(), clock.clone(), clock.clone(), ev_tx.clone());
         tokio::task::spawn_blocking(move || {
             let sink: crate::ir::Sink = Arc::new(move |frame| {
                 let _ = tx.send(chips::Out::Ir(frame));
@@ -358,7 +375,16 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
                 }
             });
             let turned = turn.clone();
-            match crate::ir::Ir::attach(&cosim, registers, sink, Box::new(move |on| turned(on))) {
+            let lines = move |line, high| match line {
+                Line::Amp => turned(high),
+                Line::Header => {
+                    let _ = header.send(chips::Out::HeaderSupply(high));
+                }
+                Line::Wake => {
+                    let _ = awaken.get().map(|b| b.set_c5_wake(high));
+                }
+            };
+            match crate::ir::Ir::attach(&cosim, core, sink, Box::new(lines)) {
                 Ok(i) => drop(ir.set(i)),
                 Err(_) => turn(true), // nobody to say how the amplifier is
             }
@@ -380,6 +406,8 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
     cmd.args(["--psram-size", PSRAM])
         .args(["--control-tcp", &control])
         .args(["--cosim-tcp", &cosim])
+        // Open to the network and for one at a time, as the C5's.
+        .args(["--gdb", &registers.port().to_string()])
         // The computer on the USB-C port is kode-emu's (usblink): esp-emu's
         // own host stays off it, so the device is enumerated once.
         .args(["--usb-host", "cosim"])
@@ -402,7 +430,7 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
     // lines come out in the order they were written.
     cmd.stdin(Stdio::piped()).stdout(out_w).stderr(out_w2).kill_on_drop(true);
     sleep_to_the_microsecond(&mut cmd);
-    drop((control_socket, cosim_socket));
+    drop((control_socket, cosim_socket, registers_socket));
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
@@ -431,13 +459,18 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
         tx
     });
 
+    let (sleep, sleeps) = crate::sleep::Sleep::new();
+    let sleep_heard = sleep.clone();
+    let says = on_line.clone();
     let (drained_tx, mut drained_rx) = watch::channel(false);
     std::thread::spawn(move || {
         let mut r = BufReader::new(out_r);
         let mut raw = Vec::new();
         while matches!(r.read_until(b'\n', &mut raw), Ok(n) if n > 0) {
             let line = String::from_utf8_lossy(&raw).trim_end_matches(['\r', '\n']).to_string();
-            on_line(line);
+            if sleep_heard.heard(&line) {
+                on_line(line);
+            }
             raw.clear();
         }
         let _ = drained_tx.send(true);
@@ -464,7 +497,15 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
         });
     }
 
-    let emu_stub = Emu {
+    let pins = Arc::new(OnceLock::new());
+    if let Some(c5) = c5.as_ref().filter(|c| c.core.is_some()) {
+        let (c5, p4, card, pins) = (c5.cosim.clone(), cosim.clone(), cfg.sd.is_some(), pins.clone());
+        tokio::task::spawn_blocking(move || match crate::c5pins::Pins::attach(&c5, &p4, card) {
+            Ok(p) => drop(pins.set(p)),
+            Err(e) => eprintln!("kode-emu: the C5's pins are loose: {e}"),
+        });
+    }
+    let mut emu_stub = Emu {
         pid,
         cosim: cosim.clone(),
         control: control.clone(),
@@ -474,6 +515,11 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
         stdin: Mutex::new(stdin),
         c5,
         ir,
+        chip: None,
+        uarts: Mutex::new(None),
+        touch: None,
+        pins,
+        _freed_i2c: None,
         phone: phone.map(|(_, p)| p),
     };
     let fail = |emu: Emu, e: String| async move {
@@ -486,12 +532,16 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
     // instruction. The boot before that one is a board with nothing on its
     // bus. The co-simulation socket is what says esp-emu is up: the chips'
     // connect waits for it.
+    let link_tx = ev_tx.clone();
     let sink: chips::Sink = Box::new(move |o| {
         let _ = ev_tx.send(o);
     });
     let (outputs, sensed) = (cfg.outputs.clone(), cfg.sensed.clone());
-    let attach = tokio::task::spawn_blocking(move || chips::Chips::attach(&cosim, sink, &outputs, &sensed));
-    let attached = match tokio::time::timeout(CHIPS_WAIT, attach).await {
+    let attach = tokio::task::spawn_blocking(move || {
+        let chips = chips::Chips::attach(&cosim, sink, &outputs, &sensed)?;
+        Ok::<_, std::io::Error>((chips, crate::pace::hold(&cosim)?))
+    });
+    let (attached, clock) = match tokio::time::timeout(CHIPS_WAIT, attach).await {
         Ok(Ok(Ok(c))) => c,
         Ok(Ok(Err(_))) if exit_rx.borrow().is_some() => {
             let rc = exit_rx.borrow().unwrap_or(-1);
@@ -508,6 +558,30 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
         let _ = emu_stub.clock.set(attached.board());
     }
     let board = attached.board();
+    // The P4's registers, for whoever does what esp-emu does not.
+    let chip = crate::registers::Chip::connect(registers).ok();
+    if let Some(chip) = chip.clone() {
+        let (flash, control) = (cfg.firmware.clone(), control.clone());
+        let read = Box::new(move |len| read_flash(&control, len));
+        let (board, calls) = (board.clone(), sleep.clone());
+        let watched = tokio::task::spawn_blocking(move || {
+            let lp = crate::lp_core::LpCore::new(chip.clone(), board, says, Box::new(move || calls.called()))?;
+            sleeps.watch(chip, &flash, read, lp)
+        })
+        .await;
+        if let Err(e) = watched.map_err(io::Error::other).and_then(|w| w) {
+            return fail(emu_stub, format!("esp-emu's debugger did not answer: {e}")).await;
+        }
+    }
+    let touch = chip.clone().and_then(|chip| crate::touch_pads::Touch::serve(chip).ok());
+    // Without it the panel's reads get zeros, and the app is told.
+    let link = Box::new(move |o| {
+        let _ = link_tx.send(o);
+    });
+    if let Some(p4) = chip.clone().and_then(|chip| P4::serve(chip, board.clone(), link).ok()) {
+        board.set_p4(p4);
+    }
+    let freed = chip.clone().and_then(|chip| crate::freed_i2c::Freed::serve(chip).ok());
     std::thread::spawn(move || {
         let _ = attached.run(); // until esp-emu goes
     });
@@ -521,13 +595,18 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
     if let Err(e) = emu_stub.reset().await {
         return fail(emu_stub, format!("esp-emu did not reset with the chips attached: {e}")).await;
     }
+    clock.go();
     let (in_tx, in_rx) = std::sync::mpsc::channel::<Input>();
     std::thread::spawn(move || {
         for i in in_rx {
             let _ = match i {
                 Input::Buttons(m) => board.set_buttons(m),
-                Input::Touch { pressed, x, y } => board.set_touch(pressed, x, y),
-                Input::Battery(b) => board.set_battery(b),
+                Input::Touch { pressed, x, y, second } => board.set_fingers(pressed.then_some((x, y)), second),
+                Input::Battery(b) => {
+                    sleep.cable(b.usb);
+                    board.set_battery(b)
+                }
+                Input::Magnet(on) => board.set_magnet(on),
                 Input::Mic(pcm) => {
                     board.heard(&pcm);
                     Ok(())
@@ -545,9 +624,28 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
             };
         }
     });
+    (emu_stub.chip, emu_stub.touch, emu_stub._freed_i2c) = (chip, touch, freed);
+    if let Err(e) = emu_stub.set_serial(&cfg.serial) {
+        eprintln!("kode-emu: what talks through a serial port reaches UART0 and UART1 only: {e}");
+    }
     *emu_stub.inputs.lock().unwrap_or_else(PoisonError::into_inner) = Some(in_tx);
     unlaunched.pid = 0;
     Ok((Arc::new(emu_stub), Wiring { chips: ev_rx }))
+}
+
+/// The first @len bytes of the flash, as it now is.
+fn read_flash(control: &str, len: usize) -> io::Result<Vec<u8>> {
+    use std::io::{BufRead, Write};
+    let port = control.rsplit(':').next().unwrap_or_default();
+    let to = std::env::temp_dir().join(format!("kode-emu-flash-{port}.bin"));
+    let mut s = std::net::TcpStream::connect(control)?;
+    s.set_read_timeout(Some(Duration::from_secs(5)))?;
+    writeln!(s, "read-region 0 0x{len:x} {}", to.display())?;
+    let mut said = String::new();
+    std::io::BufReader::new(s).read_line(&mut said)?;
+    let flash = if said.starts_with("ok") { std::fs::read(&to) } else { Err(io::Error::other(said)) };
+    let _ = std::fs::remove_file(&to);
+    flash
 }
 
 /// An esp-emu started but not yet handed over: dropped, it is stopped.
@@ -643,14 +741,15 @@ async fn start_c5(exe: &std::path::Path, cfg: &Launch, ble_port: Option<u16>) ->
     let log2 = log.try_clone().map_err(|e| e.to_string())?;
     let cosim_socket = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
     let cosim = cosim_socket.local_addr().map_err(|e| e.to_string())?.to_string();
-    let registers_socket = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
-    let registers = registers_socket.local_addr().map_err(|e| e.to_string())?;
+    let gdb_socket = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+    let gdb = gdb_socket.local_addr().map_err(|e| e.to_string())?;
     let mut cmd = Command::new(exe);
     cmd.args(["--chip", "esp32c5"]).arg("--firmware").arg(&flash).arg("--elf").arg(&img.elf);
     cmd.args(["--cosim-tcp", &cosim]);
     // esp-emu takes no address for it, and it is open to the network. It serves
     // one at a time, though: kode-emu is on it at once, and stays.
-    cmd.args(["--gdb", &registers.port().to_string()]);
+    // It stands still until then.
+    cmd.args(["--gdb", &gdb.port().to_string(), "--gdb-halt"]);
     cmd.arg("--hosted").arg(format!("bridge:slave:{}", sock.display()));
     cmd.args(["--net", &net_arg(&cfg.forwards, cfg.restrict)]);
     cmd.args(["--wifi-ssid", crate::c5::SSID, "--wifi-password", ""]);
@@ -662,7 +761,7 @@ async fn start_c5(exe: &std::path::Path, cfg: &Launch, ble_port: Option<u16>) ->
         cmd.arg("--save-state");
     }
     cmd.stdin(Stdio::null()).stdout(log).stderr(log2).kill_on_drop(true);
-    drop((cosim_socket, registers_socket));
+    drop((cosim_socket, gdb_socket));
     let mut child = cmd.spawn().map_err(|e| format!("could not start the C5's {}: {e}", exe.display()))?;
     let pid = child.id().unwrap_or(0) as i32;
     LIVE.lock().unwrap_or_else(PoisonError::into_inner).push(pid);
@@ -679,7 +778,7 @@ async fn start_c5(exe: &std::path::Path, cfg: &Launch, ble_port: Option<u16>) ->
     if kept.is_none() {
         scratch.push(run);
     }
-    let c5 = C5 { pid, exit, cosim, registers, scratch };
+    let mut c5 = C5 { pid, exit, cosim, core: None, scratch };
     let deadline = tokio::time::Instant::now() + C5_WAIT;
     while !sock.exists() {
         let exited = *c5.exit.borrow();
@@ -691,7 +790,17 @@ async fn start_c5(exe: &std::path::Path, cfg: &Launch, ble_port: Option<u16>) ->
             c5.stop().await;
             return Err(format!("the C5's esp-emu never opened its SDIO socket: see {}", log_path.display()));
         }
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let (at, elf) = (c5.cosim.clone(), img.elf);
+    let core = tokio::task::spawn_blocking(move || crate::c5core::Core::attach(gdb, &at, &elf)).await;
+    match core.map_err(|e| e.to_string())? {
+        Ok(core) => c5.core = Some(core),
+        // It stands still, and nobody else can let it go.
+        Err(e) => {
+            c5.stop().await;
+            return Err(format!("the C5's esp-emu did not start: {e}; see {}", log_path.display()));
+        }
     }
     Ok(c5)
 }
@@ -754,6 +863,9 @@ impl Emu {
             };
             self.control(&cmd, Duration::from_secs(5)).await?;
         }
+        if let Some(pins) = self.pins.get() {
+            pins.set_card(image.is_some());
+        }
         Ok(())
     }
 
@@ -767,6 +879,34 @@ impl Emu {
 
     /// The emulated time, in ns since the chip's last reset, as the board's
     /// chips last heard it; 0 before they are attached.
+    /// Which of its two USB connectors the P4's USB-OTG is on: the magnetic
+    /// one, unless the app has moved it to the USB-C. None, nobody can tell.
+    /// It stops the chip for a moment.
+    pub fn otg_on(&self) -> Option<crate::usbc::Place> {
+        // LP_SYS.usb_ctrl: sw_hw_usb_phy_sel, and sw_usb_phy_sel, which it rules by.
+        const USB_CTRL: u32 = 0x5011_0100;
+        let [ctrl] = self.chip.as_ref()?.read([USB_CTRL]).ok()?;
+        Some(if ctrl & 3 == 3 { crate::usbc::Place::UsbC } else { crate::usbc::Place::Magnet })
+    }
+
+    /// The pads of J3 that have a finger on them now, by their channels.
+    pub fn fingers(&self, channels: u32) {
+        if let Some(pads) = &self.touch {
+            pads.fingers(channels);
+        }
+    }
+
+    /// The parts that talk through a serial port are these now
+    /// ([`crate::parts::serial`]).
+    pub fn set_serial(&self, parts: &[(u8, u8)]) -> io::Result<()> {
+        let mut uarts = self.uarts.lock().unwrap_or_else(PoisonError::into_inner);
+        *uarts = None;
+        if let Some(chip) = self.chip.as_ref().filter(|_| !parts.is_empty()) {
+            *uarts = Some(crate::uarts::Uarts::serve(&self.cosim, chip.clone(), parts)?);
+        }
+        Ok(())
+    }
+
     /// One of the page's commands to the Bluetooth phone.
     pub fn ble_command(&self, c: &serde_json::Value) -> Result<(), String> {
         match &self.phone {
@@ -865,6 +1005,11 @@ mod tests {
             stdin: Mutex::new(None),
             c5: None,
             ir: Arc::new(OnceLock::new()),
+            chip: None,
+            uarts: Mutex::new(None),
+            touch: None,
+            pins: Arc::new(OnceLock::new()),
+            _freed_i2c: None,
             phone: None,
         }
     }

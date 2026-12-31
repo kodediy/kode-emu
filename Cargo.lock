@@ -306,7 +306,7 @@ checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
 
 [[package]]
 name = "cosim"
-version = "1.0.0-alpha.50"
+version = "1.0.0-alpha.51"
 
 [[package]]
 name = "cpufeatures"
@@ -873,7 +873,7 @@ dependencies = [
 
 [[package]]
 name = "kode-emu"
-version = "1.0.0-alpha.50"
+version = "1.0.0-alpha.51"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -889,10 +889,13 @@ dependencies = [
  "kodedot-chips",
  "kodedot-usb",
  "libc",
+ "minisign-verify",
+ "p4-lp",
  "parry3d-f64",
  "regex",
  "rmcp",
  "roxmltree",
+ "semver",
  "serde",
  "serde_json",
  "sha1 0.11.0",
@@ -904,7 +907,7 @@ dependencies = [
 
 [[package]]
 name = "kode-physics"
-version = "1.0.0-alpha.50"
+version = "1.0.0-alpha.51"
 dependencies = [
  "cc",
  "serde_json",
@@ -912,7 +915,7 @@ dependencies = [
 
 [[package]]
 name = "kodedot-board"
-version = "1.0.0-alpha.50"
+version = "1.0.0-alpha.51"
 dependencies = [
  "cosim",
  "kodedot-chips",
@@ -921,11 +924,11 @@ dependencies = [
 
 [[package]]
 name = "kodedot-chips"
-version = "1.0.0-alpha.50"
+version = "1.0.0-alpha.51"
 
 [[package]]
 name = "kodedot-usb"
-version = "1.0.0-alpha.50"
+version = "1.0.0-alpha.51"
 dependencies = [
  "base64 0.23.1",
  "cosim",
@@ -936,7 +939,7 @@ dependencies = [
 
 [[package]]
 name = "kodedot-web"
-version = "1.0.0-alpha.50"
+version = "1.0.0-alpha.51"
 dependencies = [
  "cosim",
  "kodedot-board",
@@ -990,6 +993,12 @@ dependencies = [
  "mime",
  "unicase",
 ]
+
+[[package]]
+name = "minisign-verify"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "22f9645cb765ea72b8111f36c522475d2daa0d22c957a9826437e97534bc4e9e"
 
 [[package]]
 name = "miniz_oxide"
@@ -1062,6 +1071,10 @@ checksum = "7f59006ce1e204c30956638535b74d317bca99477b9356dfaec54c37f6f600ab"
 dependencies = [
  "num-traits",
 ]
+
+[[package]]
+name = "p4-lp"
+version = "1.0.0-alpha.51"
 
 [[package]]
 name = "parry3d-f64"
@@ -1340,6 +1353,16 @@ dependencies = [
  "quote",
  "serde_derive_internals",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "semver"
+version = "1.0.28"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
+dependencies = [
+ "serde",
+ "serde_core",
 ]
 
 [[package]]

@@ -546,10 +546,12 @@ async fn cloud(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Respons
     Json(bridge.cloud.json()).into_response()
 }
 
-/// POST `{"do": "enter" | "cancel" | "leave" | "build" | "copy" | "heard" | "kodes" | "send" | "where" | "projects"}`, as a person presses.
+/// POST `{"do": "enter" | "cancel" | "leave" | "build" | "copy" | "heard" | "kodes" | "send" | "where" | "publish" | "weigh" | "upload" | "projects"}`, as a person presses.
 /// `kodes` says which the account has. `send` puts the open app in the one of that `serial`.
 /// `copy` leaves the open project's folder in the one it is told, `to`: to open there.
-/// `where` is the person's choice of where to compile, `at`; `projects`, theirs here and in the account.
+/// `where` is the person's choice of where to compile, `at`, or where their apps' views and data are, `of` "views".
+/// `publish` puts those of the open project in the account. `weigh` says how much of the project in `path` would go
+/// up whole, and `upload` does it, once it can be used. `projects`, theirs here and in the account.
 /// `build` compiles the open project's app and opens it again with it.
 async fn clouded(
     State(bridge): State<Arc<Bridge>>,
@@ -606,12 +608,39 @@ async fn clouded(
         }
         "where" => {
             let at = asked["at"].as_str().unwrap_or("").to_string();
-            connecting(move || crate::cloud::here::choose(&at).map(|()| json!({"ok": true}))).await
+            let views = asked["of"] == "views";
+            connecting(move || {
+                let choose = if views { crate::cloud::views::choose } else { crate::cloud::here::choose };
+                choose(&at).map(|()| json!({"ok": true}))
+            })
+            .await
+        }
+        "publish" => match project_folder(&bridge) {
+            Some(root) if bridge.cloud.publish(root.clone()) => Json(json!({"ok": true})).into_response(),
+            Some(_) => refuse(StatusCode::CONFLICT, "it is being published already"),
+            None => refuse(StatusCode::NOT_FOUND, "no project is open"),
+        },
+        // Only one of the person's own, and never any folder that a page names.
+        what @ ("weigh" | "upload") => {
+            let path = asked["path"].as_str().unwrap_or("");
+            let Some(root) = crate::cloud::here_are().iter().any(|p| p["path"] == path).then(|| PathBuf::from(path))
+            else {
+                return refuse(StatusCode::NOT_FOUND, "it is not one of your projects");
+            };
+            if !crate::cloud::upload::on() {
+                refuse(StatusCode::NOT_IMPLEMENTED, "it is not ready yet")
+            } else if what == "weigh" {
+                connecting(move || crate::cloud::upload::what(&root)).await
+            } else if bridge.cloud.upload(root) {
+                Json(json!({"ok": true})).into_response()
+            } else {
+                refuse(StatusCode::CONFLICT, "a project is going up already")
+            }
         }
         "projects" => {
             connecting(|| {
                 let cloud = crate::cloud::Cloud::new();
-                let mut said = json!({"ok": true, "here": crate::cloud::here_are(), "account": []});
+                let mut said = json!({"ok": true, "here": crate::cloud::here_are(), "account": [], "uploads": crate::cloud::upload::on()});
                 // Those here are listed all the same.
                 match cloud.who().map(|_| cloud.projects()) {
                     Some(Ok(all)) => said["account"] = json!(all),
@@ -639,7 +668,7 @@ async fn clouded(
         }
         _ => refuse(
             StatusCode::BAD_REQUEST,
-            "it takes enter, cancel, leave, build, copy, heard, kodes, send, where or projects",
+            "it takes enter, cancel, leave, build, copy, heard, kodes, send, where, publish, weigh, upload or projects",
         ),
     }
 }

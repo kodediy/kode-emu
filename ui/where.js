@@ -1,6 +1,8 @@
 // Where an app is compiled: on this computer, with the person's own ESP-IDF, or
-// in Kode's cloud, for whoever wants to install nothing. kode-emu keeps it
-// (crates/kode-emu/src/cloud/here.rs); it is asked only of who can do neither yet.
+// in Kode's cloud, for whoever wants to install nothing. And where its views and
+// data are: only here, or in Kode too, for a phone and a real Kode Dot. kode-emu
+// keeps both (crates/kode-emu/src/cloud/here.rs and views.rs); the first is asked
+// only of who can do neither yet, the second never.
 
 import { el } from "./make.js";
 import { t } from "./words.js";
@@ -13,7 +15,8 @@ const ICON = {
 };
 
 const names = { here: () => (MAC ? t("This Mac") : t("This computer")), kode: () => "Kode" };
-export const placeName = (at) => names[at]?.() ?? t("Choose");
+/** For the settings, in a word: @compiles is where, or nowhere yet, and @views too. */
+export const placeName = (compiles, views = "here") => !names[compiles] ? t("Choose") : compiles === views ? names[views]() : t("Both");
 
 export class Where {
   constructor(sheet, account) { Object.assign(this, { sheet, account }); }
@@ -21,8 +24,11 @@ export class Where {
   /** From the settings: it is changed, and nothing else happens. */
   open(wrong) {
     const { at, idf } = this.account.is.compiles ?? {};
-    this.sheet.open(t("Where to compile your apps"), 560, wrong ? el("p.wrong", { role: "alert" }, wrong) : "",
-      this.pick(at, idf, async (to) => { await this.choose(to); if (to === "here" && !idf) this.guide(false); else this.open(); }));
+    this.sheet.open(t("Compile and cloud"), 600, wrong ? el("p.wrong", { role: "alert" }, wrong) : "",
+      el("h3", {}, t("Compile your apps")),
+      this.pick(at, idf, async (to) => { await this.choose(to); if (to === "here" && !idf) this.guide(false); else this.open(); }),
+      el("h3", {}, t("Your apps' views and data")), this.views(this.account.is.views),
+      el("p.foot", {}, t("Does your app use a server of yours? It connects to it over Wi-Fi from its own code, with nothing to choose here.")));
   }
 
   /** Compile was pressed, and there is nowhere yet. */
@@ -43,6 +49,22 @@ export class Where {
       here: idf ? t("Free, with the ESP-IDF {x} you already have.", idf) : t("Free. You need to install ESP-IDF, about 7 GB."),
       kode: this.account.is.account ? t("Nothing to install. It uses your plan.") : t("Nothing to install. You sign in to your account and it uses your plan."),
     };
+    return this.two(at, words, then);
+  }
+
+  /** Nothing goes up by choosing it: that is a button on the view (view.js). */
+  views(at) {
+    return this.two(at, {
+      here: t("Free and offline. They can only be seen here."),
+      kode: t("They open on your phone and with your real Kode Dot. It uses your plan."),
+    }, async (to) => {
+      await this.choose(to, "views");
+      this.open();
+      if (to === "kode" && !this.account.is.account) { this.sheet.close(); this.account.open(); }
+    });
+  }
+
+  two(at, words, then) {
     this.again = (why) => this.open(why);
     return el("div.pick", {}, ...["here", "kode"].map((id) => {
       const name = el("b", {}, names[id]());
@@ -51,8 +73,8 @@ export class Where {
     }));
   }
 
-  async choose(at) {
-    await this.account.ask({ do: "where", at });
+  async choose(at, of) {
+    await this.account.ask({ do: "where", of, at });
     this.account.take(await this.account.ask());
   }
 

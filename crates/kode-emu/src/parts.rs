@@ -25,14 +25,25 @@ use crate::emu::ESP_EMU_VERSION;
 /// J3's positions 1 to 14, as P4 GPIOs (kode-sdk `KBSP_PIN_EXP_1..14`).
 pub const J3: [u8; 14] = [8, 9, 10, 11, 12, 13, 14, 21, 19, 20, 17, 18, 15, 16];
 
-/// The GPIO behind position @pos (1 to 14).
+/// The magnetic connector's D- and D+, positions 15 and 16 as the schematic
+/// has them: plain pins too, while the app does not have its USB on them.
+pub const MAGNET: [u8; 2] = [26, 27];
+
+/// The GPIO behind position @pos (1 to 14, or 15 and 16 on the magnetic connector).
 pub fn gpio(pos: u8) -> Option<u8> {
-    J3.get(usize::from(pos).checked_sub(1)?).copied()
+    J3.iter().chain(&MAGNET).nth(usize::from(pos).checked_sub(1)?).copied()
 }
 
 /// Whether position @pos reaches the ADC (kode-sdk `KBSP_EXP[].adc_chan`).
 pub fn analog(pos: u8) -> bool {
     matches!(pos, 8..=12 | 14)
+}
+
+/// A module turned round: J3 has its supplies in the same places from both
+/// ends, and each line goes to the one across: contact n is 21 - n, position
+/// p is 15 - p.
+pub fn across(pos: u8) -> u8 {
+    15 - pos
 }
 
 /// What a part's pin is to the chip.
@@ -270,9 +281,47 @@ pub struct Plugged {
     pub at: Option<[f64; 3]>,
     /// Degrees about the vertical.
     pub rotate: f64,
+    /// Its module, or the one it is on, plugged into J3 the other way round:
+    /// @pins are as the module prints them, and each is across ([`across`]).
+    pub turned: bool,
 }
 
 impl Plugged {
+    /// The position on J3 of what the module has on @pos.
+    fn lands(&self, pos: u8) -> u8 {
+        if self.turned && pos <= 14 {
+            across(pos)
+        } else {
+            pos
+        }
+    }
+
+    /// Its pins, each with the P4's GPIO it reaches.
+    pub fn wires(&self) -> impl Iterator<Item = (&String, u8)> {
+        self.pins.iter().filter_map(|(pin, pos)| Some((pin, gpio(self.lands(*pos))?)))
+    }
+
+    pub fn gpios(&self) -> impl Iterator<Item = u8> + '_ {
+        self.wires().map(|(_, g)| g)
+    }
+
+    fn gpio(&self, pin: &str) -> Option<u8> {
+        gpio(self.lands(*self.pins.get(pin)?))
+    }
+
+    /// Those of its voltages that reach no ADC pad, turned round: the P4
+    /// has them on a digital pin, where esp-emu takes no voltage.
+    pub fn unread(&self) -> Vec<(&str, u8)> {
+        let analog_pin = |pin: &str| self.kind.pins.iter().any(|(n, w)| *n == pin && *w == Analog);
+        let lost = self.pins.iter().filter(|(pin, pos)| analog_pin(pin) && !analog(self.lands(**pos)));
+        lost.filter_map(|(pin, pos)| Some((pin.as_str(), gpio(self.lands(*pos))?))).collect()
+    }
+
+    /// Its module for esp-emu, if it is one that J3 can take.
+    fn module(&self) -> Option<&'static str> {
+        self.kind.module.filter(|_| self.unread().is_empty())
+    }
+
     pub fn json(&self) -> Value {
         let mut j = json!({"name": self.name, "kind": self.kind.id, "pins": self.pins});
         if let Some(at) = self.at {
@@ -281,23 +330,31 @@ impl Plugged {
         if self.rotate != 0.0 {
             j["rotate"] = json!(self.rotate);
         }
+        if self.turned {
+            j["turned"] = json!(true);
+        }
         j
     }
 }
 
 /// A pin's position as a person writes it: 6, "EXP6" (J3's), or "GPIO13"
-/// (the Maker's silkscreen, the P4's number).
+/// (the Maker's silkscreen, the P4's number); "D-" and "D+", or GPIO26 and
+/// GPIO27, on the magnetic connector.
 fn position(v: &Value) -> Option<u8> {
     let pos = match v {
         Value::Number(n) => u8::try_from(n.as_u64()?).ok()?,
         Value::String(s) => {
             let s = s.trim().to_ascii_uppercase();
+            // The magnetic connector's data pads, by what they are.
+            if let Some(i) = ["D-", "D+"].iter().position(|d| *d == s) {
+                return Some(15 + i as u8);
+            }
             if let Some(n) = s.strip_prefix("EXP") {
                 n.parse().ok()?
             } else {
                 // GPIO21, or IO21 as the case and kode-sdk name it: the same pin.
                 let g: u8 = s.strip_prefix("GPIO").or_else(|| s.strip_prefix("IO"))?.parse().ok()?;
-                u8::try_from(J3.iter().position(|j| *j == g)? + 1).ok()?
+                u8::try_from(J3.iter().chain(&MAGNET).position(|j| *j == g)? + 1).ok()?
             }
         }
         _ => return None,
@@ -307,7 +364,7 @@ fn position(v: &Value) -> Option<u8> {
 
 /// The GPIOs kode-emu reads for its own parts (a LED's level or PWM).
 pub fn outputs(parts: &[Plugged]) -> Vec<u8> {
-    parts.iter().filter(|p| p.kind.id == "led").flat_map(|p| p.pins.values().filter_map(|pos| gpio(*pos))).collect()
+    parts.iter().filter(|p| p.kind.id == "led").flat_map(|p| p.gpios()).collect()
 }
 
 /// A servo: its pulses are said as they change, for a physics engine.
@@ -318,7 +375,7 @@ pub fn is_servo(p: &Plugged) -> bool {
 /// Every GPIO kode-emu listens to: [`outputs`], the servos' signals and what
 /// drives the motors' bridge.
 pub fn heard(parts: &[Plugged]) -> Vec<u8> {
-    let servos = parts.iter().filter(|p| is_servo(p)).flat_map(|p| p.pins.values().filter_map(|pos| gpio(*pos)));
+    let servos = parts.iter().filter(|p| is_servo(p)).flat_map(|p| p.gpios());
     let motors = wired(parts).motors.into_iter().flat_map(|m| [m.inputs[0], m.inputs[1], m.awake]);
     let mut all: Vec<u8> = outputs(parts).into_iter().chain(servos).collect();
     for g in motors {
@@ -327,6 +384,59 @@ pub fn heard(parts: &[Plugged]) -> Vec<u8> {
         }
     }
     all
+}
+
+/// Whether @p lives off J3's 3.3 V. A button, a LED or an encoder does with
+/// ground, a servo, a strip and the CO₂ sensor with 5 V, and so does the
+/// Robotics' bridge.
+pub fn on_3v3(p: &Plugged) -> bool {
+    matches!(
+        p.kind.id,
+        "potentiometer"
+            | "ntc_thermistor"
+            | "sht31"
+            | "ssd1306"
+            | "tmp123"
+            | "dht22"
+            | "ov5640"
+            | "line_sensor"
+            | "vl53l1x"
+    )
+}
+
+/// What esp-emu has of @parts with J3's 3.3 V on or off. Off, what lives off
+/// them is gone, but for the dividers (a potentiometer, an NTC), whose
+/// voltage falls to ground: a potentiometer, at 0 ([`grounded`]).
+pub fn fed(parts: &[Plugged], on: bool) -> Vec<Plugged> {
+    if on {
+        return parts.to_vec();
+    }
+    let left = |p: &Plugged| match divider(p) {
+        Some(pos) => {
+            let kind = kind("potentiometer")?;
+            Some(Plugged { kind, pins: BTreeMap::from([("W".to_string(), pos)]), ..p.clone() })
+        }
+        None => (!on_3v3(p)).then(|| p.clone()),
+    };
+    parts.iter().filter_map(left).collect()
+}
+
+/// Where a divider of esp-emu's gives its voltage; None, it is another part.
+fn divider(p: &Plugged) -> Option<u8> {
+    matches!(p.kind.id, "potentiometer" | "ntc_thermistor").then(|| p.pins.values().next().copied()).flatten()
+}
+
+/// What puts the dividers of @parts at 0 V, or the potentiometers back.
+pub fn grounded(parts: &[Plugged], off: bool) -> Vec<String> {
+    let held = parts.iter().filter(|p| p.module().is_some() && divider(p).is_some());
+    let held = held.filter(|p| off || p.kind.id == "potentiometer");
+    held.map(|p| format!("part {} input set:position={}", p.name, if off { 0 } else { 50 })).collect()
+}
+
+/// The two GPIOs of each part that talks through a serial port: where it
+/// listens, and where it talks.
+pub fn serial(parts: &[Plugged]) -> Vec<(u8, u8)> {
+    parts.iter().filter_map(|p| Some((p.gpio("RX")?, p.gpio("TX")?))).collect()
 }
 
 /// What kode-emu's own sensors put on J3.
@@ -339,28 +449,32 @@ pub struct Sensed {
 }
 
 pub fn sensed(parts: &[Plugged]) -> Sensed {
-    let on = |p: &Plugged, pin: &str| p.pins.get(pin).and_then(|pos| gpio(*pos));
     Sensed {
         analog: wired(parts).eyes.iter().map(|e| e.gpio).collect(),
-        ranger: parts.iter().find(|p| p.kind.id == "vl53l1x").and_then(|p| Some((on(p, "SCL")?, on(p, "SDA")?))),
+        ranger: parts.iter().find(|p| p.kind.id == "vl53l1x").and_then(|p| Some((p.gpio("SCL")?, p.gpio("SDA")?))),
     }
 }
 
 /// The parts that move the scene or look at it, for the physics. A motor needs
 /// the Robotics whose bridge it is on.
 pub fn wired(parts: &[Plugged]) -> kode_physics::Wired {
-    let on = |p: &Plugged, pin: &str| p.pins.get(pin).and_then(|pos| gpio(*pos));
-    let awake = parts.iter().find(|p| p.kind.id == "robotics").and_then(|p| on(p, "NSLEEP"));
+    let awake = parts.iter().find(|p| p.kind.id == "robotics").and_then(|p| p.gpio("NSLEEP"));
     let mut w = kode_physics::Wired::default();
     for p in parts {
         match p.kind.id {
             "sg90" => w.servos.push(p.name.clone()),
             "vl53l1x" => w.rangers.push(p.name.clone()),
-            "line_sensor" => w.eyes.extend(p.pins.iter().filter_map(|(pin, pos)| {
-                Some(kode_physics::Eye { part: p.name.clone(), pin: pin.clone(), gpio: gpio(*pos)? })
-            })),
+            "line_sensor" => {
+                let eyes =
+                    p.wires().filter(|(_, g)| J3.iter().position(|j| j == g).is_some_and(|i| analog(i as u8 + 1)));
+                w.eyes.extend(eyes.map(|(pin, gpio)| kode_physics::Eye {
+                    part: p.name.clone(),
+                    pin: pin.clone(),
+                    gpio,
+                }));
+            }
             "tt_motor" => {
-                if let (Some(a), Some(b), Some(awake)) = (on(p, "1"), on(p, "2"), awake) {
+                if let (Some(a), Some(b), Some(awake)) = (p.gpio("1"), p.gpio("2"), awake) {
                     w.motors.push(kode_physics::OnBridge { part: p.name.clone(), inputs: [a, b], awake });
                 }
             }
@@ -384,7 +498,8 @@ fn on_robotics(rider: &str, line: &str) -> bool {
 
 /// What a page asks to plug in, checked as J3 takes it: a known kind, every
 /// one of its pins on a position, an analog pin where the ADC reaches, and no
-/// position taken twice but by I2C parts sharing their bus.
+/// position taken twice but by I2C parts sharing their bus. A part with
+/// `"turned": true` is on a module plugged in the other way round.
 pub fn plan(asked: &Value) -> Result<Vec<Plugged>, String> {
     let list = asked.as_array().ok_or("J3: a list of parts")?;
     let mut out: Vec<Plugged> = vec![];
@@ -400,6 +515,7 @@ pub fn plan(asked: &Value) -> Result<Vec<Plugged>, String> {
         }
         let id = p["kind"].as_str().unwrap_or("");
         let kind = kind(id).ok_or_else(|| format!("J3: no part {id:?}"))?;
+        let turned = p["turned"] == true;
         let mut pins = BTreeMap::new();
         for (pin, wire) in kind.pins {
             let pos = position(&p["pins"][*pin]).ok_or_else(|| {
@@ -408,7 +524,8 @@ pub fn plan(asked: &Value) -> Result<Vec<Plugged>, String> {
             if *wire == Analog && !analog(pos) {
                 return Err(format!("J3: {name}'s {pin} is analog: EXP8 to EXP12 or EXP14, not EXP{pos}"));
             }
-            if let Some((other, other_wire, other_pin)) = taken.get(&pos) {
+            let lands = if turned && pos <= 14 { across(pos) } else { pos };
+            if let Some((other, other_wire, other_pin)) = taken.get(&lands) {
                 // Two I2C parts on one bus: the same line on the same position.
                 let shared = *wire == I2c && *other_wire == I2c && *other_pin == *pin;
                 let through = |a: &str, line: &str, rider: &str| a == "robotics" && on_robotics(rider, line);
@@ -418,17 +535,18 @@ pub fn plan(asked: &Value) -> Result<Vec<Plugged>, String> {
                     continue; // the part keeps the position: another one cannot take it
                 }
                 if !shared && !through(kind_of(other), other_pin, id) {
-                    return Err(format!("J3: EXP{pos} has {other}'s {other_pin} already"));
+                    return Err(format!("J3: EXP{lands} has {other}'s {other_pin} already"));
                 }
             }
-            taken.insert(pos, (name.to_string(), *wire, pin));
+            taken.insert(lands, (name.to_string(), *wire, pin));
             pins.insert((*pin).to_string(), pos);
         }
         let at = p["at"].as_array().and_then(|a| {
             let v: Vec<f64> = a.iter().filter_map(Value::as_f64).collect();
             <[f64; 3]>::try_from(v).ok()
         });
-        out.push(Plugged { name: name.to_string(), kind, pins, at, rotate: p["rotate"].as_f64().unwrap_or(0.0) });
+        let rotate = p["rotate"].as_f64().unwrap_or(0.0);
+        out.push(Plugged { name: name.to_string(), kind, pins, at, rotate, turned });
     }
     Ok(out)
 }
@@ -437,9 +555,8 @@ pub fn plan(asked: &Value) -> Result<Vec<Plugged>, String> {
 pub fn board_json(parts: &[Plugged]) -> Value {
     let mut placed = serde_json::Map::new();
     for p in parts {
-        let Some(module) = p.kind.module else { continue };
-        let pins: serde_json::Map<String, Value> =
-            p.pins.iter().map(|(pin, pos)| (pin.clone(), json!(gpio(*pos)))).collect();
+        let Some(module) = p.module() else { continue };
+        let pins: serde_json::Map<String, Value> = p.wires().map(|(pin, g)| (pin.clone(), json!(g))).collect();
         placed.insert(p.name.clone(), json!({"module": module, "pins": pins}));
     }
     json!({ "parts": placed })
@@ -527,21 +644,25 @@ pub fn hotplug(old: &[Plugged], new: &[Plugged], kit: &Path) -> Option<Vec<Strin
     if heard(old) != heard(new) || sensed(old) != sensed(new) {
         return None;
     }
-    let same = |a: &Plugged, b: &Plugged| a.name == b.name && a.kind.id == b.kind.id && a.pins == b.pins;
+    swaps(old, new, kit)
+}
+
+/// The same with kode-emu's own parts left as they are.
+pub fn swaps(old: &[Plugged], new: &[Plugged], kit: &Path) -> Option<Vec<String>> {
+    let same = |a: &Plugged, b: &Plugged| a.name == b.name && a.kind.id == b.kind.id && a.wires().eq(b.wires());
     let mut steps = vec![];
-    for o in old.iter().filter(|o| o.kind.module.is_some()) {
+    for o in old.iter().filter(|o| o.module().is_some()) {
         if !new.iter().any(|n| same(o, n)) {
             steps.push(format!("part {} remove", o.name));
         }
     }
-    for n in new.iter().filter(|n| n.kind.module.is_some()) {
+    for n in new.iter().filter(|n| n.module().is_some()) {
         if old.iter().any(|o| same(o, n)) {
             continue;
         }
-        let module = kit.join(n.kind.module?);
+        let module = kit.join(n.module()?);
         let module = module.to_str().filter(|m| !m.contains(char::is_whitespace))?;
-        let pins: Vec<String> =
-            n.pins.iter().filter_map(|(pin, pos)| gpio(*pos).map(|g| format!("{pin}={g}"))).collect();
+        let pins: Vec<String> = n.wires().map(|(pin, g)| format!("{pin}={g}")).collect();
         steps.push(format!("part {} add {module} {}", n.name, pins.join(" ")));
     }
     Some(steps)
@@ -612,7 +733,8 @@ mod tests {
         assert_eq!(gpio(8), Some(21), "EXP8 is GPIO21: the order is the connector's, not the chip's");
         assert_eq!(gpio(13), Some(15));
         assert_eq!(gpio(14), Some(16));
-        assert_eq!((gpio(0), gpio(15)), (None, None));
+        assert_eq!((gpio(15), gpio(16)), (Some(26), Some(27)), "the magnetic connector's");
+        assert_eq!((gpio(0), gpio(17)), (None, None));
         let adc: Vec<u8> = (1..=14).filter(|p| analog(*p)).collect();
         assert_eq!(adc, [8, 9, 10, 11, 12, 14]);
         // Every analog position is a P4 ADC pad (GPIO 16-23).
@@ -636,11 +758,51 @@ mod tests {
     }
 
     #[test]
+    fn a_module_turned_round_has_each_line_on_the_one_across() {
+        let across: Vec<u8> = (1..=14).map(|p| gpio(super::across(p)).unwrap()).collect();
+        assert_eq!(across, [16, 15, 18, 17, 20, 19, 21, 14, 13, 12, 11, 10, 9, 8], "contact n is 21 - n");
+        let turned = plan(&json!([
+            {"name": "button", "kind": "pushbutton", "pins": {"A": "IO8"}, "turned": true},
+            {"name": "knob", "kind": "potentiometer", "pins": {"W": "IO21"}, "turned": true},
+            {"name": "line", "kind": "line_sensor", "turned": true, "pins": {"OUT1": "IO16", "OUT2": "IO17", "OUT3": "IO18"}},
+        ]))
+        .unwrap();
+        let button = json!({"parts": {"button": {"module": "pushbutton.wasm", "pins": {"A": 16}}}});
+        assert_eq!(board_json(&turned), button, "no voltage where no ADC reaches");
+        assert_eq!(turned[1].unread(), [("W", 14)]);
+        assert_eq!(turned[2].unread().len(), 3);
+        assert!(sensed(&turned).analog.is_empty());
+        let again: Vec<Value> = turned.iter().map(Plugged::json).collect();
+        assert_eq!(plan(&json!(again)).unwrap(), turned, "a page sends back what it was sent");
+        // In its place, taken out and put back the other way.
+        let straight = plan(&json!([{"name": "button", "kind": "pushbutton", "pins": {"A": "IO8"}}])).unwrap();
+        let steps = hotplug(&straight, &turned[..1], Path::new("/kit")).unwrap();
+        assert_eq!(steps, ["part button remove", "part button add /kit/pushbutton.wasm A=16"]);
+    }
+
+    #[test]
+    fn with_its_3_3_v_off_j3_keeps_what_lives_off_the_rest() {
+        let all = plan(&json!([
+            {"name": "button", "kind": "pushbutton", "pins": {"A": 6}},
+            {"name": "air", "kind": "sht31", "pins": {"SCL": 1, "SDA": 2}},
+            {"name": "door", "kind": "sg90", "pins": {"SIG": 3}},
+            {"name": "heat", "kind": "ntc_thermistor", "pins": {"OUT": 8}},
+        ]))
+        .unwrap();
+        assert_eq!(
+            swaps(&all, &fed(&all, false), Path::new("/kit")).unwrap(),
+            ["part air remove", "part heat remove", "part heat add /kit/potentiometer.wasm W=21"]
+        );
+        assert_eq!(grounded(&all, true), ["part heat input set:position=0"]);
+        assert_eq!(fed(&all, true), all);
+    }
+
+    #[test]
     fn j3_refuses_what_the_header_cannot_take() {
         let one = |p: Value| plan(&json!([p])).unwrap_err();
         assert!(one(json!({"name": "knob", "kind": "potentiometer", "pins": {"W": 4}})).contains("analog"));
         assert!(one(json!({"name": "x", "kind": "lm75", "pins": {}})).contains("no part"));
-        assert!(one(json!({"name": "b", "kind": "pushbutton", "pins": {"A": 15}})).contains("1 to 14"));
+        assert!(one(json!({"name": "b", "kind": "pushbutton", "pins": {"A": 17}})).contains("1 to 14"));
         assert!(one(json!({"name": "b", "kind": "pushbutton", "pins": {}})).contains("1 to 14"));
         assert!(one(json!({"name": "a b", "kind": "pushbutton", "pins": {"A": 1}})).contains("name"));
         let two = plan(&json!([
@@ -682,6 +844,10 @@ mod tests {
         let parts = plan(&json!([{"name": "a", "kind": "pushbutton", "pins": {"A": "IO21"}}])).unwrap();
         assert_eq!(parts[0].pins["A"], 8, "IO21, as the case and kode-sdk name it, is EXP8");
         assert!(plan(&json!([{"name": "b", "kind": "pushbutton", "pins": {"A": "IO7"}}])).is_err(), "not on J3");
+        let pads = plan(
+            &json!([{"name": "a", "kind": "ky040", "pins": {"CLK": "D-", "DT": "IO27", "SW": "IO8"}, "turned": true}]),
+        );
+        assert_eq!(pads.unwrap()[0].gpios().collect::<Vec<_>>(), [26, 27, 16], "the magnetic connector does not turn");
     }
 
     #[test]

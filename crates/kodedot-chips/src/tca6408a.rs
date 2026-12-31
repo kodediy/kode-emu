@@ -6,12 +6,13 @@
 //! the touch controller's INT, pulled up on its module; P7 the enable of the
 //! screen's supply, pulled down. INT (a P4 pin, active low) is held while an
 //! input is not as it was last read from the input port, and let go by reading
-//! that port or by the input going back. Its RESET is tied high: the P4's
-//! reset leaves it as it was, and only power brings its defaults back.
+//! that port or by the input going back. RESET is tied high on the Kode Dot,
+//! and ADDR low: the P4's reset leaves it as it was, only power brings its
+//! defaults back, and it answers at 0x20.
 //!
 //! Where the data sheet does not say, or says two things:
-//! - The command byte has two bits that count, B1 and B0, and the rest are 0 in
-//!   its table: here the rest are not looked at, and it is told.
+//! - The command byte has two bits that count, B1 and B0. With any other set,
+//!   a real Kode Dot's does not acknowledge it, nor what comes after.
 //! - Nothing steps the register on: each byte more, read or written, is for the
 //!   same one, as in its figure 8-8.
 //! - The inversion is for "pins defined as inputs": an output reads as it is.
@@ -27,6 +28,7 @@ use crate::{Chip, Ctx, Event, BTN_BOT, BTN_DOWN, BTN_LEFT, BTN_RIGHT, BTN_UP, PI
 const REG_INPUT: u8 = 0;
 const REG_OUTPUT: u8 = 1;
 const REG_POLARITY: u8 = 2;
+const REG_CONFIG: u8 = 3;
 /// Which expander pin each button is on (kbsp_pins.h, KBSP_IOEXP_BIT_*).
 const BUTTON_BITS: [(u8, u8); 5] = [(BTN_BOT, 0), (BTN_UP, 1), (BTN_LEFT, 2), (BTN_DOWN, 3), (BTN_RIGHT, 4)];
 const BIT_IMU_INT1: u8 = 5;
@@ -35,12 +37,6 @@ const BIT_TP_INT: u8 = 6;
 const BIT_DSP_PWR: u8 = 7;
 /// What the pins read with nothing driving them: P7's pull-down.
 const AT_REST: u8 = !(1 << BIT_DSP_PWR);
-
-const COMMAND: &str = "its command byte has bits 7 to 2 set, which the data sheet keeps at 0";
-const BUTTON_OUT: &str =
-    "a button's pin (P0 to P4) is an output: driven high, a press shorts it to ground. Make it an input (register 3)";
-const FIGHT: &str =
-    "P5 or P6 is an output, and the motion sensor or the touch controller drives it: make it an input (register 3)";
 
 pub struct Tca6408a {
     out: u8,
@@ -52,12 +48,15 @@ pub struct Tca6408a {
     seen: u8,
     /// INT as last told, high at rest.
     int: Option<bool>,
-    said: Vec<&'static str>,
+    /// RESET is held low: its registers stay as they come up and it answers nobody.
+    held: bool,
+    /// ADDR is high.
+    addr: bool,
 }
 
 impl Default for Tca6408a {
     fn default() -> Self {
-        Tca6408a { out: 0xFF, pol: 0x00, cfg: 0xFF, pins: AT_REST, seen: AT_REST, int: None, said: vec![] }
+        Tca6408a { out: 0xFF, pol: 0x00, cfg: 0xFF, pins: AT_REST, seen: AT_REST, int: None, held: false, addr: false }
     }
 }
 
@@ -70,25 +69,23 @@ impl Tca6408a {
 
     fn update_int(&mut self, ctx: &mut Ctx) {
         // An output cannot raise it.
-        let level = (self.levels() ^ self.seen) & self.cfg == 0;
+        let level = self.held || (self.levels() ^ self.seen) & self.cfg == 0;
         if self.int != Some(level) {
             self.int = Some(level);
             ctx.events.push(Event::Pin { pin: PIN_IOEXP_INT, level });
         }
     }
 
-    fn odd(&mut self, ctx: &mut Ctx, what: &'static str) {
-        if !self.said.contains(&what) {
-            self.said.push(what);
-            ctx.events.push(Event::Odd { chip: "TCA6408A", what });
-        }
+    /// Its RESET pin, held low or not. The Kode Dot has it pulled up.
+    pub fn set_reset(&mut self, ctx: &mut Ctx, held: bool) {
+        self.held = held;
+        self.reset(ctx);
     }
 
-    fn register(&mut self, ctx: &mut Ctx, command: u8) -> u8 {
-        if command > 3 {
-            self.odd(ctx, COMMAND);
-        }
-        command & 3
+    /// Its ADDR pin, which says which of its two addresses it has. The Kode
+    /// Dot has it to ground.
+    pub fn set_addr(&mut self, high: bool) {
+        self.addr = high;
     }
 
     /// A pin that something on the board drives.
@@ -97,10 +94,10 @@ impl Tca6408a {
         self.update_int(ctx);
     }
 
-    /// The five expander buttons, as `BTN_*` (TOP is a P4 pin, not here).
-    pub fn set_buttons(&mut self, ctx: &mut Ctx, mask: u8) {
-        for (btn, bit) in BUTTON_BITS {
-            self.drive(ctx, bit, mask & btn == 0);
+    /// The contact of an expander button, a `BTN_*`, closed or open.
+    pub fn set_button(&mut self, ctx: &mut Ctx, button: u8, closed: bool) {
+        if let Some((_, bit)) = BUTTON_BITS.iter().find(|(b, _)| *b == button) {
+            self.drive(ctx, *bit, !closed);
         }
     }
 
@@ -131,17 +128,24 @@ impl Tca6408a {
 
 impl Chip for Tca6408a {
     fn addr(&self) -> u8 {
-        0x20
+        0x20 | self.addr as u8
+    }
+
+    fn answers(&mut self, _ctx: &mut Ctx) -> bool {
+        !self.held
     }
 
     fn reset(&mut self, ctx: &mut Ctx) {
         // What the board puts on the pins is not the chip's to forget.
-        *self = Tca6408a { pins: self.pins, seen: self.pins, ..Self::default() };
+        let (held, addr, int) = (self.held, self.addr, self.int);
+        *self = Tca6408a { pins: self.pins, seen: self.pins, held, addr, int, ..Self::default() };
         self.update_int(ctx);
     }
 
     fn write(&mut self, ctx: &mut Ctx, reg: u8, v: &[u8]) -> bool {
-        let reg = self.register(ctx, reg);
+        if reg > REG_CONFIG {
+            return false;
+        }
         for &b in v {
             match reg {
                 REG_INPUT => {} // "writes to this register have no effect"
@@ -150,18 +154,14 @@ impl Chip for Tca6408a {
                 _ => self.cfg = b,
             }
         }
-        if !self.cfg & BUTTONS != 0 {
-            self.odd(ctx, BUTTON_OUT);
-        }
-        if !self.cfg & 0x60 != 0 {
-            self.odd(ctx, FIGHT);
-        }
         self.update_int(ctx);
         true
     }
 
     fn read(&mut self, ctx: &mut Ctx, reg: u8, v: &mut [u8]) -> bool {
-        let reg = self.register(ctx, reg);
+        if reg > REG_CONFIG {
+            return false;
+        }
         if reg == REG_INPUT && !v.is_empty() {
             self.seen = self.levels();
         }

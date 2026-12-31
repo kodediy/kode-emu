@@ -5,6 +5,7 @@
 
 pub mod audio;
 pub mod dot;
+mod filter;
 pub mod ir;
 pub mod near;
 pub mod nfc;
@@ -13,5 +14,6 @@ pub mod panel;
 pub mod proto;
 pub mod rfid;
 pub mod tof;
+pub mod wires;
 
 pub use dot::{Dot, Near, Out};

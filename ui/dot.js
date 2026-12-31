@@ -57,11 +57,10 @@ async function packed(url) {
 /** Each module's middle from the middle of the screen, as Kode's CAD mounts it, in metres. */
 const MODULES = { maker: [-0.000015, -0.01273, -0.058301], robotics: [-0.000015, -0.01273, -0.050161] };
 /** The table is this far under the front of the glass. */
-const HEIGHT = 19.5;
+export const HEIGHT = 19.5;
 const TRAVEL = 0.0006, ROCK = THREE.MathUtils.degToRad(3);
 /** The light's window while it is off: frosted, over the dark inside. */
 export const UNLIT = "#3d3e3f";
-const RB = Uint8Array.from({ length: 32 }, (_, i) => (i * 527 + 23) >> 6), G = Uint8Array.from({ length: 64 }, (_, i) => (i * 259 + 33) >> 6);
 
 /** The Kode Dot's glass: its edge and its print black, its surface clear and shiny over the panel. */
 export function glaze(model) {
@@ -78,6 +77,7 @@ export class Dot {
   constructor(stage, link, x, z) {
     this.group = new THREE.Group();      // on the table
     this.group.position.set(x, HEIGHT, z);
+    this.at = this.group.position.clone();   // where it is put, by objects.js
     this.model = new THREE.Group();      // the model's metres
     this.model.scale.setScalar(1000);
     this.group.add(this.model);
@@ -94,10 +94,9 @@ export class Dot {
     this.glassMap = new THREE.DataTexture(d, W, H);
     Object.assign(this.glassMap, { colorSpace: THREE.SRGBColorSpace, magFilter: THREE.LinearFilter, minFilter: THREE.LinearFilter, generateMipmaps: false, needsUpdate: true });
     link.on("screen", ({ x, y, w, h, px }) => {
-      if (!w || !h || x + w > W || y + h > H || px.length < w * h * 2) return;
-      for (let j = 0, i = 0; j < h; j++) for (let k = 0, o = ((H - 1 - y - j) * W + x) * 4; k < w; k++, i += 2, o += 4) {
-        const v = px[i] | px[i + 1] << 8;   // two bytes a pixel, the low one first
-        d[o] = RB[v >> 11]; d[o + 1] = G[(v >> 5) & 63]; d[o + 2] = RB[v & 31];
+      if (!w || !h || x + w > W || y + h > H || px.length < w * h * 3) return;
+      for (let j = 0, i = 0; j < h; j++) for (let k = 0, o = ((H - 1 - y - j) * W + x) * 4; k < w; k++, i += 3, o += 4) {
+        d[o] = px[i]; d[o + 1] = px[i + 1]; d[o + 2] = px[i + 2];
       }
       this.glassMap.needsUpdate = true;
     });
@@ -195,13 +194,14 @@ export class Dot {
     let going = 0;
     for (const a in t) { const d = this.asked[a] - t[a]; going += Math.abs(d); t[a] = Math.abs(d) < 0.01 ? this.asked[a] : t[a] + d * k; }
     const buzzing = this.buzz && performance.now() < this.buzz.until;
-    this.moved = going > 0 || buzzing || !!this.buzz;
+    const { group, at } = this, x = group.position.x - at.x, y = group.position.y - at.y - t.up, z = group.position.z - at.z;
+    this.moved = going > 0 || buzzing || !!this.buzz || (!this.seat && Math.abs(x) + Math.abs(y) + Math.abs(z) > 1e-3);
     if (!this.moved) return;
     if (!buzzing) this.buzz = null;
     const mm = () => (buzzing ? (Math.random() - 0.5) * 2 * this.buzz.mm : 0);
     if (this.seat) return;   // it leans with what it is on
     this.group.rotation.set(THREE.MathUtils.degToRad(t.pitch), 0, THREE.MathUtils.degToRad(-t.roll));
-    this.group.position.y = HEIGHT + t.up;
+    this.group.position.copy(this.at).y += t.up;
     this.model.position.set(mm(), 0, mm());
     this.group.updateMatrixWorld(true);
   }

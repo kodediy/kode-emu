@@ -1,0 +1,5 @@
+# In RAM alone: a Kode Dot runs it with nothing written in its flash.
+CONFIG_APP_BUILD_TYPE_RAM=y
+CONFIG_COMPILER_OPTIMIZATION_SIZE=y
+# Or an image in RAM may crash before app_main: a store refused in the heap.
+CONFIG_ESP_SYSTEM_MEMPROT=n

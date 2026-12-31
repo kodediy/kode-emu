@@ -13,15 +13,19 @@ mod board;
 mod bridge;
 mod build;
 mod c5;
+mod c5core;
+mod c5pins;
 mod chips;
 mod cloud;
 mod connect;
 mod crash;
+mod debugger;
 mod design;
 mod emu;
 mod engine;
 mod files;
 mod format;
+mod freed_i2c;
 mod github;
 mod install;
 mod installed;
@@ -31,31 +35,43 @@ mod kode_project;
 mod kodeos;
 mod language;
 mod library;
+mod loads;
+mod lp_core;
 mod mcp;
 mod measure;
 mod open;
+mod p4;
+mod pace;
 mod panel;
 use kodedot_board::proto;
 use kodedot_usb::{usbhost, usblink};
+mod parlio;
 mod parts;
 mod pcb;
 mod pins;
 mod project;
+mod reads;
 mod registers;
 mod remember;
 mod review;
 mod room;
 mod run;
+mod rv;
 mod saved;
 mod sdcard;
 mod serial;
+mod sleep;
 mod table;
 mod touch;
+mod touch_pads;
 mod tree;
+mod uarts;
 mod uninstall;
+mod update;
 mod usbc;
 mod web;
 mod window;
+mod wires;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -145,6 +161,26 @@ enum Cmd {
         after: Option<i32>,
         #[arg(long, value_name = "Kode Emu.app", default_value = "/Applications/Kode Emu.app")]
         app: PathBuf,
+    },
+    /// The newest Kode Emu, made in a folder out of the app there is and the
+    /// parts that changed. The app asks for it, and puts it in place.
+    #[command(hide = true)]
+    Update {
+        /// Where the newest is said; without it, only whether the one in the folder is whole
+        #[arg(long)]
+        feed: Option<String>,
+        #[arg(long)]
+        key: String,
+        #[arg(long)]
+        app: PathBuf,
+        /// The version it is
+        #[arg(long)]
+        now: String,
+        /// One not to bring: it did not open here
+        #[arg(long)]
+        but: Option<String>,
+        #[arg(long)]
+        folder: PathBuf,
     },
     /// The language of the window, and its texts; with a CODE, such as es or
     /// en-US, that one from now on.
@@ -308,6 +344,9 @@ fn main() -> ExitCode {
         }
         Cmd::Compile { project, app } => ExitCode::from(cloud::command(&project, app.as_deref()) as u8),
         Cmd::Uninstall { yes, after, app } => ExitCode::from(uninstall::command(yes, after, &app) as u8),
+        Cmd::Update { feed, key, app, now, but, folder } => {
+            update::command(&update::Update { feed, key, app, now, but, folder })
+        }
         Cmd::Language { code } => language::command(code.as_deref()),
         Cmd::Guide => {
             println!("{}", agent::guide());

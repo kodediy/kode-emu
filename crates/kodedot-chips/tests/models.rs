@@ -13,8 +13,9 @@ fn w1(c: &mut impl Chip, ctx: &mut Ctx, reg: u8, v: u8) {
     assert!(c.write(ctx, reg, &[v]));
 }
 
+/// The motion sensors with no noise and no magnets by them: those have tests of their own.
 fn fresh<C: Chip + Default>() -> (C, Ctx) {
-    let mut ctx = Ctx::default();
+    let mut ctx = Ctx { perfect: true, ..Ctx::default() };
     let mut c = C::default();
     c.reset(&mut ctx);
     ctx.events.clear();
@@ -226,12 +227,19 @@ fn ktd2026_says_when_the_bus_could_shut_it_down() {
     assert_eq!(odd(&ctx.events), 0);
 }
 
+/// The expander's buttons, as `BTN_*`, with no bounce.
+fn press(c: &mut Tca6408a, ctx: &mut Ctx, mask: u8) {
+    for b in [BTN_BOT, BTN_LEFT, BTN_RIGHT, BTN_UP, BTN_DOWN] {
+        c.set_button(ctx, b, mask & b != 0);
+    }
+}
+
 #[test]
 fn tca_button_press_pulls_int_low_until_read() {
     let (mut c, mut ctx) = fresh::<Tca6408a>();
     assert_eq!(r1(&mut c, &mut ctx, 0x00), 0x7F); // nothing pressed: pulled up, but P7
     assert_eq!(pin(&ctx, PIN_IOEXP_INT), None); // at rest, as it was
-    c.set_buttons(&mut ctx, BTN_BOT | BTN_UP);
+    press(&mut c, &mut ctx, BTN_BOT | BTN_UP);
     assert_eq!(pin(&ctx, PIN_IOEXP_INT), Some(false)); // INT asserted (active low)
     let input = r1(&mut c, &mut ctx, 0x00);
     assert_eq!(input & 0x01, 0); // P0 bottom, active low
@@ -286,7 +294,7 @@ fn tca_inverts_inputs_only_and_that_raises_nothing() {
     w1(&mut c, &mut ctx, 0x02, 0xFF);
     assert_eq!(pin(&ctx, PIN_IOEXP_INT), None);
     assert_eq!(r1(&mut c, &mut ctx, 0x00), 0x80);
-    c.set_buttons(&mut ctx, BTN_BOT);
+    press(&mut c, &mut ctx, BTN_BOT);
     assert_eq!(pin(&ctx, PIN_IOEXP_INT), Some(false));
     assert_eq!(r1(&mut c, &mut ctx, 0x00), 0x81);
 }
@@ -294,10 +302,10 @@ fn tca_inverts_inputs_only_and_that_raises_nothing() {
 #[test]
 fn tca_int_is_let_go_by_the_pin_going_back_and_only_the_input_port_s_read() {
     let (mut c, mut ctx) = fresh::<Tca6408a>();
-    c.set_buttons(&mut ctx, BTN_UP);
+    press(&mut c, &mut ctx, BTN_UP);
     r1(&mut c, &mut ctx, 0x01);
     assert_eq!(pin(&ctx, PIN_IOEXP_INT), Some(false));
-    c.set_buttons(&mut ctx, 0);
+    press(&mut c, &mut ctx, 0);
     assert_eq!(pin(&ctx, PIN_IOEXP_INT), Some(true));
 }
 
@@ -314,13 +322,65 @@ fn tca_an_output_raises_nothing_until_it_is_an_input_again() {
 }
 
 #[test]
-fn tca_tells_of_outputs_against_the_board() {
+fn tca_a_pressed_button_wins_over_an_output() {
     let (mut c, mut ctx) = fresh::<Tca6408a>();
     w1(&mut c, &mut ctx, 0x03, 0x00);
-    let odd = ctx.events.iter().filter(|e| matches!(e, Event::Odd { chip: "TCA6408A", .. })).count();
-    assert_eq!(odd, 2, "a button's pin, and one that a chip drives");
-    c.set_buttons(&mut ctx, BTN_UP);
+    assert_eq!(r1(&mut c, &mut ctx, 0x00) & 2, 2);
+    press(&mut c, &mut ctx, BTN_UP);
     assert_eq!(r1(&mut c, &mut ctx, 0x00) & 2, 0, "shorted by the button");
+}
+
+#[test]
+fn tca_refuses_a_command_that_is_not_a_register() {
+    let mut b = Board::new();
+    assert!(b.i2c(0x20, &[0x02, 0x15], 0, false).is_some());
+    for command in [0x04, 0x06, 0x82] {
+        assert_eq!(b.i2c(0x20, &[command, 0], 0, false), None);
+        assert_eq!(b.i2c(0x20, &[command], 1, false), None);
+    }
+    assert_eq!(b.i2c(0x20, &[], 1, false), Some(vec![0x15]));
+}
+
+#[test]
+fn the_bottom_button_rings_after_a_long_hold_only() {
+    let falls = |hold_us: u64| {
+        let mut b = Board::new();
+        b.i2c(0x20, &[0], 1, false);
+        b.set_buttons(BTN_BOT);
+        b.set_now_us(hold_us);
+        assert_eq!(b.i2c(0x20, &[0], 1, false).unwrap()[0] & 1, 0);
+        b.set_buttons(0);
+        // Read every 20 us for 10 ms: how many times it is seen pressed again.
+        let mut was = 1;
+        let mut again = 0;
+        for i in 0..500 {
+            b.set_now_us(hold_us + i * 20);
+            let now = b.i2c(0x20, &[0], 1, false).unwrap()[0] & 1;
+            again += (was == 1 && now == 0) as u32;
+            was = now;
+        }
+        assert_eq!(was, 1);
+        again
+    };
+    assert_eq!(falls(150_000), 0);
+    assert!((8..=20).contains(&falls(1_000_000)));
+}
+
+#[test]
+fn tca_its_reset_and_address_pins() {
+    let (mut c, mut ctx) = fresh::<Tca6408a>();
+    assert_eq!(c.addr(), 0x20);
+    c.set_addr(true);
+    assert_eq!(c.addr(), 0x21);
+    w1(&mut c, &mut ctx, 0x03, 0x7F);
+    press(&mut c, &mut ctx, BTN_UP);
+    assert_eq!(pin(&ctx, PIN_IOEXP_INT), Some(false));
+    c.set_reset(&mut ctx, true);
+    assert!(!c.answers(&mut ctx) && !c.screen_power());
+    assert_eq!(pin(&ctx, PIN_IOEXP_INT), Some(true), "let go");
+    c.set_reset(&mut ctx, false);
+    assert!(c.answers(&mut ctx));
+    assert_eq!((c.addr(), r1(&mut c, &mut ctx, 0x03)), (0x21, 0xFF), "a pin is not a register");
 }
 
 // ---- CST820 -------------------------------------------------------------------
@@ -351,20 +411,26 @@ fn frame(c: &mut Cst820, ctx: &mut Ctx) -> [u8; 6] {
     f
 }
 
+/// The next reports, of 15.3 ms as it comes up.
+const REPORT: u64 = 16;
+
 #[test]
-fn cst820_a_finger_is_reported_down_then_there_then_up() {
+fn cst820_a_finger_is_reported_down_then_there_then_up_and_then_its_click() {
     let (mut c, mut ctx) = touch_up();
-    let mut id = [0; 3];
+    let mut id = [0; 4];
     assert!(c.read(&mut ctx, 0xA7, &mut id));
-    assert_eq!(id, [0xB7, 0x28, 0xC3]);
+    assert_eq!(id, [0xB7, 0x28, 0xC3, 0xFF]);
     c.set_touch(&mut ctx, true, 300, 401);
-    pass(&mut c, &mut ctx, 10);
+    pass(&mut c, &mut ctx, REPORT);
     assert_eq!(frame(&mut c, &mut ctx), [0, 1, 1, 0x2C, 1, 0x91]);
-    pass(&mut c, &mut ctx, 10);
+    pass(&mut c, &mut ctx, REPORT);
     assert_eq!(frame(&mut c, &mut ctx)[2], 0x81);
+    pass(&mut c, &mut ctx, 2300);
     c.set_touch(&mut ctx, false, 0, 0);
-    pass(&mut c, &mut ctx, 10);
-    assert_eq!(frame(&mut c, &mut ctx), [5, 0, 0x41, 0x2C, 1, 0x91], "a click, up, where it was");
+    pass(&mut c, &mut ctx, REPORT);
+    assert_eq!(frame(&mut c, &mut ctx), [0, 0, 0x41, 0x2C, 1, 0x91], "up, where it was");
+    pass(&mut c, &mut ctx, REPORT);
+    assert_eq!(frame(&mut c, &mut ctx), [5, 0, 0x41, 0x2C, 1, 0x91], "a click, however long");
 }
 
 #[test]
@@ -373,7 +439,7 @@ fn cst820_a_tap_shorter_than_a_scan_is_still_a_tap() {
     pass(&mut c, &mut ctx, 1);
     c.set_touch(&mut ctx, true, 10, 20);
     c.set_touch(&mut ctx, false, 10, 20);
-    assert_eq!(pass(&mut c, &mut ctx, 40), 2, "it came, it went");
+    assert_eq!(pass(&mut c, &mut ctx, 60), 2, "it came, it went");
     assert_eq!(frame(&mut c, &mut ctx)[0], 5);
 }
 
@@ -383,13 +449,14 @@ fn cst820_int_pulses_for_what_irq_ctl_asks() {
         let (mut c, mut ctx) = touch_up();
         assert_eq!(r1(&mut c, &mut ctx, 0xFA), 0x60, "each report and change, as it comes up");
         w1(&mut c, &mut ctx, 0xFA, irq_ctl);
-        pass(&mut c, &mut ctx, 15);
+        w1(&mut c, &mut ctx, 0xEE, 2); // a scan every 20 ms, and its pulse
+        pass(&mut c, &mut ctx, 20);
         if with_finger {
             c.set_touch(&mut ctx, true, 5, 5);
         }
-        let while_down = pass(&mut c, &mut ctx, 100);
+        let while_down = pass(&mut c, &mut ctx, 210);
         c.set_touch(&mut ctx, false, 5, 5);
-        (while_down, pass(&mut c, &mut ctx, 100))
+        (while_down, pass(&mut c, &mut ctx, 210))
     };
     assert_eq!(pulses(0x40, true), (10, 0));
     assert_eq!(pulses(0x20, true), (1, 1));
@@ -400,70 +467,112 @@ fn cst820_int_pulses_for_what_irq_ctl_asks() {
 }
 
 #[test]
-fn cst820_int_is_low_as_long_as_its_register_says() {
-    let (mut c, mut ctx) = touch_up();
-    w1(&mut c, &mut ctx, 0xEE, 10); // a scan every 100 ms
-    w1(&mut c, &mut ctx, 0xED, 50); // 5 ms
-    c.set_touch(&mut ctx, true, 5, 5);
-    while !c.irq(&ctx) {
-        pass(&mut c, &mut ctx, 1);
-    }
-    pass(&mut c, &mut ctx, 4);
-    assert!(c.irq(&ctx));
-    pass(&mut c, &mut ctx, 1);
-    assert!(!c.irq(&ctx));
-}
-
-#[test]
-fn cst820_tells_the_gestures_of_its_map() {
-    let slide = |to: (u16, u16)| {
+fn cst820_a_wider_pulse_of_int_makes_its_reports_slower() {
+    // As the bench had it, and as it comes up.
+    for (width, reports, low) in [(20, 36, 13), (1, 65, 1)] {
         let (mut c, mut ctx) = touch_up();
-        c.set_touch(&mut ctx, true, 200, 200);
+        w1(&mut c, &mut ctx, 0xED, width);
+        c.set_touch(&mut ctx, true, 5, 5);
         pass(&mut c, &mut ctx, 20);
-        c.set_touch(&mut ctx, true, to.0, to.1);
-        pass(&mut c, &mut ctx, 20);
-        let seen = frame(&mut c, &mut ctx)[0];
-        c.set_touch(&mut ctx, false, 0, 0);
-        pass(&mut c, &mut ctx, 20);
-        assert_eq!(frame(&mut c, &mut ctx)[0], seen, "kept once the finger is gone, and no click");
-        seen
-    };
-    assert_eq!([slide((200, 100)), slide((200, 300)), slide((100, 200)), slide((300, 200))], [1, 2, 3, 4]);
-
-    let (mut c, mut ctx) = touch_up();
-    c.set_touch(&mut ctx, true, 200, 200);
-    pass(&mut c, &mut ctx, 1100);
-    assert_eq!(frame(&mut c, &mut ctx)[0], 0x0C);
-
-    let (mut c, mut ctx) = touch_up();
-    w1(&mut c, &mut ctx, 0xEC, 1); // double clicks too
-    let tap = |c: &mut Cst820, ctx: &mut Ctx| {
-        c.set_touch(ctx, true, 200, 200);
-        pass(c, ctx, 50);
-        c.set_touch(ctx, false, 200, 200);
-        pass(c, ctx, 100);
-        frame(c, ctx)[0]
-    };
-    assert_eq!(tap(&mut c, &mut ctx), 0, "it waits for a second one");
-    assert_eq!(tap(&mut c, &mut ctx), 0x0B);
-    tap(&mut c, &mut ctx);
-    pass(&mut c, &mut ctx, 300);
-    assert_eq!(frame(&mut c, &mut ctx)[0], 5);
+        let seen = pass(&mut c, &mut ctx, 1000);
+        assert!(seen.abs_diff(reports) <= 3, "{seen} a second with {width}");
+        while !c.irq(&ctx) {
+            pass(&mut c, &mut ctx, 1);
+        }
+        let from = ctx.now_us;
+        while c.irq(&ctx) {
+            pass(&mut c, &mut ctx, 1);
+        }
+        assert_eq!((ctx.now_us - from) / 1000, low);
+    }
 }
 
 #[test]
-fn cst820_slides_on_only_with_its_bit() {
-    for (mask, pulses) in [(0, 1), (0x04, 3)] {
+fn cst820_tells_a_slide_once_as_it_gets_there() {
+    // MotionMask's bits to repeat it do nothing.
+    for (to, code, mask) in [((200, 100), 1, 0), ((200, 300), 2, 2), ((100, 200), 3, 4), ((300, 200), 4, 0)] {
         let (mut c, mut ctx) = touch_up();
         w1(&mut c, &mut ctx, 0xEC, mask);
         w1(&mut c, &mut ctx, 0xFA, 0x10);
-        let mut seen = 0;
-        for x in [100, 150, 200, 250] {
-            c.set_touch(&mut ctx, true, x, 200);
-            seen += pass(&mut c, &mut ctx, 20);
+        c.set_touch(&mut ctx, true, 200, 200);
+        pass(&mut c, &mut ctx, 20);
+        let part = |n: i32| {
+            let at = |to: i32| (200 + (to - 200) * n / 100) as u16;
+            (at(to.0), at(to.1))
+        };
+        c.set_touch(&mut ctx, true, part(30).0, part(30).1);
+        assert_eq!(pass(&mut c, &mut ctx, REPORT), 0, "30 pixels are not enough");
+        let mut seen = vec![];
+        for n in [31, 60, 100] {
+            c.set_touch(&mut ctx, true, part(n).0, part(n).1);
+            assert_eq!(pass(&mut c, &mut ctx, REPORT), (n == 31) as usize);
+            seen.push(frame(&mut c, &mut ctx)[0]);
         }
-        assert_eq!(seen, pulses);
+        assert_eq!(seen, [code, 0, 0]);
+        c.set_touch(&mut ctx, false, 0, 0);
+        assert_eq!(pass(&mut c, &mut ctx, 50), 0);
+        assert_eq!(frame(&mut c, &mut ctx)[0], 0, "no click");
     }
+}
+
+#[test]
+fn cst820_waits_for_a_second_click_only_if_asked() {
+    let (mut c, mut ctx) = touch_up();
+    w1(&mut c, &mut ctx, 0xEC, 1);
+    let tap = |c: &mut Cst820, ctx: &mut Ctx, after: u64| {
+        c.set_touch(ctx, true, 200, 200);
+        pass(c, ctx, 50);
+        c.set_touch(ctx, false, 200, 200);
+        pass(c, ctx, after);
+        frame(c, ctx)[0]
+    };
+    assert_eq!(tap(&mut c, &mut ctx, 200), 0);
+    assert_eq!(tap(&mut c, &mut ctx, 300), 0);
+    pass(&mut c, &mut ctx, 70);
+    assert_eq!(frame(&mut c, &mut ctx)[0], 0x0B);
+    assert_eq!(tap(&mut c, &mut ctx, 370), 5, "nobody came");
+}
+
+#[test]
+fn cst820_tells_two_fingers_and_makes_no_gesture_of_them() {
+    let (mut c, mut ctx) = touch_up();
+    w1(&mut c, &mut ctx, 0xFA, 0x20); // changes alone
+    let mut told = |first, second| {
+        c.set_fingers(&mut ctx, first, second);
+        let pulses = pass(&mut c, &mut ctx, REPORT);
+        let mut f = [0; 12];
+        assert!(c.read(&mut ctx, 0x01, &mut f));
+        (pulses, f)
+    };
+    let none = [0xFF; 4];
+    let is = |fingers: u8, first: [u8; 4], second: [u8; 4]| {
+        let mut f = [0; 12];
+        f[1] = fingers;
+        f[2..6].copy_from_slice(&first);
+        f[8..].copy_from_slice(&second);
+        f
+    };
+    assert_eq!(told(Some((10, 20)), None), (1, is(1, [0, 10, 0, 20], none)));
+    assert_eq!(told(Some((10, 20)), Some((300, 257))), (1, is(2, [0x80, 10, 0, 20], [1, 44, 0x11, 1])));
+    assert_eq!(told(Some((200, 20)), Some((100, 257))), (0, is(2, [0x80, 200, 0, 20], [0x80, 100, 0x11, 1])));
+    assert_eq!(told(Some((200, 20)), None), (1, is(1, [0x80, 200, 0, 20], [0x40, 100, 0x11, 1])), "it goes");
+    assert_eq!(told(Some((200, 20)), None), (0, is(1, [0x80, 200, 0, 20], none)));
+    assert_eq!(told(None, None), (1, is(0, [0x40, 200, 0, 20], none)));
+    assert_eq!(told(None, None).1[0], 0, "nor a click");
+}
+
+#[test]
+fn cst820_wakes_the_host_with_a_gesture_while_it_sleeps() {
+    let (mut c, mut ctx) = touch_up();
+    w1(&mut c, &mut ctx, 0xFA, 0x10); // gestures alone
+    w1(&mut c, &mut ctx, 0xFE, 0);
+    pass(&mut c, &mut ctx, 2100);
+    assert!(!c.answers(&mut ctx), "asleep after its 2 s");
+    c.set_touch(&mut ctx, true, 100, 400);
+    assert_eq!(pass(&mut c, &mut ctx, 50), 0, "a finger is no gesture");
+    c.set_touch(&mut ctx, true, 100, 300);
+    assert_eq!(pass(&mut c, &mut ctx, REPORT), 1);
+    assert_eq!(frame(&mut c, &mut ctx), [1, 0, 0, 0, 0, 0], "and not where it is");
 }
 
 #[test]
@@ -471,7 +580,7 @@ fn cst820_sleeps_alone_and_a_finger_or_a_reset_wakes_it() {
     let (mut c, mut ctx) = touch_up();
     pass(&mut c, &mut ctx, 5000);
     assert!(c.answers(&mut ctx), "auto-sleep comes up off");
-    w1(&mut c, &mut ctx, 0xF9, 3);
+    w1(&mut c, &mut ctx, 0xF9, 2);
     w1(&mut c, &mut ctx, 0xFE, 0);
     pass(&mut c, &mut ctx, 2900);
     assert!(c.answers(&mut ctx));
@@ -487,10 +596,13 @@ fn cst820_sleeps_alone_and_a_finger_or_a_reset_wakes_it() {
     c.set_reset(&mut ctx, true);
     pass(&mut c, &mut ctx, 1);
     c.set_reset(&mut ctx, false);
-    pass(&mut c, &mut ctx, 99);
+    pass(&mut c, &mut ctx, 25);
     assert!(!c.answers(&mut ctx), "still starting");
     pass(&mut c, &mut ctx, 1);
-    assert_eq!(r1(&mut c, &mut ctx, 0xFE), 1);
+    assert!(c.answers(&mut ctx));
+    assert_eq!(r1(&mut c, &mut ctx, 0xA7), 0, "with nothing to say yet");
+    pass(&mut c, &mut ctx, 74);
+    assert_eq!([r1(&mut c, &mut ctx, 0xA7), r1(&mut c, &mut ctx, 0xFE)], [0xB7, 1]);
 }
 
 #[test]
@@ -518,7 +630,7 @@ fn cst820_resets_itself_under_a_finger_if_it_is_asked_to() {
     w1(&mut c, &mut ctx, 0xFC, 2);
     c.set_touch(&mut ctx, true, 7, 7);
     pass(&mut c, &mut ctx, 2050);
-    assert!(!c.answers(&mut ctx));
+    assert_eq!(r1(&mut c, &mut ctx, 0xA7), 0, "it starts again");
     pass(&mut c, &mut ctx, 100);
     assert_eq!(r1(&mut c, &mut ctx, 0xFC), 0);
 }
@@ -531,8 +643,8 @@ fn cst820_refuses_its_read_only_registers_and_tells_of_the_unknown() {
     assert_eq!([r1(&mut c, &mut ctx, 0x02), r1(&mut c, &mut ctx, 0xA7)], [0, 0xB7]);
     assert!(ctx.events.is_empty());
     w1(&mut c, &mut ctx, 0x40, 9);
-    w1(&mut c, &mut ctx, 0xFD, 1);
-    assert_eq!(ctx.events.iter().filter(|e| matches!(e, Event::Odd { chip: "CST820", .. })).count(), 2);
+    w1(&mut c, &mut ctx, 0x41, 9);
+    assert_eq!(ctx.events.iter().filter(|e| matches!(e, Event::Odd { chip: "CST820", .. })).count(), 1);
 }
 
 /// The haptic driver with these registers written, at 5 s, on a full cell or @percent of one.
@@ -611,22 +723,22 @@ fn aw86233_comes_up_as_its_data_sheet_has_it() {
 
 #[test]
 fn aw86233_the_motor_gets_to_what_its_maker_says() {
-    // Its rated 1.8 Vrms, for a second: 1 g, and half of it at 50 ms.
+    // Its rated 1.8 Vrms, for a second: 1 g, and half of it well before the 50 ms it allows.
     let (mut c, mut ctx) = aw(100, &RTP);
-    let told = stream(&mut c, &mut ctx, 235.0, 1.8 * 2f64.sqrt() / FULL_V * 128.0, 1000);
+    let told = stream(&mut c, &mut ctx, 240.0, 1.8 * 2f64.sqrt() / FULL_V * 128.0, 1000);
     let (mv, ma, mg, _) = told[told.len() / 2 + 10];
     close(mv as f64, 1800.0, 0.02);
     close(ma as f64, 83.0, 0.03);
     close(mg as f64, 1000.0, 0.02);
     let half = told.iter().position(|b| b.2 > 500).unwrap();
-    assert!((2..=3).contains(&half), "in the window of 43 to 64 ms: {half}");
+    assert!(half <= 1, "within 42 ms: {half}");
     assert!((1000..=1001).contains(&told.last().unwrap().3), "{:?}", told.last());
     // Then it rings, and it is said to be still, once.
     later(&mut c, &mut ctx, 1000);
     let rings = buzzes(&mut ctx);
     assert!(rings.iter().all(|b| b.0 == 0 && b.3 == 0) && rings.windows(2).all(|w| w[1].2 < w[0].2));
     assert_eq!(rings.last(), Some(&(0, 0, 0, 0)));
-    assert!((12..20).contains(&rings.len()), "{}", rings.len());
+    assert!((3..8).contains(&rings.len()), "{}", rings.len());
 }
 
 #[test]
@@ -637,8 +749,8 @@ fn aw86233_moves_only_near_its_resonance() {
         assert_eq!(odd(&ctx), 0);
         told[20].2
     };
-    let (at, near, far) = (mg(235.0), mg(230.0), mg(170.0));
-    assert!(near < at / 2 && near > at / 4 && far < at / 20, "{at} {near} {far}");
+    let (at, near, far) = (mg(240.0), mg(220.0), mg(170.0));
+    assert!(near < at / 2 && near > at / 4 && far < at / 5, "{at} {near} {far}");
 }
 
 #[test]
@@ -646,7 +758,7 @@ fn aw86233_more_than_the_supply_is_cut() {
     let mv = |percent, gain, peak| {
         let (mut c, mut ctx) = aw(percent, &[(0x07, gain)]);
         RTP.iter().for_each(|&(r, v)| w1(&mut c, &mut ctx, r, v));
-        stream(&mut c, &mut ctx, 235.0, peak, 200)[5].0 as f64 / 1000.0
+        stream(&mut c, &mut ctx, 240.0, peak, 200)[5].0 as f64 / 1000.0
     };
     close(mv(100, 0x80, 64.0), FULL_V / 2.0 / 2f64.sqrt(), 0.02);
     close(mv(0, 0x80, 64.0), 3.3 / 2.0 / 2f64.sqrt(), 0.02);
@@ -688,7 +800,7 @@ fn aw86233_says_what_does_not_fit_and_what_is_parked() {
 #[test]
 fn aw86233_auto_dynamic_sine() {
     let (mut c, mut ctx) = aw(100, &[(0x31, 0x04), (0x08, 0x01), (0x09, 0x01)]);
-    let w = std::f64::consts::TAU * 235.0 / 48_000.0;
+    let w = std::f64::consts::TAU * 240.0 / 48_000.0;
     let [sh, sl] = ((65536.0 * w.sin()) as u16).to_be_bytes();
     let [ch, cl] = ((65536.0 * w.cos()) as u16).to_be_bytes();
     for _ in 0..94 {
@@ -698,7 +810,7 @@ fn aw86233_auto_dynamic_sine() {
     let told = buzzes(&mut ctx);
     close(told[5].0 as f64 / 1000.0, FULL_V / 2.0 / 2f64.sqrt(), 0.02);
     assert!(told[6].2 > 600, "at the motor's pitch: {:?}", told[6]);
-    assert!(told.iter().any(|b| (200..=202).contains(&b.3)), "94 halves of 235 Hz: {told:?}");
+    assert!(told.iter().any(|b| (195..=197).contains(&b.3)), "94 halves of 240 Hz: {told:?}");
 }
 
 /// The memory with these waves, each from its first address on.
@@ -776,15 +888,16 @@ fn aw86233_cont_follows_the_motor_and_finds_its_resonance() {
         later(&mut c, &mut ctx, 300);
         let told = buzzes(&mut ctx);
         assert!(told[5].2 > 1000 && told[5].0 > 2200, "{:?}", told[5]);
-        assert!(told.iter().any(|b| (199..=222).contains(&b.3)), "94 halves: {told:?}");
+        assert!(told.iter().any(|b| (195..=222).contains(&b.3)), "94 halves: {told:?}");
         let mut f0 = [0; 4];
         c.read(&mut ctx, 0x24, &mut f0);
         let hz = |i: usize| 384_000.0 / u16::from_be_bytes([f0[i], f0[i + 1]]) as f64;
-        close(hz(2), 235.0, 0.001);
-        assert!(if det > 0 { (hz(0) - 235.0).abs() < 0.2 } else { f0[0] == 0 });
+        close(hz(2), 240.0, 0.001);
+        assert!(if det > 0 { (hz(0) - 240.0).abs() < 0.2 } else { f0[0] == 0 });
     }
-    // Not following it, at DRV_WIDTH's 250 Hz, it hardly moves.
+    // Not following it, at the 160 Hz of DRV_WIDTH, it hardly moves.
     let (mut c, mut ctx) = aw(100, &CONT);
+    w1(&mut c, &mut ctx, 0x19, 150);
     w1(&mut c, &mut ctx, 0x1C, 0x60);
     w1(&mut c, &mut ctx, 0x09, 0x01);
     later(&mut c, &mut ctx, 200);
@@ -795,13 +908,13 @@ fn aw86233_cont_follows_the_motor_and_finds_its_resonance() {
 fn aw86233_brakes_the_motor() {
     let rings = |brk: u8| {
         let (mut c, mut ctx) = aw(100, &[(0x46, 0x02), (0x08, 0x01 | brk), (0x20, 16), (0x19, 0x60), (0x09, 0x01)]);
-        stream(&mut c, &mut ctx, 235.0, 77.0, 300);
+        stream(&mut c, &mut ctx, 240.0, 77.0, 300);
         later(&mut c, &mut ctx, 60);
         assert_eq!(r1(&mut c, &mut ctx, 0x3F), 0);
         buzzes(&mut ctx).last().unwrap().2
     };
     let (alone, braked) = (rings(0), rings(4));
-    assert!(alone > 350 && braked < alone / 4, "{alone} {braked}");
+    assert!(alone > 150 && braked < alone / 4, "{alone} {braked}");
 }
 
 #[test]
@@ -816,6 +929,156 @@ fn aw86233_measures_its_supply_and_the_motor() {
     later(&mut c, &mut ctx, 3);
     c.read(&mut ctx, 0x51, &mut v);
     close(610.0 * ((v[0] & 3) as f64 * 256.0 + v[1] as f64) / (1023.0 * 10.0), 21.0, 0.005);
+}
+
+/// Its pins, with waves of 10 and 20 ms at 24 kHz in its memory, and TRIG1 as a trigger.
+fn triggers(regs: &[(u8, u8)]) -> (Aw86233, Ctx) {
+    let (mut c, mut ctx) = aw(100, &[]);
+    with_waves(&mut c, &mut ctx, &[&[50; 240], &[20; 480]]);
+    w1(&mut c, &mut ctx, 0x45, 0x33);
+    w1(&mut c, &mut ctx, 0x08, 0x00); // and no brake
+    regs.iter().for_each(|&(r, v)| w1(&mut c, &mut ctx, r, v));
+    (c, ctx)
+}
+
+/// For how long it plays from now on, in ms.
+fn plays(c: &mut Aw86233, ctx: &mut Ctx) -> u32 {
+    let mut n = 0;
+    while r1(c, ctx, 0x3F) != 0 {
+        assert_eq!((r1(c, ctx, 0x3F), n < 1000), (9, true));
+        later(c, ctx, 1);
+        n += 1;
+    }
+    n
+}
+
+#[test]
+fn aw86233_its_trigger_pins_play_by_edge_and_by_level() {
+    // Up plays the first and down the second, on each pin, once told to.
+    for n in 1..=3 {
+        let (mut c, mut ctx) = triggers(&[(0x32 + n as u8, 0x81), (0x35 + n as u8, 0x82)]);
+        c.trig(&mut ctx, n, true);
+        assert!((10..=11).contains(&plays(&mut c, &mut ctx)));
+        c.trig(&mut ctx, n, true); // no edge
+        assert_eq!(plays(&mut c, &mut ctx), 0);
+        c.trig(&mut ctx, n, false);
+        assert!((20..=21).contains(&plays(&mut c, &mut ctx)));
+        let (mut c, mut ctx) = triggers(&[]);
+        c.trig(&mut ctx, n, true);
+        assert_eq!(plays(&mut c, &mut ctx), 0, "not told to");
+    }
+    // By level the wave goes round while it lasts: to the end of one, or at once.
+    for (stop, want) in [(0, 40..=41), (4, 34..=35)] {
+        let (mut c, mut ctx) = triggers(&[(0x33, 0x01), (0x39, 0x19), (0x3A, 0x08 | stop)]);
+        c.trig(&mut ctx, 1, true);
+        later(&mut c, &mut ctx, 34);
+        c.trig(&mut ctx, 1, false);
+        assert!(want.contains(&(34 + plays(&mut c, &mut ctx))));
+    }
+    // Low is what plays the other way round, and it is the second wave.
+    let (mut c, mut ctx) = triggers(&[(0x36, 0x02), (0x39, 0x39)]);
+    c.trig(&mut ctx, 1, true);
+    assert_eq!(plays(&mut c, &mut ctx), 0);
+    c.trig(&mut ctx, 1, false);
+    later(&mut c, &mut ctx, 5);
+    c.trig(&mut ctx, 1, true);
+    assert!((15..=16).contains(&plays(&mut c, &mut ctx)));
+}
+
+#[test]
+fn aw86233_a_trigger_has_its_gain_its_brake_and_its_priority() {
+    let most = |gain| {
+        let (mut c, mut ctx) = triggers(&[(0x33, 0x82), (0x43, gain)]);
+        c.trig(&mut ctx, 1, true);
+        later(&mut c, &mut ctx, 40);
+        buzzes(&mut ctx).iter().map(|b| b.0).max().unwrap() as f64
+    };
+    close(most(0x80), FULL_V * 1000.0 * 20.0 / 128.0, 0.02);
+    close(most(0x40), FULL_V * 1000.0 * 10.0 / 128.0, 0.02);
+    // The brake wants BRK_EN and TRG1_BRK.
+    for (brk_en, own, brakes) in [(4, 8, true), (4, 0, false), (0, 8, false)] {
+        let (mut c, mut ctx) = triggers(&[(0x33, 0x81), (0x08, brk_en), (0x39, own)]);
+        c.trig(&mut ctx, 1, true);
+        later(&mut c, &mut ctx, 12);
+        assert_eq!(r1(&mut c, &mut ctx, 0x3F), if brakes { 12 } else { 0 });
+    }
+    // TRIG1 goes before TRIG2, unless the priorities say otherwise; and GO is the last.
+    for (prio, second) in [(0x1B, false), (0x0D, true)] {
+        let (mut c, mut ctx) = triggers(&[(0x33, 0x81), (0x34, 0x82), (0x3E, prio), (0x46, 0x00)]);
+        c.trig(&mut ctx, 1, true);
+        later(&mut c, &mut ctx, 5);
+        c.trig(&mut ctx, 2, true);
+        w1(&mut c, &mut ctx, 0x09, 0x01);
+        assert_eq!(plays(&mut c, &mut ctx) > 15, second);
+    }
+    // Parked, or with a wave that is not there, it says so.
+    for bad in [(0x46, 0x40), (0x33, 0x85)] {
+        let (mut c, mut ctx) = triggers(&[(0x33, 0x81), bad]);
+        ctx.events.clear();
+        c.trig(&mut ctx, 1, true);
+        assert_eq!((odd(&ctx), plays(&mut c, &mut ctx)), (1, 0));
+    }
+}
+
+#[test]
+fn aw86233_plays_pwm() {
+    let pwm = |mode: u8| aw(100, &[(0x45, 0x03 | mode << 4)]);
+    // An LRA: it follows the motor, as strong as the duty is over one half, and under it brakes.
+    let (mut c, mut ctx) = pwm(0);
+    c.pwm(&mut ctx, 50_000.0, 0.75);
+    later(&mut c, &mut ctx, 300);
+    let full = buzzes(&mut ctx).last().unwrap().2;
+    assert!((700..900).contains(&full), "about half of the supply, 1.5 Vrms: {full}");
+    c.pwm(&mut ctx, 50_000.0, 0.5);
+    later(&mut c, &mut ctx, 42);
+    let rings = buzzes(&mut ctx).last().unwrap().2;
+    c.pwm(&mut ctx, 50_000.0, 0.75);
+    later(&mut c, &mut ctx, 300);
+    buzzes(&mut ctx);
+    c.pwm(&mut ctx, 50_000.0, 0.25);
+    later(&mut c, &mut ctx, 21);
+    let braked = buzzes(&mut ctx).last().unwrap().2;
+    later(&mut c, &mut ctx, 21);
+    let after = buzzes(&mut ctx).last().unwrap().2;
+    assert!(after < rings && after < braked, "{full} {rings} {braked} {after}");
+    c.pwm(&mut ctx, 0.0, 0.0);
+    later(&mut c, &mut ctx, 3);
+    assert_eq!((r1(&mut c, &mut ctx, 0x3F), odd(&ctx)), (0, 0));
+    // Out of its range it plays nothing; and as a trigger's pin, neither.
+    c.pwm(&mut ctx, 1000.0, 0.8);
+    assert_eq!((r1(&mut c, &mut ctx, 0x3F), odd(&ctx)), (0, 1));
+    let (mut c, mut ctx) = pwm(3);
+    c.pwm(&mut ctx, 50_000.0, 0.8);
+    assert_eq!(r1(&mut c, &mut ctx, 0x3F), 0);
+    // An ERM: a voltage held, that the protection cuts after 50 thirds of a ms, unless it is off.
+    for (protect, lasts) in [(0xBF, false), (0x3F, true)] {
+        let (mut c, mut ctx) = pwm(1);
+        w1(&mut c, &mut ctx, 0x4C, protect);
+        c.pwm(&mut ctx, 50_000.0, 0.9);
+        later(&mut c, &mut ctx, 100);
+        assert_eq!(buzzes(&mut ctx).last().unwrap().0 > 3000, lasts);
+    }
+}
+
+#[test]
+fn aw86233_its_interrupt_pin() {
+    let (mut c, mut ctx) = aw(100, &[(0x46, 0x02), (0x08, 0x01)]);
+    let mut first = [0];
+    c.read(&mut ctx, 0x02, &mut first);
+    assert!(c.intn(), "all of it is masked");
+    w1(&mut c, &mut ctx, 0x03, 0x3E); // DONE
+    assert!(c.intn());
+    w1(&mut c, &mut ctx, 0x09, 0x01);
+    c.write(&mut ctx, 0x32, &[0; 120]);
+    later(&mut c, &mut ctx, 5);
+    assert!(c.intn(), "still playing");
+    later(&mut c, &mut ctx, 20);
+    assert!(!c.intn());
+    c.read(&mut ctx, 0x02, &mut first);
+    c.read(&mut ctx, 0x02, &mut first);
+    assert_eq!(first[0] & 1, 1, "DONES goes on, and with it DONEI");
+    w1(&mut c, &mut ctx, 0x45, 0x72); // not its pin any more
+    assert!(c.intn());
 }
 
 #[test]
@@ -880,7 +1143,7 @@ fn es8311(ctx: &mut Ctx, more: &[(u8, u8)]) -> Es8311 {
     c.frames(48000, 32);
     on.iter().chain(more).for_each(|(r, v)| w1(&mut c, ctx, *r, *v));
     for _ in 0..48000 {
-        c.adc(0.0, 0.0);
+        c.adc(Input::Analog(0.0), 0.0);
     }
     c
 }
@@ -967,7 +1230,7 @@ fn es8311_drc_and_alc_bring_the_sound_between_their_levels() {
     assert!((drc(ctx, 0xBF, 0.05) - db(0.05)).abs() < 0.1, "never over the volume");
     let mut c = es8311(ctx, &[(0x19, 0xA7), (0x18, 0x86), (0x17, 0xFF)]);
     let pga = 10f64.powf(-1.5);
-    assert!((-12.4..=-9.0).contains(&db(peak_of(96_000, 0.05 * pga, |v| c.adc(v, 0.0)))));
+    assert!((-12.4..=-9.0).contains(&db(peak_of(96_000, 0.05 * pga, |v| c.adc(Input::Analog(v), 0.0)))));
 }
 
 #[test]
@@ -975,7 +1238,7 @@ fn es8311_adc_s_gains() {
     let ctx = &mut Ctx::default();
     let mut at = |more: &[(u8, u8)]| {
         let mut c = es8311(ctx, more);
-        db(peak_of(4800, 0.001, |v| c.adc(v, 0.0)) / 0.001)
+        db(peak_of(4800, 0.001, |v| c.adc(Input::Analog(v), 0.0)) / 0.001)
     };
     assert!((at(&[]) - 30.0).abs() < 0.1);
     assert!((at(&[(0x14, 0x13)]) - 9.0).abs() < 0.1, "PGA");
@@ -989,10 +1252,10 @@ fn es8311_adc_s_gains() {
 fn es8311_a_recording_starts_with_a_step() {
     let ctx = &mut Ctx::default();
     let mut c = es8311(ctx, &[(0x0E, 0x6A)]);
-    assert_eq!(c.adc(0.0, 0.0), 0.0);
+    assert_eq!(c.adc(Input::Analog(0.0), 0.0), 0.0);
     w1(&mut c, ctx, 0x0E, 0x02);
     let mut rms = |from: usize, to: usize| {
-        db(((from..to).map(|_| c.adc(0.0, 0.0).powi(2)).sum::<f64>() / (to - from) as f64).sqrt())
+        db(((from..to).map(|_| c.adc(Input::Analog(0.0), 0.0).powi(2)).sum::<f64>() / (to - from) as f64).sqrt())
     };
     // Kode measured -12 dBFS from 32 to 118 ms, and then -56 with its room.
     rms(0, 32 * 48);
@@ -1007,10 +1270,60 @@ fn es8311_automute_and_its_flag() {
     let ctx = &mut Ctx::default();
     // Under -30 dBFS for 2048 samples, 28 dB less.
     let mut c = es8311(ctx, &[(0x18, 0x40), (0x1A, 0x0F), (0x1B, 0xEA), (0x14, 0x10)]);
-    assert!((db(peak_of(4800, 0.01, |v| c.adc(v, 0.0))) + 68.0).abs() < 0.1);
+    assert!((db(peak_of(4800, 0.01, |v| c.adc(Input::Analog(v), 0.0))) + 68.0).abs() < 0.1);
     assert_eq!(r1(&mut c, ctx, 0xFC) & 2, 2);
-    assert!((db(peak_of(480, 0.5, |v| c.adc(v, 0.0))) + 6.0).abs() < 0.1);
+    assert!((db(peak_of(480, 0.5, |v| c.adc(Input::Analog(v), 0.0))) + 6.0).abs() < 0.1);
     assert_eq!(r1(&mut c, ctx, 0xFC) & 2, 0);
+}
+
+/// How many dB a tone of @hz at 48 kHz changes through @of.
+fn tone_db(hz: f64, mut of: impl FnMut(f64) -> f64) -> f64 {
+    let at = |i: u32| 0.3 * (std::f64::consts::TAU * hz * f64::from(i) / 48_000.0).sin();
+    let sum = |sum: f64, i: u32| sum + of(at(i)).powi(2) * f64::from(u8::from(i >= 4800));
+    10.0 * ((0..9600).fold(0.0, sum) / (4800.0 * 0.045)).log10()
+}
+
+/// @words, each in four registers from the ones that @at says.
+fn coefficients(at: &[u8], words: &[u32]) -> Vec<(u8, u8)> {
+    let four = |(at, word): (&u8, &u32)| (0..4).map(|i| (at + i, word.to_be_bytes()[i as usize])).collect::<Vec<_>>();
+    at.iter().zip(words).flat_map(four).collect()
+}
+
+#[test]
+fn es8311_a_coefficient_is_six_powers_of_two() {
+    // The words that drivers for it have been published with.
+    for (word, value) in [(0x0184_EDAF, 0.99771), (0x206C_E9BE, -0.98724), (0x1FF7_FDFF, 0.0), (0, 6.0)] {
+        assert!((coefficient(word) - value).abs() < 1e-4, "{word:08x} {}", coefficient(word));
+    }
+}
+
+#[test]
+fn es8311_the_equalizers_do_what_a_real_one_did() {
+    // Both were measured on a real Kode Dot (tools/audio_bench), with the same words.
+    let ctx = &mut Ctx::default();
+    let low = coefficients(&[0x38, 0x3C, 0x40], &[0x09AF_BFEF, 0x09AF_BFEF, 0x0134_BFEF]);
+    let mut c = es8311(ctx, &low);
+    assert!(tone_db(4000.0, |v| c.dac(v, 0.0)).abs() < 0.01, "bypassed");
+    w1(&mut c, ctx, 0x37, 0x00);
+    for (hz, db) in [(300.0, -0.4), (1000.0, -3.0), (4000.0, -12.4), (7500.0, -18.5)] {
+        let is = tone_db(hz, |v| c.dac(v, 0.0));
+        assert!((is - db).abs() < 0.3, "the DAC's at {hz} Hz: {is}");
+    }
+    let words = [0x013A_A56D, 0x0012_A1AD, 0x234A_A18F, 0x211A_E3BD, 0x022B_A9EF];
+    let cut = coefficients(&[0x1D, 0x21, 0x25, 0x29, 0x2D], &words);
+    let mut c = es8311(ctx, &cut);
+    let mut flat = [0.0; 4];
+    for (round, reg) in [(0, 0x6A), (1, 0x2A)] {
+        w1(&mut c, ctx, 0x1C, reg);
+        for (n, (hz, db)) in [(1000.0, -3.9), (2000.0, -12.0), (4000.0, -3.8), (7500.0, -1.0)].into_iter().enumerate() {
+            let is = tone_db(hz, |v| c.adc(Input::Analog(v / 32.0), 0.0));
+            if round == 0 {
+                flat[n] = is;
+                continue;
+            }
+            assert!((is - flat[n] - db).abs() < 0.3, "the ADC's at {hz} Hz: {}", is - flat[n]);
+        }
+    }
 }
 
 #[test]
@@ -1042,15 +1355,82 @@ fn es8311_says_what_is_odd_once_it_settles() {
     assert_eq!(odd(true, &[(0x01, 0xBF), (0x02, 0x18)]), "");
     assert!(odd(true, &[(0x01, 0xBF), (0x02, 0x10)]).contains("dividers"));
     assert!(odd(true, &[(0x05, 0x0E)]).contains("dividers"), "no MCLK does with 15");
-    assert!(odd(true, &[(0x12, 0x02)]).contains("DAC off"));
-    assert!(odd(true, &[(0x37, 0x00)]).contains("equalizer"));
-    assert!(odd(true, &[(0x00, 0xC0)]).contains("master"));
-    assert!(odd(false, &[(0x14, 0x5A)]).contains("digital microphone"));
-    assert!(odd(false, &[(0x14, 0x0A)]).contains("not selected"));
+    assert_eq!(odd(true, &[(0x37, 0x00)]), "", "an equalizer is no oddity");
+    // As the master, 256 MCLKs a frame and 4 a bit: what the P4 is set for, or not.
+    assert_eq!(odd(true, &[(0x00, 0xC0), (0x07, 0x00), (0x08, 0xFF)]), "");
+    assert!(odd(true, &[(0x00, 0xC0), (0x07, 0x00), (0x08, 0x64)]).contains("master"));
+    // Off, or with no input, it is only silent, as the chip is.
+    assert_eq!((odd(true, &[(0x12, 0x02)]), odd(false, &[(0x14, 0x0A)])), ("", ""));
     assert!(odd(false, &[(0x03, 0x0A)]).contains("ADC_OSR"));
-    // The P4 restarted, and the codec stays as it was: off.
+    // The P4 restarted, and the codec stays as it was.
     let mut later = Ctx { now_us: 9_000_000, ..Default::default() };
-    assert!(es8311(&mut later, &[(0x12, 0x02)]).odd(200_000, true).unwrap().contains("DAC off"));
+    assert!(es8311(&mut later, &[(0x05, 0x0E)]).odd(200_000, true).unwrap().contains("dividers"));
+}
+
+#[test]
+fn es8311_ce_is_the_last_bit_of_its_address() {
+    let mut c = Es8311::with_ce(true);
+    c.reset(&mut Ctx::default());
+    assert_eq!((c.addr(), Es8311::default().addr()), (0x19, 0x18));
+}
+
+#[test]
+fn es8311_a_digital_microphone_goes_round_the_converter() {
+    let ctx = &mut Ctx::default();
+    let mut hears = |more: &[(u8, u8)], mic: Input| {
+        let mut c = es8311(ctx, more);
+        peak_of(4800, 0.1, |v| {
+            let mic = match mic {
+                Input::Digital(gains) => Input::Digital(gains.map(|g| g * v)),
+                Input::Analog(g) => Input::Analog(g * v),
+            };
+            c.adc(mic, 0.0)
+        })
+    };
+    let two = Input::Digital([1.0, 0.5]);
+    assert!((hears(&[(0x14, 0x5A)], two) / 0.1 - 1.0).abs() < 0.02, "the rising edge, and no gain of the PGA");
+    assert!((hears(&[(0x14, 0x5A), (0x15, 0x01)], two) / 0.05 - 1.0).abs() < 0.02, "the falling edge");
+    assert_eq!(hears(&[(0x14, 0x5A)], Input::Analog(1.0)), 0.0, "an analog one gives no data");
+    assert!(hears(&[], two) < 1e-12, "nor a digital one a voltage");
+}
+
+#[test]
+fn es8311_gives_the_clocks_as_the_master() {
+    let ctx = &mut Ctx::default();
+    let mut clocks = |more: &[(u8, u8)]| es8311(ctx, more).clocks(12_288_000);
+    assert_eq!(clocks(&[]), None, "a slave gives none");
+    assert_eq!(clocks(&[(0x00, 0xC0)]), Some((3_072_000.0, 48_000.0)), "by 4 and by 256, as it starts");
+    // By 3 and times 2 first; then code 24 is by 32, and 0x1FF by 512.
+    let two = [(0x00, 0xC0), (0x02, 0x48), (0x06, 24), (0x07, 0x01)];
+    assert_eq!(clocks(&two), Some((256_000.0, 16_000.0)));
+    for off in [(0x00, 0xC4), (0x00, 0x40), (0x01, 0xBF), (0x01, 0x1F), (0x07, 0x20), (0x08, 0x00)] {
+        assert_eq!(clocks(&[(0x00, 0xC0), off]), None, "{off:02x?}");
+    }
+}
+
+// ---- The speaker's amplifier and the microphone -----------------------------
+
+#[test]
+fn ns4150b_gain_limits_and_enable() {
+    const MS: u64 = 1_000_000;
+    let mut a = Ns4150b::new(143_000.0, 8.0);
+    assert_eq!(a.out(1.0, 5.0, 0), 2.0, "286 k over 143 k, and on with CTRL open");
+    assert!((a.out(9.0, 3.2, 0) - 3.1).abs() < 0.01, "3.1 V of 3.2, measured");
+    assert_eq!(a.out(-9.0, 3.2, 0), -a.out(9.0, 3.2, 0));
+    assert_eq!(a.out(1.0, 2.9, 0), 0.0, "under-voltage");
+    assert_eq!(Ns4150b::new(143_000.0, 0.0).out(1.0, 5.0, 0), 0.0, "a short");
+    a.ctrl(false, 100 * MS);
+    assert_eq!(a.out(1.0, 5.0, 100 * MS), 0.0, "off at once");
+    a.ctrl(true, 200 * MS);
+    a.ctrl(true, 300 * MS);
+    assert_eq!((a.out(1.0, 5.0, 371 * MS), a.out(1.0, 5.0, 372 * MS)), (0.0, 2.0), "172 ms from the first");
+}
+
+#[test]
+fn zts6211e_s_level_and_its_limit() {
+    assert!((db(zts6211e(1.0, 0.0) / 2f64.sqrt()) + 38.0).abs() < 0.01, "-38 dBV at 94 dB SPL");
+    assert!((db(zts6211e(0.0, 1.0)) + 103.0).abs() < 0.01, "65 dB less of noise");
+    assert!((db(zts6211e(1000.0, 0.0) / 2f64.sqrt()) + 7.0).abs() < 0.01, "125 dB SPL, and no more");
 }
 
 // ---- The board: what esp-emu's I2C transactions reach -----------------------
@@ -1088,7 +1468,7 @@ fn the_board_takes_the_page_s_buttons_touch_and_battery() {
     assert_eq!(board.i2c(0x15, &[], 0, false), None, "it has just started");
     board.set_now_us(100_000);
     board.set_touch(true, 10, 20);
-    board.set_now_us(110_000);
+    board.set_now_us(116_000);
     assert_eq!(board.i2c(0x15, &[0x02], 1, false), Some(vec![1]));
     assert_eq!(board.i2c(0x20, &[0x00], 1, false).unwrap()[0] & 0x40, 0); // INT on P6
     board.set_battery(Battery { percent: 42, usb: false, ..Battery::default() });
@@ -1096,7 +1476,7 @@ fn the_board_takes_the_page_s_buttons_touch_and_battery() {
                                                                       // The P4 restarts, and the touch goes on.
     board.set_touch(false, 10, 20);
     board.set_now_us(5_000);
-    board.set_now_us(20_000);
+    board.set_now_us(30_000);
     assert_eq!(board.i2c(0x15, &[0x02], 1, false), Some(vec![0]));
     board.set_screen_reset(true);
     assert_eq!(board.i2c(0x15, &[], 0, false), None);
@@ -1195,7 +1575,7 @@ fn qmi8658a_at_rest_flat_reads_one_g_on_z_in_the_scale_the_driver_chose() {
 #[test]
 fn qmi8658a_each_sensor_has_data_once_it_has_turned_on() {
     let (mut c, mut ctx) = imu_starting();
-    ctx.motion.gyro_mdps = [100_000, 0, 0];
+    ctx.motion.gyro_mdps = [-100_000, 0, 0]; // its x is the board's -x
     ctx.now_us += 2_000;
     assert_eq!((r1(&mut c, &mut ctx, 0x2E), imu_burst(&mut c, &mut ctx)[3]), (0, 0), "nothing yet");
     ctx.now_us += 98_000;
@@ -1215,9 +1595,9 @@ fn qmi8658a_converts_motion_with_each_scale_and_clips_to_sixteen_bits() {
     ctx.motion.gyro_mdps = [90_000, -45_000, 600_000];
     ctx.now_us += 300_000;
     let [_, ax, ay, az, gx, gy, gz] = imu_burst(&mut c, &mut ctx);
-    assert_eq!((ax, ay), (-2048, 1024));
+    assert_eq!((ax, ay), (2048, -1024), "it sits half a turn round on the board");
     assert_eq!(az, 32767, "8.5 g is past +-8 g: clipped");
-    assert_eq!((gx, gy), (90 * 64, -45 * 64), "+-512 dps is 64 LSB/dps");
+    assert_eq!((gx, gy), (-90 * 64, 45 * 64), "+-512 dps is 64 LSB/dps");
     assert_eq!(gz, 32767, "600 dps is past +-512: clipped");
     w1(&mut c, &mut ctx, 0x03, 0x03); // +-2 g
     ctx.motion.accel_mg = [0, 0, 1000];
@@ -1231,7 +1611,7 @@ fn qmi8658a_at_rest_it_keeps_its_last_sample_and_the_clock_takes_15_ms_to_start(
     let was = imu_burst(&mut c, &mut ctx);
     w1(&mut c, &mut ctx, 0x08, 0x00);
     w1(&mut c, &mut ctx, 0x02, 0x59); // sensorDisable
-    ctx.motion.accel_mg = [1000, 0, 0];
+    ctx.motion.accel_mg = [-1000, 0, 0];
     ctx.now_us += 100_000;
     assert_eq!(imu_burst(&mut c, &mut ctx), was);
     w1(&mut c, &mut ctx, 0x02, 0x58);
@@ -1274,7 +1654,7 @@ fn qmi8658a_counts_its_samples_at_the_rate_of_each_code() {
 fn qmi8658a_a_filter_lets_a_quick_change_through_slowly() {
     let after = |ctrl5: u8| {
         let (mut c, mut ctx) = accel_up(&[(0x06, ctrl5)]);
-        ctx.motion.accel_mg = [1000, 0, 0];
+        ctx.motion.accel_mg = [-1000, 0, 0];
         moves_on(&mut c, &mut ctx, 45);
         imu_burst(&mut c, &mut ctx)[1]
     };
@@ -1295,6 +1675,59 @@ fn qmi8658a_left_big_endian_without_auto_increment_a_burst_is_one_byte_repeated(
     ctx.now_us += 10_000;
     c.read(&mut ctx, 0x35, &mut raw);
     assert_eq!(raw[4..], [0x40, 0x00], "1 g at +-2 g, high byte first");
+}
+
+#[test]
+fn qmi8658a_int2_is_a_pin_a_board_could_use() {
+    let (mut c, mut ctx) = accel_up(&[]);
+    // DRDY: high for half of each period of the 2 ms.
+    let high = (0..100).filter(|_| {
+        ctx.now_us += 100;
+        c.run(&mut ctx);
+        assert_eq!(c.int2(), Some(r1(&mut c, &mut ctx, 0x2D) & 1 == 1), "as STATUSINT says");
+        c.int2() == Some(true)
+    });
+    let high = high.count();
+    assert!((40..=60).contains(&high), "{high} of 100");
+    w1(&mut c, &mut ctx, 0x08, 0x21); // DRDY_DIS
+    assert_eq!(c.int2(), Some(false));
+    w1(&mut c, &mut ctx, 0x02, 0x48); // INT2_EN off
+    assert_eq!(c.int2(), None, "high impedance");
+
+    // The FIFO's watermark, on INT2 while CTRL1's bit 2 is 0.
+    let (mut c, mut ctx) = accel_up(&[(0x13, 4), (0x14, 0x01)]);
+    c.run(&mut ctx);
+    assert_eq!((c.int1(), c.int2()), (Some(false), Some(true)));
+}
+
+#[test]
+fn qmi8658a_sa0_chooses_the_address_and_a_reset_does_not_change_it() {
+    let (mut c, mut ctx) = fresh::<Qmi8658a>();
+    assert_eq!(c.addr(), 0x6A, "unconnected");
+    c.sa0(false);
+    w1(&mut c, &mut ctx, 0x60, 0xB0);
+    assert_eq!(c.addr(), 0x6B);
+    c.reset(&mut ctx);
+    assert_eq!(c.addr(), 0x6B);
+    c.sa0(true);
+    assert_eq!(c.addr(), 0x6A);
+}
+
+#[test]
+fn qmi8658a_over_spi_gives_the_registers_i2c_does() {
+    let (mut c, mut ctx) = fresh::<Qmi8658a>();
+    assert_eq!(c.spi(&mut ctx, &[0x80, 0]), [None, Some(0x05)], "WHO_AM_I");
+    assert_eq!(c.spi(&mut ctx, &[0x02, 0x40]), [None, None], "a write drives nothing");
+    assert!(!c.three_wire());
+    c.spi(&mut ctx, &[0x03, 0x24]);
+    c.spi(&mut ctx, &[0x08, 0x01]);
+    moves_on(&mut c, &mut ctx, 100);
+    let mut i2c = [0; 6];
+    c.read(&mut ctx, 0x35, &mut i2c);
+    let spi: Vec<u8> = c.spi(&mut ctx, &[0xB5, 0, 0, 0, 0, 0, 0]).into_iter().flatten().collect();
+    assert_eq!((spi.as_slice(), i2c[4..].to_vec()), (&i2c[..], vec![0x00, 0x10]), "1 g at +-8 g");
+    c.spi(&mut ctx, &[0x02, 0xC0]);
+    assert!(c.three_wire());
 }
 
 #[test]
@@ -1404,10 +1837,10 @@ fn qmi8658a_fifo_fills_holds_its_mark_and_is_read_after_asking() {
 #[test]
 fn qmi8658a_fifo_streams_and_holds_both_sensors() {
     let (mut c, mut ctx) = imu_up();
-    ctx.motion.gyro_mdps = [1_000, 0, 0];
+    ctx.motion.gyro_mdps = [-1_000, 0, 0];
     w1(&mut c, &mut ctx, 0x14, 0x02); // stream, 16 samples
     ctx.now_us += 100_000;
-    ctx.motion.accel_mg = [500, 0, 0];
+    ctx.motion.accel_mg = [-500, 0, 0];
     ctx.now_us += 100_000;
     w1(&mut c, &mut ctx, 0x0A, 0x05);
     let mut s = [0u8; 16 * 12];
@@ -1419,7 +1852,7 @@ fn qmi8658a_fifo_streams_and_holds_both_sensors() {
 
 #[test]
 fn a_read_that_goes_on_stays_on_the_fifo() {
-    let mut b = Board::new();
+    let mut b = Board::new().perfect();
     for w in [[0x02, 0x58], [0x03, 0x23], [0x08, 0x01], [0x14, 0x0D]] {
         b.i2c(0x6A, &w, 0, false);
     }
@@ -1437,7 +1870,7 @@ fn qmi8658a_sync_sample_locks_the_data_until_its_last_byte_is_read() {
     w1(&mut c, &mut ctx, 0x08, 0x83);
     ctx.now_us += 10_000;
     assert_eq!(r1(&mut c, &mut ctx, 0x2D), 3);
-    ctx.motion.accel_mg = [1000, 0, 0];
+    ctx.motion.accel_mg = [-1000, 0, 0];
     ctx.now_us += 100_000;
     assert_eq!(imu_burst(&mut c, &mut ctx)[1], 0, "as it was locked");
     assert_eq!(r1(&mut c, &mut ctx, 0x2D), 0);
@@ -1506,7 +1939,11 @@ fn qmi8658a_a_knock_is_a_tap_and_two_are_a_double_one() {
     assert_eq!((c.int1(), r1(&mut c, &mut ctx, 0x2F)), (Some(false), 0), "read");
     c.start_move(&mut ctx, Move::Knock { axis: 0, back: false, times: 2 });
     moves_on(&mut c, &mut ctx, 500);
-    assert_eq!((r1(&mut c, &mut ctx, 0x2F), r1(&mut c, &mut ctx, 0x59)), (0x02, 1 << 4 | 2), "two, on x");
+    assert_eq!(
+        (r1(&mut c, &mut ctx, 0x2F), r1(&mut c, &mut ctx, 0x59)),
+        (0x02, 0x80 | 1 << 4 | 2),
+        "two, on the board's left side, which its x looks to"
+    );
     // Too close together it is neither, and a slow turn of the board is none at all.
     for _ in 0..2 {
         c.start_move(&mut ctx, Move::Knock { axis: 0, back: false, times: 1 });
@@ -1581,7 +2018,7 @@ fn qmi8658a_an_engine_with_no_settings_is_told() {
 
 #[test]
 fn the_motion_sensors_interrupt_reaches_the_p4_through_the_expander() {
-    let mut b = Board::new();
+    let mut b = Board::new().perfect();
     let mut w = motion_settings();
     w.extend([(0x09, 0xC2), (0x08, 0x01)]);
     for (reg, v) in [(0x02, 0x58), (0x03, 0x24)].into_iter().chain(w) {
@@ -1639,7 +2076,11 @@ fn qmc5883p_field_comes_out_as_milligauss_at_the_default_range() {
     let (mut c, mut ctx) = mag_up();
     ctx.now_us += 25_000;
     ctx.motion.mag_mg = [-1234, 250, -380];
-    assert_eq!(mag_read(&mut c, &mut ctx), [-1234, 250, -380], "+-30 G is 1000 LSB/G: a count is a milligauss");
+    assert_eq!(
+        mag_read(&mut c, &mut ctx),
+        [-250, -1234, -380],
+        "a count is a milligauss, and it sits a quarter of a turn round"
+    );
 }
 
 #[test]
@@ -1655,7 +2096,7 @@ fn qmc5883p_a_field_past_the_range_sets_overflow_and_the_range_bits_change_the_s
     w1(&mut c, &mut ctx, 0x0B, 0x08); // +-8 G
     ctx.motion.mag_mg = [1000, -2000, 0];
     ctx.now_us += 1_000;
-    assert_eq!(mag_read(&mut c, &mut ctx), [3750, -7500, 0]);
+    assert_eq!(mag_read(&mut c, &mut ctx), [7500, 3750, 0]);
     ctx.motion.mag_mg = [9000, 0, 0];
     ctx.now_us += 1_000;
     assert_eq!(r1(&mut c, &mut ctx, 0x09) & 2, 2);
@@ -1689,7 +2130,7 @@ fn qmc5883p_soft_reset_puts_it_back_as_powered() {
 
 #[test]
 fn the_board_answers_at_the_two_motion_addresses_and_takes_the_motion_the_page_sets() {
-    let mut b = Board::new();
+    let mut b = Board::new().perfect();
     let addrs = b.addrs();
     assert!(addrs.contains(&0x6A) && addrs.contains(&0x2C));
     assert!(!addrs.contains(&0x0D), "the QMC5883L's address stays a NACK: kdrv_qmc5883p_stray() looks there");
@@ -1700,7 +2141,7 @@ fn the_board_answers_at_the_two_motion_addresses_and_takes_the_motion_the_page_s
     b.i2c(0x6A, &[0x08, 0x01], 0, false);
     b.set_now_us(100_000);
     let d = b.i2c(0x6A, &[0x33], 14, false).unwrap();
-    assert_eq!(i16::from_le_bytes([d[2], d[3]]), 4096);
+    assert_eq!(i16::from_le_bytes([d[2], d[3]]), -4096);
 }
 
 #[test]
@@ -1717,7 +2158,7 @@ fn qmc5883p_measures_at_the_rate_of_its_mode_and_reading_status_clears_it() {
     ctx.now_us += 50_000;
     assert_eq!(mag_read(&mut c, &mut ctx), was, "it holds what it measured");
     ctx.now_us += 50_000;
-    assert_eq!(mag_read(&mut c, &mut ctx), [500, 0, 0]);
+    assert_eq!(mag_read(&mut c, &mut ctx), [0, 500, 0]);
     w1(&mut c, &mut ctx, 0x0A, 0x00);
     w1(&mut c, &mut ctx, 0x0A, 0x02); // single
     ctx.now_us += 1_000;
@@ -1733,4 +2174,105 @@ fn qmc5883p_says_what_its_data_sheet_warns_of() {
     w1(&mut c, &mut ctx, 0x0A, 0x00);
     w1(&mut c, &mut ctx, 0x0B, 0x40); // a self-test at rest
     assert_eq!((odd_words(&ctx).len(), r1(&mut c, &mut ctx, 0x0B)), (3, 0));
+}
+
+fn rms(v: &[f64]) -> f64 {
+    let mean = v.iter().sum::<f64>() / v.len() as f64;
+    (v.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / v.len() as f64).sqrt()
+}
+
+/// So many samples of X of the accelerometer, in mg, and of the gyroscope, in dps, with @regs written first.
+fn noisy(regs: &[(u8, u8)], n: usize, us: u64) -> (Vec<f64>, Vec<f64>) {
+    let (mut c, _) = fresh::<Qmi8658a>();
+    let mut ctx = Ctx::default();
+    w1(&mut c, &mut ctx, 0x02, 0x58);
+    regs.iter().for_each(|(reg, v)| w1(&mut c, &mut ctx, *reg, *v));
+    ctx.now_us += 1_000_000;
+    let mut one = |_| {
+        ctx.now_us += us;
+        let d = imu_burst(&mut c, &mut ctx);
+        (d[1] as f64 / 16.384, d[4] as f64 / 64.0)
+    };
+    (0..n).map(&mut one).unzip()
+}
+
+#[test]
+fn qmi8658a_noise_is_the_data_sheets_and_the_same_every_time() {
+    // +-2 g and +-512 dps, both at 896.8 Hz: 0.15 mg and 0.013 dps by the root of 246.6 Hz.
+    let both = [(0x03, 0x03), (0x04, 0x53), (0x08, 0x03)];
+    let (a, g) = noisy(&both, 4_000, 1_116);
+    close(rms(&a), 2.36, 0.12);
+    close(rms(&g), 0.204, 0.01);
+    assert_eq!((a, g), noisy(&both, 4_000, 1_116));
+    // Slower is quieter, a filter is too, and low power is not.
+    close(rms(&noisy(&[(0x03, 0x06), (0x08, 0x01)], 2_000, 8_000).0), 0.88, 0.05);
+    assert!(rms(&noisy(&[(0x03, 0x03), (0x06, 0x01), (0x08, 0x01)], 2_000, 1_000).0) < 1.0);
+    close(rms(&noisy(&[(0x03, 0x0E), (0x08, 0x01)], 2_000, 91_000).0), 0.50, 0.05);
+}
+
+/// What each axis of both sensors feels, rms, at a rate of CTRL2 and CTRL3, with the motor on or off.
+fn shaken(rate: u8, play: bool) -> [f64; 6] {
+    let mut b = Board::new();
+    let mut now = 0;
+    for w in [[0x02, 0x40], [0x03, 0x20 | rate], [0x04, 0x40 | rate], [0x08, 0x03]] {
+        b.i2c(0x6A, &w, 0, false);
+    }
+    // CONT, following the motor at its best, for as long as it can.
+    for w in [[0x08, 0x02], [0x1C, 0xA0], [0x1D, 0xA0], [0x1E, 0xFF], [0x1F, 0xFF], [0x09, play as u8]] {
+        b.i2c(0x5A, &w, 0, false);
+    }
+    let mut v = vec![];
+    for i in 0..700 {
+        now += 1_000;
+        b.set_now_us(now);
+        let d = b.i2c(0x6A, &[0x35], 12, false).unwrap();
+        if i >= 300 {
+            v.push(d.chunks(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f64).collect::<Vec<_>>());
+        }
+    }
+    let of = |i: usize, lsb: f64| rms(&v.iter().map(|v| v[i] / lsb).collect::<Vec<_>>());
+    [of(0, 4.096), of(1, 4.096), of(2, 4.096), of(3, 128.0), of(4, 128.0), of(5, 128.0)]
+}
+
+#[test]
+fn the_motion_sensor_feels_the_vibration_motor_the_less_the_slower_it_samples() {
+    let quiet = shaken(3, false);
+    assert!(quiet[..3].iter().all(|v| *v < 4.0) && quiet[3..].iter().all(|v| *v < 0.4), "{quiet:?}");
+    let [fast, half, slow] = [3, 4, 5].map(|rate| shaken(rate, true));
+    // A real one, on a table: 102, 78 and 388 mg, 3.7, 7.3 and 0.8 dps; 0.28 of it at half the rate, and nothing at a quarter.
+    assert!(fast[2] > fast[0] && fast[0] > fast[1] && fast[4] > fast[3] && fast[3] > fast[5], "{fast:?}");
+    for i in [0, 1, 2, 3, 4] {
+        close(half[i] / fast[i], 0.3, 0.1);
+    }
+    assert!(slow[2] < 2.0 && slow[4] < 0.4, "{slow:?}");
+}
+
+#[test]
+fn qmc5883p_measures_the_boards_magnets_and_the_noise_of_a_real_one() {
+    let of = |ctrl1: u8| {
+        let (mut c, mut ctx) = fresh::<Qmc5883p>();
+        ctx.perfect = false;
+        for (reg, v) in [(0x29, 0x06), (0x0B, 0x08), (0x0A, ctrl1)] {
+            w1(&mut c, &mut ctx, reg, v);
+        }
+        let v: Vec<_> = (0..4_000)
+            .map(|_| {
+                ctx.now_us += 5_000;
+                mag_read(&mut c, &mut ctx).map(|v| v as f64 / 3.75)
+            })
+            .collect();
+        [0, 1, 2].map(|i| {
+            let v: Vec<_> = v.iter().map(|v| v[i]).collect();
+            (v.iter().sum::<f64>() / v.len() as f64, rms(&v))
+        })
+    };
+    // Its x looks to the bottom of a board whose top looks north.
+    for ((mean, noise), (magnets, is)) in
+        of(0x0D).into_iter().zip([(385.0 - 250.0, 4.3), (-385.0, 4.0), (-224.0 - 380.0, 6.8)])
+    {
+        close(mean, magnets, 0.01);
+        close(noise, is, 0.1);
+    }
+    close(of(0x3D)[0].1, 9.5, 0.1); // OSR1 at its least
+    close(of(0xCD)[0].1, 1.5, 0.2); // OSR2 at its most
 }

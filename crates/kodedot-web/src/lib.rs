@@ -164,11 +164,11 @@ impl State {
                 Out::Reset => {
                     self.resets += 1;
                     self.usb.host.rebooted();
-                    let mut p = Vec::with_capacity(8 + W * H * 2);
+                    let mut p = Vec::with_capacity(8 + W * H * 3);
                     for v in [0u16, 0, W as u16, H as u16] {
                         p.extend_from_slice(&v.to_le_bytes());
                     }
-                    p.resize(8 + W * H * 2, 0);
+                    p.resize(8 + W * H * 3, 0);
                     self.send_page(proto::FB_RECT, &p);
                     self.send_page(proto::PANEL, &[0, 0]);
                 }

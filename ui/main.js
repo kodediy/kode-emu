@@ -15,7 +15,7 @@ import { Kodes } from "./kodes.js";
 import { Library } from "./library.js";
 import { Link } from "./link.js";
 import { KODE_DOT, el } from "./make.js";
-import { Near } from "./near.js";
+import { Objects } from "./objects.js";
 import { Opener } from "./open.js";
 import { Project } from "./project.js";
 import { Sound } from "./sound.js";
@@ -23,6 +23,7 @@ import { Stage } from "./stage.js";
 import { Projects } from "./projects.js";
 import { Sheet } from "./sheet.js";
 import { settings } from "./settings.js";
+import { PARTS } from "./things.js";
 import { num, said, t } from "./words.js";
 import { tidy } from "./tidy.js";
 import { Tries } from "./tries.js";
@@ -32,8 +33,8 @@ import { Wires } from "./wires.js";
 import { World } from "./world.js";
 
 const $ = (id) => document.getElementById(id);
-/** J3's positions, as kode-sdk's GPIOs. */
-const J3 = [8, 9, 10, 11, 12, 13, 14, 21, 19, 20, 17, 18, 15, 16];
+/** J3's positions, as kode-sdk's GPIOs, and the magnetic connector's two. */
+const J3 = [8, 9, 10, 11, 12, 13, 14, 21, 19, 20, 17, 18, 15, 16, 26, 27];
 /** What there is to know of the Kode Dot now, for whoever draws it. */
 const now = { battery: { percent: 80, usb: true }, sd: true, j3: [], gpio: (pos) => `GPIO${J3[pos - 1]}`, state: "off", ready: false,
   // What J3's parts show, what they were set to, what each draws, and what a person can do to each kind.
@@ -73,7 +74,8 @@ const dot = new Dot(stage, link, x * 1000, -y * 1000);
 if (world) link.on("poses", (p) => world.hear(p));
 const advanced = new Advanced(stage, link, world, now);
 new Tries(link);
-Object.assign(now, { near: new Near(link), ears: new Ears(link) });
+now.ears = new Ears(link);
+const objects = new Objects(stage, link);
 /** The Kode account, and compiling in it: made with the code, at the end. */
 let account = null;
 const connect = new Connect(link, now, () => show(), opened?.agent);
@@ -95,7 +97,7 @@ const boxes = {
   dot: () => new THREE.Box3().setFromObject(dot.glass).expandByVector(new THREE.Vector3(8, 4, 26)).translate(new THREE.Vector3(0, 0, 10)),
   scene: () => rides ? world.box() : world.box().union(new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(-20, 80, 0), new THREE.Vector3(120, 160, 60))),
 };
-boxes.all = () => { const b = new THREE.Box3().setFromObject(dot.group); return world ? b.union(boxes.scene()) : b; };
+boxes.all = () => { const b = new THREE.Box3().setFromObject(dot.group); if (world) b.union(boxes.scene()); return b.union(objects.box()); };
 const from = { dot: new THREE.Vector3(0, 1, 0.42), all: new THREE.Vector3(0.06, 0.62, 1) };
 if (!world) from.all = from.dot;
 // Riding, it is looked at from in front of its screen, wherever that is now.
@@ -107,6 +109,7 @@ const look = (what, at_once) => { $("about").classList.toggle("away", what !== "
   const b = new THREE.Box3().setFromObject(dot.group, true);
   stage.lay(world ? b.union(world.start()) : b);
 }
+objects.begin(dot, world, !!rides, opened?.path);
 look("all", true);
 // Moved by hand, the table may be under what the project says of itself: it is there again with all in view.
 stage.controls.addEventListener("change", () => { if (stage.byHand) $("about").classList.add("away"); });
@@ -115,8 +118,8 @@ stage.host.classList.add("laid");
 
 // ---- What is over it ----
 
-const cards = new Cards(stage, link, dot, world, now);
-const hands = new Hands(stage, link, dot, world, { open: (id) => cards.open(id), title: (id) => cards.title(id) });
+const cards = new Cards(stage, link, dot, world, now, objects);
+const hands = new Hands(stage, link, dot, world, objects, { open: (id, stay) => { if (!stay || cards.id !== id) cards.open(id); }, title: (id) => cards.title(id) });
 
 const ICON = {
   all: '<path d="M4 9V5a1 1 0 0 1 1-1h4M20 9V5a1 1 0 0 0-1-1h-4M4 15v4a1 1 0 0 0 1 1h4M20 15v4a1 1 0 0 1-1 1h-4"/>',
@@ -140,7 +143,13 @@ const ADVANCED = 434;
 const more = button("advanced", t("Advanced"), () => advanced.show(advanced.box.hidden));
 advanced.onshow = (on) => { more.setAttribute("aria-pressed", String(on)); document.body.classList.toggle("wide", on); stage.toAside = on ? ADVANCED : 0; };
 /** Kode's parts, on their own table; the project's goes on underneath, and is drawn when it is back. */
-const shelf = new Library(library.parts, stage, () => cover(null));
+const shelf = new Library([...library.parts, ...PARTS], stage, () => cover(null), (kind) => {
+  cover(null);
+  objects.grew = false;
+  const { id } = objects.put(kind), b = objects.box(), seen = (x, z) => { const p = stage.onPage(new THREE.Vector3(x, 0, z)); return p.x > 40 && p.x < stage.size.x - 90 && p.y > 40 && p.y < stage.size.y - 90; };
+  if (objects.grew || !seen(b.min.x, b.min.z) || !seen(b.max.x, b.min.z) || !seen(b.min.x, b.max.z) || !seen(b.max.x, b.max.z)) look("all");
+  setTimeout(() => objects.onopen(id), 420);   // once it is down
+});
 const parts = button("library", t("Library"), () => cover(shelf));
 /** Its code; a .bin away from what it was built from has none. */
 const code = opened?.code ? new Code(() => fetch("../api/files").then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status)))), (path) => fetch(`../api/files/one?path=${encodeURIComponent(path)}`), () => cover(null)) : null;
@@ -206,6 +215,7 @@ function crashed() {
   return el("p", {}, el("b", {}, t("The app crashed")), `: ${said(c.why)}`, there ? " · " : "", there ?? "");
 }
 function show() {
+  if (account) view.told();
   if (now.opening) status(t("Opening {x}…", now.opening));
   else if (now.state === "lost") status(t("Lost the emulator. Reconnecting…"));
   else if (account?.doing()) status(account.doing(), account.stops(), "asks");
@@ -266,15 +276,16 @@ async function put(file) {
 const opener = new Opener(now, show, put);
 opener.oncode = () => code && cover(code);
 new Project(now, opener);
-account = new Account(now, show, code, opener, () => settings(sound, connect.state(), () => { account.close(); connect.open(); }, placeName(account.is.compiles?.at), () => { account.close(); where.open(); }, (title, why) => opener.notice(title, [why], t("Got it"))));
+account = new Account(now, show, code, opener, () => settings(sound, connect.state(), () => { account.close(); connect.open(); }, placeName(account.is.compiles?.at, account.is.views), () => { account.close(); where.open(); }, (title, why) => opener.notice(title, [why], t("Got it"))));
 account.oncode = async () => { cover(code); await code.shown; };
 new Kodes(now, account);
 const sheet = new Sheet(), where = new Where(sheet, account);
 account.askWhere = () => where.ask();
+view.account = account;
 const projects = new Projects(sheet, account, opener, now);
 account.onprojects = () => projects.open();
 
-const seen = new Look(link, stage, world, now, () => $("status").hidden ? "" : $("status").textContent, shelf, code, board);
+const seen = new Look(link, stage, world, now, () => $("status").hidden ? "" : $("status").textContent, shelf, code, board, objects);
 // For the person's list: as it stands when it has settled, with all of it in view.
 if (opened?.kind === "project" && !opened.carried && !new URLSearchParams(location.search).has("unseen")) {
   let on = 0;
@@ -291,6 +302,12 @@ link.on("show", (to) => { (to.board && !plate.hidden ? board.see(to.board) : nul
 // In the app its menus change too, so it is the app that starts the page again (app/src/main.rs).
 link.on("language", () => { if (window.inApp) location.href = "kode-emu://language"; else location.reload(); });
 
+// The app's window goes nowhere else: a link out of it is opened by the app, in the person's browser.
+if (window.inApp) addEventListener("click", (e) => {
+  const to = e.target.closest?.("a[target=_blank]");
+  if (to) { e.preventDefault(); location.href = `kode-emu://browse?url=${encodeURIComponent(to.href)}`; }
+});
+
 tidy(stage);
 
-window.kode = { stage, dot, world, link, now, cards, look, shelf, code, board };   // for the console, and the tests
+window.kode = { stage, dot, world, link, now, cards, look, shelf, code, board, objects };   // for the console, and the tests

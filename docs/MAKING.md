@@ -521,6 +521,14 @@ KODE_NET.publish("set", "40");
   (`entry`) shown.
 - The app's own HTTPS calls to Kode do not come here.
 
+That room can be the project's own in the person's Kode account instead: they
+choose it in the account's menu, Compile and cloud, and then press "Publish" under
+the view. Then it opens on their phone, a real Kode Dot that is sent the app comes
+in too, and functions, collections and actions work. What goes up is blueprint.json
+and the files it names; a piece with `entry` has to be built first, with the `kode`
+command. Publishing writes in their account and uses their plan: it is theirs to
+press, and an AI leaves it to them.
+
 ## A test
 
 A list of steps. By default all starts again before the first one, so the same
@@ -546,8 +554,10 @@ What is done to it:
 | step | what it does |
 |---|---|
 | `{"button": "top", "hold_ms": 150}` | a button: top, bottom, left, right, up, down |
-| `{"tap": [205, 251]}` | a finger on the 410 × 502 screen |
-| `{"tilt": [30, 0]}` | the Kode Dot held at a pitch and a roll, in degrees, as its motion sensor feels it |
+| `{"tap": [205, 251], "hold_ms": 100}` | a finger on the 410 × 502 screen |
+| `{"slide": [[60, 250], [350, 250]], "ms": 300}` | a finger that goes from a place to another, and `"second": [[60, 400], [350, 400]]` another one with it |
+| `{"tilt": [30, 0, 90]}` | the Kode Dot held at a pitch and a roll, and with its top toward a heading, clockwise from north and 0 if it is not said: in degrees, as its motion sensor and its compass feel it |
+| `{"turn": 8}` | the Kode Dot turned every way for so many seconds, as a compass asks for to be calibrated, and flat toward north again |
 | `{"battery": {"percent": 10, "usb": false, "temp_c": 40}}` | the battery so, with the USB cable in or out; what is not said stays. From there it charges and empties by itself |
 | `{"knock": "back", "times": 2}` | knocks on its glass, back, left, right, top or bottom, four a second: a tap, or a double one, for an app that has the motion sensor find them |
 | `{"walk": 12}` | so many steps with it in the hand, two a second, while the test goes on |
@@ -558,6 +568,9 @@ What is done to it:
 | `{"rfid": {"em4100": "0123456789"}}` | a 125 kHz card on it, a blank one, a reader or any signal ([all of them](GUIDE.md#a-125-khz-card)); `null` takes it away |
 | `{"usb_c": {"plug": "keyboard", "own_power": true}}` | something in the USB-C, for an app that is the USB host: `keyboard`, `mouse`, `drive` or `serial`. Without `own_power` it stays off, since the USB-C gives no 5 V; `null` takes it out |
 | `{"usb_c": {"type": "hello"}}` | typed on that keyboard; `{"move": [20, 0], "buttons": 1, "wheel": 0}` moves the mouse, `{"send": "text"}` comes in by the serial port |
+| `{"magnet": {"plug": "computer"}}` | the same on the magnetic connector, and in either a `computer` or a `charger`. The magnet does give 5 V, when there is a USB-C cable in or the app raises them from the battery |
+| `{"fingers": ["IO8"]}` | the touch pads of the expansion header with a finger on them, IO8 to IO15; `[]`, none |
+| `{"turned": true}` | the module on the expansion header plugged in the other way round, with all that is on it: each line goes to the one across (IO8 to IO16...). `false`, back |
 | `{"ir": {"nec": {"addr": 4, "cmd": 8}}}` | a remote control pointed at it, from 1 m or its `"metres"` |
 | `{"ir": {"signal": "raw 40000 2400 600 1200", "metres": 3}}` | any other infrared signal: the carrier in Hz and the microseconds on, off, on..., `nec 4 8`, or a Pronto code |
 | `{"console": "text"}` | a line typed at its console |
@@ -593,7 +606,8 @@ What is checked. The test ends at the first check that fails:
   `{"expect": {"dot": "led", "most_mA": {"below": 10}}}` at the end says that
   the app never went over 10 mA, whatever library it uses.
 - `"dot": "battery"`: `percent`, `usb`, `temp_c`, `mV`, `mA` (into the battery; out of
-  it, below 0), `charging` and `five_volts` (whether J3 has them). `mA` counts a board
+  it, below 0), `charging`, `five_volts` (whether J3 has them) and `usb_mA` (all that is
+  taken from the cable, J3's 5 V too). `mA` counts a board
   that does nothing, and the motors and servos: not the screen, the sound nor the radio.
 - `"dot": "haptic"`: its vibration motor: `on` (it is being driven), the voltage
   on it now, `V`, its current, `mA`, and how much it vibrates, `vibration_g`,

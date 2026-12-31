@@ -1,0 +1,7 @@
+idf_component_register(SRCS "main.c" REQUIRES esp_driver_gpio esp_driver_i2c esp_driver_usb_serial_jtag esp_timer)
+if(DEFINED ENV{BENCH_FAST})
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE BENCH_FAST=1)
+endif()
+if(DEFINED ENV{BENCH_IDLE})
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE BENCH_IDLE=$ENV{BENCH_IDLE})
+endif()

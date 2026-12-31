@@ -20,8 +20,8 @@ console.error = (...a) => { note(a.join(" ")); said.apply(console, a); };
 
 export class Look {
   /** @status gives what the page tells the person, if anything. */
-  constructor(link, stage, world, now, status, shelf, code, board) {
-    Object.assign(this, { link, stage, world, now, status, shelf, code, board, at: [], drawn: [], answered: new Set() });
+  constructor(link, stage, world, now, status, shelf, code, board, objects) {
+    Object.assign(this, { link, stage, world, now, status, shelf, code, board, objects, at: [], drawn: [], answered: new Set() });
     this.watch(stage);
     stage.renderer.domElement.addEventListener("webglcontextlost", () => note("the graphics were lost"));
     shelf.onlaid = board.onlaid = (its) => this.watch(its);
@@ -102,6 +102,8 @@ export class Look {
       size: [c.width, c.height], graphics: gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER),
       servos: Object.fromEntries((world?.servos ?? []).map(([sent, angle, torque], i) => [idOf(now, world.about.servos[i].part), { sent: of(sent), angle: of(angle), torque: of(torque) }])),
       wires: world?.wires?.figures() ?? null,
+      // What was put on the table from the library, and whether the Kode Dot has it near or hears it.
+      objects: this.objects.figures(),
       // Metres, z up, as in the project's scene.
       bodies: Object.fromEntries((world?.bodies ?? []).map((b) => [b.name, b.position.toArray().map(of)])),
     };

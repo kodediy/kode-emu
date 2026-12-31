@@ -22,8 +22,17 @@
 //! - It asks for a gap of nine times a burst of over 35 cycles, which the start
 //!   of a NEC frame does not have, and does not say what happens without it.
 //!   Here nothing does: such frames are heard, as the Kode Dot hears them.
-//! - How strong the Kode Dot's own light comes back: [`ECHO`]. What kode-sdk
-//!   measured of it, 11 to 38 us more in each mark, set [`FOLLOWS`].
+//!
+//! What was measured on a Kode Dot (tools/ir_bench), and is here:
+//! - Its output only changes at its own pace of 38 kHz, and is some 12 us late
+//!   to go high: a mark is 11 to 38 us longer than it was, as kode-sdk found.
+//!   [`FOLLOWS`] and [`RISES_NS`] come from there.
+//! - Its own light comes back weak from a table with nothing near: [`ECHO`].
+//!   Marks of 2 cycles are not heard, of 3 they are; and a NEC frame comes back
+//!   from 30 to 46 kHz, and not at 28 nor from 50. Here, from 33 to 43, and
+//!   broken at 46: that is what is left between the two.
+//! - A television's remote is heard whole from near, from some 4 m and with a
+//!   strong light on the receiver, with the same times: no lamp is modelled.
 
 use std::collections::VecDeque;
 use std::f64::consts::PI;
@@ -58,8 +67,15 @@ const SPIKE_NS: u64 = (2.5 * CYCLE_NS) as u64;
 const DELAY_NS: u64 = (4.0 * CYCLE_NS) as u64;
 /// A signal that goes on for this long is a lamp's, not a remote's.
 const STIFLES_NS: u64 = 30_000_000;
+/// Its output goes low at once, and high through a resistor.
+const RISES_NS: u64 = 12_000;
 /// The Kode Dot's own light, off what is near, in mW/m2.
-const ECHO: f64 = 30.0;
+const ECHO: f64 = 0.35;
+
+/// When its output can change, from @at on: at its own pace.
+fn paced(at: u64) -> u64 {
+    ((at as f64 / CYCLE_NS).ceil() * CYCLE_NS) as u64
+}
 
 /// The light of a remote so many metres away, in mW/m2.
 fn at_metres(m: f64) -> f64 {
@@ -78,9 +94,16 @@ pub struct Receiver {
     since: Option<u64>,
     low: bool,
     stifled: bool,
+    /// When its output last went high.
+    rose: u64,
 }
 
 impl Receiver {
+    fn rises(&mut self, at: u64, out: &mut Vec<(u64, bool)>) {
+        self.rose = paced(at + DELAY_NS) + RISES_NS;
+        out.push((self.rose, true));
+    }
+
     /// The light changes by @by mW/m2 at @at. Its output's changes until then
     /// go to @out: when, and to which level.
     pub fn light(&mut self, at: u64, by: f64, out: &mut Vec<(u64, bool)>) {
@@ -104,15 +127,15 @@ impl Receiver {
             let last = ends.min(to);
             if !self.low && !self.stifled && since + SPIKE_NS <= last {
                 self.low = true;
-                out.push((since + DELAY_NS, false));
+                out.push((paced((since + DELAY_NS).max(self.rose + 1)), false));
             }
             if self.low && since + STIFLES_NS <= last {
                 (self.low, self.stifled) = (false, true);
-                out.push((since + STIFLES_NS + DELAY_NS, true));
+                self.rises(since + STIFLES_NS, out);
             }
             if ends <= to {
                 if self.low {
-                    out.push((ends + DELAY_NS, true));
+                    self.rises(ends, out);
                 }
                 (self.since, self.low, self.stifled) = (None, false, false);
             }
@@ -703,19 +726,41 @@ mod tests {
         let marks = Signal { carrier_hz: 0, ..Signal::nec(4, 8) };
         for signal in [Signal::nec(4, 8), marks] {
             let blinks = if signal.carrier_hz == 0 { 38_000 } else { 0 };
-            let (sent, out) = front(blinks, signal.changes(START));
+            let (sent, out) = front(blinks, signal.clone().changes(START));
             assert_eq!(sent.len(), 1);
             assert_eq!(sent[0].said(), "NEC addr=0x0004 cmd=0x0008");
             assert!(sent[0].carrier_hz.abs_diff(38_000) < 50, "{}", sent[0].carrier_hz);
             assert_eq!(out.len(), 68);
-            for (got, sent) in out.chunks(2).zip(&sent[0].symbols) {
-                let more = (got[1] - got[0]) as f64 / 1000.0 - f64::from(sent.mark_us);
-                assert!((5.0..=45.0).contains(&more), "{more} us more");
+            for (got, us) in out.chunks(2).zip(signal.us.iter().step_by(2)) {
+                let more = (got[1] - got[0]) as f64 / 1000.0 - f64::from(*us);
+                assert!((-20.0..=60.0).contains(&more), "{more} us more");
             }
         }
         // Light that stays on for each mark is seen, and the receiver has no signal.
         let (sent, out) = front(0, Signal { carrier_hz: 0, ..Signal::nec(4, 8) }.changes(START));
         assert_eq!((sent[0].said().as_str(), out.len()), ("NEC addr=0x0004 cmd=0x0008 with no carrier", 0));
+    }
+
+    #[test]
+    fn its_own_light_comes_back_as_on_a_real_kode_dot() {
+        let own = |s: Signal| -> Vec<f64> {
+            let (_, out) = front(0, s.changes(START));
+            out.chunks(2).map(|c| (c[1] - c[0]) as f64 / 1000.0).collect()
+        };
+        // Eight marks of so many cycles, 1 ms apart, and how long they came out, in us.
+        let real = [(4, 142.0), (5, 143.0), (6, 182.0), (7, 198.0), (8, 223.0), (9, 249.0), (10, 276.0)];
+        let long = [(11, 302.0), (12, 347.0), (19, 536.0), (26, 698.0), (33, 882.0), (40, 1066.0)];
+        for (cycles, us) in real.into_iter().chain(long) {
+            let got = own(bursts(38_000, cycles, 38, 8));
+            let mean = got.iter().sum::<f64>() / 8.0;
+            assert!(got.len() == 8 && (mean - us).abs() < 27.0, "{cycles} cycles, {us} us: {got:?}");
+        }
+        assert!(own(bursts(38_000, 2, 38, 8)).is_empty());
+        assert_eq!(own(bursts(38_000, 3, 38, 8)).len(), 8);
+        for (hz, whole) in [(28_000, false), (33_000, true), (43_000, true), (50_000, false), (70_000, false)] {
+            let got = own(Signal { carrier_hz: hz, ..Signal::nec(0xFF, 0xBA45) });
+            assert_eq!(got.len() == 34, whole, "{hz} Hz: {got:?}");
+        }
     }
 
     #[test]
@@ -726,7 +771,7 @@ mod tests {
         let lamp = Signal { carrier_hz: 38_000, us: vec![500_000, 20_000, 560] };
         let got = marks(vec![lamp], 1.0);
         assert_eq!(got.len(), 2);
-        assert!((got[0] - 30_000.0).abs() < 1.0 && (got[1] - 560.0).abs() < 60.0, "{got:?}");
+        assert!((got[0] - 30_000.0).abs() < 40.0 && (got[1] - 560.0).abs() < 60.0, "{got:?}");
     }
 
     #[test]
@@ -735,7 +780,7 @@ mod tests {
         for (at, on) in Signal::nec(4, 8).changes(0) {
             air.io24(at, on);
         }
-        air.play(vec![Signal::nec(0xFFFF, 0)], 0.5);
+        air.play(vec![Signal::nec(0xFFFF, 0)], 14.0); // as strong as its own
         air.until(300_000_000, &mut out);
         assert_ne!(out.len(), 68);
     }

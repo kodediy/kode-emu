@@ -1,0 +1,5 @@
+menu "The bench"
+    config BENCH_NETWORK
+        bool "Try the Wi-Fi, not the sleep"
+        default n
+endmenu

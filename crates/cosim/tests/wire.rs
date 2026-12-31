@@ -26,6 +26,14 @@ fn a_pin_is_driven_at_an_emulated_time() {
 }
 
 #[test]
+fn the_clock_is_claimed_and_given_out() {
+    assert_eq!(hex(&register("pace", &[Claim::Time])), "220d0801120470616365".to_owned() + "1a03ba0100");
+    assert_eq!(hex(&time_grant(5_000_000)), "c2020508c096b102");
+    let waiting = decode(&[0x08, 0x05, 0xca, 0x02, 0x00]).unwrap();
+    assert_eq!(waiting, Message { sim_time_ns: 5, payload: Payload::TimeWaiting });
+}
+
+#[test]
 fn an_i2c_answer_carries_its_data_or_a_nack() {
     assert_eq!(hex(&i2c_reply(7, Some(&[0xA0, 0x01]))), "420a080710011a02a0012001");
     assert_eq!(hex(&i2c_reply(8, None)), "4206080810002001");
@@ -248,4 +256,14 @@ fn an_spi_transfer_is_read_back_and_answered_with_what_it_reads() {
         Payload::Spi(SpiRequest { id: 42, bus: 2, cs_slot: 0, tx: vec![0x7f, 0], rx_len: 2, pin_levels: 1 << 29 })
     );
     assert_eq!(hex(&spi_reply(42, &[0x00, 0x31])), "420a082a10011a0200312002");
+}
+
+// A serial device (UartClaim, UartRx, UartTx).
+
+#[test]
+fn a_serial_device_claims_its_pads_and_talks() {
+    assert_eq!(hex(&register("co2", &[Claim::Uart { tx: 8, rx: 9 }])), "220f08011203636f321a06220408081009");
+    assert_eq!(hex(&uart_rx(b"abc")), "5a050a03616263");
+    let m = decode(&[0x08, 5, 0x52, 5, 0x08, 1, 0x12, 1, b'a']).unwrap();
+    assert_eq!((m.sim_time_ns, m.payload), (5, Payload::UartTx(b"a".to_vec())));
 }

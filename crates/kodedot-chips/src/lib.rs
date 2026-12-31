@@ -11,16 +11,20 @@
 
 mod aw86233;
 mod board;
-mod bq25896;
+mod bottom;
+pub mod bq25896;
 mod cell;
 mod cst820;
-mod cw2217;
+pub mod cw2217;
 mod es8311;
 mod ktd2026;
 mod lra;
+mod noise;
+mod ns4150b;
 mod qmc5883p;
 mod qmi8658a;
 mod tca6408a;
+mod zts6211e;
 
 pub use aw86233::Aw86233;
 pub use board::Board;
@@ -28,11 +32,13 @@ pub use bq25896::Bq25896;
 pub use cell::{Cell, CELL_OCV_MV, CELL_OCV_PCT};
 pub use cst820::Cst820;
 pub use cw2217::Cw2217;
-pub use es8311::Es8311;
+pub use es8311::{coefficient, Es8311, Input, Words};
 pub use ktd2026::Ktd2026;
+pub use ns4150b::Ns4150b;
 pub use qmc5883p::Qmc5883p;
 pub use qmi8658a::Qmi8658a;
 pub use tca6408a::Tca6408a;
+pub use zts6211e::zts6211e;
 
 /// The P4 pin the expander's INT reaches, active low (kbsp_pins.h).
 pub const PIN_IOEXP_INT: u8 = 6;
@@ -98,6 +104,9 @@ pub struct Power {
     pub charging: bool,
     /// J3's 5 V are there: from the cable, or made from the cell.
     pub five_volts: bool,
+    /// All that is taken from the USB cable: by the charger, and by J3's 5 V,
+    /// which hang from the cable itself. 0 without it.
+    pub usb_ma: f64,
 }
 
 /// What the motion sensors measure, in the board's own axes (x right, y toward the
@@ -204,12 +213,20 @@ pub struct Ctx {
     pub now_us: u64,
     pub battery: Battery,
     pub cell: Cell,
+    /// The magnetic connector has 5 V from outside: a dock's.
+    pub magnet: bool,
     /// What J3 takes from its 5 V, in mA.
     pub five_volts_ma: f64,
     /// What is taken from the board's own supply (SYS), over what the board
     /// takes by itself, in mA.
     pub system_ma: f64,
     pub motion: Motion,
+    /// The motion sensors read what is there and nothing else: no noise, and no
+    /// magnets on the board. For the tests of everything else they do.
+    pub perfect: bool,
+    /// How the vibration motor shakes, whenever it changes, for the accelerometer
+    /// to take: from when, and [`lra::Shake`].
+    pub shakes: Vec<(u64, lra::Shake)>,
     /// What the chips raised, oldest first, for whoever drains it.
     pub events: Vec<Event>,
 }

@@ -12,7 +12,7 @@ use crate::proto;
 /// else is dropped.
 pub fn from_page_len(t: u8) -> Option<(usize, usize)> {
     match t {
-        proto::TOUCH => Some((5, 5)),
+        proto::TOUCH => Some((5, 9)),
         proto::BUTTONS => Some((1, 1)),
         proto::BATTERY => Some((2, 3)),
         proto::MOTION => Some((40, 40)),
@@ -31,6 +31,7 @@ pub enum Input {
         pressed: bool,
         x: u16,
         y: u16,
+        second: Option<(u16, u16)>,
     },
     Battery(Battery),
     /// What the computer's microphone heard: mono i16 LE at the receiver's rate.
@@ -50,11 +51,10 @@ pub fn input_of(t: u8, p: &[u8]) -> Option<Input> {
     }
     match t {
         proto::BUTTONS => Some(Input::Buttons(p[0])),
-        proto::TOUCH => Some(Input::Touch {
-            pressed: p[0] != 0,
-            x: u16::from_le_bytes([p[1], p[2]]),
-            y: u16::from_le_bytes([p[3], p[4]]),
-        }),
+        proto::TOUCH => {
+            let v = |i: usize| Some(u16::from_le_bytes([*p.get(i)?, *p.get(i + 1)?]));
+            Some(Input::Touch { pressed: p[0] != 0, x: v(1)?, y: v(3)?, second: v(5).zip(v(7)) })
+        }
         proto::BATTERY => Some(Input::Battery(Battery {
             percent: p[0].min(100),
             usb: p[1] != 0,
@@ -131,7 +131,10 @@ mod tests {
     fn a_frame_of_the_wrong_length_is_no_input() {
         assert_eq!(input_of(proto::BUTTONS, &[1]), Some(Input::Buttons(1)));
         assert_eq!(input_of(proto::BUTTONS, &[1, 2]), None);
-        assert_eq!(input_of(proto::TOUCH, &[1, 10, 0, 20, 0]), Some(Input::Touch { pressed: true, x: 10, y: 20 }));
+        let one = Input::Touch { pressed: true, x: 10, y: 20, second: None };
+        assert_eq!(input_of(proto::TOUCH, &[1, 10, 0, 20, 0]), Some(one));
+        let two = Input::Touch { pressed: true, x: 10, y: 20, second: Some((300, 40)) };
+        assert_eq!(input_of(proto::TOUCH, &[1, 10, 0, 20, 0, 44, 1, 40, 0]), Some(two));
         assert_eq!(input_of(proto::PICTURE, &[1, b'c', 0xff]), None);
     }
 

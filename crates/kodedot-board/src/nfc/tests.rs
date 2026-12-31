@@ -2,6 +2,7 @@
 //! that each thing takes.
 
 use super::air::{crc_a, Frame, Tech};
+use super::chip::{Clock, Probe, I2C_ADDR};
 use super::crypto1::{successor, Crypto1};
 use super::*;
 
@@ -150,7 +151,11 @@ fn it_starts_as_its_data_sheet_says_and_its_oscillator_takes_its_time() {
 fn space_b_the_test_registers_and_the_pt_memory_are_not_space_a_s() {
     let mut b = Bus::reader(vec![]);
     b.access(&[&[0xFB], &[0x05, 0x55]]);
-    b.access(&[&[0xFC], &[0x01, 0x40]]);
+    assert_eq!(b.access(&[&[0xFC], &[0x41, 0]])[1], 0x40, "as the power leaves it");
+    b.access(&[&[0xFC], &[0x02, 0x40]]);
+    b.command(0xC1);
+    assert_eq!(b.access(&[&[0xFC], &[0x42, 0]])[1], 0x40);
+    b.access(&[&[0xFB], &[0x05, 0x55]]);
     assert_eq!(b.access(&[&[0xFB], &[0x45, 0]])[1], 0x55);
     assert_eq!((b.read(0x05, 1), b.read(0x01, 1)), (vec![0], vec![0]));
     assert!(b.chip.take_odd().is_empty(), "ST's own driver writes there");
@@ -251,6 +256,11 @@ fn an_ntag_is_read_written_locked_and_kept_behind_a_password() {
         assert_eq!((b.seen[2], b.read(0x1F, 1)[0] & 0x0E), (0x80, 4 << 1));
     }
     assert_eq!(b.chip.tags()[0].says().as_deref(), Some("kd"));
+    // Its number and its counter in its text, from page 5, the third byte.
+    b.send(&[0xA2, 42, 0x10, 0, 0, 0], true);
+    b.send(&[0xA2, 41, 0xE0, 0, 5, 0xFF], true);
+    assert_eq!(b.ask(&[0x3A, 5, 10])[1..23], *b"T04A1B2C3D4E5F6x000001");
+    b.send(&[0xA2, 41, 0, 0, 0, 0xFF], true);
     // Page 10 behind a password, to be read too.
     b.send(&[0xA2, 43, 1, 2, 3, 4], true);
     b.send(&[0xA2, 42, 0x80, 0, 0, 0], true);
@@ -422,6 +432,8 @@ fn a_type_4_over_a_and_b_goes_by_blocks() {
 
     let mut b = Bus::reader(vec![tag("type4b", &[9, 8, 7, 6], "hola")]);
     b.write(0x03, &[0x10]);
+    assert!(b.send(&[5, 0, 0], true).is_empty(), "it does not take the field going away");
+    b.write(0x03, &[0x14]);
     let atqb = b.ask(&[5, 0, 0]);
     assert_eq!((atqb.len(), &atqb[..5]), (12, &[0x50, 9, 8, 7, 6][..]));
     assert_eq!(b.ask(&[0x1D, 9, 8, 7, 6, 0, 8, 1, 0]), [0]);
@@ -432,7 +444,7 @@ fn a_type_4_over_a_and_b_goes_by_blocks() {
 fn a_felica_is_polled_read_and_written() {
     let id = [2, 0xFE, 1, 2, 3, 4, 5, 6];
     let mut b = Bus::reader(vec![tag("felica", &id, "hola")]);
-    b.write(0x03, &[0x18, 0x11]);
+    b.write(0x03, &[0x1C, 0x11]);
     assert_eq!(b.ask(&[0, 0xFF, 0xFF, 1, 0])[2..10], id);
     let read = [&[6], &id[..], &[1, 0x0B, 0, 1, 0x80, 1]].concat();
     assert_eq!(b.ask(&read)[10..15], [0, 0, 1, 0xD1, 1]);
@@ -505,7 +517,8 @@ fn asleep_it_wakes_when_something_comes_near() {
     b.write(0x32, &[0x04]);
     b.write(0x02, &[0x04]);
     b.wait(1_000_000);
-    assert_eq!((b.irqs(), b.read(0x36, 1)), ([0; 4], vec![140]), "it only measures");
+    let alone = b.read(0x36, 1)[0];
+    assert_eq!((b.irqs(), b.read(0x35, 1)), ([0; 4], vec![alone]), "it only measures");
     b.chip.set_tag(Tag::new(UID7.to_vec(), None));
     assert!(b.until_irq() <= 100_000);
     assert_eq!(b.irqs(), [0, 0, 0x04, 0], "WAM");
@@ -584,4 +597,356 @@ fn a_tag_s_number_has_the_size_of_its_kind() {
     assert!(Tag::of("felica", vec![1; 7], None).unwrap_err().contains("8 bytes"));
     assert!(Tag::of("emv", vec![1; 7], None).unwrap_err().contains("ntag213"));
     assert!(Tag::of("ntag213", vec![1; 7], Some(&"k".repeat(200))).unwrap_err().contains("more than"));
+}
+
+/// NFCIP-1's active mode as ST's driver sets it: its field goes 100 us after
+/// what it says, and the other's may take 600 us.
+fn active(target: bool, f0: bool) -> Bus {
+    let mut b = Bus { chip: St25r3916::default(), ns: 0, seen: [0; 4] };
+    b.write(0x02, &[0x83]);
+    b.wait(1_000);
+    b.write(0x02, &[0xC3]);
+    b.write(0x03, &[if target { 0xBE } else { 0x06 }]);
+    b.write(0x05, &[if f0 { 0x20 } else { 0 }]);
+    b.write(0x10, &[0x40, 0, 0x60, 0, 170, 128]);
+    b.access(&[&[0xFB], &[0x15, 0]]);
+    b.irqs();
+    b
+}
+
+/// What it says, once its field is on; and what the other answers.
+fn turn(b: &mut Bus, says: &[u8]) -> Vec<u8> {
+    b.command(0xDB);
+    b.write(0x22, &(says.len() as u16 * 8).to_be_bytes());
+    b.access(&[&[0x80], says]);
+    b.command(0xC4);
+    let mut seen = [0; 4];
+    while seen[0] & 0x10 == 0 {
+        b.until_irq();
+        let i = b.irqs();
+        (0..4).for_each(|k| seen[k] |= i[k]);
+        assert_eq!((i[1] & 0x40, i[2] & 0xF0, i[3] & 0x80), (0, 0, 0), "in time, and with no error");
+    }
+    assert_eq!((seen[0] & 0x38, seen[1] & 0x30), (0x38, 0x30), "TXE, GPE, EON, RXS and RXE");
+    let got = b.fifo();
+    while b.irqs()[1] & 0x02 == 0 {
+        b.until_irq();
+    }
+    assert_ne!(b.read(0x02, 1)[0] & 0x08, 0, "its own field comes back by itself");
+    got[..got.len() - 2].to_vec()
+}
+
+#[test]
+fn in_the_active_mode_two_devices_take_turns_with_their_fields() {
+    for (rate, mode) in [(0x00, 0x02), (0x11, 0x06), (0x22, 0x06)] {
+        let mut b = active(false, true);
+        b.write(0x03, &[mode]);
+        b.write(0x04, &[rate]);
+        b.chip.set_peer("hi", false, 0);
+        b.command(0xC8);
+        b.wait(1_000);
+        assert_eq!((b.irqs()[1] & 0x02, b.irqs()[3]), (0x02, 0), "CAT");
+        let atr = turn(&mut b, &[&[0xD4, 0x00], &[7u8; 10][..], &[0, 0, 0, 0x30]].concat());
+        assert_eq!((atr[0], &atr[1..3], atr.len()), (18, &[0xD5, 0x01][..], 18));
+        let said = turn(&mut b, b"\xD4\x06\x00hello");
+        assert_eq!(said, b"\x06\xD5\x07\x00hi");
+        assert_eq!(turn(&mut b, &[0xD4, 0x0A]), [3, 0xD5, 0x0B]);
+        let r = b.chip.take_readings();
+        assert_eq!((r[0].uid.clone(), r[0].says.as_deref()), (vec![7; 10], Some("hello")));
+    }
+    // Nobody there: PPON2 says so.
+    let mut b = active(false, true);
+    b.write(0x03, &[0x02]);
+    b.command(0xC8);
+    b.wait(1_000);
+    b.write(0x22, &[0, 8]);
+    b.access(&[&[0x80], &[1]]);
+    b.irqs();
+    b.command(0xC4);
+    b.until_irq();
+    b.irqs();
+    assert_eq!((b.until_irq(), b.irqs()[1]), (100, 0x20), "GPE");
+    assert_eq!(b.read(0x02, 1)[0] & 0x08, 0, "its field has gone");
+    assert_eq!((b.until_irq(), b.irqs()[3]), (604, 0x80), "PPON2");
+}
+
+#[test]
+fn another_device_calls_it_and_wakes_it_from_power_down() {
+    for rate in 0..3u8 {
+        let mut b = active(true, false);
+        b.write(0x12, &[0x68]); // the mask in steps of 512/fc
+        b.write(0x03, &[0xE9]); // it finds out the rate, and answers after any frame
+        b.write(0x0F, &[2]);
+        b.write(0x02, &[0x03]);
+        assert_eq!(b.read(0x31, 1)[0] & 0x10, 0, "its oscillator is off");
+        b.chip.set_peer("hello", true, rate);
+        b.until_irq();
+        assert_eq!(b.irqs()[1], 0x10, "EON");
+        b.write(0x02, &[0xC3]);
+        let mut texts = vec![];
+        for n in 0..3 {
+            let mut seen = [0; 4];
+            while seen[0] & 0x10 == 0 {
+                b.until_irq();
+                let i = b.irqs();
+                (0..4).for_each(|k| seen[k] |= i[k]);
+            }
+            if n == 0 {
+                assert_eq!((seen[1] & 1, b.read(0x24, 1)[0] >> 4), (1, rate), "NFCT");
+                // Late, with the other's field gone: its own is on its way.
+                b.wait(100);
+                b.write(0x03, &[if rate == 0 { 0xB9 } else { 0xBD }]);
+                b.write(0x04, &[rate * 0x11]);
+            }
+            let got = b.fifo();
+            let got = &got[usize::from(n == 0 && rate == 0)..got.len() - 2];
+            b.write(0x05, &[0x20]);
+            let says: &[u8] = match got[2] {
+                0x00 => b"\xD5\x01\x09\x09\x09\x09\x09\x09\x09\x09\x09\x09\0\0\0\x09\x30",
+                0x06 => {
+                    texts.push(got[4..].to_vec());
+                    b"\xD5\x07\x00hi"
+                }
+                _ => b"\xD5\x0B",
+            };
+            while b.irqs()[1] & 0x02 == 0 {
+                b.until_irq();
+            }
+            b.command(0xDB);
+            b.write(0x22, &(says.len() as u16 * 8).to_be_bytes());
+            b.access(&[&[0x80], says]);
+            b.command(0xC4);
+        }
+        b.wait(10_000);
+        assert_eq!(texts, [b"hello"]);
+        let r = b.chip.take_readings();
+        assert_eq!((r[0].uid.clone(), r[0].says.as_deref()), (vec![9; 10], Some("hi")), "at rate {rate}");
+    }
+}
+
+/// The transparent mode, driven by MOSI from now on; what MISO does within 25 ms.
+fn through(b: &mut Bus, f: &Frame) -> Vec<(u64, bool)> {
+    b.command(0xDC);
+    b.wait(100);
+    for (fc, high) in wave::sent(f).edges() {
+        b.chip.mosi(b.ns + fc * 25_000 / 339, high);
+    }
+    b.wait(25_000);
+    b.chip.take_miso()
+}
+
+#[test]
+fn in_the_transparent_mode_mosi_is_the_field_and_miso_what_a_card_loads() {
+    let mut b = Bus::reader(vec![tag("ntag213", &UID7, "hola")]);
+    let asks = Frame::short(7, 0x26);
+    let start = b.ns + 100_000;
+    let edges = through(&mut b, &asks);
+    // ATQA 44 00: a one of start, 16 bits and two of parity, four cycles each.
+    assert_eq!(edges.len(), 19 * 4 * 2);
+    let after = (edges[0].0 - start) * 339 / 25_000 - asks.time();
+    assert!((1171..=1173).contains(&after), "{after}");
+    assert_eq!((edges[1].0 - edges[0].0) / 100, 5, "half a cycle of 848 kHz");
+    // The next access ends it.
+    assert_eq!(b.read(0x3F, 1), [0x31]);
+    b.chip.mosi(b.ns + 1_000, true);
+    b.wait(25_000);
+    assert!(b.chip.take_miso().is_empty());
+
+    let id = [0xE0, 0x04, 1, 2, 3, 4, 5, 6];
+    for (kind, mode, frame) in [
+        ("iso15693", 0x70, Frame::crc(Tech::V, &[0x26, 1, 0])),
+        ("type4b", 0x14, Frame::crc(Tech::B, &[5, 0, 0])),
+        ("felica", 0x1C, Frame::crc(Tech::F, &[6, 0, 0xFF, 0xFF, 1, 0]).at(1)),
+    ] {
+        let uid = if kind == "type4b" { &id[..4] } else { &id[..] };
+        let mut b = Bus::reader(vec![tag(kind, uid, "hola")]);
+        b.write(0x03, &[mode]);
+        assert!(through(&mut b, &frame).len() > 100, "{kind}");
+    }
+}
+
+#[test]
+fn as_a_card_in_the_transparent_mode_the_app_does_it_all() {
+    let mut b = card(false);
+    b.write(0x08, &[0x5D]);
+    b.command(0xDC);
+    b.chip.set_phone(true);
+    b.wait(5_200);
+    let field = b.chip.take_miso();
+    assert_eq!(field.len() / 2, 6, "the pauses of a WUPA");
+    let atqa = Frame::new(Tech::A, vec![0x44, 0]);
+    let at = field[0].0 + (Frame::short(7, 0x52).time() + 1172) * 25_000 / 339;
+    for (fc, high) in wave::cycles(&wave::answered(&atqa).0).edges() {
+        b.chip.mosi(at + fc * 25_000 / 339, high);
+    }
+    b.wait(1_000);
+    let next = b.chip.take_miso();
+    assert!(next.len() > 10, "it was heard: the anticollision comes");
+}
+
+#[test]
+fn the_stream_modes_take_any_card_s_signal() {
+    // A type B card, its phase told every four pulses.
+    let mut b = Bus::reader(vec![tag("type4b", &[9, 8, 7, 6], "hola")]);
+    b.write(0x03, &[0x7C]);
+    b.write(0x09, &[0x10]);
+    let mut bits = vec![];
+    for (from, len) in wave::sent(&Frame::crc(Tech::B, &[5, 0, 0])).highs() {
+        bits.resize(from as usize / 128, false);
+        bits.resize((from + len) as usize / 128, true);
+    }
+    let bytes: Vec<u8> =
+        bits.chunks(8).map(|e| e.iter().enumerate().fold(0, |v, (i, x)| v | u8::from(*x) << i)).collect();
+    let got = b.send(&bytes, false);
+    let bit = |i: usize| got[i / 8] >> (i % 8) & 1 == 1;
+    let sof = (0..got.len() * 8).position(|i| !bit(i)).expect("the shift");
+    let end = (sof..got.len() * 8).position(bit).expect("its ones") + sof;
+    assert_eq!(end - sof, 20, "ten bits of start, two halves each");
+    let byte = |n: usize| (0..8).fold(0, |v, k| v | u8::from(bit(end + 4 + 20 * n + 2 * (k + 1))) << k);
+    assert_eq!((0..5).map(byte).collect::<Vec<_>>(), [0x50, 9, 8, 7, 6]);
+    // A REQA, at 32/fc a bit.
+    let mut b = Bus::reader(vec![tag("ntag213", &UID7, "")]);
+    b.write(0x03, &[0x78]);
+    b.write(0x09, &[0x12]);
+    let mut bits = [false; 36];
+    wave::sent(&Frame::short(7, 0x26)).highs().iter().for_each(|h| bits[h.0 as usize / 32] = true);
+    let bytes: Vec<u8> =
+        bits.chunks(8).map(|e| e.iter().enumerate().fold(0, |v, (i, x)| v | u8::from(*x) << i)).collect();
+    assert!(!b.send(&bytes, false).is_empty());
+}
+
+#[test]
+fn what_it_measures_goes_by_how_it_drives_the_antenna() {
+    let mut b = Bus::reader(vec![]);
+    let measure = |b: &mut Bus, c: u8| {
+        b.command(c);
+        b.wait(6_000);
+        b.irqs();
+        b.read(0x25, 1)[0]
+    };
+    // As kode-sdk sets it: 3.3 V, the regulators adjusted, the antenna tuned.
+    b.write(0x01, &[0xA0]);
+    b.write(0x26, &[0xC5, 0xE3]);
+    measure(&mut b, 0xD6);
+    assert_eq!(b.access(&[&[0xFB], &[0x6C, 0]])[1], 11 << 4, "3.0 V");
+    assert_eq!((measure(&mut b, 0xD3), measure(&mut b, 0xD9)), (140, 128));
+    let supply = |b: &mut Bus, which: u8| {
+        b.write(0x2C, &[which]);
+        measure(b, 0xDF)
+    };
+    assert_eq!([0, 1, 3].map(|w| supply(&mut b, w)), [140, 128, 128]);
+    // Lower: with more resistance, one driver, less supply, out of tune.
+    for (reg, v) in [(0x28, 0x7B), (0x00, 0x80), (0x2C, 0x80 | 5 << 3), (0x26, 0x10)] {
+        let was = b.read(reg, 1);
+        b.write(reg, &[v]);
+        assert!(measure(&mut b, 0xD3) < 120, "{reg:02X}");
+        b.write(reg, &was);
+    }
+    // 12 % of modulation, measured as the data sheet says to.
+    b.write(0x03, &[0x14]);
+    b.write(0x28, &[0x40]);
+    let high = f32::from(measure(&mut b, 0xD3));
+    b.command(0xD2);
+    let low = f32::from(measure(&mut b, 0xD3));
+    assert!((11.0..13.0).contains(&((high - low) / (high + low) * 100.0)));
+}
+
+#[test]
+fn with_its_driver_off_a_card_has_no_field_and_with_lf_en_it_is_not_heard() {
+    let mut b = Bus::reader(vec![tag("ntag213", &UID7, "")]);
+    for (reg, v) in [(0x28, 0x7F), (0x0D, 0xDA)] {
+        let was = b.read(reg, 1);
+        b.write(reg, &[v]);
+        b.command(0xC7);
+        b.wait(1_000);
+        assert!(b.fifo().is_empty(), "{reg:02X}");
+        b.write(reg, &was);
+    }
+    // It heard the last one, and goes back to where it was.
+    b.command(0xC7);
+    b.wait(1_000);
+    b.select();
+    assert_eq!((b.read(0x2D, 1), b.read(0x31, 1)[0] & 0x80), (vec![0x99], 0));
+    b.write(0x02, &[0xE8]);
+    b.write(0x0B, &[0x80]);
+    b.ask(&[0x30, 0]);
+    assert_eq!((b.read(0x2D, 1), b.read(0x31, 1)[0] & 0x80), (vec![0x09], 0x80), "the PM one alone");
+}
+
+#[test]
+fn stop_all_activities_stops_them_and_the_wake_up_timer_runs_by_command_too() {
+    let mut b = Bus::reader(vec![]);
+    b.write(0x13, &[1, 0]);
+    b.command(0xE0);
+    b.command(0xE4);
+    b.command(0xC8);
+    b.command(0xD3);
+    b.wait(30);
+    assert!(b.chip.irq_line());
+    b.command(0xC2);
+    assert_eq!((b.irqs(), b.read(0x24, 1)[0] & 0xF), ([0; 4], 0));
+    b.write(0x32, &[0x88]);
+    b.command(0xE1);
+    assert_eq!((b.until_irq(), b.irqs()[2]), (9_999, 0x08), "WT, once");
+    assert!(b.chip.next_irq(1_000_000_000).is_none());
+}
+
+#[test]
+fn what_is_short_and_broken_is_noise_when_it_is_told_so() {
+    // An NTAG's no, four bits, has no CRC.
+    let mut b = Bus::reader(vec![tag("ntag213", &UID7, "")]);
+    b.select();
+    b.access(&[&[0xFB], &[0x05, 0x84]]);
+    b.write(0x12, &[0x02]);
+    assert!(b.send(&[0x30, 0xF0], true).is_empty());
+    assert_eq!((b.seen[0] & 0x12, b.seen[2]), (0x02, 0), "it starts again, and says no more");
+}
+
+#[test]
+fn the_pins_that_nobody_uses_here_do_what_they_are_told() {
+    let mut b = Bus { chip: St25r3916::default(), ns: 0, seen: [0; 4] };
+    assert_eq!(b.chip.mcu_clk(), Clock::Hz(32_000));
+    b.write(0x01, &[0xA0]);
+    assert_eq!(b.chip.aat_mv(), [0, 0]);
+    b.write(0x02, &[0xC0]);
+    b.wait(1_000);
+    assert_eq!(b.chip.mcu_clk(), Clock::Hz(3_390_000));
+    b.write(0x00, &[0x04]);
+    assert_eq!(b.chip.mcu_clk(), Clock::Hz(13_560_000));
+    b.write(0x2C, &[0x80 | 11 << 3]);
+    b.write(0x26, &[0, 0xFF]);
+    assert_eq!(b.chip.aat_mv(), [132, 2_735], "0.044 and 0.912 of 3.0 V");
+    b.access(&[&[0xFC], &[0x01, 0x07]]);
+    b.write(0x3B, &[0xC0]);
+    let Probe::Millivolts(a) = b.chip.tad()[0] else { panic!("the amplitude") };
+    b.command(0xD3);
+    b.wait(100);
+    assert_eq!(a, u32::from(b.read(0x25, 1)[0]) * 2_000 / 256);
+    b.write(0x02, &[0]);
+    assert_eq!((b.chip.aat_mv(), b.chip.tad()), ([1_900; 2], [Probe::Open; 2]));
+
+    // A transistor outside loads the reader's field, with the pin low.
+    let mut b = card(true);
+    b.access(&[&[0xFB], &[0x28, 0x70]]);
+    b.wait(6_000);
+    let (_, edges) = b.chip.ext_lm().expect("an answer went");
+    assert!(edges.len() > 100 && !edges[0].1);
+}
+
+#[test]
+fn the_same_chip_goes_by_i2c() {
+    let mut b = Bus { chip: St25r3916::default(), ns: 0, seen: [0; 4] };
+    let c = &mut b.chip;
+    assert_eq!(c.i2c(0x51, &[0x7F], 1), None);
+    assert_eq!(c.i2c(I2C_ADDR, &[0x7F], 1), Some(vec![0x31]));
+    c.i2c(I2C_ADDR, &[0x00, 0x07, 0x80], 0);
+    assert_eq!(c.i2c(I2C_ADDR, &[], 3), Some(vec![0xFF, 0x80, 0]), "with no mode, from the second register");
+    c.i2c(I2C_ADDR, &[0xFB, 0x05, 0x55], 0);
+    assert_eq!(c.i2c(I2C_ADDR, &[0xFB, 0x45], 1), Some(vec![0x55]));
+    c.i2c(I2C_ADDR, &[0x02, 0xC8], 0);
+    c.advance(2_000_000);
+    c.i2c(I2C_ADDR, &[0xDC], 0);
+    assert_eq!(c.i2c(I2C_ADDR, &[0x7F], 1), None, "its lines are the antenna's");
+    c.i2c_bss(false);
+    assert_eq!(c.i2c(I2C_ADDR, &[0x7F], 1), Some(vec![0x31]));
 }

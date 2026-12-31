@@ -37,17 +37,28 @@ impl Said {
     pub fn plainly(self, words: &'static str) -> Said {
         Said { plainly: Some(words), ..self }
     }
+
+    /// In the person's language.
+    pub fn told(&self) -> String {
+        fill(&crate::language::t(self.text), &self.with)
+    }
+}
+
+/// @text with what goes in each `{0}`.
+fn fill(text: &str, with: &[String]) -> String {
+    let (mut all, mut left) = (String::new(), text);
+    while let Some((before, rest)) = left.split_once('{') {
+        let (n, after) = rest.split_once('}').unwrap_or((rest, ""));
+        all += before;
+        all += n.parse().ok().and_then(|n: usize| with.get(n)).map_or("", String::as_str);
+        left = after;
+    }
+    all + left
 }
 
 impl std::fmt::Display for Said {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let mut left = self.text;
-        while let Some((before, rest)) = left.split_once('{') {
-            let (n, after) = rest.split_once('}').unwrap_or((rest, ""));
-            write!(f, "{before}{}", n.parse().ok().and_then(|n: usize| self.with.get(n)).map_or("", String::as_str))?;
-            left = after;
-        }
-        f.write_str(left)
+        f.write_str(&fill(self.text, &self.with))
     }
 }
 

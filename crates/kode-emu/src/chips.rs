@@ -6,17 +6,20 @@
 
 use std::io;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use cosim::{Client, Payload};
 use kodedot_board::audio::Levels;
+use kodedot_board::wires::Wires;
 use kodedot_board::Dot;
 use kodedot_chips::{Battery, Event, Motion, Move, Power};
 
 use crate::parts::Sensed;
 
+use crate::p4::P4;
 use crate::panel::Shown;
+use crate::reads::Link;
 
 /// What the board does that someone outside it sees or hears.
 #[derive(Clone, Debug, PartialEq)]
@@ -46,12 +49,16 @@ pub enum Out {
     Pwm { pin: u8, at_ns: u64, period_ns: u64, high_ns: u64 },
     /// J3 has its 5 V, or no longer has them.
     FiveVolts(bool),
+    /// …and its 3.3 V, which the C5 turns off.
+    HeaderSupply(bool),
     /// The app read or wrote with one of the antennas: for [`kodedot_board::near::Held::heard`].
     Near(kodedot_board::Out),
     /// The emulated time went on to this many ns, said every [`CLOCK_NS`]
     /// after everything that happened before it: what a physics engine
     /// outside may run up to.
     Clock(u64),
+    /// The screen's video starts, over a link that goes like this.
+    Link(Link),
 }
 
 impl From<kodedot_board::Out> for Out {
@@ -87,6 +94,8 @@ struct Shared {
     /// The emulated time of the last message, readable without the board's lock.
     now_ns: AtomicU64,
     sink: Mutex<Sink>,
+    /// Who does what the board needs of the P4.
+    p4: OnceLock<P4>,
 }
 
 impl Shared {
@@ -157,6 +166,7 @@ impl Chips {
             sender: client.sender(),
             now_ns: AtomicU64::new(0),
             sink: Mutex::new(sink),
+            p4: OnceLock::new(),
         });
         shared.flush(&mut shared.dot())?;
         Ok(Chips { shared, client })
@@ -170,12 +180,31 @@ impl Chips {
     /// Answer the bus until the emulator goes.
     pub fn run(mut self) -> io::Result<()> {
         let mut said = 0;
+        // The first word on the board's bus since the P4 restarted is an app's.
+        let mut started = false;
         while let Some(m) = self.client.next_message()? {
             let now = m.sim_time_ns;
             self.shared.now_ns.store(now, Ordering::SeqCst);
+            if let Some(p4) = self.shared.p4.get() {
+                match &m.payload {
+                    Payload::ChipReset { .. } => {
+                        started = false;
+                        p4.restarts();
+                    }
+                    Payload::I2c(_) if !started => {
+                        started = true;
+                        p4.starts();
+                    }
+                    Payload::Dsi(cosim::Dsi::Format { streaming: true, .. }) => p4.streams(),
+                    _ => {}
+                }
+            }
             let mut dot = self.shared.dot();
             dot.handle(m);
             self.shared.flush(&mut dot)?;
+            if let Some(p4) = self.shared.p4.get().filter(|_| dot.asks_wires()) {
+                p4.sounds();
+            }
             // Going back is a reset: the time counts from 0 again.
             if now < said || now - said >= CLOCK_NS {
                 said = now;
@@ -202,8 +231,8 @@ impl Handle {
         self.shared.with(|d| d.set_buttons(mask))
     }
 
-    pub fn set_touch(&self, pressed: bool, x: u16, y: u16) -> io::Result<()> {
-        self.shared.with(|d| d.set_touch(pressed, x, y))
+    pub fn set_fingers(&self, first: Option<(u16, u16)>, second: Option<(u16, u16)>) -> io::Result<()> {
+        self.shared.with(|d| d.set_fingers(first, second))
     }
 
     pub fn set_battery(&self, battery: Battery) -> io::Result<()> {
@@ -234,9 +263,62 @@ impl Handle {
         self.shared.dot().set_rfid(front);
     }
 
+    /// From now on @p4 does what the board needs of the P4.
+    pub fn set_p4(&self, p4: P4) {
+        let _ = self.shared.p4.set(p4);
+    }
+
+    /// Whether the app that runs can be given them.
+    pub fn panel_answers(&self, yes: bool) {
+        self.shared.dot().panel_answers(yes);
+    }
+
+    /// Four bytes of what the panel answers to a read.
+    pub fn panel_word(&self, command: u8, first: bool) -> u32 {
+        self.shared.dot().panel_word(command, first)
+    }
+
+    /// How the P4 has the codec's wires, now.
+    pub fn set_wires(&self, wires: Option<Wires>) {
+        self.shared.dot().set_wires(wires);
+    }
+
+    /// What the P4 plays by itself on the pin that loads that antenna.
+    pub fn play_rfid(&self, played: Option<kodedot_board::rfid::Played>) -> io::Result<()> {
+        self.shared.with(|d| d.play_rfid(played))
+    }
+
+    /// Is a 125 kHz reader held to it?
+    pub fn rfid_is_read(&self) -> bool {
+        self.shared.dot().rfid_is_read()
+    }
+
     /// The speaker's amplifier, which the C5 turns on and off.
     pub fn set_amp(&self, on: bool) {
         self.shared.dot().set_amp(on);
+    }
+
+    /// 5 V come in by the magnetic connector, or no longer do.
+    pub fn set_magnet(&self, on: bool) -> io::Result<()> {
+        self.shared.with(|d| d.set_magnet(on))
+    }
+
+    /// J3's 3.3 V, for kode-emu's own sensors on it.
+    pub fn set_header_supply(&self, on: bool) -> io::Result<()> {
+        self.shared.with(|d| d.set_header_supply(on))
+    }
+
+    /// The line that the C5 raises to wake the P4.
+    pub fn set_c5_wake(&self, high: bool) -> io::Result<()> {
+        self.shared.with(|d| d.set_c5_wake(high))
+    }
+
+    /// A transfer on the board's bus by the P4's LP I2C: what was read, or None
+    /// when nobody answers.
+    pub fn i2c(&self, addr: u8, write: &[u8], read: usize, more: bool) -> Option<Vec<u8>> {
+        let mut answer = None;
+        let _ = self.shared.with(|d| answer = d.i2c(addr, write, read, more));
+        answer
     }
 
     /// What the motion sensors measure.

@@ -10,7 +10,7 @@ import struct
 
 MAGIC = b"KD"
 HEADER = 7
-MAX_LEN = 600_000
+MAX_LEN = 700_000
 
 FB_RECT = 0x10
 PANEL = 0x11

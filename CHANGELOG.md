@@ -8,6 +8,25 @@ change how kode-emu is used, and says so here.
 
 ### Added
 
+- **What is put in front of the Kode Dot is on the table**: NFC tags, a 125 kHz card,
+  a pet's microchip, a phone, a 125 kHz reader and a remote are in the library, under
+  "Objects". The Kode Dot goes on top of what it reads, or has it at its back when it
+  is part of something. The remote's keys are pressed on it, and it is heard only
+  from the side of the infrared window. The Kode Dot's own card keeps only what is
+  its own: "Shake it" and "Knock on it" are gone from it; a test still knocks on it.
+- **The ESP32-P4's LP core runs.** esp-emu has none, so Kode Emu does it: its program
+  runs with the main cores awake or asleep, wakes them, reads and moves the LP pads and
+  talks to the board's chips by its own I2C. What it prints is on the console.
+- **The ESP32-P4 sleeps and wakes as the board's.** Five seconds asleep last five
+  seconds, and it wakes by its pads (EXT1, a GPIO, an LP pad) and serial ports, no
+  longer by its timer alone, light or deep. So kodeOS that was switched off comes back
+  with the bottom button, and with the cable out it sleeps light.
+- **The ESP32-C5 sleeps**, light and deep, and wakes by its timer, its pins, a
+  UART, the radio or the P4; it has its 32 kHz crystal; and `kode-emu` is a
+  network at 5 GHz too. esp-emu has none of it: kode-emu puts it beside any
+  firmware the C5 runs ([what is not there](docs/GUIDE.md#what-kode-emu-adds-to-the-c5)).
+- **The C5's pins reach the board**: it and the P4 wake each other, and it
+  knows if there is a card in the slot.
 - **Why an app crashed**, in the window and to an AI, and no longer only that it
   did: it used memory that is not there, a check of its own failed, it ran out of
   stack... With the app compiled on this computer, the line too, and a press on it
@@ -16,6 +35,14 @@ change how kode-emu is used, and says so here.
   app does, and `{"memory": "left"}`. It names the function that asked for it.
 - **A test measures the processor**: `"measure": true` says how much of each core each
   task takes, and the busiest functions.
+- **The expansion header, whole.** Serial parts on any of the P4's five UARTs; its touch
+  pads (`{"fingers": ["IO8"]}`); the Camera, Robotics and Maker modules plugged in
+  the other way round (`{"turned": true}`); and its 3.3 V, that the ESP32-C5 turns off,
+  and what lives off them with them.
+- **The magnetic connector**: it charges, gives 5 V, and has a dock's computer, a
+  keyboard, a drive... (`{"magnet": {"plug": "computer"}}`), or parts on its two pads
+  (`GPIO26`, `GPIO27`). What is in the USB-C now reaches an app that is the USB host only
+  once it has moved it there, as on the board.
 - **An app can be the USB host.** A keyboard, a mouse, a USB drive or a serial
   port goes into the Kode Dot's USB-C, from a test (`{"usb_c": {"plug":
   "keyboard", "own_power": true}}`) or `/ws`. As on the board, the USB-C gives
@@ -49,9 +76,13 @@ change how kode-emu is used, and says so here.
   static files.
 - **An installer for the Mac app**, a disk image that opens with a double click.
   Opened from there, the app offers to go to Applications.
+- **SolidCraft 0.79.0 and Kelvin 0.3.4.** The same pieces and the same boards;
+  the pieces' files for the physics have up to half the triangles, and Kode's
+  own parts, saved with the new one, are half as big.
 - **The Mac app can update itself**: a newer one is downloaded by itself and put
-  in place as the app closes, or with "Restart and update". Only one signed with
-  Kode's key is taken.
+  in place as the app closes, or with "Restart and update". Only the parts that
+  changed come, some 10 MB and not 200 when no engine did; only what Kode's key signed is
+  taken; and one that does not open gives its place back to the one before.
 - **"Uninstall Kode Emu…"** in the Mac app's menu, and `kode-emu uninstall`:
   nothing of it is left on the Mac but the person's projects.
 - **An AI makes something and checks that it works** (`kode-emu mcp`): any
@@ -100,8 +131,18 @@ change how kode-emu is used, and says so here.
   `between`, how near two things are and came.
 - **docs/ARCHITECTURE.md**: how the pieces fit, on your computer and in a tab.
 
+- **An app's views and data in Kode, for whoever wants it** (the account's menu,
+  Compile and cloud): the view opens on the person's phone and with their real
+  Kode Dot. Nothing goes up until "Publish" is pressed, under the view; then the
+  Kode Dot here and the window share that room. They stay on this computer
+  until the person says otherwise.
+- "Upload to Kode" on each project of "My projects" is made, and off for now.
+
 ### Changed
 
+- **"My projects" is wider than tall**: its title stays put, those on this computer
+  and those only in the account are apart, and all of a project is what is pressed.
+  What scrolls in the window has a thin bar of its own.
 - **The microSD is a 32 GB card**, the size people buy, laid out as one comes
   from its shop, and it still takes only the room of what is in it. Whoever had the 1 GB one
   finds its files in the new one, and the old one kept beside it as `card-1gb.img`.
@@ -136,16 +177,24 @@ change how kode-emu is used, and says so here.
   taps, steps, motion and stillness by itself, wakes the app through the expander,
   and keeps its samples in its FIFO. Their data comes when the real one's
   does: the gyroscope has none for 150 ms after it is turned on. A test can
-  knock on the Kode Dot and walk with it (`{"knock": "back", "times": 2}`, `{"walk": 12}`),
-  and its card has **Knock on it**.
+  knock on the Kode Dot and walk with it (`{"knock": "back", "times": 2}`, `{"walk": 12}`). They read as a real Kode Dot's: they have
+  their noise, they sit on the board as its do, the motion sensor feels the
+  vibration motor, and the compass measures the board's own magnets, so an app
+  must be calibrated here too. A test can turn the Kode Dot every way (`{"turn": 15}`)
+  and point it somewhere (`{"tilt": [30, 0, 90]}`), turning as a hand would.
 - **The screen, the touch and the buttons are their data sheets too** (CO5300,
   CST820 and TCA6408A). The screen has its own memory and window, so writing
   into it without video works, and one set up wrong looks as wrong as on the
-  Kode Dot; it is dark until the expander's P7 gives it its supply, and GPIO7
+  Kode Dot; its 16.7 million colours reach the window, the screenshots and the web; an app can read its registers and its memory; it dims from
+  a brightness to another if it is asked to; it is dark until the expander's P7 gives it its supply, and GPIO7
   resets it, and the touch. The touch tells gestures, sleeps and answers after
   its reset as the real one. What an app asks that the real chip would not do is
   said in `look` and in a review. Back and Left held for a second restart the
   Kode Dot, whatever it runs.
+  The bottom button rings when it is let go after a hold, as a real one
+  measured with `tools/button_bench`. The touch does what one was
+  seen to do with `tools/touch_bench`, two fingers included, and a test can
+  slide them (`slide`) or hold one (`tap` with `hold_ms`).
 - **The Kode Dot's sound is its codec's data sheet, its speaker and its
   microphone.** Any library, or code that writes the ES8311's registers, gets
   what they do: which slot plays, the gains and volumes with their ramps, the
@@ -154,7 +203,12 @@ change how kode-emu is used, and says so here.
   faint. With the amplifier off, which an app asks the C5 for, nothing is
   heard. Tests, a review's verdict and `look` have the level and the power of
   the speaker and the level of the microphone, `kode-emu log --is sound` too;
-  and `wrong` says it when an app sends sound to a codec that is not set for it.
+  and `wrong` says it when an app uses something of the codec that is not emulated.
+  The codec, the amplifier and the microphone also have what the Kode Dot leaves
+  unwired: a digital microphone, the second address, the codec as the I2S's master.
+  The codec's equalizers work, an app that does not send the master clock or sends
+  another format sounds as on the board, and the amplifier's start (172 ms), the
+  speaker in its case and what the microphone hears of it are those of a real Kode Dot.
 - **The infrared is its circuit**, and not a list of protocols: any signal goes in and
   out. What an app sends is seen with its carrier, and what is in front of the
   Kode Dot (a NEC key, one learned from a real remote, a Pronto code or something
@@ -164,11 +218,16 @@ change how kode-emu is used, and says so here.
 - **The NFC reader is the whole ST25R3916B**, and not only what kode-sdk uses
   of it. It reads and writes eleven kinds of tag (NTAG213, 215 and 216,
   Ultralight, Mifare Classic, Type 4, FeliCa, ISO 15693 and Topaz), several at
-  once, and a phone can read the card that the Kode Dot is being.
+  once, a phone can read the card that the Kode Dot is being, and another
+  device can exchange data with it (`{"nfc": {"peer": {"text": "hello"}}}`).
+  Its raw modes work too, for an app that makes the signal itself, and what it
+  measures follows how the app drives the antenna. A NTAG can show its number
+  and its counter in its text.
 - **The 125 kHz RFID is its circuit**, so it is not a list of cards: any signal
   can be in front, such as an EM4100, a HID card, a pet's microchip or a
   recording. The app can write a blank card, and a reader can read the Kode
-  Dot. A test can ask what a tag or a card says (`{"expect": {"dot": "rfid",
+  Dot, as kode-sdk plays a card or any other way. A test can ask what a tag or
+  a card says (`{"expect": {"dot": "rfid",
   "says": "0102030405"}}`).
 - **The bar at the bottom has only the places**: the table, the board, the code and the
   library. The rest is where it belongs: the project's name, at the top left
@@ -217,6 +276,9 @@ change how kode-emu is used, and says so here.
 
 ### Fixed
 
+- **The links to the web open in the app**, in the person's own browser: "My plan
+  and usage", a project of the account, a part's data sheet. Nothing happened, as
+  the app's window only goes to its own table.
 - **A picture of the 3D table is right with its window covered**: it came out
   empty, as the system does not draw a covered window, and the Kode Dot's screen
   was left out of its place in one that loaded so.

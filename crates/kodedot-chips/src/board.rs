@@ -7,8 +7,8 @@
 //! that chip left off, as a read the driver split in pieces does on the wire.
 
 use crate::{
-    cell, Aw86233, Battery, Bq25896, Chip, Cst820, Ctx, Cw2217, Es8311, Event, Ktd2026, Motion, Move, Power, Qmc5883p,
-    Qmi8658a, Tca6408a,
+    bottom::Bottom, bq25896, cell, cw2217, Aw86233, Battery, Bq25896, Chip, Cst820, Ctx, Cw2217, Es8311, Event,
+    Ktd2026, Motion, Move, Power, Qmc5883p, Qmi8658a, Tca6408a,
 };
 
 /// The power is worked out this often, and in no longer steps.
@@ -28,6 +28,7 @@ pub struct Board {
     pub es8311: Es8311,
     pub qmi8658a: Qmi8658a,
     pub qmc5883p: Qmc5883p,
+    bottom: Bottom,
     /// Each chip's register pointer, for a read that continues.
     pointer: [u8; 128],
     /// Up to when the power has been worked out.
@@ -56,6 +57,7 @@ impl Board {
             es8311: Es8311::default(),
             qmi8658a: Qmi8658a::default(),
             qmc5883p: Qmc5883p::default(),
+            bottom: Bottom::default(),
             pointer: [0; 128],
             powered_us: 0,
             before_us: 0,
@@ -86,6 +88,11 @@ impl Board {
         }
         self.ctx = ctx;
         self.pointer = [0; 128];
+    }
+
+    /// The volts of VSYS, which feed the speaker's amplifier.
+    pub fn sys_v(&self) -> f64 {
+        self.bq25896.sys_mv(&self.ctx) / 1000.0
     }
 
     /// The addresses the board answers.
@@ -129,14 +136,30 @@ impl Board {
     /// The five expander buttons and TOP, as `BTN_*`; TOP is a P4 pin, so it
     /// comes out as an [`Event::Pin`] on 35 (active low).
     pub fn set_buttons(&mut self, mask: u8) {
-        self.tca6408a.set_buttons(&mut self.ctx, mask);
+        for button in [crate::BTN_LEFT, crate::BTN_RIGHT, crate::BTN_UP, crate::BTN_DOWN] {
+            self.tca6408a.set_button(&mut self.ctx, button, mask & button != 0);
+        }
+        self.bottom.set(mask & crate::BTN_BOT != 0, self.ctx.now_us);
+        self.run_bottom();
         self.bq25896.qon(&self.ctx, mask & crate::BTN_BOT != 0);
         self.ctx.events.push(Event::Pin { pin: crate::PIN_BUTTON_TOP, level: mask & crate::BTN_TOP == 0 });
     }
 
+    /// The bottom button's line, up to now.
+    fn run_bottom(&mut self) {
+        while let Some(low) = self.bottom.next(self.ctx.now_us) {
+            self.tca6408a.set_button(&mut self.ctx, crate::BTN_BOT, low);
+        }
+    }
+
     /// A finger on the glass, or none: the controller finds it as it scans.
     pub fn set_touch(&mut self, pressed: bool, x: u16, y: u16) {
-        self.cst820.set_touch(&mut self.ctx, pressed, x, y);
+        self.set_fingers(pressed.then_some((x, y)), None);
+    }
+
+    /// The same, with a second finger.
+    pub fn set_fingers(&mut self, first: Option<(u16, u16)>, second: Option<(u16, u16)>) {
+        self.cst820.set_fingers(&mut self.ctx, first, second);
         self.screen_wires();
     }
 
@@ -163,8 +186,43 @@ impl Board {
     pub fn set_battery(&mut self, battery: Battery) {
         self.ctx.battery = Battery { percent: battery.percent.min(100), ..battery };
         self.ctx.cell.set(self.ctx.battery.percent);
-        self.bq25896.cable(&mut self.ctx, battery.usb);
+        // The cable holds the charger's OTG pin low.
+        let ts = cell::ts_percent(battery.temp_c as f64);
+        self.wire_charger(|pins| (pins.otg, pins.ts) = (!battery.usb, ts));
+        self.bq25896.cable(&mut self.ctx);
         self.bq25896.step(&mut self.ctx, 0);
+    }
+
+    /// 5 V come in by the magnetic connector, or no longer do.
+    pub fn set_magnet(&mut self, on: bool) {
+        self.ctx.magnet = on;
+        self.bq25896.cable(&mut self.ctx);
+        self.bq25896.step(&mut self.ctx, 0);
+    }
+
+    /// Changes what is on the charger's pins, for a board that wires it in
+    /// another way than the Kode Dot. [`Board::set_battery`] sets OTG and TS.
+    pub fn wire_charger(&mut self, how: impl FnOnce(&mut bq25896::Pins)) {
+        let mut pins = self.bq25896.pins();
+        how(&mut pins);
+        self.bq25896.wire(&mut self.ctx, pins);
+    }
+
+    /// What the charger puts on its INT, STAT, PG, ILIM and REGN pins.
+    pub fn charger_outputs(&self) -> bq25896::Outputs {
+        self.bq25896.outputs(&self.ctx)
+    }
+
+    /// As [`Board::wire_charger`], for the gauge.
+    pub fn wire_gauge(&mut self, how: impl FnOnce(&mut cw2217::Pins)) {
+        let mut pins = self.cw2217.pins();
+        how(&mut pins);
+        self.cw2217.wire(pins);
+    }
+
+    /// The gauge's INT_N pin, true for high.
+    pub fn gauge_int(&self) -> bool {
+        self.cw2217.int(&self.ctx)
     }
 
     /// What J3 takes from its 5 V, in mA.
@@ -185,6 +243,7 @@ impl Board {
             cell_ma: self.ctx.cell.ma,
             charging: self.bq25896.charges(&self.ctx),
             five_volts: self.five_volts(),
+            usb_ma: self.bq25896.usb_ma(&self.ctx),
         }
     }
 
@@ -215,9 +274,16 @@ impl Board {
         self.ctx = ctx;
     }
 
-    /// Whether J3 has its 5 V: from the USB cable, or raised from the cell.
+    /// Whether J3 and the magnetic connector have their 5 V, which are the same:
+    /// from the USB cable, from a dock, or raised from the cell.
     pub fn five_volts(&self) -> bool {
-        self.ctx.battery.usb || self.bq25896.boosts()
+        self.ctx.battery.usb || self.ctx.magnet || self.bq25896.boosts()
+    }
+
+    /// Its motion sensors measure what is there and nothing else: see [`Ctx::perfect`].
+    pub fn perfect(mut self) -> Self {
+        self.ctx.perfect = true;
+        self
     }
 
     /// What the motion sensors measure, as the page sets it.
@@ -251,6 +317,7 @@ impl Board {
             self.before_us = self.ctx.now_us;
         }
         self.ctx.now_us = self.ctx.now_us.max(self.before_us + us);
+        self.run_bottom();
         self.ktd2026.tick(&mut self.ctx);
         self.run_power();
         self.aw86233.tick(&mut self.ctx);

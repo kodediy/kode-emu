@@ -2,7 +2,7 @@
 // window asks of it. Frames are 'K' 'D', a type, a u32 length and the payload
 // (crates/kodedot-board/src/proto.rs); JSON carries the rest.
 
-const T = { SCREEN: 0x10, PANEL: 0x11, LED: 0x20, HAPTIC: 0x21, SOUND: 0x30, MIC_ON: 0x31, MIC_OFF: 0x32, POSES: 0x50, TOUCH: 0x80, BUTTONS: 0x81, HEARS: 0x82, BATTERY: 0x83, MOTION: 0x8D, MOVE: 0x8F };
+const T = { SCREEN: 0x10, PANEL: 0x11, LED: 0x20, HAPTIC: 0x21, SOUND: 0x30, MIC_ON: 0x31, MIC_OFF: 0x32, POSES: 0x50, TOUCH: 0x80, BUTTONS: 0x81, HEARS: 0x82, BATTERY: 0x83, MOTION: 0x8D };
 const BUTTON = { top: 1, bottom: 2, left: 4, right: 8, up: 16, down: 32 };
 export const SCREEN = { w: 410, h: 502 };
 /** What a "poses" is, in order: seven numbers a body, three a servo, two a motor, and seven for each knock (kode-physics' poses() and knocks()). */
@@ -96,25 +96,19 @@ export class Link extends EventTarget {
   hears(pcm) { this.frame(T.HEARS, pcm); }
   battery(percent, usb) { this.frame(T.BATTERY, new Uint8Array([percent, usb ? 1 : 0])); }
 
-  /** A knock on its glass; two in a row are a double one. */
-  knock() { this.frame(T.MOVE, new Uint8Array([0, 0, 1])); }
-
   /**
    * What the board's motion chips measure, tilted @pitch and @roll degrees and
-   * shaken @shake (0 to 1): milli-g, milli-degrees a second, milligauss in the
-   * board's axes (x right, y up the screen, z out of it), and 25.0 degrees.
+   * still: milli-g, milli-degrees a second, milligauss in the board's axes
+   * (x right, y up the screen, z out of it), and 25.0 degrees.
    */
-  motion(pitch, roll, shake = 0) {
+  motion(pitch, roll) {
     const p = pitch * Math.PI / 180, r = roll * Math.PI / 180;
     const turned = ([, n, u]) => {   // the world's north and up, in the board's axes
       const y = Math.cos(p) * n + Math.sin(p) * u, z = -Math.sin(p) * n + Math.cos(p) * u;
       return [-Math.sin(r) * z, y, Math.cos(r) * z];
     };
-    const s = performance.now() / 1000 * 2 * Math.PI * 6;
-    const acc = turned([0, 0, 1000]).map((a, i) => a + 2000 * shake * Math.sin(s + i * 2.1));
-    const gyro = [0, 1, 2].map((i) => 400000 * shake * Math.cos(s * 1.3 + i * 1.7));
     const out = new DataView(new ArrayBuffer(40));
-    [...acc, ...gyro, ...turned([0, 250, -380]), 250].forEach((x, i) => out.setInt32(4 * i, Math.round(x), true));
+    [...turned([0, 0, 1000]), 0, 0, 0, ...turned([0, 250, -380]), 250].forEach((x, i) => out.setInt32(4 * i, Math.round(x), true));
     this.frame(T.MOTION, new Uint8Array(out.buffer));
   }
 }

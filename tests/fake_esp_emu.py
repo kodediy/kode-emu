@@ -63,7 +63,22 @@ import kd
 
 
 async def c5(args) -> int:
-    """The C5's esp-emu: its SDIO socket open, nothing on it, and its IO4 high."""
+    """The C5's esp-emu: its SDIO socket open, nothing on it, and its IO4 high.
+    Its debugger's port says that all of its memory is 0: no ROM that kode-emu knows."""
+    async def on_gdb(r, w):
+        heard = b""
+        while some := await r.read(4096):
+            heard += some
+            while asked := re.search(rb"\x03|\$(.*?)#..", heard, re.S):
+                heard = heard[asked.end():]
+                read = re.fullmatch(rb"m[0-9a-f]+,([0-9a-f]+)", asked[1] or b"")
+                if asked[0] == b"\x03":
+                    w.write(b"$T02thread:1;#00")
+                elif read:
+                    w.write(b"$" + b"00" * int(read[1], 16) + b"#00")
+                elif asked[1] != b"c":
+                    w.write(b"$OK#00")
+
     async def on_pins(r, w):
         await r.readexactly(struct.unpack("<I", await r.readexactly(4))[0])        # Register
         for msg in b"\x2a\x0d\x08\x01\x12\x07esp32c5\x28\x01", b"\x1a\x04\x08\x04\x10\x01":  # its ack, GpioLevel
@@ -74,10 +89,11 @@ async def c5(args) -> int:
 
     host, port = args[args.index("--cosim-tcp") + 1].rsplit(":", 1)
     pins = await asyncio.start_server(on_pins, host, int(port))
+    gdb = await asyncio.start_server(on_gdb, "127.0.0.1", int(args[args.index("--gdb") + 1]))
     path = args[args.index("--hosted") + 1].removeprefix("bridge:slave:")
     server = await asyncio.start_unix_server(lambda r, w: None, path)
     print("fake c5: up", flush=True)
-    async with server, pins:
+    async with server, pins, gdb:
         await asyncio.sleep(3600)
     return 0
 
@@ -346,9 +362,24 @@ async def main() -> int:
         finally:
             print("fake: unplugged", flush=True)
 
+    async def on_clock(creader, cwriter):
+        """Whoever holds the chip's clock (Claim.time): it says that it stands
+        still and takes what it is given. The fake keeps no clock by it."""
+        def send(msg):
+            frame = struct.pack("<H", 6) + b"@tcp:3" + msg
+            cwriter.write(struct.pack("<I", len(frame)) + frame)
+
+        send(ld(5, vf(1, 1) + ld(2, b"esp32p4") + vf(3, 55) + vf(5, 1)))
+        while True:
+            send(ld(41, b""))
+            while 40 not in await message(creader):       # TimeGrant
+                pass
+
     async def on_chips(creader, cwriter):
         while True:
             m = await message(creader)
+            if 4 in m and any(23 in fields(c) for c in repeated(m[4], 3)):
+                await on_clock(creader, cwriter)
             if 4 in m and any(29 in fields(c) for c in repeated(m[4], 3)):
                 await on_usb_device(creader, cwriter)
             if 4 in m:

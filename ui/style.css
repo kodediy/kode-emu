@@ -21,6 +21,15 @@ body {
 :is(#table, .table)[data-cursor="taken"] { cursor: grabbing; }
 
 button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; }
+/* What does not fit moves with a thin bar of the window's own, off the round corners: a Mac with a mouse
+   draws its own wide and white. */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: none; }
+::-webkit-scrollbar-track { margin: 14px 0; }
+::-webkit-scrollbar-thumb { min-height: 36px; border: 3px solid transparent; border-radius: 99px; background: #19191938 content-box; }
+::-webkit-scrollbar-thumb:hover { background-color: #19191970; }
+#advanced ::-webkit-scrollbar-thumb { background-color: #ffffff40; }
+#advanced ::-webkit-scrollbar-thumb:hover { background-color: #ffffff73; }
 :focus-visible { outline: 2px solid var(--kode-focus); outline-offset: 2px; }
 .num { font-family: var(--kode-font-numbers); font-variant-numeric: tabular-nums; }
 
@@ -102,24 +111,16 @@ body:has(#code:not([hidden])) #status { top: auto; bottom: 92px; }
 .soft:hover { background: #1919191a; }
 .soft:active { scale: .96; }
 
-/* What is held near the Kode Dot. */
+/* What is written in a thing on the table, and what is done with it. */
 .near { margin-top: 13px; }
-/* With one of them open, that is what the card is about. */
-.near:has([aria-pressed=true]) ~ * { display: none; }
-.near nav { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-.near nav button { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 9px 2px 8px; border-radius: 12px; background: #1919190d; font-size: 12px; font-weight: 600; white-space: nowrap; transition: background .12s, scale .12s; }
-.near nav button:hover { background: #1919191a; }
-.near nav button:active { scale: .96; }
-.near nav button[aria-pressed=true] { background: var(--kode-soft-black); color: var(--paper); }
-.near nav button.on svg { color: var(--kode-soft-black); background: var(--kode-bold-yellow); box-shadow: 0 0 0 4px var(--kode-bold-yellow); border-radius: 50%; }
-.near svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .near label { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 9px; }
 .near input, .near select { width: 150px; min-width: 0; font: 13px var(--kode-font-numbers); color: inherit; background: #1919190d; border: 0; border-radius: 10px; padding: 7px 10px; }
 .near input.bad { box-shadow: inset 0 0 0 1.5px #DA7C7F; }
 .near .go { background: var(--kode-bold-yellow); font-weight: 700; }
 .near .note { overflow-wrap: anywhere; }
-.near .keys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin-top: 9px; }
-.near .keys button { padding: 6px; }
+.near .off { width: 100%; margin-top: 8px; padding: 6px; color: var(--kode-text-muted); font-weight: 600; }
+.near .off:hover { color: var(--kode-text); }
+#library .put { margin-top: 14px; padding: 11px; background: var(--kode-bold-yellow); font-weight: 700; }
 .near .two { display: grid; grid-template-columns: 1fr 1fr auto; gap: 6px; align-items: end; }
 .near .any { display: grid; grid-template-columns: 1fr auto; gap: 6px; align-items: end; }
 .near .two label, .near .any label { display: block; font-size: 12px; color: var(--kode-text-muted); }
@@ -398,7 +399,7 @@ body:has(#library.held) #corner { display: none; }
   background: radial-gradient(120% 90% at 50% 38%, #F3EEE7 0%, #DED7CD 55%, #C9C0B5 100%);
 }
 #code > * { min-width: 0; min-height: 0; background: var(--paper); box-shadow: var(--shade); }
-#code .tree { overflow: auto; padding: 14px 8px; border-radius: 22px 0 0 22px; background: #EFEAE3; scrollbar-width: thin; scrollbar-color: #19191933 transparent; }
+#code .tree { overflow: auto; padding: 14px 8px; border-radius: 22px 0 0 22px; background: #EFEAE3; }
 #code .tree h2 { margin: 0 0 8px 10px; font-size: 14px; font-weight: 700; overflow-wrap: anywhere; }
 #code .tree :is(summary, button) {
   display: flex; align-items: center; width: 100%; min-height: 26px; padding: 2px 8px 2px calc(26px + var(--deep) * 15px); border-radius: 8px;
@@ -432,6 +433,7 @@ body:has(#library.held) #corner { display: none; }
 #code .CodeMirror-linenumber { color: #8A857F; font-size: 11.5px; }
 #code .CodeMirror-selected { background: #FFAC0040; }
 #code .CodeMirror-cursors { display: none; }
+#code .CodeMirror :is(.CodeMirror-scrollbar-filler, .CodeMirror-gutter-filler) { background: none; }
 #code [class*=cm-] { color: inherit; }
 #code :is(.cm-comment, .cm-quote) { color: #6D6862; }
 #code :is(.cm-keyword, .cm-builtin, .cm-type, .cm-key, .cm-link) { color: #0A658A; }
@@ -464,6 +466,7 @@ body:has(#library.held) #corner { display: none; }
 #kodes li { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 2px 12px; min-height: 60px; padding: 8px 0; }
 #kodes li + li { border-top: 1px solid #19191914; }
 #kodes li b, #kodes li small { display: block; overflow-wrap: anywhere; }
+#kodes li a { color: inherit; text-decoration: none; }
 #kodes li.off b { color: var(--kode-text-muted); }
 #kodes .bar { grid-column: 2 / -1; margin: 2px 0 4px; }
 #kodes .bar i { transition: width .25s linear; }
@@ -482,13 +485,19 @@ body:has(#library.held) #corner { display: none; }
 #view > header :is(button, a):hover { background: #1919190f; }
 #view > header svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 #view iframe { flex: 1; min-height: 0; width: 100%; border: 0; background: #fff; }
-#view > p { margin: 0; padding: 8px 16px 10px; font-size: 13px; color: var(--kode-text-muted); }
+#view > footer { display: flex; align-items: center; gap: 10px; padding: 9px 12px 10px 16px; font-size: 13px; }
+#view > footer p { flex: 1; margin: 0; color: var(--kode-text-muted); }
+#view > footer :is(button, a) { padding: 7px 13px; border-radius: 99px; font-weight: 700; white-space: nowrap; color: inherit; text-decoration: none; }
+#view > footer .go { background: var(--kode-bold-yellow); }
+#view > footer .go:disabled { opacity: .55; }
 @media (max-width: 700px) { #view, #view.big { width: min(320px, calc(100vw - 90px)); left: 14px; } }
 
 /* What needs more room than a menu, over all of it (sheet.js). */
 #veil { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; padding: 20px; background: #19191926; }
-#sheet { width: min(var(--w), 100%); max-height: calc(100vh - 40px); overflow: auto; padding: 22px 24px 24px; border-radius: 26px; background: var(--paper); box-shadow: var(--shade); animation: pop .22s var(--ease); outline: none; }
-#sheet > header { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+#sheet { width: min(var(--w), 100%); max-height: min(620px, calc(100vh - 40px)); display: flex; flex-direction: column; overflow: hidden; border-radius: 26px; background: var(--paper); box-shadow: var(--shade); animation: pop .22s var(--ease); outline: none; }
+#sheet > header { display: flex; align-items: center; gap: 12px; padding: 22px 24px 6px; }
+/* Only this moves, under its title, and what is cut fades out. Room for its bar is always kept. */
+#sheet > .in { min-height: 0; overflow: hidden scroll; padding: 8px 14px 24px 24px; -webkit-mask: linear-gradient(transparent, #000 8px calc(100% - 20px), transparent); mask: linear-gradient(transparent, #000 8px calc(100% - 20px), transparent); }
 #sheet h2 { margin: 0; flex: 1; font-size: 22px; font-weight: 800; }
 #sheet .shut { width: 32px; height: 32px; border-radius: 50%; color: var(--kode-text-muted); }
 #sheet .shut:hover { background: #1919190f; }
@@ -502,17 +511,28 @@ body:has(#library.held) #corner { display: none; }
 #sheet .pick b { display: flex; align-items: center; gap: 8px; font-size: 16px; }
 #sheet .pick svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 #sheet .pick small { font-size: 13px; color: var(--kode-text-muted); }
+#sheet h3 { margin: 22px 0 10px; font-size: 14px; font-weight: 700; color: var(--kode-text-muted); }
+#sheet h3:first-of-type { margin-top: 0; }
 #sheet .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px; }
-#sheet .tile { display: flex; flex-direction: column; border-radius: 18px; background: #1919190a; overflow: hidden; }
+#sheet .tile { display: flex; flex-direction: column; padding: 0; border-radius: 18px; background: #1919190a; overflow: hidden; text-align: left; color: inherit; text-decoration: none; transition: background .12s; }
+#sheet .tile:is(button, a):hover { background: #19191917; }
+#sheet .with { display: flex; flex-direction: column; border-radius: 18px; background: #1919190a; overflow: hidden; }
+#sheet .with .tile { flex: 1; border-radius: 0; background: none; }
+#sheet .with > .up { margin: 0 12px 12px; padding: 7px 12px; border-radius: 99px; background: #fff; font-size: 13px; font-weight: 700; }
+#sheet .with > .up:disabled { background: #19191908; color: var(--kode-text-muted); cursor: default; }
+#sheet .goes { margin: 14px 0; padding: 0; list-style: none; }
+#sheet .goes li { display: flex; justify-content: space-between; gap: 12px; padding: 9px 0; border-top: 1px solid #19191914; }
+#sheet .goes span { color: var(--kode-text-muted); }
 #sheet .tile > :is(img, canvas, .none) { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; background: #DED7CD; }
 #sheet .tile canvas { image-rendering: pixelated; }
-#sheet .tile .none { display: grid; place-content: center; font-size: 40px; font-weight: 800; color: #19191940; }
-#sheet .tile .is { flex: 1; display: grid; grid-template-rows: 1fr auto; gap: 8px; padding: 10px 12px 12px; }
-#sheet .tile b { display: block; font-size: 15px; overflow-wrap: anywhere; }
+#sheet .tile .none { display: grid; place-content: center; font-size: 40px; font-weight: 800; color: #19191959; }
+#sheet .tile .none.t1 { background: #FFD88A; } #sheet .tile .none.t2 { background: #B5D8E8; }
+#sheet .tile .is { display: flex; align-items: start; justify-content: space-between; gap: 8px; width: 100%; padding: 10px 14px 13px; }
+#sheet .tile b { display: block; font-size: 15px; line-height: 1.3; overflow-wrap: anywhere; }
 #sheet .tile small { font-size: 13px; color: var(--kode-text-muted); }
-#sheet .tile :is(button, a) { justify-self: start; padding: 6px 13px; border-radius: 99px; font-size: 13.5px; font-weight: 600; color: inherit; text-decoration: none; }
-#sheet .tile button { background: var(--kode-bold-yellow); font-weight: 700; }
+#sheet .tile svg { flex: none; width: 16px; height: 16px; margin-top: 2px; fill: none; stroke: var(--kode-text-muted); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#sheet .tile:hover svg { stroke: currentColor; }
 #sheet .do { display: flex; flex-wrap: wrap; gap: 10px; }
 #sheet .do > * { padding: 9px 16px; border-radius: 99px; font-weight: 600; }
-#sheet a.go { background: var(--kode-bold-yellow); font-weight: 700; color: inherit; text-decoration: none; }
+#sheet .go { background: var(--kode-bold-yellow); font-weight: 700; color: inherit; text-decoration: none; }
 @media (max-width: 560px) { #sheet .pick { grid-template-columns: 1fr; } }

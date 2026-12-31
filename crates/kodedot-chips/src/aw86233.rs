@@ -478,7 +478,7 @@ impl Aw86233 {
 
     /// The voltage of the next half wave of the brake.
     fn brakes(&self, ctx: &Ctx) -> f64 {
-        let back = 0.024 * self.motor.g() * (self.reg[BRK_GAIN] & 15) as f64 * self.d2s_gain();
+        let back = 0.041 * self.motor.g() * (self.reg[BRK_GAIN] & 15) as f64 * self.d2s_gain();
         -self.motor.bemf().signum() * back.min(Self::vdd(ctx))
     }
 

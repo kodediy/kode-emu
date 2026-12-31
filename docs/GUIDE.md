@@ -748,11 +748,12 @@ A full scale sample at a gain of 128 is the whole supply, some 4 V of peak, so
 gives it. It is not in `wrong`, since a short push over the rating is how these
 motors are often started; how long one stands it is not in its specification.
 
-How fast the motor starts and stops, its pitch (240 Hz) and the chip's brake are
-measured on a real Kode Dot with its accelerometer (`tools/haptic_bench`). A short
-pulse here follows the real one within some 6 % of its peak, braked or not, and so do
-kode-sdk's six whole; the real one takes some 10 ms more to be quite still. So
-a vibration can be drawn here and then felt once on the real one.
+How fast the motor starts and stops, its pitch (240 Hz), how little a soft push
+moves it and the chip's brake are measured on a real Kode Dot with its accelerometer
+(`tools/haptic_bench`). Sixteen vibrations, soft, strong, growing, fading and braked,
+come out within some 5 % of the real one's peak on average, and 8 % the lightest. The
+real one starts a little slower and bounces a little after a brake. So a vibration can
+be drawn here and then felt once on the real one.
 
 What is not in the data sheets, and so is a guess or is not modelled:
 

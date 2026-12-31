@@ -4,11 +4,15 @@
 //! Its maker's specification gives 21 ohm, 1.8 Vrms rated and 1.9 at most, and
 //! 1.0 Grms at the rated voltage on a 100 g jig, as the least a good one does.
 //!
-//! Its pitch and how fast it starts and stops are what a real Kode Dot measured
-//! with its own accelerometer (tools/haptic_bench): 240 Hz, where the specification
-//! says 235, and 17 ms, where it only has limits, 50 ms to half the vibration and
-//! 80 back. Short pushes come out as they were measured, within some 6 % of the
-//! peak. A long one leaves a tail that dies slower, and this has none.
+//! Its pitch, how fast it starts and stops and how little it does with a soft push
+//! are what a real Kode Dot measured with its own accelerometer (tools/haptic_bench,
+//! HAPTIC_CURVES): 240 Hz, where the specification says 235; 23 ms, where it only has
+//! limits, 50 ms to half the vibration and 80 back; and the first 0.25 V of any push
+//! move nothing, so that 40 % of the volts give 31 % of the hit. Sixteen vibrations,
+//! soft, strong, growing, fading and braked, come out within some 5 % of their peak on
+//! average, 8 % the lightest. What is left is mostly the first milliseconds, where the
+//! real one is slower, and a small bounce after a brake: they fit a second resonance,
+//! perhaps of the case on the table, and this has none.
 //!
 //! The mass is one complex number that turns at the resonance and shrinks: its
 //! length is how much it vibrates, and its real part goes as the mass's speed,
@@ -20,9 +24,13 @@ pub const F0_HZ: f64 = 240.0;
 pub const OHM: f64 = 21.0;
 const RATED_V: f64 = 1.8;
 /// The time constant of its vibration, in seconds.
-const TAU: f64 = 0.0173;
+const TAU: f64 = 0.023;
+/// The volts of any push that move nothing.
+const IDLE_V: f64 = 0.25;
+/// What the rest does of a rated sine, against a motor with no such loss.
+const LEFT: f64 = 0.875;
 /// The vibration, in Grms, is this times the length of `z`.
-const G: f64 = 1.0 / (RATED_V * SQRT_2 * TAU / 2.0);
+const G: f64 = 1.0 / (RATED_V * SQRT_2 * LEFT * TAU / 2.0);
 
 /// What one step of a given length does to it.
 #[derive(Clone, Copy, Default)]
@@ -59,6 +67,7 @@ pub struct Lra {
 
 impl Lra {
     pub fn push(&mut self, s: &Step, volts: f64) {
+        let volts = (volts.abs() - IDLE_V).max(0.0).copysign(volts);
         self.turn(s.turn);
         self.z.0 += s.volt.0 * volts;
         self.z.1 += s.volt.1 * volts;
@@ -85,5 +94,29 @@ impl Lra {
     /// Which way the voltage it gives back goes.
     pub fn bemf(&self) -> f64 {
         self.z.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The most it vibrates in @ms of a sine of @volts rms.
+    fn hit(ms: usize, volts: f64) -> f64 {
+        let (hz, mut m, mut most) = (48_000.0, Lra::default(), 0.0f64);
+        let s = Step::of(1.0 / hz);
+        for i in 0..ms * 48 {
+            m.push(&s, volts * SQRT_2 * (TURN * F0_HZ * i as f64 / hz).sin());
+            most = most.max(m.g());
+        }
+        most
+    }
+
+    #[test]
+    fn a_soft_push_does_less_than_its_share_as_measured() {
+        assert!((hit(500, RATED_V) - 1.0).abs() < 0.03, "{}", hit(500, RATED_V));
+        let part = hit(12, 0.4 * RATED_V) / hit(12, RATED_V);
+        assert!((part - 0.31).abs() < 0.03, "{part}");
+        assert_eq!(hit(12, 0.1), 0.0);
     }
 }

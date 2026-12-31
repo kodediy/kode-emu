@@ -17,10 +17,13 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 
+use kode_physics::Smart;
 use serde_json::{json, Value};
 
 use crate::emu::ESP_EMU_VERSION;
+use crate::uarts::Talks;
 
 /// J3's positions 1 to 14, as P4 GPIOs (kode-sdk `KBSP_PIN_EXP_1..14`).
 pub const J3: [u8; 14] = [8, 9, 10, 11, 12, 13, 14, 21, 19, 20, 17, 18, 15, 16];
@@ -53,6 +56,8 @@ pub enum Wire {
     Digital,
     /// An I2C bus's line: two I2C parts may share SCL and SDA.
     I2c,
+    /// A serial bus of one wire: any number of parts share it.
+    Bus,
     /// A voltage on an ADC pad.
     Analog,
 }
@@ -87,7 +92,7 @@ pub struct Kind {
 }
 
 use Control::{Hold, Screen, Set, Tap, Webcam};
-use Wire::{Analog, Digital, I2c};
+use Wire::{Analog, Bus, Digital, I2c};
 
 /// The parts that make sense on J3: no audio (the Kode Dot's own codec
 /// holds the I2S), no watchdog (J3 has no EN).
@@ -151,6 +156,8 @@ pub const KINDS: &[Kind] = &[
         pins: &[("CLK", Digital), ("DT", Digital), ("SW", Digital)],
         controls: &[Tap("⟲", "ccw"), Tap("⟳", "cw"), Hold("Press", "press", "release")],
     },
+    // kode-emu's own: what it says and does is kode-physics' (`smart.rs`).
+    Kind { id: "sts3215", module: None, label: "Smart servo", pins: &[("DATA", Bus)], controls: &[] },
     Kind { id: "sg90", module: Some("sg90.wasm"), label: "SG90 servo", pins: &[("SIG", Digital)], controls: &[] },
     Kind {
         id: "dht22",
@@ -284,6 +291,32 @@ pub struct Plugged {
     /// Its module, or the one it is on, plugged into J3 the other way round:
     /// @pins are as the module prints them, and each is across ([`across`]).
     pub turned: bool,
+    /// The smart servo it is: one, wherever this is cloned to.
+    pub smart: Option<OnBus>,
+}
+
+/// A smart servo, shared by its bus and the table; and the ID it was bought
+/// or set with, by which two are the same.
+#[derive(Clone, Debug)]
+pub struct OnBus {
+    pub servo: Arc<Mutex<Smart>>,
+    id: u8,
+}
+
+impl PartialEq for OnBus {
+    fn eq(&self, other: &OnBus) -> bool {
+        self.id == other.id
+    }
+}
+
+impl OnBus {
+    fn new(id: u8) -> OnBus {
+        OnBus { servo: Arc::new(Mutex::new(Smart::new(id))), id }
+    }
+
+    pub fn power(&self, on: bool) {
+        self.servo.lock().unwrap_or_else(PoisonError::into_inner).power(on);
+    }
 }
 
 impl Plugged {
@@ -333,6 +366,9 @@ impl Plugged {
         if self.turned {
             j["turned"] = json!(true);
         }
+        if let Some(s) = &self.smart {
+            j["id"] = json!(s.id);
+        }
         j
     }
 }
@@ -365,6 +401,15 @@ fn position(v: &Value) -> Option<u8> {
 /// The GPIOs kode-emu reads for its own parts (a LED's level or PWM).
 pub fn outputs(parts: &[Plugged]) -> Vec<u8> {
     parts.iter().filter(|p| p.kind.id == "led").flat_map(|p| p.gpios()).collect()
+}
+
+/// Kode's model of a part that turns something on the table.
+pub fn model(p: &Plugged) -> &'static str {
+    match p.kind.id {
+        "sg90" => "servo",
+        "sts3215" => "smart-servo",
+        _ => "tt-motor",
+    }
 }
 
 /// A servo: its pulses are said as they change, for a physics engine.
@@ -433,10 +478,26 @@ pub fn grounded(parts: &[Plugged], off: bool) -> Vec<String> {
     held.map(|p| format!("part {} input set:position={}", p.name, if off { 0 } else { 50 })).collect()
 }
 
-/// The two GPIOs of each part that talks through a serial port: where it
-/// listens, and where it talks.
-pub fn serial(parts: &[Plugged]) -> Vec<(u8, u8)> {
-    parts.iter().filter_map(|p| Some((p.gpio("RX")?, p.gpio("TX")?))).collect()
+/// What talks through a serial port, by its GPIOs.
+pub fn serial(parts: &[Plugged]) -> Vec<Talks> {
+    let alone = parts.iter().filter_map(|p| Some(Talks::Alone { hears: p.gpio("RX")?, says: p.gpio("TX")? }));
+    let mut buses: BTreeMap<u8, Vec<Arc<Mutex<Smart>>>> = BTreeMap::new();
+    for p in parts {
+        if let (Some(s), Some(g)) = (&p.smart, p.gpio("DATA")) {
+            buses.entry(g).or_default().push(s.servo.clone());
+        }
+    }
+    alone.chain(buses.into_iter().map(|(on, servos)| Talks::Bus { on, servos })).collect()
+}
+
+/// The smart servos of @was that @parts still has are the same ones: what
+/// they keep, they keep.
+pub fn same_servos(was: &[Plugged], parts: &mut [Plugged]) {
+    for p in parts.iter_mut().filter(|p| p.smart.is_some()) {
+        if let Some(old) = was.iter().find(|o| o.name == p.name && o.smart == p.smart) {
+            p.smart.clone_from(&old.smart);
+        }
+    }
 }
 
 /// What kode-emu's own sensors put on J3.
@@ -463,6 +524,7 @@ pub fn wired(parts: &[Plugged]) -> kode_physics::Wired {
     for p in parts {
         match p.kind.id {
             "sg90" => w.servos.push(p.name.clone()),
+            "sts3215" => w.smart.extend(p.smart.iter().map(|s| (p.name.clone(), s.servo.clone()))),
             "vl53l1x" => w.rangers.push(p.name.clone()),
             "line_sensor" => {
                 let eyes =
@@ -527,7 +589,7 @@ pub fn plan(asked: &Value) -> Result<Vec<Plugged>, String> {
             let lands = if turned && pos <= 14 { across(pos) } else { pos };
             if let Some((other, other_wire, other_pin)) = taken.get(&lands) {
                 // Two I2C parts on one bus: the same line on the same position.
-                let shared = *wire == I2c && *other_wire == I2c && *other_pin == *pin;
+                let shared = matches!(wire, I2c | Bus) && other_wire == wire && *other_pin == *pin;
                 let through = |a: &str, line: &str, rider: &str| a == "robotics" && on_robotics(rider, line);
                 let kind_of = |n: &str| out.iter().find(|o| o.name == n).map_or("", |o| o.kind.id);
                 if through(id, pin, kind_of(other)) {
@@ -546,7 +608,15 @@ pub fn plan(asked: &Value) -> Result<Vec<Plugged>, String> {
             <[f64; 3]>::try_from(v).ok()
         });
         let rotate = p["rotate"].as_f64().unwrap_or(0.0);
-        out.push(Plugged { name: name.to_string(), kind, pins, at, rotate, turned });
+        let smart = match (id, &p["id"]) {
+            ("sts3215", Value::Null) => Some(OnBus::new(1)),
+            ("sts3215", n) => {
+                let n = n.as_u64().and_then(|n| u8::try_from(n).ok()).filter(|n| *n <= 253);
+                Some(OnBus::new(n.ok_or_else(|| format!("J3: {name}'s id goes from 0 to 253"))?))
+            }
+            _ => None,
+        };
+        out.push(Plugged { name: name.to_string(), kind, pins, at, rotate, turned, smart });
     }
     Ok(out)
 }

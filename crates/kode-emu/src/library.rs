@@ -14,7 +14,7 @@ use crate::parts::{self, Kind};
 const PREFIX: &str = "kode:";
 
 /// In the order they are shown.
-const FILES: [(&str, &str); 16] = [
+const FILES: [(&str, &str); 17] = [
     ("dot", include_str!("../../../library/dot.json")),
     ("maker", include_str!("../../../library/maker.json")),
     ("robotics", include_str!("../../../library/robotics.json")),
@@ -23,6 +23,7 @@ const FILES: [(&str, &str); 16] = [
     ("fck", include_str!("../../../library/fck.json")),
     ("charging-base", include_str!("../../../library/charging-base.json")),
     ("servo", include_str!("../../../library/servo.json")),
+    ("smart-servo", include_str!("../../../library/smart-servo.json")),
     ("tt-motor", include_str!("../../../library/tt-motor.json")),
     ("tt-wheel", include_str!("../../../library/tt-wheel.json")),
     ("line-sensor", include_str!("../../../library/line-sensor.json")),
@@ -208,7 +209,7 @@ mod tests {
         let mut known: Vec<&str> = all().iter().map(|p| p.short).collect();
         known.sort_unstable();
         assert_eq!(there, known);
-        const TYPES: [&str; 8] = ["supply", "ground", "pwm", "digital", "analog", "i2c", "motor", "passive"];
+        const TYPES: [&str; 9] = ["supply", "ground", "serial", "pwm", "digital", "analog", "i2c", "motor", "passive"];
         for p in all() {
             let f = &p.file;
             assert_eq!(part(f["part"].as_str().unwrap()).unwrap().short, p.short);
@@ -252,6 +253,63 @@ mod tests {
             } else {
                 assert_eq!(p["provisional"], true, "{}: shown with no model", p["part"]);
             }
+        }
+    }
+
+    /// The models are made in another repository, renders-3d, from which tools/models/take.py brings
+    /// them, leaving in from.json what each came from. Nothing of theirs is mended here.
+    #[test]
+    fn the_models_are_as_they_came_and_what_is_made_of_them_is_of_the_same() {
+        use sha2::{Digest, Sha256};
+        let home = crate::files::home();
+        let models = home.join("web/models");
+        let hash = |f: &Path| {
+            let bytes = std::fs::read(f).unwrap_or_else(|e| panic!("{}: {e}", f.display()));
+            Sha256::digest(bytes).iter().take(8).map(|b| format!("{b:02x}")).collect::<String>()
+        };
+        let from: Value = serde_json::from_slice(&std::fs::read(models.join("from.json")).unwrap()).unwrap();
+        let names = std::fs::read_dir(&models).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap());
+        let files: Vec<String> = names.collect();
+        for name in files.iter().filter_map(|f| f.strip_suffix(".glb")) {
+            let came = &from[name];
+            for what in ["glb", "pins.json"] {
+                let file = models.join(format!("{name}.{what}"));
+                assert_eq!(
+                    came[what],
+                    hash(&file),
+                    "{}: not as renders-3d left it: run tools/models/take.py {name}",
+                    file.display()
+                );
+            }
+            if let Some(sc) = came["sc"].as_str() {
+                let p = all().iter().find(|p| p.file["model"] == format!("{name}.glb")).unwrap();
+                let file = home.join(format!("library/{}.sc", p.short));
+                assert_eq!(
+                    sc,
+                    hash(&file),
+                    "{}: not as renders-3d left it: run tools/models/take.py {name}",
+                    file.display()
+                );
+            }
+            let made_of_it = |end: &str| files.iter().any(|f| f.starts_with(&format!("{name}.")) && f.ends_with(end));
+            for (what, there) in [("shade", made_of_it(".shade")), ("astc", made_of_it(".astc.gz"))] {
+                assert!(
+                    !there || came[what] == came["glb"],
+                    "{name}: its {what} is of an older model: run tools/models/take.py {name}"
+                );
+            }
+        }
+    }
+
+    /// This repository is public: what has a housing comes with its outside alone, filled with black.
+    #[test]
+    fn a_housing_shows_nothing_of_its_inside() {
+        for name in ["kode-dot", "fck-module", "mesh-module", "charging-base"] {
+            let glb = std::fs::read(crate::files::home().join(format!("web/models/{name}.glb"))).unwrap();
+            let size = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+            let about: Value = serde_json::from_slice(&glb[20..20 + size]).unwrap();
+            let has = |what: &str| about["nodes"].as_array().unwrap().iter().any(|n| n["name"] == what);
+            assert!(has("FILL"), "{name}.glb is not its skin alone");
         }
     }
 

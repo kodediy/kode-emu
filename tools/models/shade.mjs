@@ -2,24 +2,36 @@
 // one byte each, beside the model (web/models/NAME.shade). To be run again when
 // a model changes; the micro servo has its own way of it, in ui/smoke.js.
 //
-//   node tools/shade_models.mjs http://127.0.0.1:8765 [NAME...]
+//   node tools/models/shade.mjs NAME...
 //
-// with kode-emu running there, for its pages have three.js and the models.
+// take.py runs it. The pages of kode-emu are served from here, for they have three.js and the models.
 
+import { readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { createRequire } from "node:module";
-import { writeFileSync } from "node:fs";
+import { extname } from "node:path";
 
 const { chromium } = createRequire(import.meta.url)("playwright");
-const ALL = ["kode-dot", "maker-module", "robotics-module", "camera-module", "mesh-module", "fck-module", "charging-base", "kode-dc-motor", "tt-wheel"];
-const [url, ...names] = process.argv.slice(2);
-if (!url) { console.error("node tools/shade_models.mjs URL [NAME...]"); process.exit(2); }
+const names = process.argv.slice(2);
+if (!names.length) { console.error("node tools/models/shade.mjs NAME..."); process.exit(2); }
 
-const browser = await chromium.launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
+const root = new URL("../../", import.meta.url);
+const PAGE = `<!DOCTYPE html><script type="importmap">{ "imports": { "three": "../vendor/three/three.module.js", "three/addons/": "../vendor/three/addons/" } }</script>`;
+const TYPES = { ".js": "text/javascript", ".wasm": "application/wasm" };
+const server = createServer((ask, answer) => {
+  const path = new URL(ask.url, "http://here").pathname;
+  try {
+    const body = path === "/ui/" ? PAGE : readFileSync(new URL(path.startsWith("/ui/") ? `.${path}` : `web${path}`, root));
+    answer.writeHead(200, { "Content-Type": path === "/ui/" ? "text/html" : TYPES[extname(path)] ?? "application/octet-stream" });
+    answer.end(body);
+  } catch { answer.writeHead(404); answer.end(); }
+});
+await new Promise((done) => server.listen(0, "127.0.0.1", done));
+
+const browser = await chromium.launch();
 const page = await browser.newPage();
-await page.goto(`${url}/ui/`);
-await page.waitForFunction(() => window.kode?.stage);
-await page.evaluate(() => kode.stage.sleep(true));   // the table would take half the time
-for (const name of names.length ? names : ALL) {
+await page.goto(`http://127.0.0.1:${server.address().port}/ui/`);
+for (const name of names) {
   const bytes = await page.evaluate(async (name) => {
     const { Vector3 } = await import("three"), { loader } = await import("./dot.js");
     const REACH = 0.012, RAYS = 48;   // what is further than 12 mm takes no light away
@@ -109,7 +121,8 @@ for (const name of names.length ? names : ALL) {
     }
     return out;
   }, name);
-  writeFileSync(new URL(`../web/models/${name}.shade`, import.meta.url), Uint8Array.from(bytes));
+  writeFileSync(new URL(`web/models/${name}.shade`, root), Uint8Array.from(bytes));
   console.log(name, bytes.length, "vertices, on average", Math.round(bytes.reduce((a, b) => a + b, 0) / bytes.length / 2.55), "%");
 }
 await browser.close();
+server.close();

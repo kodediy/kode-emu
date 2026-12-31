@@ -111,7 +111,7 @@ export class Wires {
   why(id, start, wires) {
     const part = this.world.project.parts.find((p) => p.id === id), { model } = part ?? {};
     if (!part) return "it is not in parts.json";
-    if (!start) return /^kode:(servo|tt-motor|dc-motor)$/.test(model ?? "") ? `it has no place on the table: the scene has no site ${model}/${id}` : "nothing on the table is it, or its pins are not known";
+    if (!start) return /^kode:(servo|smart-servo|tt-motor|dc-motor)$/.test(model ?? "") ? `it has no place on the table: the scene has no site ${model}/${id}` : "nothing on the table is it, or its pins are not known";
     const no = (end) => wires.filter((w) => !w[end]).map((w) => (end === "a" ? w.pin : w.to)).join(", "), of = no("a"), at = no("b");
     return [of && `it has no pin ${of}`, at && `the ${this.dot.module} module has no pin ${at}`].filter(Boolean).join("; ");
   }
@@ -120,9 +120,11 @@ export class Wires {
   leaves(part) {
     if (!part) return null;
     const { world } = this, { about } = world;
-    const seat = world.seats?.find((s) => s.name.endsWith(`/${part.id}`) && /^kode:(servo|tt-motor|dc-motor)\//.test(s.name));
+    const seat = world.seats?.find((s) => s.name.endsWith(`/${part.id}`) && /^kode:(servo|smart-servo|tt-motor|dc-motor)\//.test(s.name));
     if (seat) {
       const pins = seat.pins, servo = seat.name.startsWith("kode:servo");
+      // Out of the first of its two sockets, which looks down; its pins are 2.5 mm apart.
+      if (seat.name.startsWith("kode:smart-servo")) return { kind: "part", on: seat.model, body: seat.body, out: V(0, -1, 0), long: 0, pins: Object.fromEntries([["DATA", -0.0025], ["5V", 0], ["GND", 0.0025]].map(([n, x]) => [n, V(...pins.CABLE_1[0]).add(V(x, 0, 0))])) };
       const at = servo ? [["GND", -PITCH / 1000], ["5V", 0], ["SIG", PITCH / 1000]].map(([n, x]) => [n, V(...pins.CABLE[0]).add(V(x, 0, 0))]) : [["1", pins.A[0]], ["2", pins.B[0]]].map(([n, p]) => [n, V(...p)]);
       return { kind: servo ? "servo" : "motor", on: seat.model, body: seat.body, out: V(0, 0, 1), long: 0, pins: Object.fromEntries(at) };
     }

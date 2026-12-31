@@ -144,6 +144,7 @@ const shelf = new Library(library.parts, stage, () => cover(null));
 const parts = button("library", t("Library"), () => cover(shelf));
 /** Its code; a .bin away from what it was built from has none. */
 const code = opened?.code ? new Code(() => fetch("../api/files").then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status)))), (path) => fetch(`../api/files/one?path=${encodeURIComponent(path)}`), () => cover(null)) : null;
+now.code = code;   // the state can come before this line runs
 const pages = code && button("code", t("Code"), () => cover(code));
 /** Its circuit board; its place is there once it has one, which an AI may make meanwhile. */
 const plate = button("board", t("Board"), () => cover(board));
@@ -196,12 +197,22 @@ function status(text, act, kind = act ? "bad" : "") {
   s.replaceChildren(text ?? "", ...(act ? [act] : []));
 }
 function turnOn() { return el("button", { onclick: () => link.ask({ power: "on" }) }, t("Turn on")); }   // a state can come before this line runs
+/** Why the app crashed, and where in its code: a press goes there. */
+function crashed() {
+  const c = now.crash;
+  if (!c) return t("The app crashed");
+  const at = c.file && `${c.file.split("/").pop()}:${c.line}`;
+  const there = c.shown && now.code ? el("button.at", { title: c.file, onclick: async () => { cover(now.code); await now.code.shown; now.code.mark(c.shown, c.line); } }, at) : at && el("span.at", { title: c.file }, at);
+  return el("p", {}, el("b", {}, t("The app crashed")), `: ${said(c.why)}`, there ? " · " : "", there ?? "");
+}
 function show() {
   if (now.opening) status(t("Opening {x}…", now.opening));
   else if (now.state === "lost") status(t("Lost the emulator. Reconnecting…"));
   else if (account?.doing()) status(account.doing(), account.stops(), "asks");
-  else if (now.state === "crashed") status(t("The app crashed"), turnOn());
+  else if (now.state === "crashed") status(crashed(), turnOn());
   else if (now.state === "off" && now.known) status(t("The Kode Dot is off"), turnOn());
+  // With no ELF of the app, its Kode Dot starts again by itself, as a real one.
+  else if (now.crash) status(crashed(), el("button", { onclick: () => { now.crash = null; show(); link.ask({ power: "again" }); } }, t("Start the app again")));
   else if (!now.ready) status(t(now.putting ? "Installing the app…" : "Turning the Kode Dot on…"));
   else if (connect.doing()) status(connect.doing());
   else if (now.pace && now.pace < 0.85) status(t("Slower than a real one: {x}×", num(now.pace, 1)));
@@ -209,6 +220,7 @@ function show() {
 }
 function listen() {
   link.on("state", ({ state }) => { now.state = state; now.known = true; if (state !== "running") now.ready = now.putting = false; show(); });
+  link.on("crash", (c) => { now.crash = c; show(); });
   link.on("console", (line) => {
     if (/into the mailbox/.test(line)) { now.putting = true; now.ready = false; }
     // kodeOS says each program as it starts: its own, then the app.

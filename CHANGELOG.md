@@ -6,6 +6,17 @@ change how kode-emu is used, and says so here.
 
 ## [Unreleased]
 
+### Added
+
+- **Why an app crashed**, in the window and to an AI, and no longer only that it
+  did: it used memory that is not there, a check of its own failed, it ran out of
+  stack... With the app compiled on this computer, the line too, and a press on it
+  opens the code there. `look`, a test and a review say the same (`crash`).
+- **A test finds memory that is never given back**: `{"memory": "mark"}`, what the
+  app does, and `{"memory": "left"}`. It names the function that asked for it.
+- **A test measures the processor**: `"measure": true` says how much of each core each
+  task takes, and the busiest functions.
+
 ### Changed
 
 - **The microSD is a 32 GB card**, the size people buy, laid out as one comes

@@ -569,6 +569,7 @@ What is checked. The test ends at the first check that fails:
 |---|---|
 | `{"expect": {...}, "timeout_s": 10, "for_s": 0}` | it is so before `timeout_s`, and stays so for `for_s` on end |
 | `{"expect_console": "regex", "timeout_s": 10}` | the app has said it, or does before then; the emulator's own lines do not count |
+| `{"memory": "left", "most_bytes": 0, "timeout_s": 5}` | the app has given back all but that of the memory it has asked for since a step `{"memory": "mark"}` |
 
 - `"body"`: `x_mm`, `y_mm`, `z_mm` (its place), `moved_mm` (how far from where
   it was as the test began), `tilt_deg` (how far it leans from how it stood as
@@ -649,12 +650,52 @@ The answer has what `happened` meanwhile, from the log below.
 
 When it fails:
 
+- *`no_crash`*: it says why, and the function and the line of the app where it
+  was, when they are known; `crash` has the same in `look`, which says it too of
+  a crash with no test. Go to that line before anything else. A Kode Dot whose app
+  crashed stays off: open the project again once it is mended.
 - *a servo has had no pulse*: the pin in the app and the one in the circuit
   are not the same, or the app never got there. The console says how far.
 - *`overcome_ms` in the hundreds*: the servo is not strong enough, or
   something is in its way. Less weight, a shorter lever, or move the obstacle.
 - *`angle_deg` right and the thing in the wrong place*: the scene's geometry,
   or the turn goes the other way.
+
+### Memory that is never given back
+
+An app that keeps a little more memory each time ends by stopping, perhaps after
+hours. A test finds it in seconds: do it once, so that what is made only the first
+time is there, mark, do it several times more, and nothing should be left.
+
+```json test
+{ "steps": [
+  { "button": "right" }, { "wait": 1 },
+  { "memory": "mark", "say": "Count the memory from here" },
+  { "button": "right" }, { "wait": 1 }, { "button": "right" }, { "wait": 1 },
+  { "memory": "left", "say": "It gave all of it back" } ] }
+```
+
+When something is left, it says how much and who asked for it, the nearest first:
+`8 bytes in 2 blocks: valloc < strdup < save_note < app_main` is a note of
+`save_note()` that nobody frees. An app that keeps something on purpose, such as a
+list that grows, takes a `most_bytes`.
+
+### What the processor's time goes in
+
+With `"measure": true` beside `steps`, the answer of the test has `measured`, as
+the steps were played: `tasks`, how much of each core each one took, in percent;
+`idle`, what was left of each; and `functions`, the busiest ones, in percent of
+the work done since the app started. Look at it when the app is slow or jerky, change
+the first function of the list, and measure again.
+
+Compare a measure with another of Kode Emu's, never with one of a real Kode Dot:
+the parts of each are to be trusted, but that the emulated processor goes just as
+fast as the real one is not proven. `kode-emu review` does not measure it.
+
+Both need the app's `.elf`, which ESP-IDF leaves beside its `.bin` as it
+compiles on this computer; Kode's cloud does not give it. The same file says the
+line of a crash: without it, only why is known, and the Kode Dot starts again by itself,
+as a real one does. Both start the Kode Dot again, so they do not go with `go_on`.
 
 `POST /api/show` with `{"code": true}` takes the window to the project's `firmware/`,
 and `false` back to the table, which is not drawn meanwhile. With `{"board": true}` it goes
@@ -682,7 +723,8 @@ the computer's clock.
 | `buttons`, `finger`, `part` | what was done to the Kode Dot and to its parts |
 | `console` | a line that it said |
 | `infrared` | the app sent something through the infrared: `sent` says it, and `signal` is it whole, as the `ir` step takes it |
-| `state` | the Kode Dot runs, is off, or crashed |
+| `state` | the Kode Dot runs, is off, or crashed, and why |
+| `crash` | the app crashed, `why`, and the Kode Dot started again by itself |
 | `step` | a test's step began or ended |
 | `chip` | the app uses a `chip` of the Kode Dot in a way that its data sheet warns of: `text`. It is in `wrong` too, of `look` |
 | `note` | what was seen to be wrong, missing or odd as the project opened. The window says only what changes what the person sees |

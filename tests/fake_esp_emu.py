@@ -1,7 +1,9 @@
 """A stand-in for esp-emu running a Kode Dot's board binary: the same flags, a console.
 
 Its console is the USB-Serial/JTAG's, esp-emu's stdin and stdout: bytes on
-stdin are taken as they come. "crash" dies like a panic, "spam N" prints N
+stdin are taken as they come. "crash" dies like a panic, "fault" as
+esp-emu does with the app's ELF (it says where), "keep N" keeps N bytes
+that "heap diff" then tells of, "spam N" prints N
 long lines, "reboot" boots again as a panic's reboot does, "poweroff" asks
 the charger to cut the battery (BQ25896 BATFET_DIS, which powers the board
 off only with no USB in), "flood N" sends N whole screens over DSI, "count N"
@@ -150,6 +152,8 @@ async def main() -> int:
     if "--control-tcp" in args:
         chost, cport = args[args.index("--control-tcp") + 1].rsplit(":", 1)
 
+        kept = []
+
         async def on_control(creader, cwriter):
             while line := await creader.readline():
                 cmd, *rest = line.decode().split()
@@ -169,6 +173,15 @@ async def main() -> int:
                     print(f"fake: write-region 0x{int(rest[0], 0):x} {len(data)}", flush=True)
                 elif cmd == "sd" and rest[-1].endswith(",cs=42"):   # the card on SPI, before the boot
                     print(f"fake: sd {' '.join(rest)}", flush=True)
+                elif cmd == "heap" and "--heap-trace" in args and "--elf" in args:
+                    if rest == ["mark"]:
+                        kept.clear()
+                    else:
+                        print(f"Heap diff: {len(kept)} blocks live, {sum(kept)} bytes since the mark")
+                        print("     BYTES   BLOCKS  ALLOCATED AT", flush=True)
+                        if kept:
+                            print(f"{sum(kept):10} {len(kept):8}  valloc (heap.c:24) < save_note < app_main", flush=True)
+                        answer = f"ok leaked={sum(kept)} blocks={len(kept)}"
                 elif cmd not in ("ping", "reset"):
                     answer = f"err: unknown command {cmd}"
                 cwriter.write(f"{answer}\n".encode())
@@ -516,6 +529,12 @@ async def main() -> int:
             if line == "crash":
                 print("Guru Meditation Error: Core 0 panic'ed", flush=True)
                 os._exit(1)     # now: asyncio.run would wait for the thread reading stdin
+            if line == "fault":
+                print("Firmware abort: Load access fault\nCPU fault at PC=0x4000D610 after 7343963 cycles\nBacktrace:\n"
+                      "  #0  0x4000d610 in why () at main/main.c:26", flush=True)
+                os._exit(1)
+            if line.startswith("keep "):
+                kept.append(int(line.split()[1]))
             if line == "poweroff":                         # the BQ25896's BATFET_DIS
                 loop.create_task(i2c(0x6B, [0x09, 0x20], 0))
             elif line.startswith("play ") and chips["writer"]:   # N frames to the speaker

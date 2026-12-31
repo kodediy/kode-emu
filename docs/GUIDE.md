@@ -152,7 +152,8 @@ kode-emu run --sd my-card.img <project> # another microSD (made if it does not e
 kode-emu run --no-sd <project>         # the slot empty at start
 ```
 
-Without `--exit-on-crash` a crash is printed and the page offers a restart.
+Without `--exit-on-crash` a crash is printed and the page says why, with the line
+of the app if its `.elf` is there, and offers a restart.
 
 **The window.** `kode-emu run` opens the Kode Dot in a window of its own:
 Chrome or Edge (or another Chromium) in app mode, with a profile kept in
@@ -656,7 +657,8 @@ kode-emu review <app> [scenario.json] --out review/ [--kodeos <kodeOS>]
 
 `--kodeos` (or `$KODE_EMU_KODEOS`) is kodeOS built - a folder with
 `merged-binary.bin` and `kodeos.elf` - or a KodeOS checkout to build; without
-it, the official one is used, and a crash is told without its lines of code.
+it, the official one is used. A crash is told with the app's line of code when
+the app's `.elf` is where it was built.
 The app is what `kode-emu build` prints (`.../out/<app>.bin`), an app from the
 store, or its project. With a Kode project's folder it is the app already
 built in it, with what the project wires to J3 and what its servos move, and

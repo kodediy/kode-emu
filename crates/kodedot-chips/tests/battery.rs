@@ -551,6 +551,8 @@ fn the_gauge_sleeps_until_it_is_woken_and_takes_a_second() {
 #[test]
 fn with_no_profile_the_gauge_has_no_percentage_and_with_one_it_is_told() {
     let mut b = Bench::new(50, false).ready();
+    assert_eq!(b.word(0x04), 0x6400, "100 % for the first moment");
+    b.wait(2.0);
     assert_eq!(b.word(0x04), 0xFEB3);
     assert_eq!((b.get(CW, 0x06), b.get(CW, 0xA6)), (0, 0), "-40 C: its pin is in the air");
     assert!(b.odd().is_empty());
@@ -598,7 +600,8 @@ fn kodeos_soc_from_ocv(mv: i32) -> u32 {
 }
 
 /// The slider's percentage is the one kodeOS shows: from the voltage and the
-/// current that the gauge measures, less what the cell itself drops.
+/// current that the gauge measures, less what the cell itself drops. kodeOS takes
+/// 180 mohm for it, over the real one, so in between it may say a point more.
 #[test]
 fn the_cell_reads_as_the_slider_on_kodeos_curve() {
     let mut b = Bench::new(50, false).ready();
@@ -608,7 +611,7 @@ fn the_cell_reads_as_the_slider_on_kodeos_curve() {
         b.wait(0.01);
         let (mv, ma) = (b.mv(), b.ma());
         let shows = kodeos_soc_from_ocv((mv - ma * 0.18).round() as i32);
-        if shows != pct as u32 {
+        if !(pct as u32..=pct as u32 + 1).contains(&shows) {
             bad.push((pct, mv, ma, shows));
         }
     }
@@ -775,17 +778,14 @@ fn the_gauge_reads_a_thermistor_and_its_alarm_goes_on_while_it_is_hot() {
 }
 
 #[test]
-fn the_gauge_asks_for_the_temperature_when_nobody_tells_it() {
+fn telling_the_gauge_the_temperature_changes_nothing_as_on_a_real_one() {
     let mut b = Bench::new(50, false).ready();
     b.put(CW, 0x0A, 0x20);
-    for i in 0..4u8 {
+    for i in 0..18 {
         b.put(CW, 0xA1, i % 2 + 1);
-        b.wait(10.0);
-        assert_eq!(b.get(CW, 0x0A), 0x20);
+        b.wait(1.0);
     }
-    b.put(CW, 0xA1, 2); // the same again does not count
-    b.wait(10.0);
-    assert_eq!(b.get(CW, 0x0A), 0x22);
+    assert_eq!((b.get(CW, 0x0A), b.get(CW, 0x06)), (0x22, 0));
 }
 
 #[test]
@@ -796,4 +796,33 @@ fn the_gauge_s_current_goes_by_its_shunt() {
     b.board.set_system_ma(1500.0);
     b.wait(0.1);
     assert_eq!(b.word(0x0E), 0x8001, "the most it can say");
+}
+
+// ---- against what was measured on real boards ---------------------------------
+
+#[test]
+fn it_goes_as_the_real_ones_measured() {
+    // The first boards had 470 ohm on ILIM: 850 mA into a cell at 3.78 V.
+    let mut b = Bench::new(30, true).ready();
+    b.board.wire_charger(|p| p.ilim_ohms = Some(470.0));
+    b.wait(1.0);
+    assert!((800.0..880.0).contains(&b.ma()), "{} mA at {} mV", b.ma(), b.mv());
+
+    // Once it is full it rests at 4.14 to 4.17 V, and not at the 4.208 it was charged to.
+    let mut b = Bench::new(90, true).ready();
+    b.wait(1.5 * HOUR);
+    assert_eq!(b.charge(), 3);
+    assert!((4140.0..4175.0).contains(&b.mv()), "{} mV", b.mv());
+
+    // From charging at 0.7 A to giving 1.8 A its voltage falls some 320 mV.
+    let mut b = Bench::new(65, true).ready();
+    b.put(BQ, 0x00, 0x3F); // no ILIM
+    b.put(BQ, 0x04, 0x0B); // 704 mA
+    b.wait(1.0);
+    let (mv, ma) = (b.mv(), b.ma());
+    b.bits(0x00, 0x80, 0x80); // EN_HIZ
+    b.board.set_system_ma(1700.0);
+    b.wait(1.0);
+    assert!((ma - 704.0).abs() < 1.0 && (b.ma() + 1800.0).abs() < 1.0);
+    assert!((300.0..350.0).contains(&(mv - b.mv())), "{}", mv - b.mv());
 }

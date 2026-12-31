@@ -4,9 +4,10 @@
 //! What a person sets ([`Battery`]) is where it starts from. From then on it
 //! charges and empties by the current through it, in the emulated time.
 //!
-//! Its figures are its data sheet's: the 1000 mAh from full to 3.0 V, the 170
-//! mohm of the pack (the most it may have; each one has its own), its limits
-//! and its protection. An app that goes over a limit is told: charging, 1 A,
+//! Its figures are its data sheet's: the 1000 mAh from full to 3.0 V, its
+//! limits and its protection. Of its resistance the data sheet only says that
+//! it is 170 mohm at the most: here it is the 130 measured on a real one,
+//! in 67 steps between charging at 0.7 A and giving 3.9 A. An app that goes over a limit is told: charging, 1 A,
 //! 4.2 V and from 10 to 45 C; giving, 2 A all the time, 3 A in peaks and from
 //! -10 to 55 C.
 //!
@@ -25,8 +26,8 @@ pub const CELL_OCV_PCT: [u8; 13] = [0, 5, 11, 19, 30, 42, 53, 65, 75, 84, 90, 96
 const CAPACITY_MAH: f64 = 1000.0;
 /// What 1 % is: those 1000 mAh are from 4.2 V to 3.0 V, 2 % under kode-sdk's 0 %.
 const MAH: f64 = CAPACITY_MAH / 102.0;
-/// The pack's ohms, up to the gauge (its VCELL pin is on the battery's side of R75).
-const R_PACK: f64 = 0.17;
+/// The pack's ohms, as measured, a second or two after a step (112 to 145), up to the gauge (its VCELL pin is on the battery's side of R75).
+const R_PACK: f64 = 0.13;
 /// R75, the gauge's shunt, which is before the charger.
 const R_SHUNT: f64 = 0.01;
 /// From the cell to the charger.

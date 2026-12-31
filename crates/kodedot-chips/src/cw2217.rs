@@ -16,9 +16,11 @@
 //!   driver. What the 80 bytes mean is not public: here any that are not all
 //!   zero start the algorithm, whose percentage is then the cell's own.
 //! - It takes 1 s to be ready, between the 900 and 1100 ms seen on real ones.
-//! - With an alarm on, the hot one comes 16 s after waking, as nobody tells it
-//!   the temperature (T_HOST), and the cold one at once, at -40 C. With a
-//!   thermistor, both go by it, and it is one of 10 kohm and beta 3435: the
+//! - For its first 2.5 s with no profile it says 100 %, as seen on real ones,
+//!   between the first reading that has it and the first that does not.
+//! - With an alarm on, the hot one comes 16 s after waking, and the cold one
+//!   at once, at -40 C. Telling it the temperature (T_HOST) changes nothing,
+//!   as on a real one: that is chosen in the profile. With a thermistor, both go by it, and it is one of 10 kohm and beta 3435: the
 //!   other kinds are chosen in the profile.
 
 use crate::cell::celsius;
@@ -31,9 +33,10 @@ const INT_CONF: usize = 0x0A;
 const SOC_ALERT: usize = 0x0B;
 const TEMP_MAX: usize = 0x0C;
 const TEMP_MIN: usize = 0x0D;
-const T_HOST_L: usize = 0xA1;
 const PROFILE: std::ops::Range<usize> = 0x10..0x60;
 const NO_PROFILE: u16 = 0xFEB3;
+const AT_FIRST: u16 = 0x6400;
+const AT_FIRST_US: u64 = 2_500_000;
 
 const WAKES_US: u64 = 1_000_000;
 const HOST_LATE_US: u64 = 16_000_000;
@@ -78,8 +81,6 @@ pub struct Cw2217 {
     /// Charged since it woke, in mAh.
     charged: f64,
     percent: Option<u8>,
-    /// When it was last told the temperature.
-    told: u64,
     /// INT_N is low until then, and may go low again from then.
     int_until: u64,
     again_at: u64,
@@ -102,7 +103,6 @@ impl Default for Cw2217 {
             mean_ma: 0.0,
             charged: 0.0,
             percent: None,
-            told: 0,
             int_until: 0,
             again_at: 0,
             said: false,
@@ -144,6 +144,8 @@ impl Cw2217 {
     fn soc(&self, ctx: &Ctx) -> u16 {
         if self.profile {
             (ctx.cell.level.max(0.0) * 256.0) as u16
+        } else if self.awake_us(ctx).is_some_and(|us| us < AT_FIRST_US) {
+            AT_FIRST
         } else {
             NO_PROFILE
         }
@@ -182,7 +184,7 @@ impl Cw2217 {
         let mut rings = if self.temp() <= self.reg[TEMP_MIN] { COLD_INT } else { 0 };
         let hot = match self.pins.ts_ohms {
             Some(_) => self.temp() >= self.reg[TEMP_MAX],
-            None => self.woke.is_some_and(|at| now_us >= at.max(self.told) + HOST_LATE_US),
+            None => self.woke.is_some_and(|at| now_us >= at + HOST_LATE_US),
         };
         rings |= if hot { HOT_INT } else { 0 };
         if self.profile {
@@ -231,13 +233,7 @@ impl Chip for Cw2217 {
             match reg.wrapping_add(i as u8) as usize {
                 // Its flags are cleared with a 0, and not set with a 1.
                 INT_CONF => self.reg[INT_CONF] = b & 0x70 | self.reg[INT_CONF] & b & 7,
-                r if writable(r) => {
-                    // The same low byte again is not a new temperature.
-                    if r == T_HOST_L && self.reg[r] != b {
-                        self.told = ctx.cell.clock_us;
-                    }
-                    self.reg[r] = b;
-                }
+                r if writable(r) => self.reg[r] = b,
                 _ => {}
             }
         }

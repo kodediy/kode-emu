@@ -754,7 +754,7 @@ sees them as the Kode Dot has them; another board sets them in `kodedot-chips`, 
 
 The slider says where the battery starts from. From there it charges and empties
 by itself, in the emulated time. The cell is its data sheet's: 1000 mAh down to 3.0 V,
-170 mΩ, and a protection of its own that takes no more at 4.28 V (until it is back at
+130 mΩ as measured on a real one (its data sheet allows up to 170), and a protection of its own that takes no more at 4.28 V (until it is back at
 4.08) and gives no more at 2.5 V (until it is charged to 3.0). `wrong` says so when an
 app charges it over 4.2 V, at over 1 A, or outside 10 to 45 °C, or takes from it over 2 A,
 over the 3 A that it stands in peaks, or outside −10 to 55 °C. The current,
@@ -765,8 +765,8 @@ the voltage and the rest are in `look`, in a review's verdict and in
 What is not in it, or is a guess:
 
 - **The voltage against the charge.** The data sheet has no curve, so it is kode-sdk's.
-  `tools/battery_bench` measures it on a real Kode Dot. And 170 mΩ is the most that a
-  battery may have: yours may have less.
+  `tools/battery_bench` measures it on a real Kode Dot.
+  Between 95 and 30 % a real one seemed to fall sooner than this curve does.
 - **What the board takes.** 100 mA, about what a real one took with kodeOS and WiFi
   joined, doing nothing (with no kodeOS, 61), plus what the motors and servos on the table
   take from J3's 5 V. The screen, the sound, the LED, the radio at work and other parts on

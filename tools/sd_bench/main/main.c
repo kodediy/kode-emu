@@ -143,6 +143,43 @@ static bool files(sdmmc_card_t *card)
     return ok;
 }
 
+/* Who the card says it is, and what it promises. Only read. */
+static void identify(void)
+{
+    sdmmc_host_t h = SDMMC_HOST_DEFAULT();
+    h.slot = SDMMC_HOST_SLOT_0; h.pwr_ctrl_handle = s_ldo;
+    sdmmc_slot_config_t s = SDMMC_SLOT_CONFIG_DEFAULT();
+    s.width = 1;
+    s.flags |= SDMMC_SLOT_FLAG_INTERNAL_PULLUP;
+    static sdmmc_card_t c;
+    power_cycle();
+    ESP_ERROR_CHECK(sdmmc_host_init());
+    ESP_ERROR_CHECK(sdmmc_host_init_slot(h.slot, &s));
+    esp_err_t e = sdmmc_card_init(&h, &c);
+    printf("BENCH card: %s\n", esp_err_to_name(e));
+    if (e == ESP_OK) {
+        printf("BENCH   maker 0x%02x, oem 0x%04x, name '%.7s', revision 0x%02x, made %d-%02d, %" PRIu64 " MB, asks for UHS-I %d\n",
+               c.cid.mfg_id, c.cid.oem_id, c.cid.name, c.cid.revision, 2000 + ((c.cid.date >> 4) & 0xff), c.cid.date & 15,
+               (uint64_t)c.csd.capacity * c.csd.sector_size >> 20, (int)((c.ocr >> 24) & 1));
+        sdmmc_command_t app = {.opcode = 55, .arg = (uint32_t)c.rca << 16, .flags = SCF_CMD_AC | SCF_RSP_R1, .timeout_ms = 1000};
+        sdmmc_command_t st = {.opcode = 13, .flags = SCF_CMD_ADTC | SCF_CMD_READ | SCF_RSP_R1, .data = s_buf, .datalen = 64,
+                              .blklen = 64, .buflen = 512, .timeout_ms = 1000};
+        if (!h.do_transaction(h.slot, &app) && !h.do_transaction(h.slot, &st)) {
+            static const int CLASS[] = {0, 2, 4, 6, 10};
+            printf("BENCH   class %d, UHS grade U%d, video V%d, apps A%d\n", s_buf[8] < 5 ? CLASS[s_buf[8]] : -1, s_buf[14] >> 4,
+                   s_buf[15], s_buf[21] & 15);
+        }
+        if (!sdmmc_read_sectors(&c, s_buf, 0, 1)) {
+            uint32_t at;
+            memcpy(&at, s_buf + 454, 4);
+            printf("BENCH   first partition: type 0x%02x at sector %" PRIu32, s_buf[450], at);
+            if (!sdmmc_read_sectors(&c, s_buf, at, 1)) printf(", '%.8s' '%.8s'", s_buf + 3, s_buf + 82);
+            printf("\n");
+        }
+    }
+    sdmmc_host_deinit();
+}
+
 static bool one(road_t road, int khz, bool cycle, bool first)
 {
     sdmmc_card_t *card = NULL;
@@ -197,6 +234,7 @@ void app_main(void)
     sd_pwr_ctrl_ldo_config_t l = {.ldo_chan_id = 4};
     ESP_ERROR_CHECK(sd_pwr_ctrl_new_on_chip_ldo(&l, &s_ldo));
     printf("BENCH start, %d MB a file\n", BENCH_MB);
+    identify();
     /* Some counterfeit cards read on four lines and take no write there. They
      * are asked once more, slowly, and then left alone: each miss may cost. */
     bool four = one(SDIO4, 40000, true, true);

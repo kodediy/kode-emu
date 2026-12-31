@@ -982,11 +982,17 @@ What an app asks of them that the real ones do not do, or that is not modelled,
 is said once in `wrong` and in a review. The notes at the top of each chip's file
 have every choice made where a data sheet does not say. Not modelled, or a guess:
 
-- What the panel answers to a read: the emulator gives zeros. The app is told if
-  it reads anything but its ID or its state.
+- What the panel answers to a read: the emulator gives zeros, so kode-emu puts the
+  panel's own answer in the P4 as the app takes it, over the emulator's GDB. Code
+  that reads it from RAM, and the web tab, get zeros and are told.
+- The screen's link when it is asked for too much: a real one shakes or breaks, and
+  here it is seen well. The app is told if its video does not fit in the lane, or
+  if the lane goes faster than the panel's data sheet and a Kode Dot bear (500 Mbps
+  with pixels of 24 bits, 360 with 18 and 16).
 - The maker's own registers (pages of `FEh` other than 0), its current limit and
-  its sunlight mode, which change how the picture looks and not what it is.
-- Dimming, which is a jump here.
+  its sunlight mode, which change how the picture looks: no figures are published.
+- Dimming (`53h`, on as the panel comes up): the brightness glides to its new value
+  in half a second. How long the real one takes is not published.
 
 ## The sound
 

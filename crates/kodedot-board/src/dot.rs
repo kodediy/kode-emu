@@ -220,6 +220,16 @@ impl Dot {
         }
     }
 
+    /// Whether the P4 can be handed what the panel answers to its reads.
+    pub fn panel_answers(&mut self, yes: bool) {
+        self.panel.answers = yes;
+    }
+
+    /// Four bytes of it.
+    pub fn panel_word(&mut self, command: u8, first: bool) -> u32 {
+        self.panel.read_word(command, first)
+    }
+
     fn set_screen_reset(&mut self, held: bool) {
         self.board.set_screen_reset(held);
         self.panel.set_reset(held, self.board.now_us());

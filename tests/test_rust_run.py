@@ -54,7 +54,7 @@ async def test_new_client_gets_shadow_frame(sim):
     p = await next_frame(b, kd.FB_RECT)          # the shadow, whole
     x, y, w, h = struct.unpack_from("<HHHH", p)
     assert (x, y, w, h) == (0, 0, 410, 502)
-    assert p[8:10] == b"\xff\xff" and p[8 + 2 * 2:8 + 2 * 3] == b"\x00\x00"
+    assert p[8:11] == b"\xff\xff\xff" and p[8 + 3 * 2:8 + 3 * 3] == b"\x00\x00\x00"
     await close(a)
     await close(b)
 

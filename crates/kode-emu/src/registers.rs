@@ -25,6 +25,94 @@ impl Registers {
         Ok(r)
     }
 
+    /// What stops it, from another thread.
+    pub fn stopper(&self) -> io::Result<Stopper> {
+        Ok(Stopper(self.stream.try_clone()?))
+    }
+
+    /// Wait until it stops, and why. A chip that runs says nothing for as long as it likes.
+    pub fn stopped(&mut self) -> io::Result<String> {
+        self.stream.set_read_timeout(None)?;
+        let why = loop {
+            match self.answer() {
+                Ok(said) if !said.starts_with('T') => {}
+                why => break why,
+            }
+        };
+        self.stream.set_read_timeout(Some(PATIENCE))?;
+        why
+    }
+
+    // What follows is for a chip that is stopped.
+
+    pub fn go(&mut self) -> io::Result<()> {
+        self.say("c")
+    }
+
+    /// It goes on as if nobody had been here.
+    pub fn detach(&mut self) -> io::Result<()> {
+        self.done("D")
+    }
+
+    fn ask(&mut self, packet: &str) -> io::Result<String> {
+        self.say(packet)?;
+        // It may have been told to stop again as it stopped, and says so again.
+        loop {
+            let said = self.answer()?;
+            if !said.starts_with("T02") {
+                return Ok(said);
+            }
+        }
+    }
+
+    fn done(&mut self, packet: &str) -> io::Result<()> {
+        match self.ask(packet)?.as_str() {
+            "OK" => Ok(()),
+            no => Err(io::Error::other(format!("{packet} is answered {no:?}"))),
+        }
+    }
+
+    fn hex(&mut self, packet: &str, len: usize) -> io::Result<Vec<u8>> {
+        let said = self.ask(packet)?;
+        let byte = |i: usize| said.get(2 * i..2 * i + 2).and_then(|h| u8::from_str_radix(h, 16).ok());
+        let bytes: Option<Vec<u8>> = (0..len).map(byte).collect();
+        bytes.ok_or_else(|| io::Error::other(format!("{packet} is answered {said:?}")))
+    }
+
+    pub fn memory(&mut self, at: u32, len: usize) -> io::Result<Vec<u8>> {
+        let mut all = Vec::with_capacity(len);
+        while all.len() < len {
+            let n = (len - all.len()).min(0x1000);
+            all.extend(self.hex(&format!("m{:x},{n:x}", at as usize + all.len()), n)?);
+        }
+        Ok(all)
+    }
+
+    pub fn word(&mut self, at: u32) -> io::Result<u32> {
+        let b = self.memory(at, 4)?;
+        Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    }
+
+    /// One of the processor's, 32 for its pc.
+    pub fn register(&mut self, n: u8) -> io::Result<u32> {
+        let b = self.hex(&format!("p{n:x}"), 4)?;
+        Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    }
+
+    pub fn set_register(&mut self, n: u8, v: u32) -> io::Result<()> {
+        self.done(&format!("P{n:x}={:08x}", v.swap_bytes()))
+    }
+
+    /// Stop it, or not any more, before an instruction of @len bytes.
+    pub fn breaks(&mut self, at: u32, len: u8, on: bool) -> io::Result<()> {
+        self.done(&format!("{}0,{at:x},{len}", if on { 'Z' } else { 'z' }))
+    }
+
+    /// One instruction.
+    pub fn step(&mut self) -> io::Result<()> {
+        self.ask("s").map(drop)
+    }
+
     /// The 32-bit registers at @addresses, all at one instant.
     pub fn read<const N: usize>(&mut self, addresses: [u32; N]) -> io::Result<[u32; N]> {
         self.stream.write_all(b"\x03")?;
@@ -64,6 +152,14 @@ impl Registers {
                 n => self.heard.extend_from_slice(&some[..n]),
             }
         }
+    }
+}
+
+pub struct Stopper(TcpStream);
+
+impl Stopper {
+    pub fn stop(&self) -> io::Result<()> {
+        (&self.0).write_all(b"\x03")
     }
 }
 

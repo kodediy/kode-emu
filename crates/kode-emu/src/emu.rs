@@ -324,6 +324,8 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
     let reserve = || TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string());
     let control_socket = reserve()?;
     let cosim_socket = reserve()?;
+    let registers_socket = reserve()?;
+    let registers = registers_socket.local_addr().map_err(|e| e.to_string())?;
     let control = control_socket.local_addr().map_err(|e| e.to_string())?.to_string();
     let cosim = cosim_socket.local_addr().map_err(|e| e.to_string())?.to_string();
     // An esp-emu that is not there says so before the C5 is built for it.
@@ -381,6 +383,8 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
     cmd.args(["--psram-size", PSRAM])
         .args(["--control-tcp", &control])
         .args(["--cosim-tcp", &cosim])
+        // As the C5's.
+        .args(["--gdb", &registers.port().to_string()])
         // The computer on the USB-C port is kode-emu's (usblink): esp-emu's
         // own host stays off it, so the device is enumerated once.
         .args(["--usb-host", "cosim"])
@@ -403,7 +407,7 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
     // lines come out in the order they were written.
     cmd.stdin(Stdio::piped()).stdout(out_w).stderr(out_w2).kill_on_drop(true);
     sleep_to_the_microsecond(&mut cmd);
-    drop((control_socket, cosim_socket));
+    drop((control_socket, cosim_socket, registers_socket));
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
@@ -487,6 +491,7 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
     // instruction. The boot before that one is a board with nothing on its
     // bus. The co-simulation socket is what says esp-emu is up: the chips'
     // connect waits for it.
+    let link_tx = ev_tx.clone();
     let sink: chips::Sink = Box::new(move |o| {
         let _ = ev_tx.send(o);
     });
@@ -509,6 +514,13 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
         let _ = emu_stub.clock.set(attached.board());
     }
     let board = attached.board();
+    let link = Box::new(move |o| {
+        let _ = link_tx.send(o);
+    });
+    // Without it the panel's reads get zeros, and the app is told.
+    if let Ok(reads) = crate::reads::Reads::attach(registers, board.clone(), link) {
+        board.set_reads(reads);
+    }
     std::thread::spawn(move || {
         let _ = attached.run(); // until esp-emu goes
     });

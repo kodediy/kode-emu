@@ -141,7 +141,8 @@ change how kode-emu is used, and says so here.
 - **The screen, the touch and the buttons are their data sheets too** (CO5300,
   CST820 and TCA6408A). The screen has its own memory and window, so writing
   into it without video works, and one set up wrong looks as wrong as on the
-  Kode Dot; its 16.7 million colours reach the window, the screenshots and the web; it is dark until the expander's P7 gives it its supply, and GPIO7
+  Kode Dot; its 16.7 million colours reach the window, the screenshots and the web; an app can read its registers and its memory; it dims from
+  a brightness to another if it is asked to; it is dark until the expander's P7 gives it its supply, and GPIO7
   resets it, and the touch. The touch tells gestures, sleeps and answers after
   its reset as the real one. What an app asks that the real chip would not do is
   said in `look` and in a review. Back and Left held for a second restart the

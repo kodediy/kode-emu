@@ -6,7 +6,7 @@
 
 use std::io;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use cosim::{Client, Payload};
@@ -17,6 +17,7 @@ use kodedot_chips::{Battery, Event, Motion, Move, Power};
 use crate::parts::Sensed;
 
 use crate::panel::Shown;
+use crate::reads::{Link, Reads};
 
 /// What the board does that someone outside it sees or hears.
 #[derive(Clone, Debug, PartialEq)]
@@ -52,6 +53,8 @@ pub enum Out {
     /// after everything that happened before it: what a physics engine
     /// outside may run up to.
     Clock(u64),
+    /// The screen's video starts, over a link that goes like this.
+    Link(Link),
 }
 
 impl From<kodedot_board::Out> for Out {
@@ -87,6 +90,8 @@ struct Shared {
     /// The emulated time of the last message, readable without the board's lock.
     now_ns: AtomicU64,
     sink: Mutex<Sink>,
+    /// Who hands the panel's answers to the P4.
+    reads: OnceLock<Reads>,
 }
 
 impl Shared {
@@ -157,6 +162,7 @@ impl Chips {
             sender: client.sender(),
             now_ns: AtomicU64::new(0),
             sink: Mutex::new(sink),
+            reads: OnceLock::new(),
         });
         shared.flush(&mut shared.dot())?;
         Ok(Chips { shared, client })
@@ -170,9 +176,25 @@ impl Chips {
     /// Answer the bus until the emulator goes.
     pub fn run(mut self) -> io::Result<()> {
         let mut said = 0;
+        // The first word on the board's bus since the P4 restarted is an app's.
+        let mut started = false;
         while let Some(m) = self.client.next_message()? {
             let now = m.sim_time_ns;
             self.shared.now_ns.store(now, Ordering::SeqCst);
+            if let Some(reads) = self.shared.reads.get() {
+                match &m.payload {
+                    Payload::ChipReset { .. } => {
+                        started = false;
+                        reads.restarts();
+                    }
+                    Payload::I2c(_) if !started => {
+                        started = true;
+                        reads.starts();
+                    }
+                    Payload::Dsi(cosim::Dsi::Format { streaming: true, .. }) => reads.streams(),
+                    _ => {}
+                }
+            }
             let mut dot = self.shared.dot();
             dot.handle(m);
             self.shared.flush(&mut dot)?;
@@ -232,6 +254,21 @@ impl Handle {
     /// What is held to the 125 kHz antenna.
     pub fn set_rfid(&self, front: kodedot_board::rfid::Front) {
         self.shared.dot().set_rfid(front);
+    }
+
+    /// From now on @reads hands the panel's answers over.
+    pub fn set_reads(&self, reads: Reads) {
+        let _ = self.shared.reads.set(reads);
+    }
+
+    /// Whether the app that runs can be given them.
+    pub fn panel_answers(&self, yes: bool) {
+        self.shared.dot().panel_answers(yes);
+    }
+
+    /// Four bytes of what the panel answers to a read.
+    pub fn panel_word(&self, command: u8, first: bool) -> u32 {
+        self.shared.dot().panel_word(command, first)
     }
 
     /// The speaker's amplifier, which the C5 turns on and off.

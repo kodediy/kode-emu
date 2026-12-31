@@ -41,6 +41,7 @@ mod parts;
 mod pcb;
 mod pins;
 mod project;
+mod reads;
 mod registers;
 mod remember;
 mod review;

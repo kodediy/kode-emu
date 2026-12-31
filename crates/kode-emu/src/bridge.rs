@@ -1736,6 +1736,15 @@ impl Bridge {
                         }
                         continue;
                     }
+                    Out::Link(link) => {
+                        if let Some((text, wrong)) = link.over() {
+                            me.note("chip", json!({"chip": "CO5300", "text": text}));
+                            if wrong {
+                                me.lock().odd.push(format!("CO5300: {text}"));
+                            }
+                        }
+                        continue;
+                    }
                     Out::Clock(ns) => {
                         let was = me.lock().light.settled(ns / 1_000_000);
                         was.into_iter().for_each(|w| me.cfg.journal.put(w));

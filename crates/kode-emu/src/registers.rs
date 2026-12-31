@@ -18,6 +18,8 @@ use std::time::Duration;
 const PATIENCE: Duration = Duration::from_millis(500);
 /// esp-emu may not hear a stop that is right after the chip went on.
 const AGAIN: Duration = Duration::from_millis(2);
+/// The flash and the PSRAM, as the P4's cores see them.
+const BEHIND_CACHE: [std::ops::Range<u32>; 2] = [0x4000_0000..0x4400_0000, 0x4800_0000..0x4C00_0000];
 /// How long a crash has to tell why, before the chip is reached again.
 const AFTER_A_CRASH: Duration = Duration::from_secs(1);
 /// The signals that it stops with: asked to, and at a breakpoint. With any
@@ -139,9 +141,13 @@ impl Stopped {
             .collect()
     }
 
-    /// @len bytes from @at on, of its memory.
+    /// @len bytes from @at on, of its memory. What is behind the cache cannot
+    /// always be read: it is then [`io::ErrorKind::WouldBlock`], for a while.
     pub fn memory(&mut self, at: u32, len: usize) -> io::Result<Vec<u8>> {
         const AT_ONCE: usize = 0x1000;
+        if BEHIND_CACHE.iter().any(|r| r.contains(&at)) && !self.sees_flash()? {
+            return Err(io::ErrorKind::WouldBlock.into());
+        }
         let some = |from: usize| (at + from as u32, (len - from).min(AT_ONCE));
         let all: Vec<_> = (0..len).step_by(AT_ONCE).map(some).collect();
         let all = self.blocks(&all)?.concat();
@@ -270,6 +276,23 @@ impl Stopped {
     /// Each of [`Stopped::register`]'s numbers and what to put there, in order.
     pub fn set_registers(&mut self, all: &[(u32, u32)]) -> io::Result<()> {
         self.ok(all.iter().map(|(n, v)| format!("P{n:x}={:08x}", v.swap_bytes())).collect())
+    }
+
+    /// Can the flash be read, and what else is behind the cache? While the
+    /// firmware writes or reads the flash itself the cache is off, and whoever
+    /// reads through it makes the chip crash, a debugger too. It is on for sure
+    /// while one of its cores runs from there.
+    fn sees_flash(&mut self) -> io::Result<bool> {
+        for core in ["Hg1", "Hg2"] {
+            if self.ask([core.to_string()])?[0] != "OK" {
+                continue; // that core is not on yet
+            }
+            let pc = self.register(PC)?;
+            if BEHIND_CACHE.iter().any(|r| r.contains(&pc)) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Lets the chip go on for a moment, and stops it again.
@@ -460,6 +483,9 @@ pub mod tests {
     use std::net::TcpListener;
     use std::sync::{Arc, Mutex};
 
+    /// Where [`stub`] keeps the PC of its cores.
+    const STUB_PC: u32 = 0x10;
+
     /// A stub with some memory, that answers as esp-emu's; what it was told.
     pub fn stub(at_stop: &'static str) -> (SocketAddr, Arc<Mutex<Vec<String>>>) {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -485,6 +511,9 @@ pub mod tests {
                         said.lock().unwrap().push(p.clone());
                         match (&p[..1], p[1..].split_once(',')) {
                             ("c" | "D", _) => continue,
+                            ("p", _) if p == format!("p{PC:x}") => {
+                                memory.get(&format!("{STUB_PC:x}")).cloned().unwrap_or("00000000".into())
+                            }
                             ("m", Some((a, _))) => memory.get(a).cloned().unwrap_or("00000000".into()),
                             ("M", Some((a, v))) => {
                                 memory.insert(a.into(), v[2..].into());
@@ -517,6 +546,22 @@ pub mod tests {
         let told = told.lock().unwrap();
         assert_eq!(told.iter().filter(|p| *p == "c").count(), 3, "it goes on each time: {told:?}");
         assert!(told.contains(&"M50128010,4:78563412".to_string()));
+    }
+
+    #[test]
+    fn the_flash_is_not_read_unless_a_core_runs_from_there() {
+        let (at, told) = stub("T02thread:1;");
+        let chip = Chip::connect(at).unwrap();
+        for (pc, reads) in [(0x4FF2_93D6, false), (0x4000_1234, true), (0x4800_1234, true)] {
+            let back = chip.at_once(move |s| {
+                s.write(&[(STUB_PC, pc)])?;
+                s.memory(0x4000_0018, 4)
+            });
+            assert_eq!(back.map_err(|e| e.kind()), if reads { Ok(vec![0; 4]) } else { Err(io::ErrorKind::WouldBlock) });
+            let asked = told.lock().unwrap().iter().any(|p| p.starts_with("m40000018"));
+            assert_eq!(asked, reads);
+        }
+        assert_eq!(chip.at_once(|s| s.memory(0x4FF0_0000, 4)).unwrap(), [0; 4], "the RAM always is");
     }
 
     #[test]

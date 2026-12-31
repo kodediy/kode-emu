@@ -4,3 +4,7 @@ if(NOT "$ENV{SOUNDS}" STREQUAL "")
   target_add_binary_data(${COMPONENT_LIB} "$ENV{SOUNDS}" BINARY)
   target_compile_definitions(${COMPONENT_LIB} PRIVATE INSIDE)
 endif()
+# Each as loud as it can be, and not as loud as the others.
+if("$ENV{MOST_LOUD}")
+  target_compile_definitions(${COMPONENT_LIB} PRIVATE MOST_LOUD)
+endif()

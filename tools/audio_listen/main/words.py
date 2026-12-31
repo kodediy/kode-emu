@@ -8,7 +8,10 @@ FONT = "/usr/share/fonts/opentype/inter/Inter-Bold.otf"
 WORDS = [("LOADING", "Cargando…", 38), ("TITLE", "Ecualizador", 24), ("WAY", "Ninguno", 38), ("", "El del chip", 38),
          ("", "Por software", 38), ("PIECE", "Voz", 30), ("", "Música", 30), ("", "Sonidos de interfaz", 30),
          ("HINT", "Botón de arriba: cambia el ecualizador", 18), ("", "Cruceta, derecha: cambia lo que suena", 18),
-         ("", "Cruceta, arriba y abajo: el volumen", 18)]
+         ("", "Cruceta, arriba y abajo: el volumen", 18),
+         ("LOUD_WAY", "Ninguno", 34), ("", "Software", 34), ("", "Software y limitador", 34)] + [
+             # As kode-sdk counts it: half a dB each.
+             ("" if i else "VOLUME", f"Volumen {100 - 6 * i}", 26) for i in range(7)]
 
 out = ["// Drawn by words.py. Two bits a pixel, the first on top.", "#pragma once", "#include <stdint.h>",
        "typedef struct { int w, h; const uint8_t *bits; } picture_t;"]

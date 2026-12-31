@@ -116,6 +116,10 @@ HEARD = np.vstack([SPEAKER, BOARD])
 EAR = np.array([[1.53512485958697, -2.69169618940638, 1.19839281085285, 1, -1.69065929318241, 0.73248077421585],
                 [1, -2, 1, 1, -1.99004745483398, 0.99007225036621]])
 
+# What the software one is raised by, to be as loud as the sound was, where a
+# limiter keeps the peaks: 4 dB.
+LIFT = 1.585
+
 F = np.geomspace(100, 16000, 300)
 
 
@@ -193,6 +197,23 @@ def loudness(x):
     return -0.691 + 10 * np.log10(p.mean())
 
 
+def limited(x):
+    """As main.c does it: the gain is down before the peak comes, and back slowly."""
+    need = np.minimum(1, 0.98 / np.maximum(abs(x), 1e-9))
+    r, hold, g = 1.0, 0, np.empty(len(x))
+    for i, v in enumerate(need):
+        if v <= r:
+            r, hold = v, 240
+        elif hold:
+            hold -= 1
+        else:
+            r += (1 - r) / 3840
+        g[i] = r
+    c = np.cumsum(np.concatenate([np.ones(240), g]))
+    s = (c[240:] - c[:-240]) / 240
+    return np.concatenate([x[:-239] * s[239:], np.zeros(239)]), g
+
+
 def save(path, x):
     with wave.open(str(path), "wb") as w:
         w.setnchannels(1), w.setsampwidth(2), w.setframerate(FS)
@@ -210,6 +231,7 @@ if __name__ == "__main__":
         at = lambda hz: y[np.argmin(abs(F - hz))]
         print(f"{name:9} uneven {uneven(np.array([[1, 0, 0, 1, 0, 0.]]) if s is None else s):4.1f} dB;",
               " ".join(f"{hz}:{at(hz) - np.sum(WEIGHT * y) / WEIGHT.sum():+.1f}" for hz in (300, 500, 700, 1000, 1500, 2000, 3000, 5000, 8000, 12000)))
+    most = []
     pieces, gains, pcm = [("voice", voice(sys.argv[1])), ("music", music()), ("interface", interface())], [], []
     for name, x in pieces:
         x = 0.98 * x / abs(x).max()
@@ -217,9 +239,15 @@ if __name__ == "__main__":
         loud = [loudness(sosfilt(HEARD, w)) for w in went]
         # Whole before it goes to the codec too.
         room = [-20 * np.log10(max(abs(w).max(), 0.98 if way == "chip" else 0) / 0.98) for (way, _), w in zip(ways, went)]
-        most = [a + b for a, b in zip(loud, room)]
-        gains.append([10 ** ((min(most) - a) / 20) for a in loud])
-        print(name, f"{len(x) / FS:.1f} s; the loudest each can be, dB against as it is:", [round(float(m - most[0]), 1) for m in most])
+        best = [a + b for a, b in zip(loud, room)]
+        gains.append([10 ** ((min(best) - a) / 20) for a in loud])
+        print(name, f"{len(x) / FS:.1f} s; the loudest each can be, dB against as it is:", [round(float(m - best[0]), 1) for m in best])
+        # At the most: as it is, by software with room for its peaks, and by software with a limiter.
+        full = 0.98 / abs(went[2]).max()
+        held, g = limited(LIFT * went[2])
+        most.append([1.0, full, LIFT])
+        print("  at the most, dB against as it is:", [round(float(loudness(sosfilt(HEARD, w)) - loud[0]), 1) for w in (full * went[2], held)],
+              f"; the limiter takes up to {-20 * np.log10(g.min()):.0f} dB, over 1 dB for {100 * np.mean(g < 0.89):.0f} % of it")
         pcm.append((x * 32767).astype("<i2"))
         for (way, _), w, g in zip(ways, went, gains[-1]):
             save(folder / f"{name}_{way}.wav", 0.7 * sosfilt(HEARD, g * w))
@@ -233,6 +261,8 @@ if __name__ == "__main__":
            "// Samples of each piece in sounds.pcm.", f"static const int LONG[] = {{{', '.join(str(len(p)) for p in pcm)}}};",
            "// What makes it as loud: a piece, as it is, by the chip and by software.",
            "static const float GAIN[][3] = {%s};" % ", ".join("{%s}" % ", ".join(map(f, g)) for g in gains),
+           "// The same at the most: as it is, by software, and by software before the limiter.",
+           "static const float MOST[][3] = {%s};" % ", ".join("{%s}" % ", ".join(map(f, g)) for g in most),
            "// B0, B1, A1 for the registers 0x38, 0x3C and 0x40.",
            "static const uint32_t CHIP[] = {%s};" % ", ".join(f"0x{w:08x}" for w in words),
            "// b0, b1, b2, a1, a2 of each.",

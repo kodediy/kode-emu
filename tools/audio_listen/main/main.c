@@ -1,5 +1,7 @@
 // The Kode Dot's sound three ways, to be heard: as it is, evened by the codec's
 // own equalizer and evened by software, each as loud as the others (sounds.py).
+// With MOST_LOUD, each as loud as it can be: as it is, by software, and by
+// software with a limiter.
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -21,12 +23,20 @@
 #define GLASS_RESET 7
 #define PIECES (int)(sizeof LONG / sizeof *LONG)
 #define BANDS (int)(sizeof SOFT / sizeof *SOFT)
-enum { AS_IT_IS, CHIP_EQ, SOFT_EQ, WAYS };
+#ifdef MOST_LOUD
+enum { AS_IT_IS, SOFT_EQ, SOFT_LIMITED, WAYS, CHIP_EQ };
+#define GAINS MOST
+#define DOWN_DB 18
+#else
+enum { AS_IT_IS, CHIP_EQ, SOFT_EQ, WAYS, SOFT_LIMITED };
+#define GAINS GAIN
+#define DOWN_DB 0
+#endif
 
 static i2c_master_dev_handle_t s_codec, s_exp;
 static i2s_chan_handle_t s_tx;
 static const int16_t *s_sounds;
-static volatile int s_way, s_piece, s_down_db;
+static volatile int s_way, s_piece, s_down_db = DOWN_DB;
 
 static void w(uint8_t reg, uint8_t val)
 {
@@ -60,6 +70,29 @@ static void i2s_up(void)
     ESP_ERROR_CHECK(i2s_channel_enable(s_tx));
 }
 
+#define AHEAD 240
+// The gain is down before the peak comes, 5 ms of them, and back slowly.
+static float limited(float x)
+{
+    static float late[AHEAD], gains[AHEAD], sum;
+    static float gain = 1;
+    static int at, hold;
+    if (!sum) for (int i = 0; i < AHEAD; i++) sum += gains[i] = 1;
+    float need = fabsf(x) > 0.98f ? 0.98f / fabsf(x) : 1;
+    if (need <= gain) { gain = need; hold = AHEAD; }
+    else if (hold) hold--;
+    else gain += (1 - gain) / 3840;
+    late[at] = x;
+    sum += gain - gains[at];
+    gains[at] = gain;
+    if (++at == AHEAD) {
+        at = 0;
+        sum = 0; // or what floats drop adds up
+        for (int i = 0; i < AHEAD; i++) sum += gains[i];
+    }
+    return late[at] * sum / AHEAD;
+}
+
 // What was asked for comes in as silence: down in 10 ms, 60 ms of nothing, more
 // than the DMA holds, and up again. All the changes sound the same.
 static void play(void *arg)
@@ -87,15 +120,16 @@ static void play(void *arg)
             float x = 0;
             ramp = change ? fmaxf(0, ramp - 1 / 480.0f) : fminf(1, ramp + 1 / 480.0f);
             if (ramp > 0) {
-                x = from[at] / 32768.0f * GAIN[piece][way];
+                x = from[at] / 32768.0f * GAINS[piece][way];
                 if (++at == LONG[piece]) at = 0;
-                for (int b = 0; way == SOFT_EQ && b < BANDS; b++) {
+                for (int b = 0; (way == SOFT_EQ || way == SOFT_LIMITED) && b < BANDS; b++) {
                     const float *c = SOFT[b];
                     float y = c[0] * x + held[b][0];
                     held[b][0] = c[1] * x - c[3] * y + held[b][1];
                     held[b][1] = c[2] * x - c[4] * y;
                     x = y;
                 }
+                if (way == SOFT_LIMITED) x = limited(x);
             }
             volume += (aim - volume) / 480;
             out[2 * i] = out[2 * i + 1] = lrintf(32767 * fmaxf(-1, fminf(1, x * ramp * volume)));
@@ -179,7 +213,7 @@ void app_main(void)
     int e = esp_hosted_cp_gpio_config(&g), on = esp_hosted_cp_gpio_set_level(AMP, 1);
     printf("LISTEN amplifier %d %d %d %d, heap %d\n", a, c, e, on, (int)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     vTaskDelay(200);
-    glass_show(0, 0);
+    glass_show(0, 0, s_down_db);
     xTaskCreatePinnedToCore(play, "play", 4096, NULL, 20, NULL, 1);
 
     // The top button and, of the pad, the right, the up and the down. Not the left.
@@ -191,7 +225,7 @@ void app_main(void)
         if (went & 0x80) s_way = (s_way + 1) % WAYS;
         if (went & 1 << 4) s_piece = (s_piece + 1) % PIECES;
         if (went & 1 << 1 && s_down_db > 0) s_down_db -= 3;
-        if (went & 1 << 3 && s_down_db < 30) s_down_db += 3;
-        if (went & 0x90) glass_show(s_way, s_piece);
+        if (went & 1 << 3 && s_down_db < 18) s_down_db += 3;
+        if (went & 0x9A) glass_show(s_way, s_piece, s_down_db);
     }
 }

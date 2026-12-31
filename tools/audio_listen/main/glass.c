@@ -6,6 +6,11 @@
 #include "freertos/task.h"
 #include "words.h"
 
+#ifdef MOST_LOUD
+#define WAYS LOUD_WAY
+#else
+#define WAYS WAY
+#endif
 enum { W = 410, H = 502 };
 // Red, green and blue as this link takes them: red in the low five bits.
 #define COLOUR(r, g, b) ((uint16_t)((b) >> 3 << 11 | (g) >> 2 << 5 | (r) >> 3))
@@ -15,7 +20,7 @@ enum { W = 410, H = 502 };
 #define YELLOW COLOUR(255, 210, 40)
 
 static esp_lcd_panel_io_handle_t s_io;
-static struct { const picture_t *p; int x, y; uint16_t colour; } s_scene[8];
+static struct { const picture_t *p; int x, y; uint16_t colour; } s_scene[10];
 static int s_items;
 
 static void add(int word, int y, uint16_t colour)
@@ -82,20 +87,23 @@ void glass_up(void)
     send(0x51, (uint8_t[]){0xC0}, 1);
 }
 
-void glass_show(int way, int piece)
+void glass_show(int way, int piece, int down_db)
 {
-    static int s_way = -1, s_piece;
+    static int s_way = -1, s_piece, s_down;
     s_items = 0;
     add(TITLE, 40, GREY);
-    for (int i = 0; i < 3; i++) add(WAY + i, 88 + 62 * i, i == way ? YELLOW : DIM);
-    add(PIECE + piece, 304, WHITE);
+    for (int i = 0; i < 3; i++) add(WAYS + i, 88 + 62 * i, i == way ? YELLOW : DIM);
+    add(PIECE + piece, 286, WHITE);
+    add(VOLUME + down_db / 3, 336, YELLOW);
     for (int i = 0; i < 3; i++) add(HINT + i, 388 + 28 * i, GREY);
     if (s_way < 0) draw(0, 0, W, H);
     else if (way != s_way) {
         draw(0, 88 + 62 * s_way, W, 60);
         draw(0, 88 + 62 * way, W, 60);
     }
-    if (piece != s_piece) draw(0, 304, W, 48);
+    if (piece != s_piece) draw(0, 286, W, 42);
+    if (down_db != s_down) draw(0, 336, W, 38);
     s_way = way;
     s_piece = piece;
+    s_down = down_db;
 }

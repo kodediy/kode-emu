@@ -1,5 +1,5 @@
 //! The Kode Dot's battery, which the charger and the gauge share: a lithium
-//! cell of 1000 mAh (WW603048) with its thermistor and its protection board.
+//! cell of 1000 mAh with its thermistor and its protection board.
 //!
 //! What a person sets ([`Battery`]) is where it starts from. From then on it
 //! charges and empties by the current through it, in the emulated time.

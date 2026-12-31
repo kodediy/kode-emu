@@ -1,7 +1,7 @@
 //! The P4's PARLIO sender, which esp-emu 1.7.0 has as plain memory: what is
 //! written there stays, and nothing plays. A program waits for ever for it to
 //! be ready, and kode-sdk's `kdrv_rfid` imitates a card with it. Here it is
-//! made ready, by [`crate::debugger`], and while a
+//! made ready, by [`crate::p4`], and while a
 //! 125 kHz reader is in front, what it was given to play on the pin that loads
 //! the antenna is read from the chip's memory and played.
 
@@ -9,7 +9,7 @@ use std::io;
 
 use kodedot_board::rfid::{Played, PIN_FIELD, PIN_PULL};
 
-use crate::registers::Registers;
+use crate::registers::Stopped;
 
 const DATA_CFG: u32 = 0x500C_F010;
 const START_CFG: u32 = 0x500C_F014;
@@ -29,13 +29,13 @@ const FEEDS: u32 = 0x20;
 const PARLIO: u32 = 3;
 
 /// Its FIFO takes data from now on. For a P4 that has just restarted.
-pub fn make_ready(c: &mut Registers) -> io::Result<()> {
-    c.write(STATUS, READY)
+pub fn make_ready(c: &mut Stopped) -> io::Result<()> {
+    c.write(&[(STATUS, READY)])
 }
 
 /// What it plays, now. All of it each time: another card may be played from the
 /// same place.
-pub fn played(c: &mut Registers) -> io::Result<Option<Played>> {
+pub fn played(c: &mut Stopped) -> io::Result<Option<Played>> {
     sender(c)?.map(|s| s.played(c)).transpose()
 }
 
@@ -49,22 +49,26 @@ struct Sender {
     list: u32,
 }
 
-fn sender(c: &mut Registers) -> io::Result<Option<Sender>> {
-    if c.word(START_CFG)? >> 31 == 0 {
+fn word(c: &mut Stopped, at: u32) -> io::Result<u32> {
+    Ok(c.words(&[at])?[0])
+}
+
+fn sender(c: &mut Stopped) -> io::Result<Option<Sender>> {
+    if word(c, START_CFG)? >> 31 == 0 {
         return Ok(None);
     }
-    let pin_out = c.word(PIN_OUT)?;
+    let pin_out = word(c, PIN_OUT)?;
     if !(LINE_0..LINE_0 + 16).contains(&(pin_out & 0x1FF)) {
         return Ok(None);
     }
     for at in LISTS {
-        if c.word(at + FEEDS)? & 0x3F == PARLIO {
+        if word(c, at + FEEDS)? & 0x3F == PARLIO {
             return Ok(Some(Sender {
-                data: c.word(DATA_CFG)?,
-                clock: [c.word(CLOCK[0])?, c.word(CLOCK[1])?],
-                clock_in: c.word(CLOCK_IN)?,
+                data: word(c, DATA_CFG)?,
+                clock: [word(c, CLOCK[0])?, word(c, CLOCK[1])?],
+                clock_in: word(c, CLOCK_IN)?,
                 pin_out,
-                list: c.word(at)?,
+                list: word(c, at)?,
             }));
         }
     }
@@ -73,14 +77,14 @@ fn sender(c: &mut Registers) -> io::Result<Option<Sender>> {
 
 impl Sender {
     /// The DMA's list, read through: owner, size and length, the bytes, the next.
-    fn played(&self, c: &mut Registers) -> io::Result<Played> {
+    fn played(&self, c: &mut Stopped) -> io::Result<Played> {
         const MOST: usize = 64;
         let (mut at, mut bytes) = (self.list, vec![]);
         for _ in 0..MOST {
-            let head = c.word(at)?;
-            let from = c.word(at + 4)?;
+            let head = word(c, at)?;
+            let from = word(c, at + 4)?;
             bytes.extend(c.memory(from, (head >> 12 & 0xFFF) as usize)?);
-            at = c.word(at + 8)?;
+            at = word(c, at + 8)?;
             if at == 0 || at == self.list {
                 break;
             }

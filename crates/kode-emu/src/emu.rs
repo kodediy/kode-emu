@@ -25,7 +25,8 @@ use tokio::process::Command;
 use tokio::sync::{mpsc, watch};
 
 use crate::chips;
-use crate::debugger::Debugger;
+use crate::ir::Switch;
+use crate::p4::P4;
 
 /// The esp-emu kode-emu runs: the first with MIPI-DSI, SDMMC and a C5 as
 /// the ESP-Hosted slave. Kept in
@@ -212,6 +213,8 @@ pub fn net_arg(forwards: &[(u16, u16)], restrict: bool) -> String {
 /// What to run, and how.
 #[derive(Clone, Debug)]
 pub struct Launch {
+    /// The parts that talk through a serial port ([`crate::parts::serial`]).
+    pub serial: Vec<(u8, u8)>,
     pub firmware: PathBuf,
     /// The app's ELF, for esp-emu's symbols; an image from elsewhere (a
     /// factory flash) may come without one.
@@ -293,6 +296,10 @@ pub struct Emu {
     c5: Option<C5>,
     /// The infrared in front of the C5, once attached to it.
     ir: Arc<OnceLock<crate::ir::Ir>>,
+    /// The P4's registers and memory: held, so that nobody else has them.
+    chip: Option<crate::registers::Chip>,
+    uarts: Mutex<Option<crate::uarts::Uarts>>,
+    touch: Option<crate::touch_pads::Touch>,
     /// The phone on the C5's Bluetooth, if Bumble is there.
     phone: Option<crate::ble::Phone>,
 }
@@ -349,12 +356,19 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
     let amp = Arc::new(Mutex::new(c5.is_none()));
     if let Some(c5) = &c5 {
         let (cosim, registers, ir, tx) = (c5.cosim.clone(), c5.registers, ir.clone(), ev_tx.clone());
-        let (amp, board) = (amp.clone(), clock.clone());
+        let (amp, board, header) = (amp.clone(), clock.clone(), ev_tx.clone());
         tokio::task::spawn_blocking(move || {
             let sink: crate::ir::Sink = Arc::new(move |frame| {
                 let _ = tx.send(chips::Out::Ir(frame));
             });
             let turn = Arc::new(move |on| {
+                let on = match on {
+                    Switch::Amp(on) => on,
+                    Switch::Header(on) => {
+                        let _ = header.send(chips::Out::HeaderSupply(on));
+                        return;
+                    }
+                };
                 let mut amp = amp.lock().unwrap_or_else(PoisonError::into_inner);
                 *amp = on;
                 if let Some(b) = board.get() {
@@ -364,7 +378,7 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
             let turned = turn.clone();
             match crate::ir::Ir::attach(&cosim, registers, sink, Box::new(move |on| turned(on))) {
                 Ok(i) => drop(ir.set(i)),
-                Err(_) => turn(true), // nobody to say how the amplifier is
+                Err(_) => turn(Switch::Amp(true)), // nobody to say how the amplifier is
             }
         });
     }
@@ -470,7 +484,7 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
         });
     }
 
-    let emu_stub = Emu {
+    let mut emu_stub = Emu {
         pid,
         cosim: cosim.clone(),
         control: control.clone(),
@@ -480,6 +494,9 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
         stdin: Mutex::new(stdin),
         c5,
         ir,
+        chip: None,
+        uarts: Mutex::new(None),
+        touch: None,
         phone: phone.map(|(_, p)| p),
     };
     let fail = |emu: Emu, e: String| async move {
@@ -515,12 +532,15 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
         let _ = emu_stub.clock.set(attached.board());
     }
     let board = attached.board();
+    // The P4's registers, for whoever does what esp-emu does not.
+    let chip = crate::registers::Chip::connect(registers).ok();
+    let touch = chip.clone().and_then(|chip| crate::touch_pads::Touch::serve(chip).ok());
+    // Without it the panel's reads get zeros, and the app is told.
     let link = Box::new(move |o| {
         let _ = link_tx.send(o);
     });
-    // Without it the panel's reads get zeros, and the app is told.
-    if let Ok(p4) = Debugger::attach(registers, board.clone(), link) {
-        board.set_debugger(p4);
+    if let Some(p4) = chip.clone().and_then(|chip| P4::serve(chip, board.clone(), link).ok()) {
+        board.set_p4(p4);
     }
     std::thread::spawn(move || {
         let _ = attached.run(); // until esp-emu goes
@@ -559,6 +579,10 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
             };
         }
     });
+    (emu_stub.chip, emu_stub.touch) = (chip, touch);
+    if let Err(e) = emu_stub.set_serial(&cfg.serial) {
+        eprintln!("kode-emu: what talks through a serial port reaches UART0 and UART1 only: {e}");
+    }
     *emu_stub.inputs.lock().unwrap_or_else(PoisonError::into_inner) = Some(in_tx);
     unlaunched.pid = 0;
     Ok((Arc::new(emu_stub), Wiring { chips: ev_rx }))
@@ -781,6 +805,24 @@ impl Emu {
 
     /// The emulated time, in ns since the chip's last reset, as the board's
     /// chips last heard it; 0 before they are attached.
+    /// The pads of J3 that have a finger on them now, by their channels.
+    pub fn fingers(&self, channels: u32) {
+        if let Some(pads) = &self.touch {
+            pads.fingers(channels);
+        }
+    }
+
+    /// The parts that talk through a serial port are these now
+    /// ([`crate::parts::serial`]).
+    pub fn set_serial(&self, parts: &[(u8, u8)]) -> io::Result<()> {
+        let mut uarts = self.uarts.lock().unwrap_or_else(PoisonError::into_inner);
+        *uarts = None;
+        if let Some(chip) = self.chip.as_ref().filter(|_| !parts.is_empty()) {
+            *uarts = Some(crate::uarts::Uarts::serve(&self.cosim, chip.clone(), parts)?);
+        }
+        Ok(())
+    }
+
     /// One of the page's commands to the Bluetooth phone.
     pub fn ble_command(&self, c: &serde_json::Value) -> Result<(), String> {
         match &self.phone {
@@ -879,6 +921,9 @@ mod tests {
             stdin: Mutex::new(None),
             c5: None,
             ir: Arc::new(OnceLock::new()),
+            chip: None,
+            uarts: Mutex::new(None),
+            touch: None,
             phone: None,
         }
     }

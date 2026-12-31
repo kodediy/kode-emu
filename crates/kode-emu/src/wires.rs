@@ -7,10 +7,12 @@
 
 use kodedot_board::wires::{Wires, REGISTERS};
 
-use crate::registers::Registers;
+use crate::registers::Stopped;
 
-/// Of a chip that is stopped. None: they cannot be read.
-pub fn read(chip: &mut Registers) -> Option<Wires> {
-    let blocks: Result<Vec<_>, _> = REGISTERS.iter().map(|&(at, n)| chip.words(at, n)).collect();
-    Wires::read(&blocks.ok()?)
+/// None: they cannot be read.
+pub fn read(s: &mut Stopped) -> Option<Wires> {
+    let all: Vec<u32> = REGISTERS.iter().flat_map(|&(at, n)| (0..n as u32).map(move |i| at + 4 * i)).collect();
+    let mut words = s.words(&all).ok()?.into_iter();
+    let blocks: Vec<_> = REGISTERS.iter().map(|&(_, n)| words.by_ref().take(n).collect()).collect();
+    Wires::read(&blocks)
 }

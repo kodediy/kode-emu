@@ -50,6 +50,11 @@ pub enum Claim {
     /// each [`Payload::UsbToken`] is answered with [`usb_reply`]. It is in the
     /// port for as long as its consumer is connected (esp-emu 1.7.0).
     UsbDevice { port: u8 },
+    /// The serial device on these two pads, named from the chip's end: it hears
+    /// what is said on `tx` and talks on `rx`. The bytes cross and not the
+    /// edges ([`Payload::UartTx`], [`uart_rx`]). A device whose `rx` is where
+    /// another one listens is heard by it, whatever the chip has there.
+    Uart { tx: u8, rx: u8 },
 }
 
 /// What a USB device answers a [`Payload::UsbToken`] (UsbHandshake).
@@ -251,6 +256,9 @@ pub enum Payload {
     },
     /// The host asks something of the device plugged in.
     UsbToken(UsbToken),
+    /// What was said on the line that a [`Claim::Uart`] listens to: 128 bytes
+    /// at most, so that a longer burst comes in several.
+    UartTx(Vec<u8>),
     Other,
 }
 
@@ -390,6 +398,12 @@ pub fn register(name: &str, claims: &[Claim]) -> Vec<u8> {
                 ld(&mut inner, 24, &usb);
             }
             Claim::En => ld(&mut inner, 19, &[]),
+            Claim::Uart { tx, rx } => {
+                let mut uart = vec![];
+                vf(&mut uart, 1, tx as u64);
+                vf(&mut uart, 2, rx as u64);
+                ld(&mut inner, 4, &uart);
+            }
             Claim::UsbDevice { port } => {
                 let mut usb = vec![];
                 vf(&mut usb, 1, port as u64);
@@ -501,6 +515,15 @@ pub fn i2c_reply(id: u64, data: Option<&[u8]>) -> Vec<u8> {
     vf(&mut r, 4, 1); // BUS_OP_I2C
     let mut out = vec![];
     ld(&mut out, 8, &r);
+    out
+}
+
+/// EmulatorMessage.uart_rx: what a [`Claim::Uart`] says.
+pub fn uart_rx(data: &[u8]) -> Vec<u8> {
+    let mut u = vec![];
+    ld(&mut u, 1, data);
+    let mut out = vec![];
+    ld(&mut out, 11, &u);
     out
 }
 
@@ -656,6 +679,9 @@ pub fn decode(buf: &[u8]) -> Option<Message> {
                     }
                 }
                 m.payload = Payload::I2sFormat(f);
+            }
+            10 => {
+                m.payload = Payload::UartTx(fields(b)?.into_iter().find(|f| f.0 == 2).map_or(vec![], |f| f.2.to_vec()));
             }
             30 => {
                 let pcm = fields(b)?.into_iter().find(|f| f.0 == 1).map_or(vec![], |f| f.2.to_vec());

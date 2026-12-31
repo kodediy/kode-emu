@@ -1,6 +1,6 @@
 //! What the P4 reads from the screen's panel, and how its link goes. esp-emu
 //! tells the panel's chip of a read and then answers it with zeros by itself, so
-//! the answer is put in the P4's hands by [`crate::debugger`]: it is stopped where it
+//! the answer is put in the P4's hands by [`crate::p4`]: it is stopped where it
 //! takes a word out of the DSI host's FIFO, and goes on with the panel's.
 //!
 //! Where that is comes from the code of the app that runs, looked at once as it
@@ -10,9 +10,11 @@
 
 use std::collections::HashMap;
 use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::chips::{Handle, Out};
-use crate::registers::Registers;
+use crate::registers::Stopped;
 
 const HOST: u32 = 0x500A_0000;
 const FIFO: u32 = 0x70;
@@ -35,114 +37,117 @@ const NEAR: u32 = 64;
 /// The DSI host's lines and pixels, the bridge's, and the clock of these.
 const LINK: [u32; 4] = [HOST + 0x50, HOST + 0x10, HOST + 0x838, 0x500E_6000 + 0x3C];
 
-/// Whoever takes the reads of the P4 and hands it the panel's answers, with it
-/// stopped ([`crate::debugger`]).
+/// Whoever takes the reads of the P4 and hands it the panel's answers.
+#[derive(Clone)]
 pub struct Reads {
     board: Handle,
-    sink: Box<dyn Fn(Out) + Send>,
+    sink: Arc<Mutex<Box<dyn Fn(Out) + Send>>>,
+    seen: Arc<Mutex<Seen>>,
+}
+
+#[derive(Default)]
+struct Seen {
     /// Where the P4 stops, now.
-    sites: HashMap<u32, Load>,
-    /// Those of each app that has been looked at.
+    sites: Vec<u32>,
+    /// The loads of each app that has been looked at.
     known: HashMap<Vec<u8>, Vec<(u32, Load)>>,
-    /// The FIFO has more words of the read that it was stopped at.
-    more: bool,
 }
 
 impl Reads {
     pub fn new(board: Handle, sink: Box<dyn Fn(Out) + Send>) -> Reads {
-        Reads { board, sink, sites: HashMap::new(), known: HashMap::new(), more: false }
+        Reads { board, sink: Arc::new(Mutex::new(sink)), seen: Arc::default() }
     }
 
-    /// The P4 has no stops any more, by itself.
-    pub fn forgotten(&mut self) {
-        self.sites.clear();
+    fn seen(&self) -> MutexGuard<'_, Seen> {
+        self.seen.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// What runs next is another code.
-    pub fn forget(&mut self, chip: &mut Registers) -> io::Result<()> {
-        std::mem::take(&mut self.sites).iter().try_for_each(|(at, load)| chip.breaks(*at, load.len, false))
+    pub fn forget(&self, s: &mut Stopped) -> io::Result<()> {
+        std::mem::take(&mut self.seen().sites).into_iter().try_for_each(|pc| s.unbreak(pc))
     }
 
     /// An app runs: it will stop where it takes the panel's answers.
-    pub fn look(&mut self, chip: &mut Registers) -> io::Result<()> {
-        if self.sites.is_empty() {
-            for (at, load) in self.loads(chip)? {
-                chip.breaks(at, load.len, true)?;
-                self.sites.insert(at, load);
-            }
-            self.board.panel_answers(!self.sites.is_empty());
+    pub fn look(&self, s: &mut Stopped) -> io::Result<()> {
+        let mut seen = self.seen();
+        if !seen.sites.is_empty() {
+            return Ok(());
         }
+        // Whether the FIFO has more words of the read that it was stopped at.
+        let more = Arc::new(AtomicBool::new(false));
+        for (pc, load) in loads(s, &mut seen.known)? {
+            let (board, more) = (self.board.clone(), more.clone());
+            let take = move |s: &mut Stopped| {
+                // One that fails leaves esp-emu's zeros, and the program goes on.
+                let _ = take(s, pc, load, &board, &more);
+                Ok(())
+            };
+            s.break_at(pc, Box::new(take))?;
+            seen.sites.push(pc);
+        }
+        self.board.panel_answers(!seen.sites.is_empty());
         Ok(())
     }
 
     /// The link that the video starts over.
-    pub fn measure(&self, chip: &mut Registers) -> io::Result<()> {
-        let mut said = [0; LINK.len()];
-        for (v, at) in said.iter_mut().zip(LINK) {
-            *v = chip.word(at)?;
-        }
-        if let Some(link) = Link::of(said) {
-            (self.sink)(Out::Link(link));
+    pub fn measure(&self, s: &mut Stopped) -> io::Result<()> {
+        let said = s.words(&LINK)?;
+        if let Some(link) = Link::of(std::array::from_fn(|i| said[i])) {
+            (self.sink.lock().unwrap_or_else(PoisonError::into_inner))(Out::Link(link));
         }
         Ok(())
     }
-
-    /// It is about to take a word: the load is done, and then has the panel's.
-    pub fn take(&mut self, chip: &mut Registers) -> io::Result<()> {
-        let pc = chip.register(PC)?;
-        let Some(load) = self.sites.get(&pc).copied() else { return Ok(()) };
-        if chip.register(load.from)? != HOST {
-            // Something else that is laid out alike.
-            self.sites.remove(&pc);
-            return chip.breaks(pc, load.len, false);
-        }
-        // The emulator tells of the read once it goes on: which one it is stays in the host.
-        let command = (chip.word(HOST + HEADER)? >> 8) as u8;
-        let word = self.board.panel_word(command, !self.more);
-        chip.step()?;
-        self.more = chip.word(HOST + STATE)? & EMPTY == 0;
-        chip.set_register(load.to, word)
-    }
-
-    /// The loads of the app that runs.
-    fn loads(&mut self, chip: &mut Registers) -> io::Result<Vec<(u32, Load)>> {
-        let mut parts = vec![];
-        let mut at = FLASH;
-        while at < FLASH + PAGES * PAGE {
-            let own = chip.memory(at + PARTS, 8)?;
-            let [to, len] = [0, 4].map(|i| u32::from_le_bytes(std::array::from_fn(|b| own[i + b])));
-            if to != at + PARTS + 8 || len > PAGES * PAGE {
-                at += PAGE;
-                continue;
-            }
-            parts.push((to, len));
-            at = (to + len).next_multiple_of(PAGE);
-            if parts.len() == 2 {
-                break;
-            }
-        }
-        // Its description has its digest, and is its name here.
-        let mut name = vec![];
-        let mut code = None;
-        for (to, len) in parts {
-            let first = chip.memory(to, len.min(256) as usize)?;
-            if first.starts_with(&DESCRIPTION) {
-                name = first;
-            } else {
-                code = Some((to, len));
-            }
-        }
-        let Some((to, len)) = code.filter(|_| !name.is_empty()) else { return Ok(vec![]) };
-        if let Some(known) = self.known.get(&name) {
-            return Ok(known.clone());
-        }
-        let found = takes(to, &chip.memory(to, len as usize)?);
-        self.known.insert(name, found.clone());
-        Ok(found)
-    }
 }
 
-const PC: u8 = 32;
+/// It is about to take a word: the load is done, and then has the panel's.
+fn take(s: &mut Stopped, pc: u32, load: Load, board: &Handle, more: &AtomicBool) -> io::Result<()> {
+    if s.register(load.from.into())? != HOST {
+        return s.unbreak(pc); // something else that is laid out alike
+    }
+    // The emulator tells of the read once it goes on: which one it is stays in the host.
+    let command = (s.words(&[HOST + HEADER])?[0] >> 8) as u8;
+    let word = board.panel_word(command, !more.load(Ordering::SeqCst));
+    s.over(pc)?;
+    more.store(s.words(&[HOST + STATE])?[0] & EMPTY == 0, Ordering::SeqCst);
+    s.set_registers(&[(load.to.into(), word)])
+}
+
+/// The loads of the app that runs.
+fn loads(s: &mut Stopped, known_apps: &mut HashMap<Vec<u8>, Vec<(u32, Load)>>) -> io::Result<Vec<(u32, Load)>> {
+    let mut parts = vec![];
+    let mut at = FLASH;
+    while at < FLASH + PAGES * PAGE {
+        let own = s.memory(at + PARTS, 8)?;
+        let [to, len] = [0, 4].map(|i| u32::from_le_bytes(std::array::from_fn(|b| own[i + b])));
+        if to != at + PARTS + 8 || len > PAGES * PAGE {
+            at += PAGE;
+            continue;
+        }
+        parts.push((to, len));
+        at = (to + len).next_multiple_of(PAGE);
+        if parts.len() == 2 {
+            break;
+        }
+    }
+    // Its description has its digest, and is its name here.
+    let mut name = vec![];
+    let mut code = None;
+    for (to, len) in parts {
+        let first = s.memory(to, len.min(256) as usize)?;
+        if first.starts_with(&DESCRIPTION) {
+            name = first;
+        } else {
+            code = Some((to, len));
+        }
+    }
+    let Some((to, len)) = code.filter(|_| !name.is_empty()) else { return Ok(vec![]) };
+    if let Some(known) = known_apps.get(&name) {
+        return Ok(known.clone());
+    }
+    let found = takes(to, &s.memory(to, len as usize)?);
+    known_apps.insert(name, found.clone());
+    Ok(found)
+}
 
 /// `lw`: into this register, from where this other one points.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -58,7 +58,7 @@ const SCENARIO_KEYS: [&str; 9] =
     ["timeout_s", "settle_s", "network", "wifi", "sd", "home_reset", "forbid", "steps", "measure"];
 /// Each step's kind, in the order a step is recognised by, and the other
 /// keys it may have. Any of them may also "say" what it is for, to a person.
-const STEP_KEYS: [(&str, &[&str]); 22] = [
+const STEP_KEYS: [(&str, &[&str]); 24] = [
     ("wait", &[]),
     ("button", &["hold_ms"]),
     ("tap", &["hold_ms"]),
@@ -81,6 +81,8 @@ const STEP_KEYS: [(&str, &[&str]); 22] = [
     ("rfid", &[]),
     ("ir", &[]),
     ("usb_c", &[]),
+    ("fingers", &[]),
+    ("turned", &[]),
     ("memory", &["most_bytes", "timeout_s"]),
 ];
 
@@ -697,6 +699,14 @@ pub fn check_scenario(s: &Value) -> Result<Scenario, ReviewError> {
                 crate::ir::asked(v).map_err(|e| ReviewError(format!("step {n}: {e}")))?;
                 Step::Near(json!({ "ir": v }))
             }
+            "fingers" => {
+                crate::touch_pads::channels(v).map_err(|e| ReviewError(format!("step {n}: {e}")))?;
+                Step::Near(json!({ "fingers": v }))
+            }
+            "turned" => match v {
+                Value::Bool(_) => Step::Near(json!({ "turned": v })),
+                _ => return err(format!("step {n}: the module on J3 is \"turned\" round, true or false")),
+            },
             "memory" => match v.as_str() {
                 Some("mark") if o.keys().all(|k| k == "memory" || k == "say") => Step::MemoryMark,
                 Some("left") if !steps.contains(&Step::MemoryMark) => {
@@ -1488,6 +1498,7 @@ async fn review_in(
             board: None,
             outputs: vec![],
             sensed: Default::default(),
+            serial: vec![],
             measured: crate::emu::Measured { memory: s.counts_memory(), processor: None },
             wifi: s.wifi,
             phone: true,

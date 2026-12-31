@@ -7,7 +7,8 @@
 //! is high for a whole mark. The carrier is in the RMT's registers, so it is
 //! read there as each frame starts, and put back.
 //!
-//! The speaker's amplifier is turned on by the C5 too, so it is watched here.
+//! The speaker's amplifier and J3's 3.3 V are turned on by the C5 too, so they
+//! are watched here.
 
 use std::io;
 use std::net::SocketAddr;
@@ -19,11 +20,14 @@ pub use kodedot_board::ir::{hears, Sent, Signal};
 use kodedot_board::ir::{Front, PIN_RX, PIN_TX};
 use serde_json::{json, Value};
 
-use crate::registers::Registers;
+use crate::registers::Chip;
 
 /// The C5's IO that turns the speaker's amplifier on. Its pull-down keeps it
 /// off until the C5's firmware raises it, as it starts.
 const PIN_AMP: u8 = 4;
+/// The C5's IO that turns J3's 3.3 V off (U18's EN). Its pull-up keeps them
+/// on until the C5 drives it low, and esp-emu says high of a pin let go.
+const PIN_HEADER: u8 = 5;
 
 /// How near and how far somebody with a remote can be, in metres, and where
 /// they are unless told.
@@ -76,8 +80,16 @@ fn carrier_hz([conf, duty]: [u32; 2]) -> u32 {
 
 /// Whoever is told what the app sent.
 pub type Sink = Arc<dyn Fn(Sent) + Send + Sync>;
-/// The amplifier's enable, each time it changes.
-pub type AmpSink = Box<dyn Fn(bool) + Send>;
+/// What the C5 turns on and off of the board's, each time it changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Switch {
+    /// The speaker's amplifier.
+    Amp(bool),
+    /// J3's 3.3 V.
+    Header(bool),
+}
+
+pub type SwitchSink = Box<dyn Fn(Switch) + Send>;
 
 /// What is in front of the Kode Dot's infrared.
 #[derive(Clone)]
@@ -86,12 +98,12 @@ pub struct Ir(Arc<Mutex<Front>>);
 impl Ir {
     /// Connect to the C5's `--cosim-tcp` as its infrared front, and to its
     /// `--gdb` for its registers. What the app
-    /// sends goes to `sink` from a thread of its own, and the amplifier's enable to `amp`.
-    pub fn attach(cosim: &str, registers: SocketAddr, sink: Sink, amp: AmpSink) -> io::Result<Ir> {
+    /// sends goes to `sink` from a thread of its own, and what the C5 turns on and off to `turned`.
+    pub fn attach(cosim: &str, registers: SocketAddr, sink: Sink, turned: SwitchSink) -> io::Result<Ir> {
         let mut client = Client::connect(cosim, Duration::from_secs(10))?;
         client.send(&register(
             "kodedot-ir",
-            &[Claim::Gpio { drive: 1 << PIN_RX, watch: 1 << PIN_AMP, edge: 1 << PIN_TX, pwm: 0 }],
+            &[Claim::Gpio { drive: 1 << PIN_RX, watch: 1 << PIN_AMP | 1 << PIN_HEADER, edge: 1 << PIN_TX, pwm: 0 }],
         ))?;
         loop {
             match client.next_message()? {
@@ -112,7 +124,7 @@ impl Ir {
         client.send(&gpio_drive(0, PIN_RX, true))?;
         let front = Arc::new(Mutex::new(Front::default()));
         let ir = Ir(front.clone());
-        let mut registers = Registers::connect(registers).ok();
+        let registers = Chip::connect(registers).ok();
         // Once a read fails they are left alone, and the connection kept: it is
         // what shuts everybody else out of them.
         let mut answers = true;
@@ -120,7 +132,7 @@ impl Ir {
             while let Ok(Some(m)) = client.next_message() {
                 let starts = |f: &Mutex<Front>| f.lock().unwrap_or_else(PoisonError::into_inner).starts(m.sim_time_ns);
                 if matches!(m.payload, Payload::GpioEdges { pin: PIN_TX, .. }) && starts(&front) {
-                    match registers.as_mut().filter(|_| answers).map(|r| r.read(CARRIER)) {
+                    match registers.as_ref().filter(|_| answers).map(|r| r.read(CARRIER)) {
                         Some(Ok(said)) => {
                             front.lock().unwrap_or_else(PoisonError::into_inner).carrier(carrier_hz(said));
                         }
@@ -129,8 +141,12 @@ impl Ir {
                     }
                 }
                 match &m.payload {
-                    Payload::Level { pin: PIN_AMP, level } => amp(*level),
-                    Payload::ChipReset { .. } => amp(false),
+                    Payload::Level { pin: PIN_AMP, level } => turned(Switch::Amp(*level)),
+                    Payload::Level { pin: PIN_HEADER, level } => turned(Switch::Header(*level)),
+                    Payload::ChipReset { .. } => {
+                        turned(Switch::Amp(false));
+                        turned(Switch::Header(true));
+                    }
                     _ => {}
                 }
                 let mut front = front.lock().unwrap_or_else(PoisonError::into_inner);

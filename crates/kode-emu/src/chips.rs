@@ -17,7 +17,7 @@ use kodedot_chips::{Battery, Event, Motion, Move, Power};
 
 use crate::parts::Sensed;
 
-use crate::debugger::Debugger;
+use crate::p4::P4;
 use crate::panel::Shown;
 use crate::reads::Link;
 
@@ -49,6 +49,8 @@ pub enum Out {
     Pwm { pin: u8, at_ns: u64, period_ns: u64, high_ns: u64 },
     /// J3 has its 5 V, or no longer has them.
     FiveVolts(bool),
+    /// …and its 3.3 V, which the C5 turns off.
+    HeaderSupply(bool),
     /// The app read or wrote with one of the antennas: for [`kodedot_board::near::Held::heard`].
     Near(kodedot_board::Out),
     /// The emulated time went on to this many ns, said every [`CLOCK_NS`]
@@ -92,8 +94,8 @@ struct Shared {
     /// The emulated time of the last message, readable without the board's lock.
     now_ns: AtomicU64,
     sink: Mutex<Sink>,
-    /// Who has the P4 in hand, over its GDB.
-    debugger: OnceLock<Debugger>,
+    /// Who does what the board needs of the P4.
+    p4: OnceLock<P4>,
 }
 
 impl Shared {
@@ -164,7 +166,7 @@ impl Chips {
             sender: client.sender(),
             now_ns: AtomicU64::new(0),
             sink: Mutex::new(sink),
-            debugger: OnceLock::new(),
+            p4: OnceLock::new(),
         });
         shared.flush(&mut shared.dot())?;
         Ok(Chips { shared, client })
@@ -183,7 +185,7 @@ impl Chips {
         while let Some(m) = self.client.next_message()? {
             let now = m.sim_time_ns;
             self.shared.now_ns.store(now, Ordering::SeqCst);
-            if let Some(p4) = self.shared.debugger.get() {
+            if let Some(p4) = self.shared.p4.get() {
                 match &m.payload {
                     Payload::ChipReset { .. } => {
                         started = false;
@@ -200,7 +202,7 @@ impl Chips {
             let mut dot = self.shared.dot();
             dot.handle(m);
             self.shared.flush(&mut dot)?;
-            if let Some(p4) = self.shared.debugger.get().filter(|_| dot.asks_wires()) {
+            if let Some(p4) = self.shared.p4.get().filter(|_| dot.asks_wires()) {
                 p4.sounds();
             }
             // Going back is a reset: the time counts from 0 again.
@@ -262,8 +264,8 @@ impl Handle {
     }
 
     /// From now on @p4 does what the board needs of the P4.
-    pub fn set_debugger(&self, p4: Debugger) {
-        let _ = self.shared.debugger.set(p4);
+    pub fn set_p4(&self, p4: P4) {
+        let _ = self.shared.p4.set(p4);
     }
 
     /// Whether the app that runs can be given them.
@@ -294,6 +296,11 @@ impl Handle {
     /// The speaker's amplifier, which the C5 turns on and off.
     pub fn set_amp(&self, on: bool) {
         self.shared.dot().set_amp(on);
+    }
+
+    /// J3's 3.3 V, for kode-emu's own sensors on it.
+    pub fn set_header_supply(&self, on: bool) -> io::Result<()> {
+        self.shared.with(|d| d.set_header_supply(on))
     }
 
     /// What the motion sensors measure.

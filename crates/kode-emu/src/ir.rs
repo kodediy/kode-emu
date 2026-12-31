@@ -20,6 +20,9 @@ use cosim::{gpio_drive, pulse_drive, register, Claim, Client, Payload};
 pub const PIN_TX: u8 = 24;
 /// The C5's IO the receiver is on.
 pub const PIN_RX: u8 = 23;
+/// The C5's IO that turns the speaker's amplifier on. Its pull-down keeps it
+/// off until the C5's firmware raises it, as it starts.
+pub const PIN_AMP: u8 = 4;
 
 /// A level held longer than this is not the carrier's: a mark has ended.
 const CARRIER_GAP_NS: u64 = 100_000;
@@ -185,6 +188,8 @@ pub fn describe(symbols: &[Symbol]) -> String {
 
 /// A frame the app sent.
 pub type Sink = Arc<dyn Fn(Vec<Symbol>) + Send + Sync>;
+/// The amplifier's enable, each time it changes.
+pub type AmpSink = Box<dyn Fn(bool) + Send>;
 
 /// What kode-emu keeps to play a remote's frames into the receiver.
 #[derive(Clone)]
@@ -196,11 +201,12 @@ impl Ir {
     /// Connect to the C5's `--cosim-tcp` as its infrared front: IO24's edges
     /// in runs, and IO23 driven, high (no light) until a remote is played.
     /// The frames the app sends go to `sink` from a thread of their own.
-    pub fn attach(cosim: &str, sink: Sink) -> io::Result<Ir> {
+    /// The amplifier's enable, which is the C5's too, goes to `amp`.
+    pub fn attach(cosim: &str, sink: Sink, amp: AmpSink) -> io::Result<Ir> {
         let mut client = Client::connect(cosim, Duration::from_secs(10))?;
         client.send(&register(
             "kodedot-ir",
-            &[Claim::Gpio { drive: 1 << PIN_RX, watch: 0, edge: 1 << PIN_TX, pwm: 0 }],
+            &[Claim::Gpio { drive: 1 << PIN_RX, watch: 1 << PIN_AMP, edge: 1 << PIN_TX, pwm: 0 }],
         ))?;
         loop {
             match client.next_message()? {
@@ -227,6 +233,11 @@ impl Ir {
                     for frame in rx.edges(m.sim_time_ns, *first_level, widths_ns) {
                         sink(frame);
                     }
+                }
+                match &m.payload {
+                    Payload::Level { pin: PIN_AMP, level } => amp(*level),
+                    Payload::ChipReset { .. } => amp(false),
+                    _ => {}
                 }
                 if let Some(frame) = rx.tick(m.sim_time_ns) {
                     sink(frame);

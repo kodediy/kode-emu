@@ -39,6 +39,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
+use kodedot_board::audio::Levels;
 use kodedot_chips::{Battery, Event, Motion};
 
 use crate::chips::Out;
@@ -278,6 +279,13 @@ fn j3_json(parts: &[crate::parts::Plugged]) -> Value {
     Value::Array(parts.iter().map(crate::parts::Plugged::json).collect())
 }
 
+/// @more's own, in @to too.
+pub fn all_of(to: &mut Value, more: Value) {
+    if let (Value::Object(to), Value::Object(more)) = (to, more) {
+        to.extend(more);
+    }
+}
+
 /// The battery as the pages hear it.
 fn battery_json(b: &Battery) -> Value {
     json!({"percent": b.percent, "usb": b.usb, "temp_c": b.temp_c})
@@ -378,6 +386,54 @@ fn of_1000(v: u16) -> f64 {
     v as f64 / 1000.0
 }
 
+/// The Kode Dot's speaker and microphone, in figures.
+#[derive(Default)]
+struct Loud {
+    now: Levels,
+    /// The most power that the speaker took since the Kode Dot was turned on.
+    most_mw: f64,
+    /// What the journal was told last.
+    told: Levels,
+}
+
+impl Loud {
+    /// The journal is told of what changes by this much, not of each word.
+    const CHANGE_DB: f64 = 3.0;
+
+    /// They are so from now on; and what to tell the journal, if it is news.
+    fn now(&mut self, now: Levels, ms: u64) -> Option<Value> {
+        self.most_mw = self.most_mw.max(now.speaker_mw);
+        self.now = now;
+        let near = |a: Option<f64>, b: Option<f64>| match (a, b) {
+            (Some(a), Some(b)) => (a - b).abs() < Loud::CHANGE_DB,
+            (a, b) => a.is_none() && b.is_none(),
+        };
+        let t = self.told;
+        if near(t.speaker_db, now.speaker_db)
+            && t.amp_off == now.amp_off
+            && t.listens == now.listens
+            && near(t.mic_db, now.mic_db)
+        {
+            return None;
+        }
+        self.told = now;
+        Some(json!({"is": "sound", "ms": ms, "speaker": self.speaker(), "microphone": self.microphone()}))
+    }
+
+    fn speaker(&self) -> Value {
+        json!({"on": self.now.speaker_db.is_some(), "amplifier": !self.now.amp_off, "level_dB": self.now.speaker_db.map(tenths),
+               "mW": tenths(self.now.speaker_mw), "most_mW": tenths(self.most_mw)})
+    }
+
+    fn microphone(&self) -> Value {
+        json!({"on": self.now.listens, "level_dB": self.now.mic_db.map(tenths)})
+    }
+}
+
+fn tenths(v: f64) -> f64 {
+    (v * 10.0).round() / 10.0
+}
+
 struct State {
     state: String,
     detail: String,
@@ -387,6 +443,8 @@ struct State {
     /// How the LED is, in figures, and has been.
     light: Light,
     shake: Shake,
+    /// …and its speaker and its microphone.
+    loud: Loud,
     /// What a data sheet warns of in how the app uses its chip.
     odd: Vec<String>,
     /// The Mac's microphone (MIC_START's rate and channels), while a page
@@ -536,6 +594,14 @@ impl State {
         self.panel = Some(vec![0; 2]);
         self.broadcast(self.screen());
         self.broadcast(Msg::Bin(proto::encode(proto::PANEL, &[0; 2]).into()));
+    }
+
+    /// The Kode Dot's LED, battery, vibration motor, speaker and microphone, in figures.
+    fn dot_figures(&self) -> Value {
+        json!({
+            "led": self.light.figures(), "battery": self.battery_figures(), "haptic": self.shake.figures(),
+            "speaker": self.loud.speaker(), "microphone": self.loud.microphone(),
+        })
     }
 
     fn battery_figures(&self) -> Value {
@@ -799,6 +865,7 @@ impl Bridge {
                 led: None,
                 light: Light::default(),
                 shake: Shake::default(),
+                loud: Loud::default(),
                 odd: vec![],
                 mic: None,
                 mic_rate: 48000,
@@ -860,19 +927,14 @@ impl Bridge {
         self.sim_time_ns().unwrap_or(0) / 1_000_000
     }
 
-    /// The Kode Dot's LED, in figures.
-    pub fn led(&self) -> Value {
-        self.lock().light.figures()
-    }
-
     /// How the battery is; with the Kode Dot on, how its current goes too.
     pub fn battery(&self) -> Value {
         self.lock().battery_figures()
     }
 
-    /// The Kode Dot's vibration motor, in figures.
-    pub fn haptic(&self) -> Value {
-        self.lock().shake.figures()
+    /// What the Kode Dot itself has, in figures: see [`State::dot_figures`].
+    pub fn dot_figures(&self) -> Value {
+        self.lock().dot_figures()
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
@@ -981,6 +1043,7 @@ impl Bridge {
             st.led = None;
             st.light = Light::default();
             st.shake = Shake::default();
+            st.loud = Loud::default();
             st.odd.clear();
             st.mic = None;
             st.powering_off = false;
@@ -1448,6 +1511,12 @@ impl Bridge {
                     Out::Chip(Event::PowerOff) => (proto::POWER_OFF, vec![]),
                     Out::Chip(_) => continue,
                     Out::Sound(p) => (proto::PCM_OUT, p),
+                    Out::Levels(l) => {
+                        let ms = me.sim_ms();
+                        let news = me.lock().loud.now(l, ms);
+                        news.into_iter().for_each(|w| me.cfg.journal.put(w));
+                        continue;
+                    }
                     Out::MicRate(rate) => {
                         me.mic_rate(rate);
                         continue;
@@ -1952,13 +2021,15 @@ impl Bridge {
             }
         }
         let tail = st.recent.len().saturating_sub(30);
-        json!({
+        let mut how = json!({
             "version": env!("CARGO_PKG_VERSION"),
             "dot": st.state, "app": st.app, "sim_ms": sim_ms,
             "project": self.cfg.about.as_ref().map(|about| about["title"].clone()),
-            "led": st.light.figures(), "battery": st.battery_figures(), "haptic": st.shake.figures(), "parts": parts, "table": table, "wrong": wrong,
+            "parts": parts, "table": table, "wrong": wrong,
             "console": st.recent.iter().skip(tail).collect::<Vec<_>>(),
-        })
+        });
+        all_of(&mut how, st.dot_figures());
+        how
     }
 
     /// A page's answer to the look @id. False: nobody waits for it any more.
@@ -2799,6 +2870,24 @@ mod tests {
             (how["buzzes"].as_u64(), how["most_V"].as_f64(), how["on"].as_bool()),
             (Some(3), Some(2.0), Some(true))
         );
+    }
+
+    #[test]
+    fn the_sound_is_told_as_it_changes_and_its_most_is_kept() {
+        let mut loud = Loud::default();
+        let at =
+            |db: f64| Levels { speaker_db: Some(db), speaker_mw: 352.0 * 10f64.powf(db / 10.0), ..Default::default() };
+        let said = loud.now(at(-10.0), 100).unwrap();
+        assert_eq!((said["speaker"]["level_dB"].as_f64(), said["speaker"]["mW"].as_f64()), (Some(-10.0), Some(35.2)));
+        assert_eq!(loud.now(at(-12.0), 200), None, "near what it was");
+        assert!(loud.now(Levels::default(), 300).is_some(), "silent");
+        let how = loud.speaker();
+        assert_eq!(
+            (how["on"].as_bool(), how["mW"].as_f64(), how["most_mW"].as_f64()),
+            (Some(false), Some(0.0), Some(35.2))
+        );
+        assert!(loud.now(Levels { listens: true, ..Default::default() }, 400).is_some());
+        assert_eq!(loud.microphone(), json!({"on": true, "level_dB": null}));
     }
 
     #[test]

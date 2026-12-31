@@ -597,6 +597,13 @@ What is checked. The test ends at the first check that fails:
   how many times it was driven. `{"expect": {"dot": "haptic", "buzzes":
   {"above": 0}}}` says that the app has made it vibrate. The motor is
   rated for 1.8 V, 1.9 at most, and gives 1 g there.
+- `"dot": "speaker"`: whether it is `on`, that is, sounds; whether its
+  `amplifier` is on; `level_dB`, under
+  the loudest tone there is; `mW`, the power it takes, and `most_mW`, the most it took
+  in a tenth of a second since the Kode Dot was turned on. So
+  `{"expect": {"dot": "speaker", "on": true}, "timeout_s": 2}` says that it beeps.
+- `"dot": "microphone"`: whether it is `on`, that is, the codec listens, and
+  the `level_dB` that the app reads.
 
 A measure is `{"above": a, "below": b}`, either or both. Pictures:
 
@@ -680,6 +687,7 @@ Four more are figures, and are only given when they are asked for:
 | `led` | how the Kode Dot's LED is from `ms` on, each time it settles: `red_mA`, `green_mA` and `blue_mA` |
 | `battery` | each time its percentage changes by itself: the same as `"dot": "battery"` of a test |
 | `haptic` | each time the vibration motor stops being driven: `lasted_ms`, `most_V` and `most_g` |
+| `sound` | how the Kode Dot's `speaker` and `microphone` are, each time one goes on or off or changes by 3 dB |
 | `pictures` | each second, `per_second`, the longest one was waited for (`worst_ms`) and the most the window worked in one (`ours_ms`) |
 
 ```sh

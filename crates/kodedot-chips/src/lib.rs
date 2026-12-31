@@ -70,9 +70,6 @@ pub enum Event {
     PowerCycle,
     /// The battery's percentage has changed by itself.
     Battery(Battery),
-    /// The codec's DAC volume and mute as a gain, 256 = 0 dB, 0 = muted,
-    /// whenever it changes.
-    Gain(i32),
 }
 
 /// The battery the charger and the gauge share, as a person sets it. The

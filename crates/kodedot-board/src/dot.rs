@@ -14,7 +14,7 @@
 use cosim::{en_drive, gpio_drive, i2c_reply, i2s_in, register, Claim, Message, Payload};
 use kodedot_chips::{Battery, Board, Event, Motion, Move, Power, BTN_BOT, BTN_LEFT, PIN_BUTTON_TOP, PIN_IOEXP_INT};
 
-use crate::audio::Codec;
+use crate::audio::{Codec, Levels};
 use crate::nfc::{self, St25r3916, Tag};
 use crate::panel::{Panel, Shown};
 use crate::rfid::{self, Rfid};
@@ -46,6 +46,8 @@ pub enum Out {
     Chip(Event),
     /// The speaker: a PCM_OUT payload (rate u32, one channel, i16 samples).
     Sound(Vec<u8>),
+    /// How loud the speaker and the microphone are, each time it changes.
+    Levels(Levels),
     /// The microphone's rate, once the firmware started the receiver at it.
     MicRate(u32),
     /// What the panel shows: a band of the picture, or its state.
@@ -65,9 +67,6 @@ pub enum Out {
 pub struct Dot {
     board: Board,
     now_ns: u64,
-    /// The codec's DAC volume as last raised, 256 = 0 dB; 0 (silent) until
-    /// the firmware sets it.
-    gain: i32,
     codec: Codec,
     panel: Panel,
     rfid: Rfid,
@@ -95,7 +94,6 @@ impl Dot {
         Dot {
             board: Board::new(),
             now_ns: 0,
-            gain: 0,
             codec: Codec::new(),
             panel: Panel::default(),
             rfid: Rfid::default(),
@@ -192,7 +190,6 @@ impl Dot {
         for e in self.board.take_events() {
             match e {
                 Event::Pin { pin, level } => self.sends.push(gpio_drive(self.now_ns, pin, level)),
-                Event::Gain(q8) => self.gain = q8,
                 e => self.seen.push(Out::Chip(e)),
             }
         }
@@ -269,12 +266,15 @@ impl Dot {
                 self.seen.push(Out::Pwm { pin, at_ns: now, period_ns, high_ns });
             }
             Payload::I2sFormat(f) => {
-                if let Some(rate) = self.codec.format(f, now) {
+                if let Some(rate) = self.codec.format(&mut self.board.es8311, f, now) {
                     self.seen.push(Out::MicRate(rate));
                 }
             }
             Payload::I2sOut(pcm) => {
-                for p in self.codec.played(&pcm, self.gain, now) {
+                if pcm.iter().any(|&b| b != 0) {
+                    self.odd_sound(true);
+                }
+                for p in self.codec.played(&mut self.board.es8311, &pcm, now) {
                     self.seen.push(Out::Sound(p));
                 }
             }
@@ -283,11 +283,26 @@ impl Dot {
         self.flush();
         // Every message moves emulated time on: the receiver is kept fed,
         // and so is the 125 kHz envelope.
-        if let Some(pcm) = self.codec.supply(now) {
+        if let Some(pcm) = self.codec.supply(&mut self.board.es8311, now) {
             self.sends.push(i2s_in(&pcm));
+            self.odd_sound(false);
         }
+        self.seen.extend(self.codec.take_looped().into_iter().map(Out::Sound));
+        self.seen.extend(self.codec.levels(&self.board.es8311, now).map(Out::Levels));
         let envelope = self.rfid.tick(now);
         self.sends.extend(envelope);
+    }
+
+    /// Sound goes through the codec, out or in: what is odd in how it is set.
+    fn odd_sound(&mut self, out: bool) {
+        if let Some(what) = self.board.es8311.odd(self.now_ns / 1000, out) {
+            self.seen.push(Out::Chip(Event::Odd { chip: "ES8311", what }));
+        }
+    }
+
+    /// The speaker's amplifier, which the C5 turns on and off.
+    pub fn set_amp(&mut self, on: bool) {
+        self.codec.set_amp(on, self.now_ns);
     }
 
     // ---- From outside the bus: the page's buttons, finger, battery, motion ----

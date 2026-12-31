@@ -277,15 +277,16 @@ const OF_BODY: [&str; 7] = ["x_mm", "y_mm", "z_mm", "moved_mm", "tilt_deg", "des
 const OF_SERVO: [&str; 5] = ["angle_deg", "sent_deg", "off_deg", "torque_mNm", "overcome_ms"];
 const OF_MOTOR: [&str; 4] = ["rpm", "current_mA", "torque_mNm", "stalled_ms"];
 
-/// …and of the Kode Dot's LED: see [`Bridge::led`].
-const OF_LED: [&str; 5] = ["on", "red_mA", "green_mA", "blue_mA", "most_mA"];
-/// …and of its motor: see [`Bridge::haptic`].
-const OF_HAPTIC: [&str; 7] = ["on", "V", "mA", "vibration_g", "most_V", "most_g", "buzzes"];
-
-/// …and of its battery: see [`Bridge::battery`].
-const OF_BATTERY: [&str; 7] = ["percent", "usb", "temp_c", "mV", "mA", "charging", "five_volts"];
+/// …and of what the Kode Dot itself has: see [`Bridge::dot_figures`].
+const OF_DOT: [(&str, &[&str]); 5] = [
+    ("led", &["on", "red_mA", "green_mA", "blue_mA", "most_mA"]),
+    ("battery", &["percent", "usb", "temp_c", "mV", "mA", "charging", "five_volts"]),
+    ("haptic", &["on", "V", "mA", "vibration_g", "most_V", "most_g", "buzzes"]),
+    ("speaker", &["on", "amplifier", "level_dB", "mW", "most_mW"]),
+    ("microphone", &["on", "level_dB"]),
+];
 /// What is so or not, and no measure.
-const YES_OR_NO: [&str; 4] = ["on", "usb", "charging", "five_volts"];
+const YES_OR_NO: [&str; 6] = ["touches", "on", "amplifier", "usb", "charging", "five_volts"];
 
 const OF_PAIR: [&str; 2] = ["mm", "closest_mm"];
 /// Between the two names of a pair, in one.
@@ -314,10 +315,10 @@ impl Expect {
                     .into(),
             );
         };
-        if kind == Thing::Dot && !["led", "battery", "haptic"].contains(&name) {
-            return Err(format!(
-                "of the \"dot\" itself, \"led\", \"battery\" and \"haptic\" can be asked for, not {name:?}"
-            ));
+        let of_dot = OF_DOT.iter().find(|(n, _)| *n == name).map(|(_, has)| *has);
+        if kind == Thing::Dot && of_dot.is_none() {
+            let names = OF_DOT.map(|(n, _)| n).join(", ");
+            return Err(format!("the \"dot\" itself has {names} to ask for, not {name:?}"));
         }
         let mut wants = vec![];
         for (k, v) in o.iter().filter(|(k, _)| *k != key) {
@@ -326,9 +327,7 @@ impl Expect {
                 Thing::Servo => &OF_SERVO,
                 Thing::Motor => &OF_MOTOR,
                 Thing::Part => &[],
-                Thing::Dot if name == "battery" => &OF_BATTERY,
-                Thing::Dot if name == "haptic" => &OF_HAPTIC,
-                Thing::Dot => &OF_LED,
+                Thing::Dot => of_dot.unwrap_or_default(),
                 Thing::Pair => &OF_PAIR,
             };
             if !known.is_empty() && !known.contains(&k.as_str()) {
@@ -345,7 +344,7 @@ impl Expect {
                 Value::Object(_) | Value::Array(_) | Value::Null => {
                     return Err(format!("{k:?} is a value, or {{\"above\": .., \"below\": ..}} with numbers ({v})"))
                 }
-                v if kind != Thing::Part && k != "touches" && !YES_OR_NO.contains(&k.as_str()) => {
+                v if kind != Thing::Part && !YES_OR_NO.contains(&k.as_str()) => {
                     return Err(format!("{k:?} is a measure: {{\"above\": .., \"below\": ..}}, not {v}"))
                 }
                 v => Want::Is(text(v)),
@@ -1084,9 +1083,7 @@ impl Run {
                 });
                 json!({"parts": parts.collect::<serde_json::Map<_, _>>()})
             }
-            (Thing::Dot, _) => {
-                json!({"dot": {"led": self.bridge.led(), "battery": self.bridge.battery(), "haptic": self.bridge.haptic()}})
-            }
+            (Thing::Dot, _) => json!({"dot": self.bridge.dot_figures()}),
             (_, Some(t)) => json!({"table": t.state(false).await}),
             (_, None) => {
                 return Err("there is nothing on the table: the project has no scene, or it does not load".into())
@@ -1327,7 +1324,7 @@ async fn review_in(
         Some(t) => t.state(false).await,
         None => Value::Null,
     };
-    let (led, battery, haptic) = (bridge.led(), bridge.battery(), bridge.haptic());
+    let dot = bridge.dot_figures();
     bridge.close().await;
 
     let said: Vec<(f64, String)> = r.lines.lock().unwrap().clone();
@@ -1351,12 +1348,10 @@ async fn review_in(
         "ok": ok,
         "checks": r.checks,
         "screenshots": r.shots,
-        "led": led,
-        "battery": battery,
-        "haptic": haptic,
-        "log": "console.log",
-        "duration_s": (t0.elapsed().as_secs_f64() * 10.0).round() / 10.0,
     });
+    crate::bridge::all_of(&mut verdict, dot);
+    verdict["log"] = json!("console.log");
+    verdict["duration_s"] = json!((t0.elapsed().as_secs_f64() * 10.0).round() / 10.0);
     if !table.is_null() {
         verdict["table"] = table;
     }
@@ -1653,6 +1648,9 @@ mod tests {
         assert_eq!(met(json!({"dot": "led", "on": true, "green_mA": {"above": 4.9, "below": 5.1}})), Ok(true));
         assert_eq!(met(json!({"dot": "led", "most_mA": {"below": 10}})), Ok(false));
         assert!(read(json!({"dot": "screen", "on": true})).is_err());
+        assert!(read(json!({"dot": "speaker", "on": true, "most_mW": {"below": 100}})).is_ok());
+        assert!(read(json!({"dot": "speaker", "amplifier": false})).is_ok());
+        assert!(read(json!({"dot": "microphone", "most_mA": {"below": 100}})).is_err());
         assert!(read(json!({"dot": "led", "volts": {"below": 3}})).is_err());
         assert!(read(json!({"dot": "haptic", "most_V": {"below": 1.9}, "buzzes": {"above": 0}})).is_ok());
         assert!(read(json!({"dot": "haptic", "red_mA": {"below": 3}})).is_err());

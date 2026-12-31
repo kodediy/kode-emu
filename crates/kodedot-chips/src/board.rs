@@ -30,8 +30,6 @@ pub struct Board {
     pub qmc5883p: Qmc5883p,
     /// Each chip's register pointer, for a read that continues.
     pointer: [u8; 128],
-    /// The codec's gain as last raised.
-    gain: i32,
     /// Up to when the power has been worked out.
     powered_us: u64,
     /// The time that went by before the P4's last reset.
@@ -59,7 +57,6 @@ impl Board {
             qmi8658a: Qmi8658a::default(),
             qmc5883p: Qmc5883p::default(),
             pointer: [0; 128],
-            gain: 0,
             powered_us: 0,
             before_us: 0,
         };
@@ -89,7 +86,6 @@ impl Board {
         }
         self.ctx = ctx;
         self.pointer = [0; 128];
-        self.gain = self.es8311.out_gain_q8();
     }
 
     /// The addresses the board answers.
@@ -124,11 +120,6 @@ impl Board {
         self.ctx = ctx;
         self.imu_line();
         self.screen_wires();
-        let gain = self.es8311.out_gain_q8();
-        if gain != self.gain {
-            self.gain = gain;
-            self.ctx.events.push(Event::Gain(gain));
-        }
         out.map(|(next, v)| {
             self.pointer[addr as usize & 0x7F] = next;
             v
@@ -216,7 +207,6 @@ impl Board {
         }
         ctx.events.push(Event::Led { ua: [0; 3], most_ua: 0 });
         self.ctx = ctx;
-        self.gain = self.es8311.out_gain_q8();
     }
 
     /// Whether J3 has its 5 V: from the USB cable, or raised from the cell.

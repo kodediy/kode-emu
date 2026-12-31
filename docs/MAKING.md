@@ -382,6 +382,11 @@ MuJoCo's own format, in metres, kilograms and radians, z up.
   library knows it. The stand-in sensors are drawn from a mesh of the project's
   called as the part, `line-sensor.stl`.
   A wire between two parts is not drawn yet.
+  A project's first opening looks for their ways, some seconds, and the table
+  waits up to 6 s for them; they are kept on this computer, so that the next
+  ones find them there until a piece or a wire changes. In `look`, `tightest_mm`
+  is the radius of each part's tightest bend: under 4 is little room for a
+  cable, often two connectors that face each other too near.
 - A print that closes a part in needs an opening for its wires. With none,
   kode-emu says so and draws no wire, rather than one through the wall.
   Wires that share an opening go beside or over each other: when they do not

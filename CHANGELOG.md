@@ -95,6 +95,9 @@ change how kode-emu is used, and says so here.
 - **The project's wires on the 3D table**, laid by themselves from its
   `circuit.json`: a part's go side by side, round the pieces and each other, and
   follow what moves. When there is no way or no room for them, the window says so.
+  They bend like a cable, open out little by little and end in the black housings
+  of real jumper wires, with their window and their pin. The table shows with its
+  wires in place, and the ways found are kept for the next time.
 - **A log of what happens** (`kode-emu log`, the tool `log`, `GET /api/log`):
   what touches what and how fast, how near things came, what starts and stops,
   where all is ten times a second, the console, a test's steps, and the pictures

@@ -1,7 +1,7 @@
 // ui/route.js in node: where the wires go. node --test tests/test_route.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { crossings, even, hang, inside, long, route, strands } from "../ui/route.js";
+import { crossings, even, hang, inside, knots, long, route, strands } from "../ui/route.js";
 
 /** A box's six sides, or those not in @open, as a mesh. */
 function box([x0, y0, z0], [x1, y1, z1], open = []) {
@@ -14,7 +14,7 @@ const ribbon = (a, outA, b, outB, more) => {
   return { a, outA, longA: 0, b, outB, longB: 0, wires, via: [], moves: false, ends: { A: row(a), B: row(b), outA, outB, longA: 0, longB: 0 }, ...more };
 };
 /** The ribbons as they are drawn, from what route gives. */
-const drawn = (ribbons, { paths, rolls }) => ribbons.map((r, i) => { const p = paths[i], each = long(p) / (p.length - 1); return { ends: r.ends, each, s: strands(p, r.ends, each, rolls[i]) }; });
+const drawn = (ribbons, { paths, rolls }) => ribbons.map((r, i) => { const p = paths[i], each = long(p) / (p.length - 1); return { ends: r.ends, each, s: strands(p, r.ends, rolls[i], [], 60) }; });
 /** A wall across the way, 6 mm thick, with an opening of @w by @h in the middle, 20 mm up. */
 const wall = (w, h) => [box([-3, -70, 0], [3, -w / 2, 90]), box([-3, w / 2, 0], [3, 70, 90]), box([-3, -w / 2, 0], [3, w / 2, 20]), box([-3, -w / 2, 20 + h], [3, w / 2, 90])];
 /** Four ribbons from one side of it to the other, each to the other end of the row: they have to cross. */
@@ -27,7 +27,7 @@ test("a wire goes round a piece, and never through it, not even inside it", () =
   const { paths: [p] } = run([ribbon([-40, 0, 20], [1, 0, 0], [40, 0, 20], [-1, 0, 0])], [box([-8, -30, 0], [8, 30, 60])]);
   assert.ok(!p.some((q) => isIn(q, [-8, -30, 0], [8, 30, 60])), "it is outside");
   assert.ok(long(p) > 95 && long(p) < 160, `round it, and no further: ${long(p)}`);
-  assert.deepEqual([p[0], p.at(-1)].map((q) => q.map(Math.round)), [[-40, 0, 20], [40, 0, 20]]);
+  assert.deepEqual([p[0], p.at(-1)].map((q) => q.map((v) => Math.round(v) + 0)), [[-40, 0, 20], [40, 0, 20]]);
 });
 
 test("out of a shell by the only side it has open", () => {
@@ -94,4 +94,51 @@ test("wires that go through each other are counted, a place each", () => {
   assert.deepEqual(crossings([]), {});   // asked before any is laid; first, while there is nothing kept
   assert.deepEqual(crossings([line((t) => [t, 0, 0]), line((t) => [0, t, 0])]), { "0 1": 1 });
   assert.deepEqual(crossings([line((t) => [t, 0, 0]), line((t) => [0, t, 1.3])]), {});
+});
+
+/** The tightest that @p bends, over 4 mm of it: its radius. */
+function tightest(p) {
+  const q = even(p, Math.max(6, Math.round(long(p) / 2)));
+  let least = Infinity;
+  for (let i = 1; i < q.length - 1; i++) {
+    const u = q[i].map((v, k) => v - q[i - 1][k]), w = q[i + 1].map((v, k) => v - q[i][k]), a = Math.hypot(...u), b = Math.hypot(...w);
+    least = Math.min(least, (a + b) / 2 / (Math.acos(Math.min(1, u.reduce((s, v, k) => s + v * w[k], 0) / a / b)) || 1e-9));
+  }
+  return least;
+}
+
+test("a wire has no corners, not even round a piece", () => {
+  const { paths: [p] } = run([ribbon([-50, 0, 20], [1, 0, 0], [50, 0, 20], [-1, 0, 0])], [box([-8, -30, 0], [8, 30, 60])]);
+  assert.ok(tightest(p) > 8, `${tightest(p)}`);
+});
+
+test("to pins far from each other, or a row of them, each wire bends little and none goes through another", () => {
+  const up = { longA: 0, longB: 14 };
+  const to = { far: [[60, -14, 10], [66, 12, 10], [90, 4, 10]], row: [0, 1, 2, 4].map((i) => [60, -5 + i * 2.54, 10]) };
+  for (const [name, B] of Object.entries(to)) {
+    const mid = B.reduce((m, q) => m.map((v, k) => v + q[k] / B.length), [0, 0, 0]);
+    const r = ribbon([-50, 0, 12], [1, 0, 0], mid, [0, 0, 1], { ...up, wires: B.length });
+    r.ends = { ...r.ends, B, ...up };
+    const [{ s }] = drawn([r], run([r], []));
+    assert.equal(knots(s.lines), 0, name);
+    for (const l of s.lines) assert.ok(tightest(l) > 4, `${name}: ${tightest(l)}`);
+    s.lines.forEach((l, i) => assert.ok(least(l, B[i]) < 0.1, `${name}: each to its own pin`));
+  }
+});
+
+test("it leaves straight out of what it comes from, and is a ribbon until it is about to go in", () => {
+  // The other end is behind it, and a wall beside it: nothing of that bends it before it is out.
+  const B = [0, 1, 2, 4].map((i) => [-40, 30 + i * 2.54, 10]), mid = [-40, 34.445, 10];
+  const r = ribbon([20, 0, 12], [1, 0, 0], mid, [0, 0, 1], { longB: 14, wires: 4 });
+  r.ends = { ...r.ends, B, longB: 14 };
+  const to = run([r], [box([-10, 6, 0], [19, 12, 40])]), [{ s }] = drawn([r], to);
+  for (const [i, l] of s.lines.entries()) {
+    const d = l[1].map((v, k) => v - l[0][k]);
+    assert.ok(d[0] / Math.hypot(...d) > 0.99, `wire ${i} sets off along ${d}`);
+  }
+  const p = to.paths[0], all = long(p), each = all / (p.length - 1);
+  for (let i = Math.ceil(12 / each); i < p.length - Math.ceil(35 / each); i++) for (let j = 1; j < 4; j++) {
+    const gap = Math.min(...s.lines[j].map((q) => Math.hypot(...q.map((v, k) => v - s.lines[j - 1][i][k]))));
+    assert.ok(gap < 1.35, `${gap} mm apart, ${Math.round(all - i * each)} mm from the pins`);
+  }
 });

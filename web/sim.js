@@ -109,7 +109,7 @@ function onFrame(type, buf, off, len) {
   switch (type) {
     case T.FB_RECT: return drawRect(buf, off, len);
     case T.PANEL: return panel(new Uint8Array(buf, off, 2));
-    case T.LED: return led(new Uint8Array(buf, off, 3));
+    case T.LED: { const dv = new DataView(buf, off, 6); return led([0, 2, 4].map((i) => dv.getUint16(i, true))); }
     case T.HAPTIC: { const dv = new DataView(buf, off, 3); return haptic(dv.getUint8(0), dv.getUint16(1, true)); }
     case T.PCM_OUT: return pcmOut(buf, off, len);
     case T.MIC_START: { const dv = new DataView(buf, off, 5); return micStart(dv.getUint32(0, true)); }
@@ -546,6 +546,7 @@ function panel([on, brightness]) {
   $("dim").style.opacity = String(kd.dim);
 }
 
+/** The LED's light: the microamperes through its red, green and blue die, 24 000 at most. */
 function led([r, g, b]) {
   kd.led = [r, g, b];
   kdSay("led", [r, g, b]);
@@ -554,7 +555,7 @@ function led([r, g, b]) {
   const k = 255 / m, c = `rgb(${r * k | 0},${g * k | 0},${b * k | 0})`;
   el.style.background = `radial-gradient(circle, #fff 0%, ${c} 22%, ${c} 45%, transparent 72%)`;
   el.style.boxShadow = `0 0 28px 10px ${c}`;
-  el.style.opacity = String(0.45 + 0.55 * (m / 255));
+  el.style.opacity = String(0.45 + 0.55 * (m / 24000) ** 0.4);
 }
 
 let shakeTimer = 0;

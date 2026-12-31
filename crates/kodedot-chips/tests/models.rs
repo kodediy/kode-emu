@@ -21,9 +21,10 @@ fn fresh<C: Chip + Default>() -> (C, Ctx) {
     (c, ctx)
 }
 
-fn last_led(ctx: &Ctx) -> Option<[u8; 3]> {
+/// The last light told: red, green and blue, in microamperes.
+fn last_led(ctx: &Ctx) -> Option<[u16; 3]> {
     ctx.events.iter().rev().find_map(|e| match e {
-        Event::Led(rgb) => Some(*rgb),
+        Event::Led { ua, .. } => Some(*ua),
         _ => None,
     })
 }
@@ -51,20 +52,185 @@ fn ktd2026_red() {
     w1(&mut c, &mut ctx, 0x07, 0);
     w1(&mut c, &mut ctx, 0x08, 39);
     w1(&mut c, &mut ctx, 0x04, 0x01 << 4);
-    assert_eq!(last_led(&ctx), Some([255, 0, 0]));
+    assert_eq!(last_led(&ctx), Some([5000, 0, 0]));
 }
 
 #[test]
 fn ktd2026_sleep_is_dark() {
     let (mut c, mut ctx) = fresh::<Ktd2026>();
     w1(&mut c, &mut ctx, 0x00, 0x18);
-    w1(&mut c, &mut ctx, 0x06, 9); // green, about 64
+    w1(&mut c, &mut ctx, 0x06, 9);
     w1(&mut c, &mut ctx, 0x04, 0x01);
-    let [r, g, b] = last_led(&ctx).unwrap();
-    assert!(r == 0 && (60..=68).contains(&g) && b == 0);
+    assert_eq!(last_led(&ctx), Some([0, 1250, 0]));
     w1(&mut c, &mut ctx, 0x04, 0x00);
     w1(&mut c, &mut ctx, 0x00, 0x08); // asleep
     assert_eq!(last_led(&ctx), Some([0, 0, 0]));
+}
+
+#[test]
+fn ktd2026_gives_what_is_asked_up_to_24_ma() {
+    let (mut c, mut ctx) = fresh::<Ktd2026>();
+    w1(&mut c, &mut ctx, 0x00, 0x18);
+    w1(&mut c, &mut ctx, 0x04, 0x15);
+    assert_eq!(last_led(&ctx), Some([10_000; 3]), "10 mA, its default");
+    // The data sheet's own examples (0.125, 10, 24 mA), and any code past the last.
+    for (code, ua) in [(0x00, 125), (0x4F, 10_000), (0xBE, 23_875), (0xBF, 24_000), (0xC0, 24_000), (0xFF, 24_000)] {
+        w1(&mut c, &mut ctx, 0x08, code);
+        assert_eq!(last_led(&ctx).unwrap()[0], ua, "code {code:#04x}");
+    }
+    assert!(matches!(ctx.events.last(), Some(Event::Led { most_ua: 24_000, .. })));
+}
+
+#[test]
+fn ktd2026_a_reset_is_not_acknowledged_and_leaves_the_defaults() {
+    let (mut c, mut ctx) = fresh::<Ktd2026>();
+    for (reset, acked, iset) in [(0x07, false, 0x4F), (0x05, false, 0x4F), (0x06, true, 39), (0x04, true, 39)] {
+        w1(&mut c, &mut ctx, 0x00, 0x18);
+        w1(&mut c, &mut ctx, 0x06, 39);
+        assert_eq!(c.write(&mut ctx, 0x00, &[0x18 | reset]), acked, "reset {reset}");
+        assert_eq!(r1(&mut c, &mut ctx, 0x06), iset, "reset {reset}");
+        assert_eq!(r1(&mut c, &mut ctx, 0x00), if acked { 0x18 } else { 0 }, "reset {reset}: its bits clear");
+    }
+    let mut all = [0; 10];
+    assert!(c.write(&mut ctx, 0x00, &[0x18]) && !c.write(&mut ctx, 0x00, &[0x07]) && c.read(&mut ctx, 0, &mut all));
+    assert_eq!(all, [0, 0, 1, 1, 0, 0, 0x4F, 0x4F, 0x4F, 0x4F]);
+}
+
+/// A chip set up as its registers 0 to 8, and its light every 16 ms from then
+/// on: green, blue and red are OUT1, 2 and 3.
+fn flashes(regs: [u8; 9], ms: u64) -> Vec<[u16; 3]> {
+    let (mut c, mut ctx) = fresh::<Ktd2026>();
+    ctx.now_us = 5_000_000;
+    for r in [0, 1, 2, 3, 5, 6, 7, 8, 4] {
+        w1(&mut c, &mut ctx, r, regs[r as usize]);
+    }
+    let mut now = [0; 3];
+    (0..ms / 16)
+        .map(|_| {
+            for _ in 0..16 {
+                ctx.now_us += 1000;
+                c.tick(&mut ctx);
+            }
+            now = last_led(&ctx).unwrap_or(now);
+            now
+        })
+        .collect()
+}
+
+/// When a colour is over half of `of`, in ms: each time it comes and goes.
+fn over_half(light: &[[u16; 3]], die: usize, of: u16) -> Vec<u64> {
+    let up = |v: &[u16; 3]| v[die] > of / 2;
+    let mut was = false;
+    let mut at = vec![];
+    for (i, v) in light.iter().enumerate() {
+        if up(v) != was {
+            was = !was;
+            at.push(i as u64 * 16);
+        }
+    }
+    at
+}
+
+fn near(got: &[u64], want: &[u64]) {
+    assert!(
+        got.len() == want.len() && got.iter().zip(want).all(|(a, b)| a.abs_diff(*b) <= 24),
+        "{got:?}, not {want:?}"
+    );
+}
+
+#[test]
+fn ktd2026_blinks_by_itself() {
+    // Red on timer 1: a period of 1.024 s (code 6), half of it on, no fade; green always on.
+    let light = flashes([0x18, 6, 128, 1, 0b10_00_01, 0, 39, 39, 39], 2100);
+    near(&over_half(&light, 0, 5000), &[0, 512, 1024, 1536, 2048]);
+    assert!(light.iter().all(|v| v[1] == 5000 && v[2] == 0));
+    assert_eq!(light.iter().map(|v| v[0]).max(), Some(5000));
+}
+
+#[test]
+fn ktd2026_fades_as_the_boards_own_breathing_test_has_it() {
+    // Kode's validation of the board: blue on timer 1, 2.048 s, half on, 896 ms up and 896 down.
+    let regs = |linear: u8| [0x18, 0x0E | linear, 0x80, 1, 0b00_10_00, 0x77, 0, 39, 0];
+    for linear in [0, 0x80] {
+        let light = flashes(regs(linear), 2048);
+        let at = |ms: usize| light[ms / 16][2];
+        near(&over_half(&light, 2, 5000), &[448, 1024 + 448]);
+        assert!(at(960) == 5000 && at(1984) == 0);
+        // A quarter of the way up, a straight ramp is at a quarter and an S lower.
+        let quarter = at(224);
+        assert!(if linear == 0 { (700..900).contains(&quarter) } else { (1150..1350).contains(&quarter) }, "{quarter}");
+    }
+    // Reg0[6:5]: twice as slow a ramp gets half way in the time it is on, and 8 times as fast is 112 ms.
+    let slow = flashes([0x38, 0x8E, 0x40, 1, 0b00_10_00, 0x07, 0, 39, 0], 2048);
+    assert!((1300..1500).contains(&slow.iter().map(|v| v[2]).max().unwrap()), "512 ms of 1792, straight");
+    near(&over_half(&flashes([0x78, 0x0E, 0x80, 1, 0b00_10_00, 0x77, 0, 39, 0], 2048), 2, 5000), &[56, 1024 + 56]);
+}
+
+#[test]
+fn ktd2026_the_second_timer_goes_in_the_slot_it_is_given() {
+    // Green on timer 1 (a quarter of 2.048 s), blue on timer 2 (an eighth), and 2 ms ramps.
+    for (slot, on, off) in [(0, 0, 512), (1, 512, 768), (2, 768, 1280), (3, 1280, 1536)] {
+        let light = flashes([0x18 | slot, 14, 64, 32, 0b00_11_10, 0, 39, 39, 39], 2048);
+        near(&over_half(&light, 1, 5000), &[0, 512]);
+        near(&over_half(&light, 2, 5000), &[on, off]);
+    }
+    // What does not fit in the period is cut by the next one.
+    let light = flashes([0x19, 14, 128, 192, 0b00_11_10, 0, 39, 39, 39], 2200);
+    near(&over_half(&light, 2, 5000), &[1024, 2048]);
+}
+
+#[test]
+fn ktd2026_a_one_shot_is_once_and_said() {
+    let (mut c, mut ctx) = fresh::<Ktd2026>();
+    for (r, v) in [(0, 0x18), (1, 127), (2, 26), (4, 0b10), (6, 39)] {
+        w1(&mut c, &mut ctx, r, v);
+    }
+    let mut lit = 0;
+    for _ in 0..40_000 / 16 {
+        ctx.now_us += 16_000;
+        c.tick(&mut ctx);
+        lit += (last_led(&ctx) == Some([0, 5000, 0])) as u32 * 16;
+    }
+    assert!((1600..1750).contains(&lit), "{lit} ms");
+    assert_eq!(ctx.events.iter().filter(|e| matches!(e, Event::Odd { .. })).count(), 1);
+}
+
+#[test]
+fn ktd2026_lit_by_the_traffic_of_the_bus_when_left_asleep() {
+    let mut board = Board::new();
+    board.i2c(0x30, &[0x00, 0x08], 0, false); // on while SDA toggles
+    board.i2c(0x30, &[0x06, 39], 0, false);
+    board.i2c(0x30, &[0x04, 0x01], 0, false); // and a channel left on
+    let mut run = |busy: bool| {
+        board.take_events();
+        for i in 1..=64 {
+            board.set_now_us(board.now_us() + 1000);
+            if busy && i % 2 == 0 {
+                board.i2c(0x6A, &[0x00], 1, false); // the motion sensor's
+            }
+        }
+        board.take_events().iter().rev().find_map(|e| match e {
+            Event::Led { ua, .. } => Some(ua[1]),
+            _ => None,
+        })
+    };
+    let glow = run(true).unwrap();
+    assert!((1300..1700).contains(&glow), "600 us of every 2 ms, of 5 mA: {glow}");
+    assert_eq!(run(false), Some(0), "and dark once the bus is quiet");
+}
+
+#[test]
+fn ktd2026_says_when_the_bus_could_shut_it_down() {
+    let odd = |v: &[Event]| v.iter().filter(|e| matches!(e, Event::Odd { chip: "KTD2026", .. })).count();
+    let (mut c, mut ctx) = fresh::<Ktd2026>();
+    w1(&mut c, &mut ctx, 0x04, 0x01);
+    assert_eq!((last_led(&ctx), odd(&ctx.events)), (Some([0, 10_000, 0]), 1));
+    w1(&mut c, &mut ctx, 0x04, 0x05);
+    assert_eq!(odd(&ctx.events), 1, "once");
+    let (mut c, mut ctx) = fresh::<Ktd2026>();
+    w1(&mut c, &mut ctx, 0x00, 0x18);
+    w1(&mut c, &mut ctx, 0x04, 0x01);
+    assert_eq!(odd(&ctx.events), 0);
 }
 
 #[test]
@@ -332,7 +498,7 @@ fn what_the_chips_do_comes_out_as_events() {
     board.i2c(0x30, &[0x00, 0x18], 0, false); // KTD2026 awake
     board.i2c(0x30, &[0x08, 39], 0, false); // red at full scale
     board.i2c(0x30, &[0x04, 0x01 << 4], 0, false);
-    assert_eq!(board.take_events(), vec![Event::Led([255, 0, 0])]);
+    assert_eq!(board.take_events(), vec![Event::Led { ua: [5000, 0, 0], most_ua: 5000 }]);
     assert!(board.take_events().is_empty());
 }
 

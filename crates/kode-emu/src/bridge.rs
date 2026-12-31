@@ -283,12 +283,67 @@ fn battery_json(b: &Battery) -> Value {
     json!({"percent": b.percent, "usb": b.usb})
 }
 
+/// The Kode Dot's LED: the current through each of its dies, in microamperes.
+#[derive(Default)]
+struct Light {
+    ua: [u16; 3],
+    /// The most that a die of it takes, or its fade is on its way to; and the
+    /// most that has lasted since the Kode Dot was turned on.
+    going: u16,
+    most: u16,
+    /// Since when it is so, while that is not told.
+    since: Option<u64>,
+    told: [u16; 3],
+}
+
+impl Light {
+    /// Less than this and it was only on its way: a colour is several writes.
+    const SETTLES_MS: u64 = 5;
+
+    /// It is so from now on; and how it was, if it lasted, for the journal.
+    fn now(&mut self, ua: [u16; 3], most: u16, ms: u64) -> Option<Value> {
+        let was = self.settled(ms);
+        (self.ua, self.going, self.since) = (ua, most, Some(ms));
+        was
+    }
+
+    fn settled(&mut self, ms: u64) -> Option<Value> {
+        let since = self.since.filter(|s| ms.saturating_sub(*s) >= Light::SETTLES_MS)?;
+        self.since = None;
+        self.most = self.most.max(self.going);
+        if self.ua == self.told {
+            return None;
+        }
+        self.told = self.ua;
+        let mut said = self.dies();
+        said["is"] = json!("led");
+        said["ms"] = json!(since);
+        Some(said)
+    }
+
+    fn dies(&self) -> Value {
+        let ma = |ua: u16| ua as f64 / 1000.0;
+        json!({"red_mA": ma(self.ua[0]), "green_mA": ma(self.ua[1]), "blue_mA": ma(self.ua[2])})
+    }
+
+    fn figures(&self) -> Value {
+        let mut all = self.dies();
+        all["on"] = json!(self.ua != [0; 3]);
+        all["most_mA"] = json!(self.most as f64 / 1000.0);
+        all
+    }
+}
+
 struct State {
     state: String,
     detail: String,
     fb: Vec<u8>,
     panel: Option<Vec<u8>>,
     led: Option<Vec<u8>>,
+    /// How the LED is, in figures, and has been.
+    light: Light,
+    /// What a data sheet warns of in how the app uses its chip.
+    odd: Vec<String>,
     /// The Mac's microphone (MIC_START's rate and channels), while a page
     /// has it on: a page that joins then is told, or it never sends it.
     mic: Option<Vec<u8>>,
@@ -686,6 +741,8 @@ impl Bridge {
                 fb: vec![0; W * H * 2],
                 panel: None,
                 led: None,
+                light: Light::default(),
+                odd: vec![],
                 mic: None,
                 mic_rate: 48000,
                 battery: Battery { percent: 80, usb: true },
@@ -737,8 +794,18 @@ impl Bridge {
     /// @what, that `is` something, happens now: for the journal.
     pub fn note(&self, is: &str, mut what: Value) {
         what["is"] = json!(is);
-        what["ms"] = json!(self.sim_time_ns().unwrap_or(0) / 1_000_000);
+        what["ms"] = json!(self.sim_ms());
         self.cfg.journal.put(what);
+    }
+
+    /// The Kode Dot's time.
+    fn sim_ms(&self) -> u64 {
+        self.sim_time_ns().unwrap_or(0) / 1_000_000
+    }
+
+    /// The Kode Dot's LED, in figures.
+    pub fn led(&self) -> Value {
+        self.lock().light.figures()
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
@@ -845,6 +912,8 @@ impl Bridge {
             st.fb.fill(0);
             st.panel = None;
             st.led = None;
+            st.light = Light::default();
+            st.odd.clear();
             st.mic = None;
             st.powering_off = false;
             st.app = None;
@@ -1276,7 +1345,17 @@ impl Bridge {
                     continue;
                 }
                 let frame = match o {
-                    Out::Chip(Event::Led(rgb)) => (proto::LED, rgb.to_vec()),
+                    Out::Chip(e @ Event::Led { ua, most_ua }) => {
+                        let ms = me.sim_ms();
+                        let was = me.lock().light.now(ua, most_ua, ms);
+                        was.into_iter().for_each(|w| me.cfg.journal.put(w));
+                        kodedot_board::page::to_page(&kodedot_board::Out::Chip(e)).expect("the page draws the LED")
+                    }
+                    Out::Chip(Event::Odd { chip, what }) => {
+                        me.note("chip", json!({"chip": chip, "text": what}));
+                        me.lock().odd.push(format!("{chip}: {what}"));
+                        continue;
+                    }
                     Out::Chip(Event::Haptic { strength, ms }) => {
                         let mut p = vec![strength];
                         p.extend_from_slice(&ms.to_le_bytes());
@@ -1346,6 +1425,8 @@ impl Bridge {
                         continue;
                     }
                     Out::Clock(ns) => {
+                        let was = me.lock().light.settled(ns / 1_000_000);
+                        was.into_iter().for_each(|w| me.cfg.journal.put(w));
                         if let Some(t) = me.table() {
                             t.clock(ns);
                         }
@@ -1389,10 +1470,10 @@ impl Bridge {
         self.set_state(state, &detail);
     }
 
-    /// The chip reset, the first boot's or a later one: the screen, the
-    /// panel and the LED start dark, as the board's do while it comes up -
-    /// on the pages already here too - and the computer on the USB port finds
-    /// the device gone. The Mac's microphone is the page's: it stays as it was.
+    /// The chip reset, the first boot's or a later one: the screen and the
+    /// panel start dark, as the board's do while it comes up - on the pages
+    /// already here too - and the computer on the USB port finds the device
+    /// gone. The LED stays as it is: its driver has no reset line. The Mac's microphone is the page's: it stays as it was.
     fn rebooted(&self) {
         if let Some(u) = self.usb.get() {
             u.rebooted();
@@ -1400,8 +1481,8 @@ impl Bridge {
         let mut st = self.lock();
         st.join = st.join.rebooted();
         st.dark();
-        st.led = Some(vec![0; 3]);
-        st.broadcast(Msg::Bin(proto::encode(proto::LED, &[0; 3]).into()));
+        let led = st.led.get_or_insert_with(|| vec![0; 6]).clone();
+        st.broadcast(Msg::Bin(proto::encode(proto::LED, &led).into()));
         st.send_battery();
     }
 
@@ -1728,9 +1809,9 @@ impl Bridge {
             let ids = parts.into_iter().flatten().filter_map(|p| p["id"].as_str());
             ids.into_iter().find(|id| id.replace('-', "_") == name).unwrap_or(name).to_string()
         };
-        let sim_ms = self.sim_time_ns().unwrap_or(0) / 1_000_000;
+        let sim_ms = self.sim_ms();
         let st = self.lock();
-        let mut wrong = st.wrong.clone();
+        let mut wrong = [&st.wrong[..], &st.odd].concat();
         if self.no_app() {
             wrong.push(format!("{NO_APP}: the Kode Dot has only its own system, and nothing drives the table"));
         }
@@ -1789,7 +1870,7 @@ impl Bridge {
             "version": env!("CARGO_PKG_VERSION"),
             "dot": st.state, "app": st.app, "sim_ms": sim_ms,
             "project": self.cfg.about.as_ref().map(|about| about["title"].clone()),
-            "parts": parts, "table": table, "wrong": wrong,
+            "led": st.light.figures(), "parts": parts, "table": table, "wrong": wrong,
             "console": st.recent.iter().skip(tail).collect::<Vec<_>>(),
         })
     }
@@ -2597,6 +2678,25 @@ pub(crate) fn truthy(v: &Value) -> bool {
 mod tests {
     use super::*;
     use kodedot_board::page::motion_of;
+
+    #[test]
+    fn the_led_is_told_once_it_settles_and_its_most_is_what_lasted() {
+        let mut led = Light::default();
+        // 24 mA for a millisecond, on its way to green: neither told nor its most.
+        assert_eq!(led.now([24_000, 0, 0], 24_000, 100), None);
+        assert_eq!(led.now([0, 5_000, 0], 5_000, 101), None);
+        assert_eq!(led.settled(103), None, "too soon");
+        let said = led.settled(110).unwrap();
+        assert_eq!(
+            (said["ms"].as_u64(), said["green_mA"].as_f64(), said["is"].as_str()),
+            (Some(101), Some(5.0), Some("led"))
+        );
+        assert_eq!(led.settled(200), None, "once");
+        led.now([0; 3], 0, 300);
+        led.settled(310);
+        let how = led.figures();
+        assert_eq!((how["on"].as_bool(), how["most_mA"].as_f64()), (Some(false), Some(5.0)));
+    }
 
     #[test]
     fn an_em4100_id_is_ten_hex_digits_as_a_person_types_them() {

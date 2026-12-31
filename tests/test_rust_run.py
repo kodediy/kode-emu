@@ -244,6 +244,9 @@ async def test_the_page_s_motion_reaches_the_imu_and_the_magnetometer_and_a_rebo
     await close(a)
 
 
+GREEN = struct.pack("<3H", 0, 5000, 0)                  # microamperes through each die
+
+
 async def test_the_chips_led_reaches_the_page(sim):
     """The KTD2026 lit as kdrv_led lights it: OUT1 (green) at full current."""
     a = await ws(sim)
@@ -254,11 +257,11 @@ async def test_the_chips_led_reaches_the_page(sim):
     async def lit():
         async for m in a:
             if m.type == aiohttp.WSMsgType.BINARY:
-                if any(t == kd.LED and p == b"\x00\xff\x00" for t, p in d.feed(m.data)):
+                if any(t == kd.LED and p == GREEN for t, p in d.feed(m.data)):
                     return
     await asyncio.wait_for(lit(), 10)
     b = await ws(sim)                                   # and a page that comes later sees it lit
-    assert await next_frame(b, kd.LED) == b"\x00\xff\x00"
+    assert await next_frame(b, kd.LED) == GREEN
     await close(a)
     await close(b)
 

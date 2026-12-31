@@ -42,7 +42,7 @@ export class Link extends EventTarget {
       i = at + len;
       if (type === T.SCREEN) this.say("screen", { x: v.getUint16(at, true), y: v.getUint16(at + 2, true), w: v.getUint16(at + 4, true), h: v.getUint16(at + 6, true), px: new Uint8Array(buf, at + 8, len - 8) });
       else if (type === T.PANEL) this.say("panel", { on: v.getUint8(at) !== 0, brightness: v.getUint8(at + 1) });
-      else if (type === T.LED) this.say("led", [v.getUint8(at), v.getUint8(at + 1), v.getUint8(at + 2)]);
+      else if (type === T.LED) this.say("led", [0, 2, 4].map((i) => v.getUint16(at + i, true)));   // red, green, blue: microamperes
       else if (type === T.HAPTIC) this.say("haptic", { strength: v.getUint8(at), ms: v.getUint16(at + 1, true) });
       else if (type === T.SOUND) this.say("sound", { rate: v.getUint32(at, true), ch: v.getUint8(at + 4), s: new Int16Array(buf.slice(at + 5, at + len)) });
       else if (type === T.MIC_ON) this.say("mic", { on: true, rate: v.getUint32(at, true) });

@@ -88,6 +88,7 @@ impl Board {
     /// back, `continues` for the next piece of a split read. None is a NACK.
     pub fn i2c(&mut self, addr: u8, write: &[u8], read_len: usize, continues: bool) -> Option<Vec<u8>> {
         let mut ctx = std::mem::take(&mut self.ctx);
+        self.ktd2026.traffic(&mut ctx);
         let ptr = self.pointer[addr as usize & 0x7F];
         let chip = self.chips().into_iter().find(|c| c.addr() == addr);
         let out = chip.and_then(|chip| {
@@ -143,9 +144,15 @@ impl Board {
         self.ctx.motion = motion;
     }
 
-    /// The emulated time, which the haptic FIFO drains against.
+    /// The emulated time, which the haptic FIFO drains against and the LED
+    /// blinks by.
     pub fn set_now_us(&mut self, us: u64) {
         self.ctx.now_us = us;
+        self.ktd2026.tick(&mut self.ctx);
+    }
+
+    pub fn now_us(&self) -> u64 {
+        self.ctx.now_us
     }
 
     /// What the chips raised since the last call, oldest first.

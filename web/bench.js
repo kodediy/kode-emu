@@ -1074,7 +1074,7 @@ window.addEventListener("kd-button", (e) => {
 function showLed([r, g, b]) {
   if (!ledGuide) return;
   const m = Math.max(r, g, b);
-  const k = m / 255;
+  const k = (m / 24000) ** 0.4;   // microamperes; an eye sees 5 mA as well over a fifth of 24
   if (m) {
     ledGuide.mat.emissive.setRGB(r / m, g / m, b / m);
   }

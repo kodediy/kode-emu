@@ -183,10 +183,10 @@ export class Dot {
 
   light() {
     if (!this.guide || !this.rgb) return;
-    const [r, g, b] = this.rgb, m = Math.max(r, g, b);
+    const [r, g, b] = this.rgb, m = Math.max(r, g, b);   // microamperes through each die: 24 000 at most
     this.guide.color.set(m ? "#1c1c1c" : UNLIT);
     if (m) this.guide.emissive.setRGB(r / m, g / m, b / m);
-    this.guide.emissiveIntensity = m / 255;
+    this.guide.emissiveIntensity = (m / 24000) ** 0.4;   // an eye sees 5 mA as well over a fifth of 24
   }
 
   move(dt) {

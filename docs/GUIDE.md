@@ -22,7 +22,8 @@ Everything the [README](../README.md) leaves out: how the emulator is put togeth
 
 The board's chips are esp-emu's virtual parts: kode-emu answers the P4's
 I2C and drives its GPIOs over esp-emu's `--cosim-tcp`, in-process, as the
-real chips do for the kode-sdk drivers - the KTD2026 LED, the TCA6408A with
+real chips do - the KTD2026 LED, whole, by its data sheet, and as far as the
+kode-sdk drivers use them the TCA6408A with
 five buttons and the touch IRQ, the CST820 touch, the AW86233 haptic, the
 BQ25896 charger and the CW2217 gauge sharing one battery, and the ES8311
 codec, and the QMI8658A IMU and the QMC5883P magnetometer, which measure
@@ -678,7 +679,7 @@ stop talking, not the cable go.
 | Panel 410×502 (MIPI-DSI), brightness, on/off | ✓ esp-emu's DSI host, the firmware's own `esp_lcd` |
 | Touch (CST820 via the expander's P6) | ✓ |
 | Six buttons (GPIO35 + TCA6408A) | ✓ |
-| RGB LED (KTD2026) | ✓ |
+| RGB LED (KTD2026) | ✓ all of its registers, by its data sheet: currents, flashes, fades, sleep (below) |
 | Haptic (AW86233, RTP) | ✓ shake on the page |
 | Speaker / microphone (ES8311) | ✓ through the Mac, on esp-emu's I2S; your computer's microphone with "Computer's microphone" |
 | Charger + gauge, ship mode | ✓ slider and USB switch |
@@ -715,13 +716,36 @@ when there is none or the build changed, and esp-emu writes it back (a
 project's is `kodeos-flash.bin`, made from the official kodeOS);
 `run --firmware X --save-state` writes back into X.
 
+## The LED's current
+
+The KTD2026 is modelled whole, by its data sheet (Kinetic, revision 04h), so it
+does the same for kode-sdk, for another library and for an app that writes its
+registers. Each colour takes 0.125 mA for each step, 24 mA at most.
+
+The LED it drives is an A-SP1943R6GHB1W-C01-2T. The limits known here are those of
+the A-SP1943BR6GHB1C, of the same series with a clear lens: 25 mA for each
+colour, all the time. By them no app can give it too much, since its driver
+stops at 24 mA; what an app does to the battery is another matter.
+
+What is not in the data sheets, and so is not modelled or is a guess:
+
+- The hue that a person sees. Equal currents are drawn white, as they look on the
+  Kode Dot; the currents are exact, the picture is not a measure.
+- Green and blue fading with a low battery, and anything about the temperature.
+- With its enable control at 00 or 10 (register 0) the chip may go dark with the
+  bus's traffic. Here it stays lit, and `wrong` says so: write `0x18`, always on.
+- How long a "one shot" flash lasts. It is said too when an app uses it.
+
 ## Adding a chip
+
 
 A chip is a file in `crates/kodedot-chips/src/`: a `Chip` with its
 address and `reset`/`read`/`write`, pure logic with no I/O, tested on the
-Mac (`crates/kodedot-chips/tests/models.rs`). Make it answer what the
-kode-sdk driver reads and add it to the `Board`; if the page has to see or
-drive it, give it an `Event` and a frame type in `crates/kode-emu/src/proto.rs`.
+Mac (`crates/kodedot-chips/tests/models.rs`). Model its data sheet and not only
+what kode-sdk's driver does with it, since an app may bring another library or its
+own code: `ktd2026.rs` is the example. Where the data sheet does not say, write down
+what you chose, and tell with `Event::Odd` when an app gets there. Add it to the `Board`; if the page has to see or
+drive it, give it an `Event` and a frame type in `crates/kodedot-board/src/proto.rs`.
 
 ## Tests
 

@@ -251,6 +251,8 @@ enum Thing {
     Servo,
     Motor,
     Part,
+    /// Something of the Kode Dot itself: its LED.
+    Dot,
     /// Two bodies, and how far they are from each other.
     Pair,
 }
@@ -267,6 +269,9 @@ enum Want {
 const OF_BODY: [&str; 7] = ["x_mm", "y_mm", "z_mm", "moved_mm", "tilt_deg", "design_tilt_deg", "touches"];
 const OF_SERVO: [&str; 5] = ["angle_deg", "sent_deg", "off_deg", "torque_mNm", "overcome_ms"];
 const OF_MOTOR: [&str; 4] = ["rpm", "current_mA", "torque_mNm", "stalled_ms"];
+
+/// …and of the Kode Dot's LED: see [`Bridge::led`].
+const OF_LED: [&str; 5] = ["on", "red_mA", "green_mA", "blue_mA", "most_mA"];
 
 const OF_PAIR: [&str; 2] = ["mm", "closest_mm"];
 /// Between the two names of a pair, in one.
@@ -285,14 +290,19 @@ impl Expect {
             ("servo", Thing::Servo),
             ("motor", Thing::Motor),
             ("part", Thing::Part),
+            ("dot", Thing::Dot),
             ("between", Thing::Pair),
         ];
         let named: Vec<_> = things.iter().filter_map(|(k, t)| Some((*k, *t, o.get(*k)?.as_str()?))).collect();
         let [(key, kind, name)] = named[..] else {
             return Err(
-                "\"expect\" names one \"body\", \"servo\", \"motor\" or \"part\", or two bodies \"between\"".into()
+                "\"expect\" names one \"body\", \"servo\", \"motor\", \"part\" or \"dot\", or two bodies \"between\""
+                    .into(),
             );
         };
+        if kind == Thing::Dot && name != "led" {
+            return Err(format!("of the \"dot\" itself, \"led\" can be asked for, not {name:?}"));
+        }
         let mut wants = vec![];
         for (k, v) in o.iter().filter(|(k, _)| *k != key) {
             let known: &[&str] = match kind {
@@ -300,6 +310,7 @@ impl Expect {
                 Thing::Servo => &OF_SERVO,
                 Thing::Motor => &OF_MOTOR,
                 Thing::Part => &[],
+                Thing::Dot => &OF_LED,
                 Thing::Pair => &OF_PAIR,
             };
             if !known.is_empty() && !known.contains(&k.as_str()) {
@@ -316,7 +327,7 @@ impl Expect {
                 Value::Object(_) | Value::Array(_) | Value::Null => {
                     return Err(format!("{k:?} is a value, or {{\"above\": .., \"below\": ..}} with numbers ({v})"))
                 }
-                v if kind != Thing::Part && k != "touches" => {
+                v if kind != Thing::Part && k != "touches" && k != "on" => {
                     return Err(format!("{k:?} is a measure: {{\"above\": .., \"below\": ..}}, not {v}"))
                 }
                 v => Want::Is(text(v)),
@@ -347,6 +358,7 @@ impl Expect {
             Thing::Servo => (&how["table"]["servos"], "servo of the table"),
             Thing::Motor => (&how["table"]["motors"], "motor of the table"),
             Thing::Part => (&how["parts"], "part on J3"),
+            Thing::Dot => (&how["dot"], "part of the Kode Dot"),
             Thing::Pair => unreachable!("found above"),
         };
         // J3 has a part by its id with no hyphens (servo-door is servo_door): either is it.
@@ -1014,6 +1026,7 @@ impl Run {
                 });
                 json!({"parts": parts.collect::<serde_json::Map<_, _>>()})
             }
+            (Thing::Dot, _) => json!({"dot": {"led": self.bridge.led()}}),
             (_, Some(t)) => json!({"table": t.state(false).await}),
             (_, None) => {
                 return Err("there is nothing on the table: the project has no scene, or it does not load".into())
@@ -1254,6 +1267,7 @@ async fn review_in(
         Some(t) => t.state(false).await,
         None => Value::Null,
     };
+    let led = bridge.led();
     bridge.close().await;
 
     let said: Vec<(f64, String)> = r.lines.lock().unwrap().clone();
@@ -1277,6 +1291,7 @@ async fn review_in(
         "ok": ok,
         "checks": r.checks,
         "screenshots": r.shots,
+        "led": led,
         "log": "console.log",
         "duration_s": (t0.elapsed().as_secs_f64() * 10.0).round() / 10.0,
     });
@@ -1549,6 +1564,21 @@ mod tests {
         assert_eq!(met(["robot", "post"], 20.0), Ok(true));
         assert_eq!(met(["post", "robot"], 25.0), Ok(false), "in whichever order");
         assert!(met(["robot", "pot"], 20.0).unwrap_err().contains("robot and post"));
+    }
+
+    #[test]
+    fn the_current_of_the_led_is_asked_for() {
+        let read = |what: Value| Expect::read(&what);
+        let how =
+            json!({"dot": {"led": {"on": true, "red_mA": 0.0, "green_mA": 5.0, "blue_mA": 0.0, "most_mA": 24.0}}});
+        let met = |what: Value| {
+            let e = read(what).unwrap();
+            e.among(&how).map(|it| e.met(&it).0)
+        };
+        assert_eq!(met(json!({"dot": "led", "on": true, "green_mA": {"above": 4.9, "below": 5.1}})), Ok(true));
+        assert_eq!(met(json!({"dot": "led", "most_mA": {"below": 10}})), Ok(false));
+        assert!(read(json!({"dot": "screen", "on": true})).is_err());
+        assert!(read(json!({"dot": "led", "volts": {"below": 3}})).is_err());
     }
 
     #[test]

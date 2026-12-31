@@ -4,7 +4,7 @@
 //! relies on - the identity it checks, the status it polls, what it does on
 //! a write. Chips are plain logic: they reach the outside only through a
 //! [`Ctx`] - the time, the battery they share, and the [`Event`]s they raise
-//! (the LED's colour, a buzz, a pin they drive, the board switching off).
+//! (the LED's light, a buzz, a pin they drive, the board switching off).
 //!
 //! [`Board`] puts the nine on one bus, as esp-emu's I2C transactions reach
 //! them, and takes what a page changes: buttons, a finger, the battery.
@@ -49,8 +49,12 @@ pub const CELL_OCV_PCT: [u8; 13] = [0, 5, 11, 19, 30, 42, 53, 65, 75, 84, 90, 96
 /// What a chip makes happen outside the bus.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
-    /// The LED's colour, whenever it changes.
-    Led([u8; 3]),
+    /// The LED's light, whenever it changes: the current through its red,
+    /// green and blue die, in microamperes, and the most that one of those
+    /// lit reaches (a fade is on its way to it).
+    Led { ua: [u16; 3], most_ua: u16 },
+    /// A chip used in a way its data sheet warns of, said once.
+    Odd { chip: &'static str, what: &'static str },
     /// How hard the motor is driven (0-100) and for how long it has samples.
     Haptic { strength: u8, ms: u16 },
     /// A pin a chip drives on the P4, such as the expander's INT.

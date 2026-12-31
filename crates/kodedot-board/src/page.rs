@@ -94,7 +94,7 @@ pub fn em4100_id(text: &str) -> Option<[u8; 5]> {
 /// microphone's rate, a reset, the USB port, a part's pins) is the carrier's.
 pub fn to_page(o: &Out) -> Option<(u8, Vec<u8>)> {
     Some(match o {
-        Out::Chip(Event::Led(rgb)) => (proto::LED, rgb.to_vec()),
+        Out::Chip(Event::Led { ua, .. }) => (proto::LED, ua.iter().flat_map(|v| v.to_le_bytes()).collect()),
         Out::Chip(Event::Haptic { strength, ms }) => {
             let mut p = vec![*strength];
             p.extend_from_slice(&ms.to_le_bytes());

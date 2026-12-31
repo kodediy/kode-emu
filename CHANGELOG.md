@@ -8,6 +8,13 @@ change how kode-emu is used, and says so here.
 
 ### Changed
 
+- **The Kode Dot's LED is its driver's data sheet**, and not only what kode-sdk
+  uses of it: any library, or code that writes its registers, gets the
+  currents, the flashes and the fades that the KTD2026 makes by itself. A test
+  can ask for the current of each colour (`{"expect": {"dot": "led", "most_mA":
+  {"below": 10}}}`), a review's verdict has it, and so have `look` and
+  `kode-emu log --is led`. The LED also stays as it is when the Kode Dot
+  restarts, since its driver has no reset line.
 - **The bar at the bottom has only the places**: the table, the board, the code and the
   library. The rest is where it belongs: the project's name, at the top left
   beside Kode's logo, opens another one or a recent one; your Kode Dot and the account are at the

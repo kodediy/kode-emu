@@ -580,6 +580,11 @@ What is checked. The test ends at the first check that fails:
   the body that carries each whole. It goes by the shapes that collide.
 - `"part"`: whatever it shows, such as a LED's `"on": true` or
   `"brightness": {"above": 0.5}`. `look` says what there is.
+- `"dot": "led"`: the Kode Dot's own LED: `on`, the current of each colour now,
+  `red_mA`, `green_mA` and `blue_mA`, and `most_mA`, the most that one of them
+  has taken for 5 ms or more since the Kode Dot was turned on. So
+  `{"expect": {"dot": "led", "most_mA": {"below": 10}}}` at the end says that
+  the app never went over 10 mA, whatever library it uses.
 
 A measure is `{"above": a, "below": b}`, either or both. Pictures:
 
@@ -649,16 +654,18 @@ the computer's clock.
 | `console` | a line that it said |
 | `state` | the Kode Dot runs, is off, or crashed |
 | `step` | a test's step began or ended |
+| `chip` | the app uses a `chip` of the Kode Dot in a way that its data sheet warns of: `text`. It is in `wrong` too, of `look` |
 | `note` | what was seen to be wrong, missing or odd as the project opened. The window says only what changes what the person sees |
 | `slow` | a picture of the window came late: after `for_ms`, of which its own work was `ours_ms` |
 | `view_error` | something failed in the app's view |
 | `page_error`, `hidden` | something failed in the window; it was covered (it draws nothing then), or seen again |
 
-Two more are figures, and are only given when they are asked for:
+Three more are figures, and are only given when they are asked for:
 
 | `is` | what it says |
 |---|---|
 | `table` | ten times a second, what has changed. `bodies`: x, y, z in mm, where it faces and how far it leans in degrees. `servos`: sent and angle. `motors`: rpm. `sensors`: a distance sensor's mm (-1, nothing in reach), an eye's mV. `near`: mm between two things |
+| `led` | how the Kode Dot's LED is from `ms` on, each time it settles: `red_mA`, `green_mA` and `blue_mA` |
 | `pictures` | each second, `per_second`, the longest one was waited for (`worst_ms`) and the most the window worked in one (`ours_ms`) |
 
 ```sh

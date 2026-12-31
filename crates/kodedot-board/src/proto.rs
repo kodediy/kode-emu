@@ -14,6 +14,8 @@ pub const MAX_LEN: usize = 600_000;
 // TIME), which is gone: the numbers stay taken.
 pub const FB_RECT: u8 = 0x10;
 pub const PANEL: u8 = 0x11;
+/// Three u16 LE: the current through the LED's red, green and blue die, in
+/// microamperes (24 000 at most).
 pub const LED: u8 = 0x20;
 pub const HAPTIC: u8 = 0x21;
 /// rate u32, ch u8, then s16le: the speaker, kode-emu to the page.

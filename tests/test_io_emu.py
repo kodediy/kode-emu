@@ -1,4 +1,5 @@
 import asyncio
+import struct
 
 import pytest
 
@@ -14,13 +15,14 @@ def buttons_led(exe, kode_sdk):
 
 
 def is_led(rgb):
-    return lambda t, p: t == kd.LED and p == bytes(rgb)
+    """An LED frame with these currents through its dies, in microamperes."""
+    return lambda t, p: t == kd.LED and struct.unpack("<3H", p) == tuple(rgb)
 
 
 def lit(channel):
     """An LED frame with only @channel (0 r, 1 g, 2 b) lit."""
-    return lambda t, p: (t == kd.LED and p[channel] > 0
-                         and all(p[i] == 0 for i in range(3) if i != channel))
+    return lambda t, p: (t == kd.LED and p[2 * channel:2 * channel + 2] > b"\0\0"
+                         and all(p[2 * i:2 * i + 2] == b"\0\0" for i in range(3) if i != channel))
 
 
 async def click(k, mask):

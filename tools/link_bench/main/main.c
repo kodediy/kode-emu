@@ -202,7 +202,7 @@ static void draw(uint8_t *px, int bits, int h, int picture, int label, bool spli
                 seed = seed * 1664525 + 1013904223;
                 c[0] = seed >> 24, c[1] = seed >> 16 & 255, c[2] = seed >> 8 & 255;
             } else if (picture == 3) c[0] = c[2] = x & 1 ? 0x5A : 0xA5, c[1] = x & 1 ? 0xA5 : 0x5A;
-            else c[0] = c[1] = c[2] = 255;
+            else if (picture == 4) c[0] = c[1] = c[2] = 255;
             if (label >= 0 && y < LABEL_H) c[0] = c[1] = c[2] = word(LABEL[label], x, y) ? 255 : 0;
             /* The glass's own edge: a slipped picture shows at once. */
             if (label >= 0 && (!x || !y || x == W - 1 || y == h - 1)) c[0] = 255, c[1] = c[2] = 0;
@@ -336,8 +336,15 @@ static void person(int view, int s)
     static const drive_t HOW[] = {{24, 480}, {24, 480}, {24, 480}, {24, 500}, {16, 480}};
     const drive_t *d = &HOW[view];
     if (!up(d)) return;
+    if (view == 1) {
+        draw(s_fb[0], 24, H, -1, 5, false);
+        start();
+        ms(3000);
+        stop();
+        up(d);
+    }
     if (view == 1) copy(s_fb[0], s_tall[1], TALL, 0, 24);
-    else draw(s_fb[0], d->bits, H, view == 0 ? 0 : 1, view, view == 0);
+    else draw(s_fb[0], d->bits, H, view == 0 ? 0 : 1, view ? view - 1 : 0, view == 0);
     start();
     printf("SHOW %d %d bits %d Mbps\n", view, d->bits, d->mbps);
     int64_t from = esp_timer_get_time();
@@ -388,6 +395,12 @@ void app_main(void)
         draw(s_tall[i], bits, TALL, 0, -1, false);
     }
     xTaskCreatePinnedToCore(busy, "busy", 4096, NULL, 1, NULL, 1);
+    if (up(&DRIVE[0])) {
+        draw(s_fb[0], 16, H, -1, 4, false);
+        start();
+        ms(3000);
+        stop(); /* the panel keeps it until the next way */
+    }
     alone(CONFIG_BENCH_SECONDS);
     accelerator();
     for (int r = 0; r < CONFIG_BENCH_ROUNDS; r++)

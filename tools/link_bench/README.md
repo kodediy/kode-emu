@@ -16,7 +16,8 @@ saw: underruns, pictures missed and errors of its DSI host. `cut` is ESP-IDF's
 own DMA length at 24 bits, a word short. `PPA` lines are how long the P4's 2D
 accelerator takes at each depth.
 
-Then five pictures for a person, twice round; the top button goes on:
+Then five pictures for a person, twice round, with what to look at in Spanish; the
+top button goes on:
 
 1. a glow and a dusk, the left half as 16 bits have it and the right as 24;
 2. the same at 24 bits, moving;

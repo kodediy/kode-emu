@@ -37,6 +37,7 @@ mod open;
 mod panel;
 use kodedot_board::proto;
 use kodedot_usb::{usbhost, usblink};
+mod parlio;
 mod parts;
 mod pcb;
 mod pins;

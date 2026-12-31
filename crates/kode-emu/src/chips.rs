@@ -234,6 +234,16 @@ impl Handle {
         self.shared.dot().set_rfid(front);
     }
 
+    /// What the P4 plays by itself on the pin that loads that antenna.
+    pub fn play_rfid(&self, played: Option<kodedot_board::rfid::Played>) -> io::Result<()> {
+        self.shared.with(|d| d.play_rfid(played))
+    }
+
+    /// Is a 125 kHz reader held to it?
+    pub fn rfid_is_read(&self) -> bool {
+        self.shared.dot().rfid_is_read()
+    }
+
     /// The speaker's amplifier, which the C5 turns on and off.
     pub fn set_amp(&self, on: bool) {
         self.shared.dot().set_amp(on);

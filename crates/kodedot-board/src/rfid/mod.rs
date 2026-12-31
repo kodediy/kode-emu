@@ -197,6 +197,17 @@ const PIECE_NS: u64 = 2_000_000;
 /// The same for the edges of a reader's field.
 const EDGES_AHEAD_NS: u64 = 6_000_000;
 
+/// What the chip plays on the transistor's pin by itself, from its memory.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Played {
+    pub bits: Vec<bool>,
+    /// Each bit's time. None: a period of the field in front, whose own
+    /// carrier is the clock.
+    pub bit_ns: Option<f64>,
+    /// Over and over, or once.
+    pub looped: bool,
+}
+
 /// The circuit against the chip's clock.
 #[derive(Debug)]
 pub struct Rfid {
@@ -218,6 +229,11 @@ pub struct Rfid {
     /// A written card's count, and when it was written.
     writes: (u32, u64),
     written: bool,
+    /// What the chip plays on the transistor's pin, since when, and how many
+    /// bits have gone.
+    playing: Option<(Played, u64, u64)>,
+    /// Where the program itself has that pin.
+    pin: bool,
 }
 
 impl Default for Rfid {
@@ -245,6 +261,8 @@ impl Default for Rfid {
             said: vec![],
             writes: (0, 0),
             written: false,
+            playing: None,
+            pin: true,
         }
     }
 }
@@ -327,8 +345,66 @@ impl Rfid {
         }
     }
 
-    /// The transistor's pin, as it moved from @now on.
+    /// The transistor's pin, as the program moved it from @now on.
     pub fn pull(&mut self, now: u64, first: bool, widths_ns: &[u32]) {
+        self.pin = first == widths_ns.len().is_multiple_of(2);
+        if self.playing.is_none() {
+            self.pulled(now, first, widths_ns);
+        }
+    }
+
+    /// What the chip plays on that pin from now on; None, the pin is the
+    /// program's again.
+    pub fn play(&mut self, now: u64, played: Option<Played>) {
+        let played = played.filter(|p| !p.bits.is_empty());
+        if self.playing.as_ref().map(|(p, ..)| p) == played.as_ref() {
+            return;
+        }
+        self.sound(now);
+        self.playing = played.map(|p| (p, now, 0));
+        if self.playing.is_none() {
+            self.pulled(now, self.pin, &[]);
+        }
+    }
+
+    /// Is there a reader in front?
+    pub fn is_read(&self) -> bool {
+        matches!(self.known.back(), Some((_, Circuit { front: Front::Reader(_), .. })))
+    }
+
+    /// What is played, up to @now.
+    fn sound(&mut self, now: u64) {
+        let field = match self.known.back() {
+            Some((_, Circuit { front: Front::Reader(khz), .. })) => Some(1.0e6 / khz),
+            _ => None,
+        };
+        let Some((p, since, gone)) = &mut self.playing else {
+            return;
+        };
+        // With no field there is no clock.
+        let Some(ns) = p.bit_ns.or(field) else {
+            return;
+        };
+        let time = |i: u64| *since + (i as f64 * ns) as u64;
+        let all = p.bits.len() as u64;
+        let end = (((now.saturating_sub(*since)) as f64 / ns) as u64).min(if p.looped { u64::MAX } else { all });
+        if end <= *gone {
+            return;
+        }
+        let level = |i: u64| p.bits[(i % all) as usize];
+        let (start, first) = (time(*gone), level(*gone));
+        let (mut from, mut widths) = (start, vec![]);
+        for i in *gone + 1..end {
+            if level(i) != level(i - 1) {
+                widths.push((time(i) - from) as u32);
+                from = time(i);
+            }
+        }
+        *gone = end;
+        self.pulled(start, first, &widths);
+    }
+
+    fn pulled(&mut self, now: u64, first: bool, widths_ns: &[u32]) {
         let (mut t, mut level) = (now, first);
         for i in 0..=widths_ns.len() {
             if self.known.back().is_some_and(|(_, c)| c.pull != level) {
@@ -384,6 +460,7 @@ impl Rfid {
     pub fn reset(&mut self, now: u64) {
         let (_, mut c) = self.known.pop_front().expect("never empty");
         (c.carrier, c.pull) = (None, true);
+        (self.playing, self.pin) = (None, true);
         self.known = VecDeque::from([(now, c)]);
         (self.set, self.edges_to, self.since, self.edge) = (None, now, now, now);
         self.runs.clear();
@@ -392,6 +469,7 @@ impl Rfid {
     /// The chip's clock is at @now: what to send so its pins read what the
     /// circuit gives.
     pub fn tick(&mut self, now: u64) -> Vec<Vec<u8>> {
+        self.sound(now);
         if now > self.edge + TOLD_NS {
             self.stop();
         }

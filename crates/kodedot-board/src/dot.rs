@@ -413,6 +413,16 @@ impl Dot {
         self.rfid.put(self.now_ns, front);
     }
 
+    /// What the P4 plays by itself on the pin that loads that antenna.
+    pub fn play_rfid(&mut self, played: Option<rfid::Played>) {
+        self.rfid.play(self.now_ns, played);
+    }
+
+    /// Is a 125 kHz reader held to it?
+    pub fn rfid_is_read(&self) -> bool {
+        self.rfid.is_read()
+    }
+
     /// What a microphone outside heard: mono i16 samples at the rate of
     /// [`Out::MicRate`].
     pub fn heard(&mut self, samples: &[i16]) {

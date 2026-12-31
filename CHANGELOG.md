@@ -172,7 +172,8 @@ change how kode-emu is used, and says so here.
 - **The 125 kHz RFID is its circuit**, so it is not a list of cards: any signal
   can be in front, such as an EM4100, a HID card, a pet's microchip or a
   recording. The app can write a blank card, and a reader can read the Kode
-  Dot. A test can ask what a tag or a card says (`{"expect": {"dot": "rfid",
+  Dot, as kode-sdk plays a card or any other way. A test can ask what a tag or
+  a card says (`{"expect": {"dot": "rfid",
   "says": "0102030405"}}`).
 - **The bar at the bottom has only the places**: the table, the board, the code and the
   library. The rest is where it belongs: the project's name, at the top left

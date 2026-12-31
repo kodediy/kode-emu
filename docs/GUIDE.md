@@ -841,7 +841,7 @@ against a real Kode Dot.
 | ESP32-C5: BLE | ✓ a phone in the window (below) |
 | The C5's infrared | ✓ as its circuit: any signal in and out, with its carrier, through the receiver of its data sheet (above) |
 | The C5's 32 kHz crystal | ✗ |
-| JPEG and PPA | ~ esp-emu's (not decoding to YUV); not yet tried by kode-emu's tests |
+| JPEG, PPA and the H.264 encoder | ✓ esp-emu's, tried with `tools/video_bench`; a JPEG does not decode to YUV |
 | Light and deep sleep | ✓ the P4's, in true time, woken by the timer, the pads (EXT1, GPIO, LP) and the serial ports (above); ✗ the C5's |
 | IMU (QMI8658A), magnetometer (QMC5883P) | ✓ the page poses the board (pitch, roll, heading), shakes it, knocks on it and brings a magnet near; the chips are their data sheets, events included (below) |
 | 125 kHz RFID | ✓ the front end as a circuit: any card or signal is read, a blank one is written, a reader reads the Kode Dot (below) |

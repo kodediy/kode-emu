@@ -8,7 +8,8 @@ fn reading(front: Front, khz: f64) -> Rfid {
     r.pull(0, false, &[]);
     r.put(0, front);
     let ns = (1.0e6 / khz) as u64;
-    r.pwm(1_000_000, ns, ns / 2);
+    r.carrier(1_000_000, ns, ns / 2);
+    r.edge = u64::MAX / 2; // and it goes on
     r
 }
 
@@ -74,10 +75,12 @@ fn a_blank_card_is_written_by_the_gaps_in_the_carrier() {
     let mut r = reading(Front::Blank(Box::new(T5577::new(&[]))), 125.0);
     let mut t = 5_000_000;
     let gap = |r: &mut Rfid, t: &mut u64, us: u64| {
-        r.pwm(*t, 0, 0);
+        r.edge = *t;
+        r.stop();
         r.tick(*t);
         *t += us * 1000;
-        r.pwm(*t, 8000, 4000);
+        r.carrier(*t, 8000, 4000);
+        r.edge = u64::MAX / 2;
         r.tick(*t);
     };
     let words: Vec<u32> =
@@ -129,8 +132,26 @@ fn a_pin_that_moves_takes_back_what_was_queued_after_it() {
     for ms in 1..40 {
         r.tick(ms * 1_000_000);
     }
-    assert!(r.known.back().unwrap().0 > 60_000_000);
-    r.pwm(39_500_000, 0, 0);
+    assert!(r.known.back().unwrap().0 > 55_000_000);
+    r.edge = 39_500_000;
+    r.stop();
     assert_eq!(r.known.back().unwrap().0 / 100_000, 395);
     assert!(!r.tick(39_500_000).is_empty());
+}
+
+#[test]
+fn the_carrier_is_its_edges_whatever_makes_them() {
+    let mut r = Rfid::default();
+    r.put(0, Front::Nothing);
+    let mut widths = vec![4000; 99];
+    widths.push(148_000);
+    widths.extend([3687, 3750, 3750].repeat(20));
+    r.bridge(1_000_000, true, &widths);
+    let back = r.known.back().unwrap();
+    assert_eq!(back.0, 1_000_000 + 99 * 4000 + 148_000, "on again after the gap, at another pace");
+    assert!(back.1.carrier.unwrap().0.abs_diff(7458) < 10);
+    r.tick(1_800_000);
+    assert!(r.known.back().unwrap().1.carrier.is_some());
+    r.tick(5_000_000);
+    assert_eq!(r.known.back().unwrap().1.carrier, None, "no more edges");
 }

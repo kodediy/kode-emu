@@ -60,6 +60,11 @@ const MIDDLE: f64 = 1.65;
 const TOP: f64 = 3.3;
 const DIVIDES: f64 = 0.377;
 
+/// The bridge has stopped, with no edge for so long; and what is told of the
+/// pins comes no later than this.
+const SILENT_NS: u64 = 25_000;
+const TOLD_NS: u64 = 2_500_000;
+
 /// The clock while nothing drives the antenna.
 const IDLE_NS: u64 = 8_000;
 /// Slower or faster than this on the bridge does not get into the antenna.
@@ -177,7 +182,7 @@ impl Circuit {
 }
 
 /// How far ahead of the chip's clock the pad is set, and a piece of it.
-const AHEAD_NS: u64 = 28_000_000;
+const AHEAD_NS: u64 = 20_000_000;
 const PIECE_NS: u64 = 2_000_000;
 /// The same for the edges of a reader's field.
 const EDGES_AHEAD_NS: u64 = 6_000_000;
@@ -190,6 +195,10 @@ pub struct Rfid {
     /// The voltage the pad was last left at.
     set: Option<u32>,
     edges_to: u64,
+    /// The bridge's last edge.
+    edge: u64,
+    /// When a pin last moved.
+    moved: u64,
     /// What the reader in front has heard: since when the antenna is as it
     /// is, and the runs before it, in ns.
     since: u64,
@@ -218,6 +227,8 @@ impl Default for Rfid {
             known: VecDeque::from([(0, rest)]),
             set: None,
             edges_to: 0,
+            edge: 0,
+            moved: 0,
             since: 0,
             runs: vec![],
             told: None,
@@ -231,7 +242,7 @@ impl Default for Rfid {
 impl Rfid {
     /// Back, or on, to @ns: what was queued from there on is to be done again.
     fn at(&mut self, ns: u64) -> &mut Circuit {
-        self.set = None;
+        (self.set, self.moved) = (None, ns);
         while self.known.len() > 1 && self.known.back().is_some_and(|(t, _)| *t > ns) {
             self.known.pop_back();
         }
@@ -254,14 +265,54 @@ impl Rfid {
         (c.awake, c.played) = (false, (0, 0));
     }
 
-    /// The PWM on the carrier's pin from @now on.
-    pub fn pwm(&mut self, now: u64, period_ns: u64, high_ns: u64) {
-        let on = CARRIERS_NS.contains(&period_ns) && high_ns > 0 && high_ns < period_ns;
+    /// The bridge's pin, as it moved from @now on: whatever moves it, a PWM or
+    /// the program itself. Told every ms or so, after the fact.
+    pub fn bridge(&mut self, now: u64, first: bool, widths_ns: &[u32]) {
+        let mut t = now;
+        if t > self.edge + SILENT_NS {
+            self.stop();
+        }
+        let mut high = first;
+        for run in widths_ns.split_inclusive(|w| u64::from(*w) > SILENT_NS) {
+            let gap = run.last().is_some_and(|w| u64::from(*w) > SILENT_NS);
+            let n = (run.len() - usize::from(gap)) & !1;
+            if n > 0 {
+                let sum = |from: usize| run[from..n].iter().step_by(2).map(|w| u64::from(*w)).sum::<u64>();
+                let (ups, downs) = if high { (sum(0), sum(1)) } else { (sum(1), sum(0)) };
+                self.carrier(t, (ups + downs) * 2 / n as u64, ups * 2 / n as u64);
+            }
+            let long: u64 = run.iter().map(|w| u64::from(*w)).sum();
+            t += long;
+            self.edge = t;
+            high ^= run.len() % 2 != 0;
+            if gap {
+                self.edge -= run.last().map_or(0, |w| u64::from(*w));
+                self.stop();
+                self.edge = t;
+            }
+        }
+        self.edge = t;
+    }
+
+    /// No edge since the last: the carrier went no further.
+    fn stop(&mut self) {
+        if let Some((_, Circuit { carrier: Some((period, _)), .. })) = self.known.back() {
+            let end = self.edge + period / 2;
+            self.at(end).carrier = None;
+        }
+    }
+
+    /// A square wave on the bridge from @at on.
+    fn carrier(&mut self, at: u64, period: u64, high: u64) {
+        let on = CARRIERS_NS.contains(&period) && high > 0 && high < period;
         // A pulse's first harmonic, against a square wave's.
-        let share = (std::f64::consts::PI * high_ns as f64 / period_ns.max(1) as f64).sin();
-        let carrier = on.then_some((period_ns, share));
-        if self.known.back().is_some_and(|(_, c)| c.carrier != carrier) {
-            self.at(now).carrier = carrier;
+        let share = (std::f64::consts::PI * high as f64 / period.max(1) as f64).sin();
+        let carrier = on.then_some((period, share));
+        let was = self.known.back().and_then(|(_, c)| c.carrier);
+        // The edges are told to the 62.5 ns.
+        let same = |(p, s): (u64, f64)| on && p.abs_diff(period) * 50 < period && (s - share).abs() < 0.03;
+        if was != carrier && !was.is_some_and(same) {
+            self.at(at).carrier = carrier;
         }
     }
 
@@ -323,14 +374,18 @@ impl Rfid {
         let (_, mut c) = self.known.pop_front().expect("never empty");
         (c.carrier, c.pull) = (None, true);
         self.known = VecDeque::from([(now, c)]);
-        (self.set, self.edges_to, self.since) = (None, now, now);
+        (self.set, self.edges_to, self.since, self.edge) = (None, now, now, now);
         self.runs.clear();
     }
 
     /// The chip's clock is at @now: what to send so its pins read what the
     /// circuit gives.
     pub fn tick(&mut self, now: u64) -> Vec<Vec<u8>> {
-        while self.known.len() > 1 && self.known[1].0 <= now {
+        if now > self.edge + TOLD_NS {
+            self.stop();
+        }
+        // The pins are heard of some time later.
+        while self.known.len() > 1 && self.known[1].0 + TOLD_NS <= now {
             self.known.pop_front();
         }
         if let Front::Blank(card) = &self.known[0].1.front {
@@ -343,12 +398,17 @@ impl Rfid {
             }
         }
         let mut out = vec![];
-        // A piece a call, so that a pin that moves often costs little.
+        // Little by little while a pin moves, since each move undoes it.
         let (t, last) = self.known.back().expect("never empty");
-        // The pad keeps 4096 voltages.
-        let ahead = last.carrier.map_or(AHEAD_NS, |(ns, _)| AHEAD_NS.min(3500 * ns));
-        let to = ((*t).max(now) + PIECE_NS).min(now + ahead);
-        self.queue(now, to, &mut out);
+        // The pad keeps 4096 voltages, and those gone by until the converter
+        // hands over what it has read, which takes it some ms.
+        let ahead = last.carrier.map_or(AHEAD_NS, |(ns, _)| AHEAD_NS.min(2500 * ns));
+        let mut t = (*t).max(now);
+        let to = if now < self.moved + PIECE_NS { t + PIECE_NS } else { now + ahead };
+        while t < to.min(now + ahead) {
+            t = (t + PIECE_NS).min(now + ahead);
+            self.queue(now, t, &mut out);
+        }
         if let Front::Reader(khz) = self.known[0].1.front {
             let half = 500_000.0 / f64::from(khz);
             while self.edges_to < now + EDGES_AHEAD_NS {
@@ -383,9 +443,16 @@ impl Rfid {
             period = c.step().0;
             t += period;
         }
-        if wave.iter().any(|mv| self.set != Some(*mv)) {
-            self.set = wave.last().copied();
-            out.push(analog_wave(from, PIN_ENVELOPE, period, &wave));
+        // Only where it changes: it is mostly at one end or the other.
+        let mut i = 0;
+        while let Some(next) = wave[i..].iter().position(|mv| self.set != Some(*mv)) {
+            const STILL: usize = 6;
+            i += next;
+            let same = |w: &[u32]| w.iter().all(|mv| *mv == w[0]);
+            let n = wave[i..].windows(STILL).position(same).map_or(wave.len() - i, |n| n + 1);
+            out.push(analog_wave(from + i as u64 * period, PIN_ENVELOPE, period, &wave[i..i + n]));
+            i += n;
+            self.set = Some(wave[i - 1]);
         }
         self.known.push_back((t, c));
     }

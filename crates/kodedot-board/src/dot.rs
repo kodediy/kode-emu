@@ -143,10 +143,10 @@ impl Dot {
             // The NFC reader's chip select: where each of its accesses begins and ends.
             watch: 1 << nfc::PIN_CS,
             // In runs: a motor's PWM is 40 000 of them a second.
-            // And what loads the 125 kHz antenna, when the Dot is a card.
-            edge: self.outs | (1 << rfid::PIN_PULL),
-            // The 125 kHz front end's carrier: whether its field is on.
-            pwm: (1 << rfid::PIN_CARRIER) | self.outs,
+            // And so the 125 kHz front end's: its carrier, and what loads its
+            // antenna when the Dot is a card.
+            edge: self.outs | (1 << rfid::PIN_CARRIER) | (1 << rfid::PIN_PULL),
+            pwm: self.outs,
         }];
         // The NFC reader on its SPI, its chip select a GPIO the driver drives.
         claims.push(Claim::Spi { cs: nfc::PIN_CS, clk: nfc::PIN_CLK, mosi: nfc::PIN_MOSI, miso: nfc::PIN_MISO });
@@ -249,8 +249,8 @@ impl Dot {
                     self.sends.push(cosim::spi_reply(r.id, &answer));
                 }
             }
-            Payload::PwmState { pin, period_ns, high_ns } if pin == rfid::PIN_CARRIER => {
-                self.rfid.pwm(now, period_ns, high_ns);
+            Payload::GpioEdges { pin: rfid::PIN_CARRIER, first_level, widths_ns } => {
+                self.rfid.bridge(now, first_level, &widths_ns);
             }
             Payload::GpioEdges { pin: rfid::PIN_PULL, first_level, widths_ns } => {
                 self.rfid.pull(now, first_level, &widths_ns);

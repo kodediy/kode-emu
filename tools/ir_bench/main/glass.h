@@ -15,4 +15,4 @@ void glass_step(int step, int left, int word);
 void glass_word(int left, int word);
 /* All white and at its brightest, to see if the receiver hears the glass. */
 void glass_white(void);
-enum { LEFT_WORD, DONE_WORD, NOW_WORD, SKIP_WORD, READY_WORD };
+enum { LEFT_WORD, DONE_WORD, NOW_WORD, SKIP_WORD };

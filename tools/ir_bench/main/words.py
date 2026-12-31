@@ -8,12 +8,12 @@ from PIL import Image, ImageDraw, ImageFont
 FONT = "/usr/share/fonts/opentype/inter/Inter-Bold.otf"
 STEPS = [
     ("Espera un\nmomento", "La pantalla se pondrá blanca al final"),
-    ("Pulsa 5 teclas\ndel mando", "A un palmo, hacia el borde derecho"),
+    ("Pulsa 3 teclas\ndel mando", "A un palmo, hacia el borde derecho"),
     ("Deja una tecla\npulsada 3 s", "A un palmo, y luego suéltala"),
-    ("Pulsa 5 teclas\na 4 metros", "Apuntando al borde derecho del Kode"),
-    ("Pon una luz\nfuerte al lado", "Que dé de cerca en el borde derecho"),
+    ("Pulsa 3 teclas\na 4 metros", "Apuntando al borde derecho del Kode"),
+    ("Pon una luz\nfuerte al lado", "Y pulsa una tecla. ¿No tienes? Sáltalo"),
     ("No toques\nel mando", "Unos segundos, con la luz puesta"),
-    ("Pulsa 5 teclas\ncon esa luz", "A un palmo, hacia el borde derecho"),
+    ("Pulsa 3 teclas\ncon esa luz", "A un palmo, hacia el borde derecho"),
     ("¡Listo,\ngracias!", "El Kode Dot se reinicia solo"),
 ]
 
@@ -76,5 +76,5 @@ put([text(t, 19) for _, t in STEPS], "detail")
 put(pictures, "icon")
 put([text(f"Paso {i + 1} de 5", 26) for i in range(5)], "step")
 put([text(str(i), 110) for i in range(6)], "digit")
-put([text(t, s) for t, s in [("quedan", 24), ("¡Hecho!", 44), ("Ahora", 44), ("Botón de arriba: saltar", 18), ("Pulsa el botón de arriba", 26)]], "word")
+put([text(t, s) for t, s in [("quedan", 24), ("¡Hecho!", 44), ("Ahora", 44), ("Botón de arriba: saltar", 18)]], "word")
 pathlib.Path(__file__).with_name("words.h").write_text("\n".join(out) + "\n")

@@ -30,12 +30,12 @@ receiver is on the right edge. The top button skips a step:
 
 - First it hears itself for some 15 s, best with nothing beside that edge, and
   then nothing, with the glass black and all white.
-1. 5 keys of the remote from a hand's width away
-2. 2 times one key held for 3 s
-3. 5 keys from 4 metres
-4. A strong light on that edge (the sun, or a lamp with a filament); the top
-   button once it is there, and then 5 s with no key
-5. 5 keys with that light
+1. 3 keys of the remote from a hand's width away
+2. One key held for 3 s
+3. 3 keys from 4 metres
+4. A strong light on that edge (the sun, or a lamp with a filament) and one
+   key once it is there, and then 4 s with none; skipped, it ends here
+5. 3 keys with that light
 
 Then the Kode Dot starts again. `main/words.py` draws the texts into `main/words.h`.
 

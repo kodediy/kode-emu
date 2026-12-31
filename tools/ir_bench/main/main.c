@@ -27,7 +27,7 @@
 
 #define TOP 35
 #define RESET 7 /* the panel's and the touch's */
-#define LIMIT_US (20 * 60 * 1000000LL)
+#define LIMIT_US (40 * 60 * 1000000LL)
 #define APART_US 300000 /* a held key's signals come each 110 ms or less */
 #define HELD_US 2500000
 #define DONE_US 700000 /* that the glass says so; a key counts then too */
@@ -143,8 +143,8 @@ static void quiet(const char *name, int ms)
     }
 }
 
-/* @times keys of a remote, each held for @held at least, or TOP. */
-static void keys(const char *name, int scene, int times, int64_t held, int64_t end)
+/* @times keys of a remote, each held for @held at least, or TOP, which skips the rest. */
+static bool keys(const char *name, int scene, int times, int64_t held, int64_t end)
 {
     glass_step(scene, times, NOW_WORD);
     printf("BENCH round %s at %lld\n", name, esp_timer_get_time());
@@ -169,6 +169,7 @@ static void keys(const char *name, int scene, int times, int64_t held, int64_t e
         done = esp_timer_get_time();
     }
     if (!times) vTaskDelay(pdMS_TO_TICKS(DONE_US / 1000));
+    return !times;
 }
 
 /* The panel's supply, P7 of the expander, and its reset. */
@@ -221,14 +222,14 @@ void app_main(void)
     printf("BENCH free memory %u, at least %u\n", (unsigned)esp_get_free_heap_size(), (unsigned)esp_get_minimum_free_heap_size());
 
     int64_t end = esp_timer_get_time() + LIMIT_US;
-    keys("near", 1, 5, 0, end);
-    keys("hold", 2, 2, HELD_US, end);
-    keys("far", 3, 5, 0, end);
-    glass_step(4, -1, READY_WORD);
-    while (!pressed() && esp_timer_get_time() < end) vTaskDelay(pdMS_TO_TICKS(10));
-    glass_step(5, -1, -1);
-    quiet("lamp", 5000);
-    keys("light", 6, 5, 0, end);
+    keys("near", 1, 3, 0, end);
+    keys("hold", 2, 1, HELD_US, end);
+    keys("far", 3, 3, 0, end);
+    if (keys("ready", 4, 1, 0, end)) {
+        glass_step(5, -1, -1);
+        quiet("lamp", 4000);
+        keys("light", 6, 3, 0, end);
+    }
     glass_step(7, -1, -1);
     vTaskDelay(pdMS_TO_TICKS(2500));
     printf("BENCH lost %u\nBENCH done\n", s_lost);

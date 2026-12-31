@@ -10,7 +10,7 @@ import time
 import serial
 
 port, image = sys.argv[1:3]
-seconds = int(sys.argv[3]) if len(sys.argv) > 3 else 1300
+seconds = int(sys.argv[3]) if len(sys.argv) > 3 else 2700
 esptool = [sys.executable, "-m", "esptool", "--chip", "esp32p4", "-p", port]
 # With no stub: esptool's lives where the program goes.
 subprocess.run([*esptool, "--no-stub", "--after", "no-reset", "load-ram", image], check=True)

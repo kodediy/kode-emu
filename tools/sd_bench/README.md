@@ -28,3 +28,6 @@ python run.py /dev/cu.usbmodemXXXX build/ram/sd_bench.bin
 
 A card that takes no write on four lines, as some counterfeit ones do, is
 measured on one line and over SPI.
+
+`BENCH_SPI=1` builds another run instead: the card's answers over SPI bit by
+bit, before and after high speed, at each clock and sampling point. Only reads.

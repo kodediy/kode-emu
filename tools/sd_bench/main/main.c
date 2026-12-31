@@ -42,6 +42,8 @@ static uint8_t *s_buf;
 static bool s_format; /* this very card may be formatted */
 static int s_mb = BENCH_MB, s_div = 1; /* 400 kHz takes a sixteenth of it */
 
+void spi_probe(sd_pwr_ctrl_handle_t ldo, uint8_t *buf, void (*power_cycle)(void));
+
 typedef enum { SDIO4, SDIO1, SPI } road_t;
 static const char *const ROAD[] = {"4bit", "1bit", "spi"};
 
@@ -259,6 +261,11 @@ void app_main(void)
     ESP_ERROR_CHECK(sd_pwr_ctrl_new_on_chip_ldo(&l, &s_ldo));
     printf("BENCH start, %d MB a file\n", BENCH_MB);
     identify(true);
+#ifdef BENCH_SPI
+    spi_probe(s_ldo, s_buf, power_cycle);
+    printf("BENCH done\n");
+    while (1) vTaskDelay(1000);
+#endif
     /* Some counterfeit cards read on four lines and take no write there. They
      * are asked once more, slowly, and then left alone: each miss may cost. */
     bool four = one(SDIO4, 40000, true, true);

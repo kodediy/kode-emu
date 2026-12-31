@@ -206,6 +206,7 @@ function crashed() {
   return el("p", {}, el("b", {}, t("The app crashed")), `: ${said(c.why)}`, there ? " · " : "", there ?? "");
 }
 function show() {
+  if (account) view.told();
   if (now.opening) status(t("Opening {x}…", now.opening));
   else if (now.state === "lost") status(t("Lost the emulator. Reconnecting…"));
   else if (account?.doing()) status(account.doing(), account.stops(), "asks");
@@ -266,11 +267,12 @@ async function put(file) {
 const opener = new Opener(now, show, put);
 opener.oncode = () => code && cover(code);
 new Project(now, opener);
-account = new Account(now, show, code, opener, () => settings(sound, connect.state(), () => { account.close(); connect.open(); }, placeName(account.is.compiles?.at), () => { account.close(); where.open(); }, (title, why) => opener.notice(title, [why], t("Got it"))));
+account = new Account(now, show, code, opener, () => settings(sound, connect.state(), () => { account.close(); connect.open(); }, placeName(account.is.compiles?.at, account.is.views), () => { account.close(); where.open(); }, (title, why) => opener.notice(title, [why], t("Got it"))));
 account.oncode = async () => { cover(code); await code.shown; };
 new Kodes(now, account);
 const sheet = new Sheet(), where = new Where(sheet, account);
 account.askWhere = () => where.ask();
+view.account = account;
 const projects = new Projects(sheet, account, opener, now);
 account.onprojects = () => projects.open();
 

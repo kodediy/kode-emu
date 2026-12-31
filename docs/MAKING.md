@@ -521,6 +521,14 @@ KODE_NET.publish("set", "40");
   (`entry`) shown.
 - The app's own HTTPS calls to Kode do not come here.
 
+That room can be the project's own in the person's Kode account instead: they
+choose it in the account's menu, Compile and cloud, and then press "Publish" under
+the view. Then it opens on their phone, a real Kode Dot that is sent the app comes
+in too, and functions, collections and actions work. What goes up is blueprint.json
+and the files it names; a piece with `entry` has to be built first, with the `kode`
+command. Publishing writes in their account and uses their plan: it is theirs to
+press, and an AI leaves it to them.
+
 ## A test
 
 A list of steps. By default all starts again before the first one, so the same

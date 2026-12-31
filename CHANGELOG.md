@@ -100,6 +100,13 @@ change how kode-emu is used, and says so here.
   `between`, how near two things are and came.
 - **docs/ARCHITECTURE.md**: how the pieces fit, on your computer and in a tab.
 
+- **An app's views and data in Kode, for whoever wants it** (the account's menu,
+  Compile and cloud): the view opens on the person's phone and with their real
+  Kode Dot. Nothing goes up until "Publish" is pressed, under the view; then the
+  Kode Dot here and the window share that room. They stay on this computer
+  until the person says otherwise.
+- "Upload to Kode" on each project of "My projects" is made, and off for now.
+
 ### Changed
 
 - **"My projects" is wider than tall**: its title stays put, those on this computer

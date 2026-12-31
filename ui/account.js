@@ -53,7 +53,7 @@ export class Account {
     this.following = false;
   }
 
-  get busy() { return !!(this.is.entering || this.is.build || this.is.kode?.does); }
+  get busy() { return !!(this.is.entering || this.is.build || this.is.kode?.does || this.is.publishing || this.is.uploading); }
 
   take(is) {
     const was = this.is;
@@ -162,7 +162,7 @@ export class Account {
   failed({ of, said: why, errors, log }) {
     if (of === "account") { this.opener.notice(t("You're not signed in"), [said(why)], t("Got it")); return; }
     const [first, ...rest] = errors ?? [];
-    if (!first && !log) { this.opener.notice(t("Can't compile it"), [said(why)], t("Got it")); return; }
+    if (!first && !log) { this.opener.notice(of === "views" ? t("The view wasn't published") : of === "upload" ? t("The project wasn't uploaded") : t("Can't compile it"), [said(why)], t("Got it")); return; }
     const path = first?.file.replace(/^firmware\//, ""), seen = !!this.code?.files.includes(path);
     const where = (e) => `${e.file.split("/").pop()}${e.line ? `, ${t("line {x}", e.line)}` : ""}\n${e.message}`;
     const all = [said(why), ...(errors ?? []).map((e) => `${e.file}:${e.line}: ${e.message}`), errors?.length ? "" : log].join("\n").trim();

@@ -6,8 +6,9 @@
 //! the touch controller's INT, pulled up on its module; P7 the enable of the
 //! screen's supply, pulled down. INT (a P4 pin, active low) is held while an
 //! input is not as it was last read from the input port, and let go by reading
-//! that port or by the input going back. Its RESET is tied high: the P4's
-//! reset leaves it as it was, and only power brings its defaults back.
+//! that port or by the input going back. RESET is tied high on the Kode Dot,
+//! and ADDR low: the P4's reset leaves it as it was, only power brings its
+//! defaults back, and it answers at 0x20.
 //!
 //! Where the data sheet does not say, or says two things:
 //! - The command byte has two bits that count, B1 and B0, and the rest are 0 in
@@ -48,12 +49,26 @@ pub struct Tca6408a {
     seen: u8,
     /// INT as last told, high at rest.
     int: Option<bool>,
+    /// RESET is held low: its registers stay as they come up and it answers nobody.
+    held: bool,
+    /// ADDR is high.
+    addr: bool,
     said: Vec<&'static str>,
 }
 
 impl Default for Tca6408a {
     fn default() -> Self {
-        Tca6408a { out: 0xFF, pol: 0x00, cfg: 0xFF, pins: AT_REST, seen: AT_REST, int: None, said: vec![] }
+        Tca6408a {
+            out: 0xFF,
+            pol: 0x00,
+            cfg: 0xFF,
+            pins: AT_REST,
+            seen: AT_REST,
+            int: None,
+            held: false,
+            addr: false,
+            said: vec![],
+        }
     }
 }
 
@@ -66,7 +81,7 @@ impl Tca6408a {
 
     fn update_int(&mut self, ctx: &mut Ctx) {
         // An output cannot raise it.
-        let level = (self.levels() ^ self.seen) & self.cfg == 0;
+        let level = self.held || (self.levels() ^ self.seen) & self.cfg == 0;
         if self.int != Some(level) {
             self.int = Some(level);
             ctx.events.push(Event::Pin { pin: PIN_IOEXP_INT, level });
@@ -85,6 +100,18 @@ impl Tca6408a {
             self.odd(ctx, COMMAND);
         }
         command & 3
+    }
+
+    /// Its RESET pin, held low or not. The Kode Dot has it pulled up.
+    pub fn set_reset(&mut self, ctx: &mut Ctx, held: bool) {
+        self.held = held;
+        self.reset(ctx);
+    }
+
+    /// Its ADDR pin, which says which of its two addresses it has. The Kode
+    /// Dot has it to ground.
+    pub fn set_addr(&mut self, high: bool) {
+        self.addr = high;
     }
 
     /// A pin that something on the board drives.
@@ -127,12 +154,17 @@ impl Tca6408a {
 
 impl Chip for Tca6408a {
     fn addr(&self) -> u8 {
-        0x20
+        0x20 | self.addr as u8
+    }
+
+    fn answers(&mut self, _ctx: &mut Ctx) -> bool {
+        !self.held
     }
 
     fn reset(&mut self, ctx: &mut Ctx) {
         // What the board puts on the pins is not the chip's to forget.
-        *self = Tca6408a { pins: self.pins, seen: self.pins, ..Self::default() };
+        let (held, addr, int) = (self.held, self.addr, self.int);
+        *self = Tca6408a { pins: self.pins, seen: self.pins, held, addr, int, ..Self::default() };
         self.update_int(ctx);
     }
 

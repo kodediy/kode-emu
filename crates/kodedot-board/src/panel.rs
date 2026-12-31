@@ -36,8 +36,18 @@
 //!   told: the real one may miss it.
 //! - The pictures are kept at 16 bits a pixel, which is what the page draws.
 //!
-//! The emulator answers the P4's reads of the panel with zeros by itself, and
-//! the tearing effect line goes nowhere on this board. Dimming is a jump.
+//! - The porches are its maker's to set: a picture is 516 lines here, as the
+//!   Kode Dot's video, and the end of each line, a tenth of it.
+//! - A read of the memory gives the pixels as 3Ah has them. Its serial number
+//!   (A1h) is the one of its table, and its checksums are 0.
+//!
+//! Its pins that the Kode Dot leaves unconnected are here too, for a board that
+//! wires them: TE ([`Panel::te`]), and IM with the QSPI interface
+//! ([`Panel::set_im`], [`Panel::spi`]). TE1, OLED_EN and SWIRE are not: nothing is
+//! published of when they move.
+//!
+//! The emulator answers the P4's reads over DSI with zeros by itself. Dimming
+//! is a jump.
 
 use cosim::{DpiPixels, Dsi};
 use kodedot_chips::Event;
@@ -64,6 +74,7 @@ const DISPON: u8 = 0x29;
 const CASET: u8 = 0x2A;
 const RASET: u8 = 0x2B;
 const RAMWR: u8 = 0x2C;
+const RAMRD: u8 = 0x2E;
 const PTLAR: u8 = 0x30;
 const PTLAR_H: u8 = 0x31;
 const TEOFF: u8 = 0x34;
@@ -73,8 +84,15 @@ const IDMOFF: u8 = 0x38;
 const IDMON: u8 = 0x39;
 const COLMOD: u8 = 0x3A;
 const RAMWRC: u8 = 0x3C;
+const RAMRDC: u8 = 0x3E;
 const STESL: u8 = 0x44;
 const DSTBON: u8 = 0x4F;
+/// The sixteen colours that 1-1-1 and 1-1-1-1 pixels stand for, and how those and grey ones come.
+const COLSET: u8 = 0x70;
+const COLSET_LAST: u8 = 0x7F;
+const COLOPT: u8 = 0x80;
+const DSIPMODE: u8 = 0xC2;
+const SPIMODE: u8 = 0xC4;
 const WRDISBV: u8 = 0x51;
 const WRCTRLD: u8 = 0x53;
 const WRACL: u8 = 0x55;
@@ -99,6 +117,9 @@ const LOCKED: [u8; 2] = [0xAC, 0xE1];
 
 /// A picture of the glass, at 60 Hz.
 const FRAME_US: u64 = 16_667;
+/// Its lines, with those of the porches, which go first.
+const PORCH: u64 = 14;
+const LINES: u64 = H as u64 + PORCH;
 /// The shortest low of its reset that is one, and that ends deep standby.
 const RESET_US: u64 = 5;
 const WAKES_US: u64 = 3_000;
@@ -116,7 +137,8 @@ const NO_SUPPLY: &str = "it was turned on without its supply: pin P7 of the expa
 const MAKERS: &str = "one of its maker's own registers was written (a page of FEh other than 0): here that does nothing, and the picture may look different on the real one";
 const UNKNOWN: &str = "it got a command that is not in its data sheet: here that does nothing";
 const LOOKS: &str = "its current limit (55h) or its sunlight mode (58h) was turned on: here the picture looks the same";
-const FORMAT: &str = "a pixel format (3Ah) that is for SPI only, or for nothing, was set: memory writes do nothing";
+const FORMAT: &str =
+    "a pixel format (3Ah) that is for SPI only, or for nothing, was set: memory writes over DSI do nothing";
 const WINDOW: &str =
     "its window (2Ah, 2Bh) starts at an odd column or row, or has an odd size, which its data sheet does not allow";
 const OUTSIDE: &str = "part of the picture is out of the glass: its columns are 22 to 431 of the panel's memory (2Ah), and its rows 0 to 501 (2Bh)";
@@ -162,6 +184,29 @@ struct Regs {
     high_on: bool,
     page: u8,
     lock: [u8; 2],
+    /// The tearing effect line: on, in its mode 2, and the line of its mode 3.
+    te: bool,
+    te_lines: bool,
+    te_at: u16,
+    colours: [[u8; 3]; 16],
+    /// 80h, C2h, C4h, 55h and 58h, as written.
+    options: u8,
+    dsi_mode: u8,
+    spi_mode: u8,
+    limit: u8,
+    sunlight: u8,
+}
+
+/// How a pixel comes, or goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Format {
+    Grey,
+    Rgb332,
+    /// Two to a byte, each a colour of 70h to 7Fh.
+    Few,
+    Rgb565,
+    /// A byte a colour, 666 or 888.
+    Bytes,
 }
 
 impl Default for Regs {
@@ -184,6 +229,16 @@ impl Default for Regs {
             high_on: false,
             page: 0,
             lock: [0; 2],
+            te: false,
+            te_lines: false,
+            te_at: 0,
+            // Bits 2, 1 and 0 are red, green and blue; bit 3 counts for nothing.
+            colours: std::array::from_fn(|i| [4, 2, 1].map(|bit| if i & bit != 0 { 0xFF } else { 0 })),
+            options: 0x07,
+            dsi_mode: 0,
+            spi_mode: 0,
+            limit: 0,
+            sunlight: 0,
         }
     }
 }
@@ -208,6 +263,10 @@ pub struct Panel {
     /// bytes of one cut between two packets.
     at: usize,
     cut: Vec<u8>,
+    /// And where the next of a read does.
+    read_at: usize,
+    /// Its IM pins: QSPI is heard, and what goes over DSI too.
+    qspi: bool,
     now: u64,
     supplied: bool,
     /// Its reset is low, since when.
@@ -237,6 +296,8 @@ impl Default for Panel {
             video: None,
             at: 0,
             cut: vec![],
+            read_at: 0,
+            qspi: false,
             now: 0,
             supplied: false,
             low: None,
@@ -336,6 +397,30 @@ impl Panel {
         }
     }
 
+    /// Its IM pins. With 10 it hears its QSPI interface as well as the DSI
+    /// link, and with 00 or 01, as the Kode Dot's, the link alone.
+    pub fn set_im(&mut self, im: u8) {
+        self.qspi = im == 0b10;
+    }
+
+    /// Its tearing effect line, which tells when the glass is not being
+    /// drawn from the memory. A change of 35h or 44h is seen at once and
+    /// not from the next picture on.
+    pub fn te(&mut self, now_us: u64) -> bool {
+        self.tick(now_us);
+        if !self.r.te || !self.r.awake || self.deaf() {
+            return false;
+        }
+        // In tenths of a line.
+        let at = now_us % FRAME_US * LINES * 10 / FRAME_US;
+        let line = at / 10;
+        match (self.r.te_lines, self.r.te_at) {
+            (true, _) => line < PORCH || at % 10 == 9,
+            (false, 0) => line < PORCH,
+            (false, n) => line == n as u64,
+        }
+    }
+
     /// Every register as it comes up; the memory stays.
     fn restart(&mut self) {
         // 120 ms before it wakes again, if it was awake.
@@ -429,6 +514,10 @@ impl Panel {
         if self.r.lock == LOCKED {
             return;
         }
+        if let (COLSET..=COLSET_LAST, Some(rgb)) = (c, v.first_chunk()) {
+            self.r.colours[(c - COLSET) as usize] = *rgb;
+            return;
+        }
         let first = v.first().copied();
         let pair = || {
             let v: &[u8; 4] = v.get(..4)?.try_into().ok()?;
@@ -489,10 +578,10 @@ impl Panel {
                 self.refill = Some(self.now + FRAME_US);
             }
             (COLMOD, Some(b)) => {
-                if !matches!(b & 7, 5..=7) {
+                self.r.format = b;
+                if self.format(self.qspi).is_none() {
                     self.say(FORMAT);
                 }
-                self.r.format = b;
                 return;
             }
             (RAMWR | RAMWRC, _) => {
@@ -500,7 +589,7 @@ impl Panel {
                     self.at = 0;
                     self.cut.clear();
                 }
-                self.write(v);
+                self.write(v, self.format(false));
                 return;
             }
             (WRDISBV, Some(b)) => self.r.brightness = b,
@@ -508,14 +597,40 @@ impl Panel {
             (WRHBMDISBV, Some(b)) => self.r.high = b,
             (HBMEN, Some(b)) => self.r.high_on = b & 2 != 0,
             (WRACL | WRSRE, Some(b)) => {
+                *if c == WRACL { &mut self.r.limit } else { &mut self.r.sunlight } = b;
                 if b != 0 {
                     self.say(LOOKS);
                 }
                 return;
             }
-            // The tearing effect's line is not wired; the others are of its
-            // SPI, or of how it times itself.
-            (TEOFF | TEON | STESL | 0x45 | 0x70..=0x7F | 0x80 | 0xC2 | 0xC4, _) => return,
+            (TEOFF, _) => {
+                self.r.te = false;
+                return;
+            }
+            (TEON, b) => {
+                self.r.te = true;
+                self.r.te_lines = b.unwrap_or(0) & 1 != 0;
+                return;
+            }
+            // 44h turns the line on too.
+            (STESL, Some(high)) => {
+                self.r.te = true;
+                self.r.te_at = u16::from_be_bytes([high, v.get(1).copied().unwrap_or(0)]);
+                return;
+            }
+            (COLOPT, Some(b)) => {
+                self.r.options = b;
+                return;
+            }
+            (DSIPMODE, Some(b)) => {
+                self.r.dsi_mode = b;
+                return;
+            }
+            (SPIMODE, Some(b)) => {
+                self.r.spi_mode = b;
+                return;
+            }
+            (STESL | COLSET..=COLSET_LAST | COLOPT | DSIPMODE | SPIMODE, _) => return,
             // A command short of its parameter does nothing.
             (DSTBON | MADCTL | COLMOD | WRDISBV | WRCTRLD | WRACL | WRSRE | WRHBMDISBV | HBMEN, _) => return,
             _ => {
@@ -529,7 +644,123 @@ impl Panel {
         self.state();
     }
 
+    // ---- Its QSPI interface -------------------------------------------------
+
+    /// One access, its chip select low from beginning to end, and what it
+    /// answers. The bytes are whatever number of lines they came by: 02h writes a command
+    /// and what goes with it, 03h reads, and 12h, 32h, 52h and 72h write pixels
+    /// on two or four lines. The changes of mode (38h, 3Bh, FFh) say how many
+    /// lines the next ones come by, which is not seen here.
+    pub fn spi(&mut self, tx: &[u8], read_len: usize, now_us: u64) -> Vec<u8> {
+        self.tick(now_us);
+        let mut answer = vec![0; read_len];
+        let Some((&[how, _, c, _], v)) = tx.split_first_chunk() else { return answer };
+        if !self.qspi || self.deaf() {
+            return answer;
+        }
+        match (how, c) {
+            (0x02 | 0x12 | 0x32 | 0x52 | 0x72, RAMWR | RAMWRC) => {
+                self.command(c, &[]);
+                // C4h lets the interface into the memory.
+                if self.r.spi_mode & 0x80 != 0 && self.r.page == 0 && self.r.lock != LOCKED {
+                    self.write(v, self.format(true));
+                }
+            }
+            (0x02, _) => self.command(c, v),
+            (0x03, _) => {
+                for (to, from) in answer.iter_mut().zip(self.register(c, read_len)) {
+                    *to = from;
+                }
+            }
+            _ => {}
+        }
+        answer
+    }
+
+    /// What a read of a command gives, by its list of commands.
+    fn register(&mut self, c: u8, n: usize) -> Vec<u8> {
+        let r = &self.r;
+        let bits = |all: [bool; 8]| all.iter().fold(0, |v, &b| v << 1 | b as u8);
+        let of = |(from, to): (u16, u16)| [from.to_be_bytes(), to.to_be_bytes()].concat();
+        if r.page != 0 && c != 0xFF {
+            return vec![];
+        }
+        match c {
+            0x04 => vec![0x33, 0x11, 0x00],
+            0x0A => {
+                let partial = r.mode == Mode::Partial;
+                vec![bits([r.awake, r.idle, partial, r.awake, r.mode == Mode::Normal, r.on, false, false])]
+            }
+            0x0B => vec![r.direction],
+            0x0C => vec![r.format],
+            0x0D => {
+                let (on, off) = (r.mode == Mode::AllOn, r.mode == Mode::AllOff);
+                vec![bits([false, false, r.inverted, on, off, false, false, false])]
+            }
+            0x0E => vec![bits([r.te, r.te_lines, false, false, false, false, false, false])],
+            CASET => of(r.window[0]),
+            RASET => of(r.window[1]),
+            PTLAR => of(r.partial[0]),
+            PTLAR_H => of(r.partial[1]),
+            RAMRD | RAMRDC => {
+                if c == RAMRD {
+                    self.read_at = 0;
+                }
+                self.read(n)
+            }
+            STESL => r.te_at.to_be_bytes().to_vec(),
+            0x45 => ((self.now % FRAME_US * LINES / FRAME_US) as u16).to_be_bytes().to_vec(),
+            0x52 => vec![r.brightness],
+            0x54 => vec![r.control],
+            0x56 => vec![r.limit],
+            0x59 => vec![r.sunlight],
+            0x64 => vec![r.high],
+            COLSET..=COLSET_LAST => r.colours[(c - COLSET) as usize].to_vec(),
+            0xA1 | 0xA8 => vec![0x33, 0x10, 0x00, 0x00, 0xFF],
+            DSIPMODE => vec![r.dsi_mode],
+            SPIMODE => vec![r.spi_mode],
+            0xDA | 0xE1 => vec![0x33],
+            0xDB | 0xE2 => vec![0x10],
+            0xFF => vec![r.page],
+            _ => vec![],
+        }
+    }
+
     // ---- The memory ---------------------------------------------------------
+
+    /// The format of 3Ah: bits 0 to 2, or 4 to 6 over QSPI with its bit 7. The
+    /// shortest are for QSPI alone.
+    fn format(&self, qspi: bool) -> Option<Format> {
+        let f = self.r.format;
+        Some(match if qspi && f & 0x80 != 0 { f >> 4 & 7 } else { f & 7 } {
+            1 if qspi => Format::Grey,
+            2 if qspi => Format::Rgb332,
+            3 if qspi => Format::Few,
+            5 => Format::Rgb565,
+            6 | 7 => Format::Bytes,
+            _ => return None,
+        })
+    }
+
+    /// `n` bytes of the memory's pixels, from where the last read left off.
+    fn read(&mut self, n: usize) -> Vec<u8> {
+        let [columns, rows] = self.r.window;
+        let (width, area) = (span(columns), span(columns) * span(rows));
+        let short = self.format(true) == Some(Format::Rgb565);
+        let mut out = vec![];
+        while area != 0 && out.len() < n {
+            let i = self.read_at % area;
+            self.read_at = i + 1;
+            let at = self.cell(columns.0 as usize + i % width, rows.0 as usize + i / width);
+            let v = at.map_or(0, |(c, r)| self.memory[r * COLUMNS + c]);
+            if short {
+                out.extend(v.to_be_bytes());
+            } else {
+                out.extend([(v >> 8 & 0xF8) as u8, (v >> 3 & 0xFC) as u8, (v << 3) as u8]);
+            }
+        }
+        out
+    }
 
     /// Where a pixel at a column and a row of the window's lies in the memory.
     fn cell(&self, column: usize, row: usize) -> Option<(usize, usize)> {
@@ -556,25 +787,50 @@ impl Panel {
         }
     }
 
-    /// A memory write's pixels, in the format of 3Ah, high byte first.
-    fn write(&mut self, v: &[u8]) {
+    /// A memory write's pixels, high byte first.
+    fn write(&mut self, v: &[u8], format: Option<Format>) {
         let area = span(self.r.window[0]) * span(self.r.window[1]);
-        let each = match self.r.format & 7 {
-            5 => 2,
-            6 | 7 => 3,
-            _ => return,
-        };
-        if area == 0 {
-            return;
-        }
+        let Some(format) = format.filter(|_| area != 0) else { return };
         let mut bytes = std::mem::take(&mut self.cut);
         bytes.extend_from_slice(v);
-        let pixels = bytes.chunks_exact(each);
+        let pixels = bytes.chunks_exact(match format {
+            Format::Rgb565 => 2,
+            Format::Bytes => 3,
+            _ => 1,
+        });
         self.cut = pixels.remainder().to_vec();
-        for px in pixels {
-            let v = if each == 2 { u16::from_be_bytes([px[0], px[1]]) } else { rgb565(px[0], px[1], px[2]) };
+        let (colours, options) = (self.r.colours, self.r.options);
+        let mut put = |v| {
             self.put(self.at % area, v);
             self.at = (self.at + 1) % area;
+        };
+        for px in pixels {
+            match *px {
+                [r, g, b] => put(rgb565(r, g, b)),
+                [high, low] => put(u16::from_be_bytes([high, low])),
+                [b] if format == Format::Rgb332 => {
+                    let full = |v: u8, most: u16| (v as u16 * 255 / most) as u8;
+                    put(rgb565(full(b >> 5, 7), full(b >> 2 & 7, 7), full(b & 3, 3)));
+                }
+                // 80h says which of red, green and blue a grey lights.
+                [b] if format == Format::Grey => {
+                    let [r, g, b] = [4, 2, 1].map(|bit| if options & bit != 0 { b } else { 0 });
+                    put(rgb565(r, g, b));
+                }
+                [b] => {
+                    // 00RGBRGB, 0RGB0RGB, or four bits a pixel.
+                    let two = match (options & 0x08 != 0, options & 0x40 != 0) {
+                        (true, _) => [b >> 4, b & 15],
+                        (_, true) => [b >> 4 & 7, b & 7],
+                        _ => [b >> 3 & 7, b & 7],
+                    };
+                    for i in two {
+                        let [r, g, b] = colours[i as usize];
+                        put(rgb565(r, g, b));
+                    }
+                }
+                _ => {}
+            }
         }
         // The video's next frame goes over it.
         if self.video.is_some() && self.refill.is_none() {
@@ -995,5 +1251,60 @@ mod tests {
         assert_eq!((b.state(), b.odd()), ([0, 100], 0));
         b.send(&[0x99, 1]).window([23, 24], [0, 1]);
         assert_eq!(b.odd(), 2);
+    }
+
+    #[test]
+    fn its_tearing_effect_line_tells_of_the_porches() {
+        let mut b = Bench::up();
+        let high = |b: &mut Bench| (0..FRAME_US).filter(|t| b.p.te(FRAME_US * 100 + t)).count() as u64;
+        b.send(&[0x34]);
+        assert_eq!(high(&mut b), 0);
+        b.send(&[0x35, 0]);
+        let porch = high(&mut b);
+        assert!((440..470).contains(&porch), "14 lines of 516: {porch}");
+        b.send(&[0x35, 1]);
+        assert!(high(&mut b) > porch + 1000, "the end of each line too");
+        b.send(&[0x35, 0]).send(&[0x44, 1, 0]);
+        assert!((30..36).contains(&high(&mut b)), "a line");
+        b.send(&[0x34]);
+        assert_eq!(high(&mut b), 0);
+    }
+
+    #[test]
+    fn qspi_is_heard_only_with_its_im_pins() {
+        let mut b = Bench::up();
+        let now = b.now;
+        b.p.spi(&[0x02, 0, 0x51, 0, 0x80], 0, now);
+        assert_eq!(b.p.r.brightness, 0xFF, "its IM is the DSI link's");
+        b.p.set_im(0b10);
+        b.p.spi(&[0x02, 0, 0x51, 0, 0x80], 0, now);
+        assert_eq!(b.p.spi(&[0x03, 0, 0x52, 0], 1, now), [0x80]);
+        assert_eq!(b.p.spi(&[0x03, 0, 0x04, 0], 3, now), [0x33, 0x11, 0]);
+        assert_eq!(b.p.spi(&[0x03, 0, 0x0A, 0], 1, now), [0x9C], "awake, normal and on");
+        b.p.spi(&[0x02, 0, 0x2A, 0, 0, 100, 0, 103], 0, now);
+        b.p.spi(&[0x02, 0, 0x2B, 0, 0, 0, 0, 1], 0, now);
+        b.p.spi(&[0x02, 0, 0x3A, 0, 0x55], 0, now);
+        b.p.spi(&[0x32, 0, 0x2C, 0, 0xF8, 0, 0x07, 0xE0], 0, now);
+        assert_ne!(b.p.spi(&[0x03, 0, 0x2E, 0], 4, now), [0xF8, 0, 0x07, 0xE0], "C4h keeps the memory shut");
+        b.p.spi(&[0x02, 0, 0xC4, 0, 0x80], 0, now);
+        b.p.spi(&[0x32, 0, 0x2C, 0, 0xF8, 0, 0x07, 0xE0], 0, now);
+        assert_eq!(b.p.spi(&[0x03, 0, 0x2E, 0], 4, now), [0xF8, 0, 0x07, 0xE0]);
+        // The formats that are for it alone, each from the window's first pixel.
+        for (format, option, pixels, seen) in [
+            (0x11, 0x07, vec![0xFF, 0x00], [0xFFFF, 0]),
+            (0x11, 0x04, vec![0xFF, 0x00], [0xF800, 0]),
+            (0x22, 0x07, vec![0xE0, 0x03], [0xF800, 0x001F]),
+            (0x33, 0x07, vec![0b00_100_001], [0xF800, 0x001F]),
+            (0x33, 0x47, vec![0b0_100_0_001], [0xF800, 0x001F]),
+            (0x33, 0x0F, vec![0b1100_0010], [0xF800, 0x07E0]),
+        ] {
+            b.p.spi(&[0x02, 0, 0x3A, 0, format], 0, now);
+            b.p.spi(&[0x02, 0, 0x80, 0, option], 0, now);
+            b.p.spi(&[&[0x32, 0, 0x2C, 0], &pixels[..]].concat(), 0, now);
+            b.p.spi(&[0x02, 0, 0x3A, 0, 0x55], 0, now);
+            let got = b.p.spi(&[0x03, 0, 0x2E, 0], 4, now);
+            let got = [0, 2].map(|i| u16::from_be_bytes([got[i], got[i + 1]]));
+            assert_eq!(got, seen, "{format:02x} {option:02x}");
+        }
     }
 }

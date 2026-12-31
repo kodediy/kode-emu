@@ -322,6 +322,23 @@ fn tca_a_pressed_button_wins_over_an_output() {
     assert_eq!(r1(&mut c, &mut ctx, 0x00) & 2, 0, "shorted by the button");
 }
 
+#[test]
+fn tca_its_reset_and_address_pins() {
+    let (mut c, mut ctx) = fresh::<Tca6408a>();
+    assert_eq!(c.addr(), 0x20);
+    c.set_addr(true);
+    assert_eq!(c.addr(), 0x21);
+    w1(&mut c, &mut ctx, 0x03, 0x7F);
+    c.set_buttons(&mut ctx, BTN_UP);
+    assert_eq!(pin(&ctx, PIN_IOEXP_INT), Some(false));
+    c.set_reset(&mut ctx, true);
+    assert!(!c.answers(&mut ctx) && !c.screen_power());
+    assert_eq!(pin(&ctx, PIN_IOEXP_INT), Some(true), "let go");
+    c.set_reset(&mut ctx, false);
+    assert!(c.answers(&mut ctx));
+    assert_eq!((c.addr(), r1(&mut c, &mut ctx, 0x03)), (0x21, 0xFF), "a pin is not a register");
+}
+
 // ---- CST820 -------------------------------------------------------------------
 
 /// The touch with its start behind it.

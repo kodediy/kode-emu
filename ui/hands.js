@@ -1,6 +1,6 @@
-// The person's hands on the table: a finger on the glass, a press on a
-// button, a pull on what can move; a click on any piece opens its card, and
-// anywhere else the pointer turns the table.
+// The person's hands on the table: a finger on the glass, a press on a button, a
+// pull on what can move, a thing taken from one place to another; a click on any
+// piece opens its card, and anywhere else the pointer turns the table.
 
 import * as THREE from "three";
 import { t } from "./words.js";
@@ -10,9 +10,9 @@ const KEYS = { a: "top", t: "top", b: "bottom", ArrowUp: "up", ArrowDown: "down"
 const SLACK = 5;
 
 export class Hands {
-  /** @open is called with a piece's id, or null for none; @names gives a piece's title. */
-  constructor(stage, link, dot, world, { open, title }) {
-    Object.assign(this, { stage, link, dot, world, open, title });
+  /** @open is called with a piece's id, or null for none, and true if it is to stay when it is open already; @names gives a piece's title. */
+  constructor(stage, link, dot, world, objects, { open, title }) {
+    Object.assign(this, { stage, link, dot, world, objects, open, title });
     this.held = null;
     const c = stage.host;
     // Before the camera's own: a press on something is a hand, not a turn of the table.
@@ -30,7 +30,7 @@ export class Hands {
   }
 
   hit(e) {
-    const on = [this.dot.group, this.world?.group].filter(Boolean);
+    const on = [this.dot.group, this.world?.group, this.objects.group].filter(Boolean);
     const hits = this.stage.ray(e).intersectObjects(on, true).filter((h) => h.object.userData.piece !== undefined);
     // The lit panel is under the cover glass: a finger through it is on it.
     const glass = hits.find((h) => h.object === this.dot.glass);
@@ -50,10 +50,14 @@ export class Hands {
       const body = this.world.bodies[piece.body];
       const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(this.stage.camera.getWorldDirection(new THREE.Vector3()), h.point);
       this.held = { pull: piece.body, body, at: body.worldToLocal(h.point.clone()), to: h.point.clone(), plane, on: false };
-    } else return;
+    } else {
+      const its = this.objects.grab(h, e);
+      if (!its) return;
+      this.held = { [its]: true };
+    }
     e.stopImmediatePropagation();
     this.stage.host.setPointerCapture(e.pointerId);
-    this.cursor(this.held.pull ? "taken" : "press");
+    this.cursor(this.held.pull || this.held.thing ? "taken" : "press");
   }
 
   over(e) {
@@ -64,6 +68,8 @@ export class Hands {
     if (h.touch) {
       const g = this.stage.ray(e).intersectObject(this.dot.glass)[0];
       if (g && e.timeStamp - (h.sent ?? 0) > 16) { h.sent = e.timeStamp; this.link.touch(true, ...this.dot.hand(g).touch); }
+    } else if (h.thing && p.dragged) {
+      this.objects.drag(e);
     } else if (h.pull && p.dragged) {
       h.on = true;
       this.stage.ray(e).ray.intersectPlane(h.plane, h.to);
@@ -79,14 +85,15 @@ export class Hands {
     if (h?.button) this.link.button(h.button, false);
     if (h?.on) this.link.ask({ table: { grab: null } });
     this.cursor("");
-    // A button or the glass is used, not opened.
-    if (p && !p.dragged && !h?.touch && !h?.button) this.open(p.piece);
+    if (h?.thing) { const id = this.objects.let_go(); if (id) this.open(id, true); }
+    // A button, a key or the glass is used, not opened.
+    if (p && !p.dragged && !h?.touch && !h?.button && !h?.key) this.open(p.piece);
   }
 
   hover(h, e) {
     const id = h?.object.userData.piece ?? null, piece = this.world?.pieces.get(id);
-    const use = id === "dot" && this.dot.hand(h);
-    this.cursor(use ? "press" : piece?.movable ? "take" : id ? "press" : "");
+    const use = (id === "dot" && this.dot.hand(h)) || h?.object.key;
+    this.cursor(use ? "press" : piece?.movable || this.objects.all.has(id) || (id === "dot" && this.objects.free) ? "take" : id ? "press" : "");
     const tag = document.getElementById("name"), title = !use && id ? this.title(id) : "";
     tag.hidden = !title;
     if (title) { tag.textContent = title; tag.style.left = `${e.clientX}px`; tag.style.top = `${e.clientY}px`; }

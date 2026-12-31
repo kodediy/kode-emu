@@ -263,11 +263,15 @@ from a real one or made up.
 
 - **What an app sends** (`ir_send addr=4 cmd=8` at kodeOS's console, or an
   app's `kode_ir_send`) is said on the console, with its carrier when it is not 38 kHz,
-  and in the window's **Infrared** card: `[kode-emu] IR out: NEC
+  and on the card of the window's **Remote**: `[kode-emu] IR out: NEC
   addr=0x0004 cmd=0x0008`, or how many marks, in how long. NEC is only the one
   that gets a name.
-- **A remote pointed at the Kode Dot**: the card sends a NEC key, or **any
-  signal**, written in one of these ways:
+- **A remote pointed at the Kode Dot**: "Remote", in the library's Objects, goes
+  on the table, and its keys are pressed there. It is heard from the side of the
+  Kode Dot's infrared window, its right one, up to 50 degrees to each side; with
+  its card open the mat shows where. A test's `ir` step is always in front of
+  the window. The card sends any NEC key too, or **any signal**, written in one
+  of these ways:
   - what the Kode Dot learned from a real remote, as it saves it: `nec 0x00FF 0x45`,
     or `raw 40000 2400 600 1200 600`, the carrier in Hz and then the
     microseconds on, off, on...
@@ -370,9 +374,24 @@ Limits:
 
 kode-sdk's `nfc_read` reads the UID with TOP and the text with BOT.
 
-On the new table (`/ui/`) the tag, the card and the remote are on the Kode
-Dot's own card, and so is **It can hear you**, which gives it the computer's
-microphone; it is off until you turn it on.
+## What is put in front of it, on the table
+
+The library's **Objects** are what the Kode Dot reads, and what reads it: NFC
+tags, a 125 kHz card, a pet's microchip, a phone, a 125 kHz reader and a remote.
+"Put it on the table" takes one there; what it says is written in its card. Both
+antennas are behind the upper half of the Kode Dot's back, so **the Kode Dot goes
+on top**: drag it by its case onto the thing, or press "Put the Kode Dot on it".
+With a module in it, or as part of a robot, it stays where it is, and the thing is
+the one that goes to its back.
+
+What an AI or a test holds to the Kode Dot (`nfc`, `rfid`) is seen there too, for
+as long as it is held. `kode-emu look` says what is on the table (`objects`). A
+tag that is taken away and comes back has all that the app wrote on it: whoever
+asks for that adds `"again": true` to its UID.
+
+The Kode Dot's own card has what is its own: how it is tilted, its battery, USB
+and microSD, and **It can hear you**, which gives it the computer's microphone;
+it is off until you turn it on.
 
 ## A project
 

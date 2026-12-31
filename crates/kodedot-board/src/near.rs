@@ -11,6 +11,8 @@
 //!
 //! What pages are told is the same, with what came of it: `written`, `read`.
 
+use std::collections::HashMap;
+
 use serde_json::{json, Value};
 
 use crate::dot::{Near, Out};
@@ -24,10 +26,17 @@ use crate::rfid::{Front, T5577};
 pub struct Held {
     pub nfc: (Near, Value),
     pub rfid: (Front, Value),
+    /// The tags that have been near, by their UID, with all that an app wrote on them.
+    been: HashMap<String, Tag>,
 }
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02X}")).collect()
+}
+
+/// Each of the tags in `j`, one or a list of them.
+fn tags(j: &Value) -> impl Iterator<Item = &Value> {
+    j.as_array().map_or(std::slice::from_ref(j), Vec::as_slice).iter()
 }
 
 fn tag_of(j: &Value) -> Result<(Tag, Value), String> {
@@ -146,9 +155,25 @@ pub fn said(s: &Said) -> String {
 
 impl Held {
     /// Something else to hold, by a page's `nfc` or `rfid`; what is wrong with it.
+    /// A tag that says `"again": true` is the one there was with that UID, as the app left it.
     pub fn hold(&mut self, what: &str, j: &Value) -> Result<(), String> {
         match what {
-            "nfc" => self.nfc = nfc(j)?,
+            "nfc" => {
+                let mut held = nfc(j)?;
+                if let Near::Tags(were) = &self.nfc.0 {
+                    let uids = tags(&self.nfc.1).filter_map(|t| t["uid"].as_str().map(str::to_string));
+                    self.been.extend(uids.zip(were.iter().cloned()));
+                }
+                if let Near::Tags(new) = &mut held.0 {
+                    for (tag, asked) in new.iter_mut().zip(tags(j)).filter(|(_, asked)| asked["again"] == json!(true)) {
+                        let uid = asked["uid"].as_str().and_then(hex_bytes).map(|u| hex(&u)).unwrap_or_default();
+                        if let Some(was) = self.been.get(&uid) {
+                            *tag = was.clone();
+                        }
+                    }
+                }
+                self.nfc = held;
+            }
             _ => self.rfid = rfid(j)?,
         }
         Ok(())
@@ -250,5 +275,23 @@ mod tests {
         let tag = Tag::of("ntag213", vec![5, 6, 7, 8], Some("b")).unwrap();
         h.heard(&Out::NfcWritten { at: 1, tag }).unwrap();
         assert_eq!(h.said("nfc")["nfc"][1]["text"], "b");
+    }
+
+    #[test]
+    fn a_tag_that_comes_back_has_all_that_was_written_on_it() {
+        let mut h = Held::default();
+        h.hold("nfc", &json!({"uid": "01020304", "text": "a"})).unwrap();
+        let tag = Tag::of("ntag213", vec![1, 2, 3, 4], Some("b")).unwrap();
+        h.heard(&Out::NfcWritten { at: 0, tag }).unwrap();
+        // It is asked for with no text: what says "b" is the tag itself.
+        let there = |h: &Held| matches!(&h.nfc.0, Near::Tags(t) if t.iter().any(|t| t.says().as_deref() == Some("b")));
+        h.hold("nfc", &json!([{"uid": "05060708"}, {"uid": "01020304", "again": true}])).unwrap();
+        assert!(there(&h));
+        h.hold("nfc", &Value::Null).unwrap();
+        h.hold("nfc", &json!({"uid": "01020304", "again": true})).unwrap();
+        assert!(there(&h));
+        // Not told that it is the same, it is another one with that UID.
+        h.hold("nfc", &json!({"uid": "01020304"})).unwrap();
+        assert!(!there(&h));
     }
 }

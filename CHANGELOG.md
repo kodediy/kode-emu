@@ -8,6 +8,12 @@ change how kode-emu is used, and says so here.
 
 ### Added
 
+- **What is put in front of the Kode Dot is on the table**: NFC tags, a 125 kHz card,
+  a pet's microchip, a phone, a 125 kHz reader and a remote are in the library, under
+  "Objects". The Kode Dot goes on top of what it reads, or has it at its back when it
+  is part of something. The remote's keys are pressed on it, and it is heard only
+  from the side of the infrared window. The Kode Dot's own card keeps only what is
+  its own: "Shake it" and "Knock on it" are gone from it; a test still knocks on it.
 - **Why an app crashed**, in the window and to an AI, and no longer only that it
   did: it used memory that is not there, a check of its own failed, it ran out of
   stack... With the app compiled on this computer, the line too, and a press on it
@@ -146,8 +152,7 @@ change how kode-emu is used, and says so here.
   taps, steps, motion and stillness by itself, wakes the app through the expander,
   and keeps its samples in its FIFO. Their data comes when the real one's
   does: the gyroscope has none for 150 ms after it is turned on. A test can
-  knock on the Kode Dot and walk with it (`{"knock": "back", "times": 2}`, `{"walk": 12}`),
-  and its card has **Knock on it**.
+  knock on the Kode Dot and walk with it (`{"knock": "back", "times": 2}`, `{"walk": 12}`).
 - **The screen, the touch and the buttons are their data sheets too** (CO5300,
   CST820 and TCA6408A). The screen has its own memory and window, so writing
   into it without video works, and one set up wrong looks as wrong as on the

@@ -658,7 +658,13 @@ pub fn check_scenario(s: &Value) -> Result<Scenario, ReviewError> {
                 },
                 _ => return err(format!("step {n}: the memory's step is \"mark\" or \"left\" ({step})")),
             },
-            near => Step::Near(json!({ near: v })),
+            near => {
+                if near == "nfc" || near == "rfid" {
+                    let held = kodedot_board::near::Held::default().hold(near, v);
+                    held.map_err(|e| ReviewError(format!("step {n}: {e}")))?;
+                }
+                Step::Near(json!({ near: v }))
+            }
         });
     }
     let forbid = list("forbid")?.iter().map(pattern).collect::<Result<Vec<_>, _>>()?;
@@ -1835,6 +1841,19 @@ mod tests {
         assert!(step(json!({"percent": 10, "usb": false, "temp_c": -5})).is_ok());
         for wrong in [json!({}), json!(10), json!({"percent": 101}), json!({"usb": 1}), json!({"volts": 3})] {
             assert!(step(wrong.clone()).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn a_card_written_wrong_is_said_before_the_test_starts() {
+        let one = |step: Value| check_scenario(&json!({"steps": [step]}));
+        for right in
+            [json!({"rfid": {"fdx_b": "724098100123456"}}), json!({"rfid": null}), json!({"nfc": {"phone": true}})]
+        {
+            assert!(one(right.clone()).is_ok(), "{right}");
+        }
+        for wrong in [json!({"rfid": {"fdx_b": "nonsense"}}), json!({"nfc": {"uid": "01"}})] {
+            assert!(one(wrong.clone()).is_err(), "{wrong}");
         }
     }
 

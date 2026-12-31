@@ -24,8 +24,17 @@
 use std::collections::VecDeque;
 
 use super::air::{heard_together, Answer, Frame, Tech};
+use super::peer::Peer;
 use super::phone::{Act, Phone, Reading, Timed};
 use super::tag::{from_air, to_air, Heard, LayerA, Tag};
+use super::wave;
+
+mod analog;
+mod pins;
+mod raw;
+
+pub use pins::{Clock, Probe, I2C_ADDR};
+use raw::Transparent;
 
 /// The reader's chip select, a GPIO the driver drives by hand.
 pub const PIN_CS: u8 = 28;
@@ -34,6 +43,8 @@ pub const PIN_MOSI: u8 = 31;
 pub const PIN_MISO: u8 = 32;
 
 // Registers (space A).
+const IO1: usize = 0x00;
+const IO2: usize = 0x01;
 const OP_CONTROL: usize = 0x02;
 const OP_EN: u8 = 0x80;
 const OP_RX_EN: u8 = 0x40;
@@ -47,17 +58,28 @@ const ISO14443A: usize = 0x05;
 const NO_TX_PAR: u8 = 0x80;
 const NO_RX_PAR: u8 = 0x40;
 const ANTCL: u8 = 0x01;
+const NFC_F0: u8 = 0x20;
+const B_SETTINGS: usize = 0x06;
+const F_SETTINGS: usize = 0x07;
 const PASSIVE_TARGET: usize = 0x08;
+const NO_AP2P: u8 = 0x08;
 const NO_AUTO_F: u8 = 0x04;
 const NO_AUTO_A: u8 = 0x01;
 const STREAM: usize = 0x09;
 const AUX: usize = 0x0A;
 const NO_CRC_RX: u8 = 0x80;
+const RX_CONF1: usize = 0x0B;
+const RX_CONF2: usize = 0x0C;
+const RX_CONF3: usize = 0x0D;
+const RX_CONF4: usize = 0x0E;
 const MASK_RX_TIMER: usize = 0x0F;
 const NO_RESPONSE_TIMER: usize = 0x10;
 const TIMER_CONTROL: usize = 0x12;
 /// The no-response timer ends by itself, whatever comes.
 const NRT_EMV: u8 = 0x02;
+/// In the active mode, it starts when the other's field comes, and not when
+/// its own goes.
+const NRT_NFC: u8 = 0x04;
 const GPT: usize = 0x13;
 const PPON2: usize = 0x15;
 const IRQ_MASK: usize = 0x16; // ..0x19
@@ -69,13 +91,18 @@ const TARGET_STATE: usize = 0x21;
 const NUM_TX: usize = 0x22;
 const NFCIP_RATE: usize = 0x24;
 const AD_RESULT: usize = 0x25;
+const ANT_TUNE: usize = 0x26; // A, and B after it
+const TX_DRIVER: usize = 0x28;
+const PT_MOD: usize = 0x29;
 const REGULATOR: usize = 0x2C;
 const RSSI: usize = 0x2D;
+const GAIN: usize = 0x2E;
 const AUX_DISPLAY: usize = 0x31;
 const WAKE_UP: usize = 0x32;
 /// Amplitude's four registers, and then phase's.
 const AMPLITUDE: usize = 0x33;
 const PHASE: usize = 0x37;
+const MEASURE_DELAY: usize = 0x3B;
 const IC_IDENTITY: usize = 0x3F;
 /// ST25R3916B, as the board's reads (type 0x30, revision 1).
 const IDENTITY: u8 = 0x31;
@@ -83,6 +110,16 @@ const IDENTITY: u8 = 0x31;
 const B_REGULATOR: usize = 0x2C;
 /// Space B: how long its field is on before it says so.
 const B_GUARD: usize = 0x15;
+const B_EMD: usize = 0x05;
+const B_SUBCARRIER_START: usize = 0x06;
+const B_CORRELATOR: usize = 0x0C;
+const B_AUX_MOD: usize = 0x28;
+const B_TIMING: usize = 0x29;
+const B_RES_AM: usize = 0x2A;
+const B_TIMING_DISPLAY: usize = 0x2B;
+const B_RC: usize = 0x39;
+/// A test register: what the pins TAD1 and TAD2 show.
+const TEST_PINS: usize = 0x01;
 
 /// Registers as they are after the power comes or "set default", in each
 /// space; the others, 0.
@@ -108,6 +145,7 @@ const I_RXS: Irq = (0, 0x20);
 const I_RXE: Irq = (0, 0x10);
 const I_TXE: Irq = (0, 0x08);
 const I_COL: Irq = (0, 0x04);
+const I_RX_REST: Irq = (0, 0x02);
 const I_DCT: Irq = (1, 0x80);
 const I_NRE: Irq = (1, 0x40);
 const I_GPE: Irq = (1, 0x20);
@@ -118,6 +156,7 @@ const I_CAT: Irq = (1, 0x02);
 const I_NFCT: Irq = (1, 0x01);
 const I_CRC: Irq = (2, 0x80);
 const I_PAR: Irq = (2, 0x40);
+const I_ERR2: Irq = (2, 0x20);
 const I_WT: Irq = (2, 0x08);
 const I_WAM: Irq = (2, 0x04);
 const I_WPH: Irq = (2, 0x02);
@@ -147,11 +186,8 @@ const T_GUARD: u64 = 1017;
 /// The response one's: 768/fc.
 const T_ADT: u64 = 768;
 
-/// What the A/D says of the antenna: with nothing near, and with a card.
-const AMPLITUDES: (u8, u8) = (140, 118);
-const PHASES: (u8, u8) = (128, 139);
-/// The board's 3.3 V, at 23.4 mV a step.
-const VDD: u8 = 0x8C;
+/// In power-down, how long another's field keeps it awake: 10 ms.
+const T_TEMPORARY: u64 = 135_600;
 
 /// PT memory: ISO 14443-A's identity, FeliCa's, and the slots it answers in.
 const PT_A: usize = 0;
@@ -168,6 +204,14 @@ fn nanoseconds(fc: u64) -> u64 {
     fc / 339 * 25_000 + (fc % 339 * 25_000).div_ceil(339)
 }
 
+/// The registers that an address is of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Bank {
+    A,
+    B,
+    Test,
+}
+
 /// What one access is, from its first byte.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Access {
@@ -175,17 +219,16 @@ enum Access {
     Start,
     Write {
         addr: usize,
-        space_b: bool,
+        bank: Bank,
     },
     Read {
         addr: usize,
-        space_b: bool,
+        bank: Bank,
     },
     /// 0xFB: the next byte is a space-B register's address.
     SpaceB,
-    /// 0xFC: a test register; the next byte is its address, then data.
+    /// 0xFC: the next byte is a test register's address.
     Test,
-    TestData,
     FifoLoad,
     FifoRead,
     PtLoad(usize),
@@ -205,6 +248,17 @@ enum Field {
     On,
 }
 
+/// What the chip's mode makes of its FIFO.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Speaks {
+    Frames(Tech),
+    /// The stream modes, with no coding of its own: a subcarrier's pulses, or
+    /// its phase.
+    Pulses,
+    Phases,
+    Nothing,
+}
+
 /// A frame that it is sending: bytes leave the FIFO as they go.
 #[derive(Debug, Clone)]
 struct Sending {
@@ -218,6 +272,45 @@ struct Sending {
     byte: u64,
     tail: u64,
     ending: bool,
+}
+
+/// What reaches its antenna from the cards.
+#[derive(Debug, Clone)]
+enum OnAir {
+    /// A frame, and its first bit that collides.
+    Frame(Frame, Option<usize>),
+    /// Bits as a stream mode reports them, each so long.
+    Stream(Vec<bool>, u64),
+}
+
+/// Who is there with a field of their own.
+#[derive(Debug, Clone)]
+enum Other {
+    Phone(Phone),
+    Peer(Peer),
+}
+
+impl Other {
+    fn next(&self) -> Option<u64> {
+        match self {
+            Other::Phone(p) => Some(p.next()),
+            Other::Peer(p) => p.next(),
+        }
+    }
+
+    fn due(&mut self, now: u64) -> Vec<Timed> {
+        match self {
+            Other::Phone(p) => p.due(now),
+            Other::Peer(p) => p.due(now),
+        }
+    }
+
+    fn hear(&mut self, now: u64, f: &Frame) -> Vec<Timed> {
+        match self {
+            Other::Phone(p) => p.hear(now, f),
+            Other::Peer(p) => p.hear(now, f),
+        }
+    }
 }
 
 /// A frame that is coming in.
@@ -238,8 +331,10 @@ struct Coming {
 /// What is already settled, for when its time comes.
 #[derive(Debug, Clone)]
 enum Later {
-    Phone(Act),
+    Other(Act),
     Raise(Irq),
+    /// MOSI, while the transparent mode has it.
+    Mosi(bool),
 }
 
 /// The ST25R3916B and what is in front of its antenna.
@@ -248,6 +343,7 @@ pub struct St25r3916 {
     now: u64,
     regs: [u8; 64],
     regs_b: [u8; 64],
+    regs_test: [u8; 64],
     /// Pending interrupts, 0x1A..0x1D.
     irq: [u8; 4],
     fifo: VecDeque<u8>,
@@ -257,12 +353,16 @@ pub struct St25r3916 {
     access: Access,
     /// When the oscillator is stable; None, it is off.
     osc: Option<u64>,
+    /// It has been started since the power came.
+    was_on: bool,
+    /// Another's field woke it in power-down, until then.
+    temporary: Option<u64>,
     /// The command that is at work, until then.
     busy: Option<(u64, u8)>,
     field: Field,
     sending: Option<Sending>,
     /// What is on its way to the antenna, and when it starts.
-    air: VecDeque<(u64, Frame, Option<usize>)>,
+    air: VecDeque<(u64, OnAir)>,
     coming: Option<Coming>,
     /// The receiver hears nothing: masked by command, or its wait is over.
     deaf: bool,
@@ -271,6 +371,34 @@ pub struct St25r3916 {
     general: Option<u64>,
     ppon2: Option<u64>,
     wake_up: Option<u64>,
+    /// The wake-up mode's measure, put off until then.
+    measures: Option<u64>,
+    /// When the mask of the receiver last ended.
+    unmasked: u64,
+    /// The general purpose timer is to turn its field off.
+    field_ends: bool,
+    /// The end of what it sent has been read: PPON2 can start.
+    told: bool,
+    /// Something was received, and its own field may come on for it.
+    received: bool,
+    /// It asked with REQA or WUPA: the answer has no CRC.
+    no_crc: bool,
+    /// Change AM modulation state.
+    modulated: bool,
+    /// The gain reduction each receiver starts from.
+    gain: [u8; 2],
+    transparent: Option<Transparent>,
+    /// The transparent mode begins when the chip select goes up.
+    entering: bool,
+    /// MISO's changes in it.
+    miso: Vec<(u64, bool)>,
+    /// The last question of another's: when it ended, its kind, and the delay
+    /// that an answer to it has.
+    question: Option<(u64, Tech, u64)>,
+    /// The last frame heard, and the last with which it loaded another's
+    /// field: when each began.
+    heard: Option<(u64, Frame)>,
+    loaded: Option<(u64, Frame)>,
     /// Amplitude's and phase's averages, with the bits below their point.
     averages: [Option<u16>; 2],
     /// The card it plays.
@@ -279,9 +407,9 @@ pub struct St25r3916 {
     /// The bytes of the question before it is answered, for the collision register.
     asked: usize,
     tags: Vec<Tag>,
-    phone: Option<Phone>,
+    other: Option<Other>,
     later: VecDeque<(u64, Later)>,
-    /// The phone's field.
+    /// The other's field.
     outside: bool,
     readings: Vec<Reading>,
     odd: Vec<&'static str>,
@@ -294,12 +422,15 @@ impl Default for St25r3916 {
             now: 0,
             regs: [0; 64],
             regs_b: [0; 64],
+            regs_test: [0; 64],
             irq: [0; 4],
             fifo: VecDeque::new(),
             fifo_flags: 0,
             pt: [0; PT_LEN],
             access: Access::Start,
             osc: None,
+            was_on: false,
+            temporary: None,
             busy: None,
             field: Field::Off,
             sending: None,
@@ -311,18 +442,33 @@ impl Default for St25r3916 {
             general: None,
             ppon2: None,
             wake_up: None,
+            measures: None,
+            unmasked: 0,
+            field_ends: false,
+            told: false,
+            received: false,
+            no_crc: false,
+            modulated: false,
+            gain: [0; 2],
+            transparent: None,
+            entering: false,
+            miso: vec![],
+            question: None,
+            heard: None,
+            loaded: None,
             averages: [None; 2],
             played: None,
             slot: 0,
             asked: 0,
             tags: vec![],
-            phone: None,
+            other: None,
             later: VecDeque::new(),
             outside: false,
             readings: vec![],
             odd: vec![],
             said: vec![],
         };
+        chip.regs_test[TEST_PINS] = 0x40;
         chip.set_default();
         chip
     }
@@ -348,16 +494,25 @@ impl St25r3916 {
 
     /// A phone held to the Kode Dot, that reads the card it plays; or taken away.
     pub fn set_phone(&mut self, there: bool) {
-        if there != self.phone.is_some() {
-            self.phone = there.then(|| Phone::new(self.now));
-            self.later.clear();
-            if !there {
-                self.outside(false);
-            }
-        }
+        self.set_other(there.then(|| Other::Phone(Phone::new(self.now))));
     }
 
-    /// What the phone has read since the last call.
+    /// Another device of NFCIP-1's active mode, that says @text: it calls the
+    /// Kode Dot, at @rate (0, 106 kbit/s; 1, 212; 2, 424), or waits for it to.
+    pub fn set_peer(&mut self, text: &str, starts: bool, rate: u8) {
+        self.set_other(Some(Other::Peer(Peer::new(self.now, text, starts, rate))));
+    }
+
+    fn set_other(&mut self, other: Option<Other>) {
+        if self.other.is_none() && other.is_none() {
+            return;
+        }
+        self.other = other;
+        self.later.clear();
+        self.outside(false);
+    }
+
+    /// What the phone, or the other device, has read since the last call.
     pub fn take_readings(&mut self) -> Vec<Reading> {
         std::mem::take(&mut self.readings)
     }
@@ -426,7 +581,10 @@ impl St25r3916 {
             self.general,
             self.ppon2,
             self.wake_up,
-            self.phone.as_ref().map(Phone::next),
+            self.measures,
+            self.temporary,
+            self.transparent.as_ref().and_then(Transparent::next),
+            self.other.as_ref().and_then(Other::next),
         ]
         .into_iter()
         .flatten()
@@ -440,7 +598,14 @@ impl St25r3916 {
         let due = |t: Option<u64>| t.is_some_and(|t| t <= at);
         if !self.osc_ok() && due(self.osc) {
             self.regs[AUX_DISPLAY] |= 0x10;
-            self.raise(I_OSC);
+            if self.regs[OP_CONTROL] & OP_EN != 0 {
+                self.raise(I_OSC);
+            }
+        } else if due(self.temporary) {
+            // Nobody confirmed it: back to power-down.
+            self.power_down();
+        } else if self.transparent.as_ref().is_some_and(|t| t.next().is_some_and(|t| t <= at)) {
+            self.transparent_due();
         } else if due(self.busy.map(|b| b.0)) {
             let (_, command) = self.busy.take().expect("due");
             self.finish(command);
@@ -454,27 +619,37 @@ impl St25r3916 {
         } else if self.coming.as_ref().is_some_and(|c| (if c.taken < c.bytes.len() { c.at } else { c.ends }) <= at) {
             self.take_in();
         } else if due(self.mask_rx) {
-            self.mask_rx = None;
+            (self.mask_rx, self.unmasked) = (None, at);
         } else if due(self.later.front().map(|a| a.0)) {
             match self.later.pop_front().expect("due").1 {
                 Later::Raise(irq) => self.raise(irq),
-                Later::Phone(Act::Field(on)) => self.outside(on),
-                Later::Phone(Act::Read(r)) => self.readings.push(r),
-                Later::Phone(Act::Send(f)) => self.asked_by_phone(f),
+                Later::Other(Act::Field(on)) => self.outside(on),
+                Later::Other(Act::Read(r)) => self.readings.push(r),
+                Later::Other(Act::Send(f)) => self.asked_by_other(f),
+                Later::Mosi(level) => self.mosi_is(level),
             }
         } else if due(self.air.front().map(|a| a.0)) {
-            let (_, frame, clash) = self.air.pop_front().expect("due");
-            self.arrives(frame, clash);
+            match self.air.pop_front().expect("due").1 {
+                OnAir::Frame(frame, clash) => self.arrives(frame, clash),
+                OnAir::Stream(bits, each) => self.streams(&bits, each),
+            }
         } else if due(self.no_response) {
             self.no_response = None;
             self.deaf |= self.coming.is_none();
+            self.no_crc = false;
             self.raise(I_NRE);
         } else if due(self.general) {
             self.general = None;
             self.raise(I_GPE);
+            if std::mem::take(&mut self.field_ends) {
+                self.turn_ends();
+            }
         } else if due(self.ppon2) {
             self.ppon2 = None;
             self.raise(I_PPON2);
+        } else if due(self.measures) {
+            self.measures = None;
+            self.compares();
         } else if due(self.wake_up) {
             self.wakes();
         } else if let Field::Avoiding { until, guard } = self.field {
@@ -482,22 +657,43 @@ impl St25r3916 {
                 self.field = Field::Guard(at + guard);
                 self.regs[OP_CONTROL] |= OP_TX_EN;
                 self.raise(I_APON);
+                self.shows_field(true);
             } else {
-                self.phone_goes_on(at);
+                self.other_goes_on(at);
             }
         } else if matches!(self.field, Field::Guard(t) if t <= at) {
             self.field = Field::On;
             self.raise(I_CAT);
         } else {
-            self.phone_goes_on(at);
+            self.other_goes_on(at);
         }
         true
     }
 
-    fn phone_goes_on(&mut self, at: u64) {
-        let Some(phone) = &mut self.phone else { return };
-        let acts = phone.due(at);
+    fn other_goes_on(&mut self, at: u64) {
+        let Some(other) = &mut self.other else { return };
+        let acts = other.due(at);
         self.acts(acts);
+    }
+
+    /// The other device sees its field come or go.
+    fn shows_field(&mut self, on: bool) {
+        if let Some(Other::Peer(p)) = &mut self.other {
+            let acts = p.field(self.now, on);
+            self.acts(acts);
+        }
+    }
+
+    /// Of NFCIP-1's active mode: what it had to say has gone, and its field
+    /// goes after it, for the other's to come.
+    fn turn_ends(&mut self) {
+        self.field_off();
+        if self.told {
+            self.start_ppon2();
+        }
+        if self.regs[TIMER_CONTROL] & NRT_NFC == 0 {
+            self.start_no_response();
+        }
     }
 
     /// Whether the IRQ line is high: an interrupt pending that is not masked.
@@ -515,9 +711,11 @@ impl St25r3916 {
 
     // ---- SPI ----
 
-    /// The chip select moved: low begins an access, high ends it.
-    pub fn select(&mut self, _selected: bool) {
+    /// The chip select moved: low begins an access, high ends it, and the
+    /// transparent mode is between the one that asks for it and the next.
+    pub fn select(&mut self, selected: bool) {
         self.access = Access::Start;
+        self.transparent = (std::mem::take(&mut self.entering) && !selected).then(Transparent::default);
     }
 
     /// One SPI transfer inside an access: what the chip puts on MISO.
@@ -529,8 +727,8 @@ impl St25r3916 {
         match self.access {
             Access::Start => {
                 self.access = match b {
-                    0x00..=0x3F => Access::Write { addr: usize::from(b & 0x3F), space_b: false },
-                    0x40..=0x7F => Access::Read { addr: usize::from(b & 0x3F), space_b: false },
+                    0x00..=0x3F => Access::Write { addr: usize::from(b & 0x3F), bank: Bank::A },
+                    0x40..=0x7F => Access::Read { addr: usize::from(b & 0x3F), bank: Bank::A },
                     0x80 => Access::FifoLoad,
                     0x9F => Access::FifoRead,
                     0xA0 => Access::PtLoad(PT_A),
@@ -538,8 +736,6 @@ impl St25r3916 {
                     0xAC => Access::PtLoad(PT_TSN),
                     0xBF => Access::PtRead(None),
                     0xFB => Access::SpaceB,
-                    // Nothing is said of it: ST's own driver, in kode-sdk and
-                    // in kodeOS, writes there whenever it starts.
                     0xFC => Access::Test,
                     0xC0..=0xFA => {
                         self.command(b);
@@ -549,30 +745,23 @@ impl St25r3916 {
                 };
                 0
             }
-            Access::SpaceB => {
+            Access::SpaceB | Access::Test => {
                 let addr = usize::from(b & 0x3F);
-                self.access = if b & 0x40 != 0 {
-                    Access::Read { addr, space_b: true }
-                } else {
-                    Access::Write { addr, space_b: true }
-                };
+                let bank = if self.access == Access::Test { Bank::Test } else { Bank::B };
+                self.access = if b & 0x40 != 0 { Access::Read { addr, bank } } else { Access::Write { addr, bank } };
                 0
             }
-            Access::Test => {
-                self.access = Access::TestData;
+            Access::Write { addr, bank } => {
+                self.write(addr, bank, b);
+                self.access = Access::Write { addr: (addr + 1) & 0x3F, bank };
                 0
             }
-            Access::TestData => 0,
-            Access::Write { addr, space_b } => {
-                self.write(addr, space_b, b);
-                self.access = Access::Write { addr: (addr + 1) & 0x3F, space_b };
-                0
+            Access::Read { addr, bank } => {
+                self.access = Access::Read { addr: (addr + 1) & 0x3F, bank };
+                self.read(addr, bank)
             }
-            Access::Read { addr, space_b } => {
-                self.access = Access::Read { addr: (addr + 1) & 0x3F, space_b };
-                self.read(addr, space_b)
-            }
-            // The FIFO has no clock of its own in power-down.
+            // The FIFO and the memory go by the oscillator.
+            Access::FifoLoad | Access::FifoRead | Access::PtLoad(_) | Access::PtRead(_) if !self.osc_ok() => 0,
             Access::FifoLoad => {
                 if self.fifo.len() < FIFO_MAX {
                     self.fifo.push_back(b);
@@ -611,28 +800,36 @@ impl St25r3916 {
         DEFAULTS.iter().for_each(|(r, v)| self.regs[*r] = *v);
         DEFAULTS_B.iter().for_each(|(r, v)| self.regs_b[*r] = *v);
         (self.regs[OP_CONTROL], self.regs[AUX_DISPLAY]) = (op, aux);
-        self.irq = [0; 4];
         self.stop();
-        (self.busy, self.general, self.ppon2, self.no_response) = (None, None, None, None);
-        self.wake_up = None;
+        (self.busy, self.no_response, self.wake_up) = (None, None, None);
+        (self.modulated, self.gain) = (false, [0; 2]);
         self.averages = [None; 2];
         self.played = None;
     }
 
     /// `en` is off: the oscillator stops, and all that goes by it.
     fn power_down(&mut self) {
-        self.osc = None;
+        (self.osc, self.temporary) = (None, None);
         self.regs[AUX_DISPLAY] = 0;
         self.busy = None;
+        let irq = self.irq;
         self.stop();
+        // What it was to tell, it still tells.
+        self.irq = irq;
         self.no_response = None;
         self.field_off();
-        (self.general, self.ppon2) = (None, None);
     }
 
-    /// The frames under way, the FIFO and the timers that stop with them.
+    /// "Stop all activities": what is under way, the FIFO, the timers and the
+    /// interrupts. A field that is on stays so.
     fn stop(&mut self) {
         (self.sending, self.coming, self.mask_rx) = (None, None, None);
+        (self.general, self.ppon2, self.measures) = (None, None, None);
+        (self.field_ends, self.received, self.question) = (false, false, None);
+        if let Field::Avoiding { .. } = self.field {
+            self.field = Field::Off;
+        }
+        self.irq = [0; 4];
         if self.regs[TIMER_CONTROL] & NRT_EMV == 0 {
             self.no_response = None;
         }
@@ -648,57 +845,81 @@ impl St25r3916 {
     }
 
     fn field_off(&mut self) {
-        if self.field != Field::Off {
-            self.field = Field::Off;
+        let was = std::mem::replace(&mut self.field, Field::Off);
+        if was != Field::Off {
             self.air.clear();
             self.tags.iter_mut().for_each(Tag::unpowered);
         }
         self.regs[OP_CONTROL] &= !OP_TX_EN;
+        (self.modulated, self.field_ends) = (false, false);
+        if matches!(was, Field::On | Field::Guard(_)) {
+            self.shows_field(false);
+        }
     }
 
-    fn write(&mut self, addr: usize, space_b: bool, v: u8) {
-        if space_b {
+    /// Whether there is a field of its own: it is on, and its driver drives.
+    fn radiates(&self) -> bool {
+        matches!(self.field, Field::On | Field::Guard(_)) && self.drives()
+    }
+
+    /// One of the two modes of NFCIP-1's active communication.
+    fn active(&self) -> bool {
+        matches!(self.regs[MODE] >> 3, 0x00 | 0x17)
+    }
+
+    fn is_target(&self) -> bool {
+        self.regs[MODE] & MODE_TARG != 0
+    }
+
+    fn write(&mut self, addr: usize, bank: Bank, v: u8) {
+        match bank {
+            Bank::A => {}
             // The last ones are results.
-            if !matches!(addr, B_REGULATOR | 0x39..) {
+            Bank::B if matches!(addr, B_REGULATOR | B_TIMING_DISPLAY | B_RC..) => return,
+            Bank::B => {
                 self.regs_b[addr] = v;
+                return;
             }
-            return;
+            Bank::Test => {
+                self.regs_test[addr] = v;
+                return;
+            }
         }
         let was = self.regs[addr];
         match addr {
-            IRQ..=COLLISION | TARGET_STATE | NFCIP_RATE | AD_RESULT | RSSI | 0x2E | AUX_DISPLAY | IC_IDENTITY => return,
+            IRQ..=COLLISION | TARGET_STATE | NFCIP_RATE | AD_RESULT | RSSI | GAIN | AUX_DISPLAY | IC_IDENTITY => return,
             // Without its clock it does not take a mode.
             MODE if !self.osc_ok() => return,
-            _ if addr == AMPLITUDE + 3 || addr == PHASE + 3 => return,
+            _ if addr == AMPLITUDE + 2 || addr == AMPLITUDE + 3 || addr == PHASE + 2 || addr == PHASE + 3 => return,
             _ => self.regs[addr] = v,
         }
         match addr {
             OP_CONTROL => self.operates(was, v),
-            MODE | PASSIVE_TARGET => {
-                if addr == MODE && v != was {
-                    let om = v >> 3 & 0xF;
-                    if v & MODE_TARG == 0 && om == 0xF {
-                        self.odd("the BPSK stream mode is not modelled: nothing answers in it");
-                    } else if om == 0 && v & MODE_TARG == 0 && v & 3 != 0 || v & MODE_TARG != 0 && om == 7 {
-                        self.odd("the active peer to peer mode is not modelled: no peer answers");
-                    }
-                }
-                self.play();
-            }
-            AUX => self.play(),
-            WAKE_UP => self.sets_out(),
+            MODE | PASSIVE_TARGET | AUX => self.play(),
+            WAKE_UP if self.regs[OP_CONTROL] & (OP_WU | OP_EN) == OP_WU => self.sets_out(),
             _ => {}
+        }
+        // With its driver off, what it powered has no power.
+        if matches!(addr, MODE | TX_DRIVER | PT_MOD) && !self.drives() {
+            self.tags.iter_mut().for_each(Tag::unpowered);
         }
     }
 
     fn operates(&mut self, was: u8, v: u8) {
         if v & OP_EN != 0 && was & OP_EN == 0 {
-            self.osc = Some(self.now + OSC_START);
+            self.was_on = true;
+            // Another's field may have woken it already.
+            if self.temporary.take().is_none() {
+                self.osc = Some(self.now + OSC_START);
+            } else if self.osc_ok() {
+                self.raise(I_OSC);
+            }
         } else if v & OP_EN == 0 && was & OP_EN != 0 {
             self.power_down();
         }
         if v & OP_TX_EN != 0 && was & OP_TX_EN == 0 && self.field == Field::Off {
             self.field = Field::On;
+            self.shows_field(true);
         } else if v & OP_TX_EN == 0 && was & OP_TX_EN != 0 {
             self.field_off();
         }
@@ -707,21 +928,30 @@ impl St25r3916 {
         }
         if v & OP_EN_FD != 0 && was & OP_EN_FD == 0 && self.outside {
             self.raise(I_EON);
+            self.wakes_for_field();
         }
         if (v ^ was) & OP_WU != 0 {
-            self.averages = [None; 2];
-            self.sets_out();
+            (self.averages, self.wake_up, self.measures) = ([None; 2], None, None);
+            if self.waking() {
+                self.sets_out();
+            }
         }
         // The other's field shows as long as it is looked for.
         self.play();
     }
 
-    fn read(&mut self, addr: usize, space_b: bool) -> u8 {
-        if space_b {
-            return self.regs_b[addr];
+    fn read(&mut self, addr: usize, bank: Bank) -> u8 {
+        match bank {
+            Bank::A => {}
+            Bank::B => return self.regs_b[addr],
+            Bank::Test => return self.regs_test[addr],
         }
         match addr {
-            IRQ..=0x1D => std::mem::take(&mut self.irq[addr - IRQ]),
+            IRQ..=0x1D => {
+                let was = std::mem::take(&mut self.irq[addr - IRQ]);
+                self.told |= addr == IRQ && was & I_TXE.1 != 0;
+                was
+            }
             FIFO_STATUS1 => self.fifo.len() as u8,
             FIFO_STATUS2 => ((self.fifo.len() >> 8) as u8 * 0x40) | self.fifo_flags,
             TARGET_STATE => self.played.as_ref().map_or(0, LayerA::code),
@@ -730,15 +960,18 @@ impl St25r3916 {
                 self.regs[NFCIP_RATE] & 0xF0 | (0..4).fold(0, |v, i| v | u8::from(on[i].is_some()) << i)
             }
             AUX_DISPLAY => {
-                let op = self.regs[OP_CONTROL];
-                let other = self.outside && op & OP_EN_FD != 0;
-                let receives = op & OP_RX_EN != 0 && self.osc_ok();
+                let detects = self.regs[OP_CONTROL] & OP_EN_FD;
+                // By itself, it looks for a peer but while it avoids one.
+                let avoids = detects == 1 || detects == 3 && matches!(self.field, Field::Avoiding { .. });
                 let tx = matches!(self.field, Field::On | Field::Guard(_));
                 self.regs[AUX_DISPLAY] & 0x10
-                    | u8::from(other) << 6
+                    | (self.channels().1 as u8) << 7
+                    | u8::from(self.outside && detects != 0) << 6
                     | u8::from(tx) << 5
-                    | u8::from(receives) << 3
+                    | u8::from(self.hears()) << 3
                     | u8::from(self.coming.is_some()) << 2
+                    | u8::from(detects != 0 && !avoids) << 1
+                    | u8::from(avoids)
             }
             IC_IDENTITY => IDENTITY,
             _ => self.regs[addr],
@@ -758,26 +991,22 @@ impl St25r3916 {
         match c {
             0xC2 | 0xC3 => self.stop(),
             0xC4 | 0xC5 => {
+                self.no_crc &= c == 0xC5;
                 let bits = usize::from(u16::from_be_bytes([self.regs[NUM_TX], self.regs[NUM_TX + 1]]));
                 self.send(bits, c == 0xC4);
             }
             // REQA and WUPA: seven bits of the chip's own, in no FIFO.
             0xC6 | 0xC7 => {
+                if !matches!(self.speaks(), Speaks::Frames(Tech::A | Tech::Topaz)) {
+                    return;
+                }
                 self.begin();
+                self.no_crc = true;
                 let f = Frame::short(7, if c == 0xC6 { 0x26 } else { 0x52 });
                 let at = self.now + f.time();
                 self.sending = Some(Sending { bits: 7, gone: f.bytes, crc: false, at, byte: 0, tail: 0, ending: true });
             }
-            0xC8 | 0xC9 => {
-                if self.outside {
-                    self.raise(I_CAC);
-                    return;
-                }
-                let n = u64::from(self.regs[AUX] & 3) * T_RFW;
-                let wait = if c == 0xC8 { T_IDT } else { T_ADT };
-                let guard = T_GUARD + 2048 * u64::from(self.regs_b[B_GUARD]);
-                self.field = Field::Avoiding { until: self.now + wait + n, guard };
-            }
+            0xC8 | 0xC9 => self.avoids(c == 0xC8),
             0xCD => {
                 self.played = None;
                 self.play();
@@ -789,26 +1018,40 @@ impl St25r3916 {
                 }
             }
             0xD0 => {
-                self.deaf = true;
+                (self.deaf, self.no_crc) = (true, false);
                 self.coming = None;
             }
-            0xD1 => (self.deaf, self.mask_rx) = (false, None),
-            0xD2 | 0xD5 => {}
+            0xD1 => {
+                (self.deaf, self.mask_rx, self.question) = (false, None, None);
+                self.unmasked = self.now;
+            }
+            0xD2 => self.modulated = !self.modulated && self.regs[OP_CONTROL] & OP_TX_EN != 0,
+            0xD5 => {
+                let v = self.regs[RX_CONF4];
+                (self.gain, self.regs[GAIN]) = ([v >> 4, v & 0xF], v);
+            }
+            0xD8 => {
+                let v = self.regs_b[B_TIMING];
+                // Left to find its own, it is the nominal one.
+                self.regs_b[B_TIMING_DISPLAY] = v & 0xF0 | if v & 8 != 0 { v & 7 } else { 2 };
+            }
             0xDA => self.regs[RSSI] = 0,
             0xDB => {
                 self.sending = None;
                 self.clear_fifo();
             }
-            0xDC => self.odd("the transparent mode is not modelled: nothing goes out nor comes in through it"),
+            0xDC => self.entering = true,
             0xE0 => self.start_general(),
+            // In the wake-up mode it already runs by itself.
+            0xE1 if self.waking() => {}
             0xE1 => self.sets_out(),
             0xE2 => self.start_mask(),
             0xE3 => self.start_no_response(),
-            0xE4 => self.ppon2 = Some(self.now + 64 * u64::from(self.regs[PPON2])).filter(|t| *t > self.now),
+            0xE4 => self.start_ppon2(),
             0xE8 => self.no_response = None,
             // The levels are set by hand: there is nothing to adjust.
             0xD6 if self.regs[REGULATOR] & 0x80 != 0 => {}
-            0xD3 | 0xD6 | 0xD8 | 0xD9 | 0xDF | 0xEA => {
+            0xD3 | 0xD6 | 0xD9 | 0xDF | 0xEA => {
                 let takes = if c == 0xD6 { ADJUST } else { MEASURE };
                 self.busy = Some((self.now + takes, c));
             }
@@ -821,42 +1064,37 @@ impl St25r3916 {
         match command {
             0xD3 => self.regs[AD_RESULT] = self.measure(0),
             0xD9 => self.regs[AD_RESULT] = self.measure(1),
-            0xDF => {
-                // The regulators' outputs are what they were adjusted to.
-                let n = u32::from(self.regs_b[B_REGULATOR] >> 4);
-                let regulated = ((2_400 + n.saturating_sub(5) * 100) * 10 / 234) as u8;
-                self.regs[AD_RESULT] = if self.regs[REGULATOR] & 7 == 0 { VDD } else { regulated };
-            }
-            0xD6 => {
-                // From 3.3 V, the most that leaves it the drop it needs: 3.0 V.
-                self.regs_b[B_REGULATOR] = 11 << 4;
-            }
+            0xDF => self.regs[AD_RESULT] = self.supply(),
+            0xD6 => self.adjust(),
+            // In the middle of its eight steps.
+            0xEA => self.regs_b[B_RC] = 3,
             _ => {}
         }
         self.raise(I_DCT);
     }
 
-    /// Amplitude (0) or phase (1), by the A/D.
-    fn measure(&self, which: usize) -> u8 {
-        let (alone, near) = [AMPLITUDES, PHASES][which];
+    /// "NFC field on": unless there is another's, its own comes after a while
+    /// listening.
+    fn avoids(&mut self, initial: bool) {
         if self.outside {
-            // Another's field is in the antenna.
-            return [200, 90][which];
+            self.raise(I_CAC);
+            return;
         }
-        // It turns the field on for it, if it was off.
-        if self.tags.is_empty() && self.phone.is_none() {
-            alone
-        } else {
-            near
-        }
+        let n = u64::from(self.regs[AUX] & 3) * T_RFW;
+        let wait = if initial { T_IDT } else { T_ADT };
+        let guard = T_GUARD + 2048 * u64::from(self.regs_b[B_GUARD]);
+        self.field = Field::Avoiding { until: self.now + wait + n, guard };
     }
 
     // ---- The wake-up mode ----
 
-    /// Its timer starts, if it is in it.
+    fn waking(&self) -> bool {
+        self.regs[OP_CONTROL] & (OP_WU | OP_EN) == OP_WU
+    }
+
+    /// Its timer starts.
     fn sets_out(&mut self) {
-        let waking = self.regs[OP_CONTROL] & (OP_WU | OP_EN) == OP_WU;
-        self.wake_up = waking.then(|| self.now + self.wake_up_period());
+        (self.wake_up, self.measures) = (Some(self.now + self.wake_up_period()), None);
     }
 
     fn wake_up_period(&self) -> u64 {
@@ -865,12 +1103,24 @@ impl St25r3916 {
         step * u64::from((v >> 4 & 7) + 1) * 13_560
     }
 
+    /// Its timer is over: once by command, over and over in the mode.
     fn wakes(&mut self) {
-        self.wake_up = Some(self.now + self.wake_up_period());
-        let v = self.regs[WAKE_UP];
-        if v & 0x08 != 0 {
+        self.wake_up = None;
+        if self.regs[WAKE_UP] & 0x08 != 0 {
             self.raise(I_WT);
         }
+        if self.waking() {
+            self.sets_out();
+            match self.measure_delay() {
+                0 => self.compares(),
+                tenths => self.measures = Some(self.now + tenths * 1_356),
+            }
+        }
+    }
+
+    /// What it measures against what it was, or should be.
+    fn compares(&mut self) {
+        let v = self.regs[WAKE_UP];
         for (which, bit, irq) in [(0, 0x04, I_WAM), (1, 0x02, I_WPH)] {
             if v & bit == 0 {
                 continue;
@@ -910,6 +1160,10 @@ impl St25r3916 {
 
     // ---- Timers ----
 
+    fn start_ppon2(&mut self) {
+        self.ppon2 = Some(self.now + 64 * u64::from(self.regs[PPON2])).filter(|t| *t > self.now);
+    }
+
     fn start_mask(&mut self) {
         let step = if self.regs[TIMER_CONTROL] & 0x08 != 0 { 512 } else { 64 };
         // It never masks less than four steps.
@@ -937,27 +1191,43 @@ impl St25r3916 {
 
     // ---- Sending ----
 
-    /// What it speaks now: None, a stream with no coding of its own.
-    fn tech(&self) -> Option<Tech> {
+    /// What it speaks now. A mode or a rate that it does not have is nothing.
+    fn speaks(&self) -> Speaks {
         let v = self.regs[MODE];
         let om = v >> 3 & 0xF;
-        Some(if v & MODE_TARG != 0 {
+        let rates = self.regs[BIT_RATE];
+        let by_rate = |rate: u8| if rate > 0 { Tech::F } else { Tech::A };
+        Speaks::Frames(if v & MODE_TARG != 0 {
             match om {
-                2 => Tech::B,
+                1 => Tech::A,
                 4 => Tech::F,
-                _ if om & 8 != 0 && self.regs[NFCIP_RATE] >> 4 & 3 > 0 => Tech::F,
-                _ => Tech::A,
+                7 => by_rate(rates >> 4 & 3),
+                8.. => by_rate(self.regs[NFCIP_RATE] >> 4 & 3),
+                _ => return Speaks::Nothing,
             }
         } else {
             match om {
+                _ if rates & 0xCC != 0 => return Speaks::Nothing,
+                0 => by_rate(rates >> 4 & 3),
+                1 => Tech::A,
                 2 => Tech::B,
                 3 => Tech::F,
                 4 => Tech::Topaz,
-                0xE | 0xF => return None,
-                0 if self.regs[BIT_RATE] >> 4 & 3 > 0 => Tech::F,
-                _ => Tech::A,
+                0xE => return Speaks::Pulses,
+                0xF => return Speaks::Phases,
+                _ => return Speaks::Nothing,
             }
         })
+    }
+
+    /// What it understands: in the active mode, each way has its rate.
+    fn understands(&self) -> Speaks {
+        match self.speaks() {
+            Speaks::Frames(_) if self.active() => {
+                Speaks::Frames(if self.regs[BIT_RATE] & 3 > 0 { Tech::F } else { Tech::A })
+            }
+            as_it_speaks => as_it_speaks,
+        }
     }
 
     fn begin(&mut self) {
@@ -967,29 +1237,64 @@ impl St25r3916 {
     }
 
     fn send(&mut self, bits: usize, crc: bool) {
+        if self.speaks() == Speaks::Nothing {
+            return;
+        }
         self.begin();
-        let rate = if self.regs[MODE] & MODE_TARG != 0 && self.regs[MODE] & 0x40 != 0 {
+        (self.told, self.received) = (false, false);
+        let rate = if self.is_target() && self.regs[MODE] & 0x40 != 0 {
             self.regs[NFCIP_RATE] >> 4 & 3
         } else {
             self.regs[BIT_RATE] >> 4 & 3
         };
         // What the bytes of the FIFO last, and what goes around them.
-        let (byte, head, tail) = match self.tech() {
-            // A stream has as many carrier periods a bit as it is told.
-            None => (8 * (128 >> (self.regs[STREAM] & 7).min(3)), 0, 0),
-            Some(t) => {
+        let (byte, head, tail) = match self.speaks() {
+            Speaks::Frames(t) => {
                 let f = Frame::new(t, vec![0]).at(rate);
+                let etu = 128 >> rate;
                 let raw = t == Tech::A && self.regs[ISO14443A] & NO_TX_PAR != 0;
-                let byte = if raw { f.byte() / 9 * 8 } else { f.byte() };
-                let crc = if crc { 2 * f.byte() } else { 0 };
-                let len = if crc > 0 && t == Tech::F { f.byte() } else { 0 };
-                (byte, f.head() + len, f.time() - f.head() - f.byte() + crc)
+                let crc_time = if crc { 2 * f.byte() } else { 0 };
+                let before = match t {
+                    Tech::F if crc => 1,
+                    Tech::A if self.adds_f0(crc) => 2,
+                    _ => 0,
+                };
+                // What its settings add to what ISO 14443-B and FeliCa ask for.
+                let (b, bit) = (self.regs[B_SETTINGS], |v: u8, n: u8| u64::from(v >> n & 1));
+                let (head, more, tail) = match t {
+                    Tech::B => ((bit(b, 4) + bit(b, 3)) * etu, u64::from(b >> 5) * etu, bit(b, 2) * etu),
+                    Tech::F => (u64::from(self.regs[F_SETTINGS] & 3) * 16 * etu, 0, 0),
+                    _ => (0, 0, 0),
+                };
+                let own = f.time() - f.head() - f.byte();
+                let byte = if raw { f.byte() / 9 * 8 } else { f.byte() + more };
+                (byte, f.head() + before * f.byte() + head, own + crc_time + tail)
             }
+            // A stream has as many carrier periods a bit as it is told.
+            _ => (8 * (128 >> (self.regs[STREAM] & 3)), 0, 0),
         };
-        self.sending = Some(Sending { bits, gone: vec![], crc, at: self.now + head, byte, tail, ending: false });
+        let at = self.answer_at() + head;
+        self.sending = Some(Sending { bits, gone: vec![], crc, at, byte, tail, ending: false });
         if bits == 0 {
             let s = self.sending.as_mut().expect("just put");
             (s.ending, s.at) = (true, s.at + s.tail);
+        }
+    }
+
+    /// NFCIP-1's start byte and length, before a frame at 106 kbit/s.
+    fn adds_f0(&self, crc: bool) -> bool {
+        crc && self.regs[ISO14443A] & NFC_F0 != 0
+    }
+
+    /// When a frame can start: at once, but for the answer of a card of ISO
+    /// 14443-A, which goes by its reader's bits.
+    fn answer_at(&self) -> u64 {
+        match self.question {
+            Some((ended, Tech::A, delay)) if self.is_target() && !self.active() => {
+                let first = ended + delay;
+                first + self.now.saturating_sub(first).div_ceil(128) * 128
+            }
+            _ => self.now,
         }
     }
 
@@ -1030,8 +1335,11 @@ impl St25r3916 {
     /// The frame is out: who hears it?
     fn sent(&mut self, s: Sending) {
         self.raise(I_TXE);
-        let targ = self.regs[MODE] & MODE_TARG != 0;
-        if !targ {
+        let targ = self.is_target();
+        if self.active() {
+            // Its field ends when the general purpose timer does.
+            self.field_ends = self.regs[TIMER_CONTROL] >> 5 == 3;
+        } else if !targ {
             self.start_mask();
             self.start_no_response();
         }
@@ -1044,59 +1352,83 @@ impl St25r3916 {
                 *b &= (1 << last) - 1;
             }
         }
-        let frame = match self.tech() {
-            None => {
-                let slow = self.regs[STREAM] & 7 != 0;
-                match from_stream(&gone).filter(|_| !slow) {
-                    Some(f) => f,
-                    None => {
-                        self.odd("a stream that is not ISO 15693's was sent: no card here takes it");
-                        return;
-                    }
-                }
-            }
-            Some(t) => {
+        let frame = match self.speaks() {
+            Speaks::Nothing => return,
+            Speaks::Frames(t) => {
                 let rate =
-                    if t == Tech::F && targ { self.regs[NFCIP_RATE] >> 4 & 3 } else { self.regs[BIT_RATE] >> 4 & 3 };
+                    if t == Tech::F && targ && !self.active() { self.regs[NFCIP_RATE] } else { self.regs[BIT_RATE] };
+                let rate = rate >> 4 & 3;
                 if t == Tech::A && self.regs[ISO14443A] & NO_TX_PAR != 0 {
                     // The FIFO has every bit of it, parity and all.
                     let bits: Vec<bool> =
                         (0..s.bits.min(gone.len() * 8)).map(|i| gone[i / 8] >> (i % 8) & 1 == 1).collect();
                     from_air(&bits).at(rate)
                 } else {
-                    if t == Tech::F && s.crc {
+                    let f0 = t == Tech::A && self.adds_f0(s.crc);
+                    if f0 || t == Tech::F && s.crc {
                         // The chip puts the length of the frame before it, as it does the CRC after.
                         gone.insert(0, gone.len() as u8 + 1);
+                    }
+                    if f0 {
+                        gone.insert(0, 0xF0);
                     }
                     let mut f = Frame::new(t, if s.crc { t.with_crc(&gone) } else { gone }).at(rate);
                     f.last = if s.crc { 0 } else { last };
                     f
                 }
             }
+            _ => match self.from_stream(&gone, s.bits) {
+                Some(f) => f,
+                None => return,
+            },
         };
-        if targ {
+        if targ && !self.active() {
             // It answers in another's field, by loading it.
-            if self.outside {
-                if let Some(p) = &mut self.phone {
-                    let acts = p.hear(self.now, &frame);
-                    self.acts(acts);
+            self.loads_with(self.now, frame);
+        } else if self.radiates() && wave::takes(frame.tech, frame.rate, self.depth()) {
+            self.asks(self.now, &frame);
+        }
+    }
+
+    /// A frame of its own ended at @end, with its field on: what answers it.
+    fn asks(&mut self, end: u64, frame: &Frame) {
+        if let Some(Other::Peer(p)) = self.other.as_mut() {
+            let acts = p.hear(end, frame);
+            self.acts(acts);
+        }
+        let answers: Vec<Answer> = self.tags.iter_mut().filter_map(|t| t.hear(frame)).collect();
+        if self.transparent.is_some() {
+            self.loads_miso(end, &answers);
+            return;
+        }
+        match self.speaks() {
+            Speaks::Frames(_) => {
+                for (Answer { after, frame }, clash) in heard_together(answers) {
+                    self.air.push_back((end + after, OnAir::Frame(frame, clash)));
                 }
             }
-            return;
+            _ => self.air.extend(self.to_stream(end, &answers)),
         }
-        if !matches!(self.field, Field::On | Field::Guard(_)) {
-            return;
-        }
-        let answers = self.tags.iter_mut().filter_map(|t| t.hear(&frame)).collect();
-        for (Answer { after, frame }, clash) in heard_together(answers) {
-            self.air.push_back((self.now + after, frame, clash));
+    }
+
+    /// As a card, it loads the other's field with @frame, which ends at @end.
+    fn loads_with(&mut self, end: u64, frame: Frame) {
+        self.question = None;
+        self.loaded = Some((end - frame.time().min(end), frame.clone()));
+        if self.outside && self.loads() {
+            if let Some(p) = &mut self.other {
+                let acts = p.hear(end, &frame);
+                self.acts(acts);
+            }
         }
     }
 
     // ---- Receiving ----
 
     fn hears(&self) -> bool {
-        self.osc_ok() && self.regs[OP_CONTROL] & OP_RX_EN != 0 && !self.deaf && self.mask_rx.is_none()
+        let on = self.regs[OP_CONTROL] & OP_RX_EN != 0 || self.temporary.is_some();
+        // With `lf_en`, what the receiver has at its input is another band.
+        self.osc_ok() && on && !self.deaf && self.mask_rx.is_none() && self.regs[RX_CONF3] & 0x02 == 0
     }
 
     /// A frame reaches the antenna now.
@@ -1104,32 +1436,24 @@ impl St25r3916 {
         if self.sending.is_some() || !self.hears() {
             return;
         }
-        let targ = self.regs[MODE] & MODE_TARG != 0;
-        let raw = self.regs[ISO14443A] & NO_RX_PAR != 0 && f.tech == Tech::A;
-        let checks = self.regs[AUX] & NO_CRC_RX == 0;
+        let targ = self.is_target();
+        let raw = self.regs[ISO14443A] & NO_RX_PAR != 0 && f.tech == Tech::A && !targ;
+        let checks = self.regs[AUX] & NO_CRC_RX == 0 && !self.no_crc;
         let mut errors = [0; 4];
         let mut fail = |(reg, bit): Irq| errors[reg] |= bit;
         let mut last = f.last;
         let mut bytes = f.bytes.clone();
-        if f.tech == Tech::V {
-            if targ || self.tech().is_some() || self.regs[MODE] >> 3 & 0xF != 0xE {
-                return;
-            }
-            let Some(stream) = to_stream(&f, self.regs[STREAM]) else {
-                self.odd(
-                    "ISO 15693 answers are heard with a subcarrier of 424 kHz (scf = 01): this stream has another",
-                );
-                return;
-            };
-            (bytes, last) = stream;
-        } else {
-            let mine = self.tech();
-            let same = mine == Some(f.tech) || mine == Some(Tech::Topaz) && f.tech == Tech::A;
-            let rate = if targ { f.rate } else { self.regs[BIT_RATE] & 3 };
-            if !same || rate != f.rate {
-                return;
-            }
-            let crc = if mine == Some(Tech::Topaz) { Tech::Topaz } else { f.tech };
+        // While it finds out the rate, what comes says what it is.
+        let detects = targ && self.regs[MODE] & 0x40 != 0;
+        let mine = if detects { Speaks::Frames(f.tech) } else { self.understands() };
+        let same = mine == Speaks::Frames(f.tech) || mine == Speaks::Frames(Tech::Topaz) && f.tech == Tech::A;
+        let passive = targ && !self.active();
+        let rate = if passive { f.rate } else { self.regs[BIT_RATE] & 3 };
+        if !same || rate != f.rate {
+            return;
+        }
+        {
+            let crc = if mine == Speaks::Frames(Tech::Topaz) { Tech::Topaz } else { f.tech };
             if raw {
                 let bits = to_air(&f);
                 last = (bits.len() % 8) as u8;
@@ -1146,8 +1470,19 @@ impl St25r3916 {
             if clash.is_none() && !raw && !f.parity_holds() {
                 fail(I_PAR);
             }
-            if clash.is_none() && checks && (last > 0 || crc.checked(&bytes).is_none()) {
+            if clash.is_none() && checks && !raw && (last > 0 || crc.checked(&bytes).is_none()) {
                 fail(I_CRC);
+            }
+            // Its start byte is not for the app.
+            if f.tech == Tech::A && self.regs[ISO14443A] & NFC_F0 != 0 && bytes.first() == Some(&0xF0) {
+                bytes.remove(0);
+            }
+            if f.tech == Tech::B && f.rate == 0 && !targ {
+                // Its subcarrier comes before it, and is seen after some pulses.
+                let seen = (self.now + self.pulses_to_see(0) * 16).saturating_sub(10 * 128);
+                if seen < self.unmasked + 32 * u64::from(self.regs_b[B_SUBCARRIER_START] & 0x1F) {
+                    fail(I_ERR2);
+                }
             }
         }
         let clash = clash.map(|i| {
@@ -1172,7 +1507,16 @@ impl St25r3916 {
             errors,
             clash,
         });
-        self.regs[RSSI] = 0x99;
+        self.starts_coming(Some(f));
+    }
+
+    /// The start of what it receives.
+    fn starts_coming(&mut self, f: Option<Frame>) {
+        self.heard = f.map(|f| (self.now, f));
+        self.listens();
+        // Its FIFO begins anew.
+        self.fifo.clear();
+        self.fifo_flags = 0;
         // With nrt_emv it goes on by itself; else an answer stops it.
         if self.regs[TIMER_CONTROL] & NRT_EMV == 0 {
             self.no_response = None;
@@ -1202,6 +1546,18 @@ impl St25r3916 {
             return;
         }
         let c = self.coming.take().expect("just looked at");
+        // EMVCo's: what is broken and short is taken as noise of a card.
+        let emd = self.regs_b[B_EMD];
+        if emd & 0x80 != 0
+            && self.regs[TIMER_CONTROL] & NRT_EMV != 0
+            && c.errors != [0; 4]
+            && c.bytes.len() < usize::from(emd & 0xF)
+        {
+            self.clear_fifo();
+            self.raise(I_RX_REST);
+            return;
+        }
+        self.received = true;
         self.fifo_flags = self.fifo_flags & 0x30 | c.last << 1;
         (0..4).for_each(|i| self.irq[i] |= c.errors[i]);
         self.raise(I_RXE);
@@ -1210,7 +1566,7 @@ impl St25r3916 {
 
     // ---- The card it plays ----
 
-    /// The phone's field comes or goes.
+    /// The other's field comes or goes.
     fn outside(&mut self, on: bool) {
         if on == self.outside {
             return;
@@ -1221,12 +1577,42 @@ impl St25r3916 {
         if self.regs[OP_CONTROL] & OP_EN_FD != 0 {
             self.raise(if on { I_EON } else { I_EOF });
         }
-        // It detects the rate of what comes: nothing during the guard time.
-        if on && self.regs[MODE] & (MODE_TARG | 0x40) == MODE_TARG | 0x40 {
-            self.start_mask();
+        if on {
+            self.wakes_for_field();
+            // Nothing is heard during the guard time.
+            if self.is_target() || self.active() {
+                self.start_mask();
+            }
+            if self.active() {
+                self.ppon2 = None;
+                if self.regs[TIMER_CONTROL] & NRT_NFC != 0 {
+                    self.start_no_response();
+                }
+            }
+            if let Field::Avoiding { .. } = self.field {
+                self.field = Field::Off;
+                self.raise(I_CAC);
+            }
+        } else if self.active() {
+            // Its turn comes by itself, after any reception or always.
+            let after = std::mem::take(&mut self.received);
+            match self.regs[MODE] & 3 {
+                1 if after => self.avoids(false),
+                2 => self.avoids(false),
+                _ => {}
+            }
         }
         self.played = None;
         self.play();
+    }
+
+    /// In power-down, another's field starts its oscillator and its receiver
+    /// for a while: the app has to confirm it.
+    fn wakes_for_field(&mut self) {
+        let off = self.regs[OP_CONTROL] & (OP_EN | OP_RX_EN | OP_TX_EN | OP_WU) == 0;
+        if off && self.is_target() && self.regs[OP_CONTROL] & OP_EN_FD != 0 && self.osc.is_none() {
+            (self.osc, self.temporary) = (Some(self.now + OSC_START), Some(self.now + T_TEMPORARY));
+        }
     }
 
     /// The identity it answers with by itself, when it is set to and there is a field.
@@ -1250,9 +1636,9 @@ impl St25r3916 {
         }
     }
 
-    /// What the phone will do.
+    /// What the other will do.
     fn acts(&mut self, acts: Vec<Timed>) {
-        acts.into_iter().for_each(|(at, act)| self.later(at, Later::Phone(act)));
+        acts.into_iter().for_each(|(at, act)| self.later(at, Later::Other(act)));
     }
 
     fn later(&mut self, at: u64, what: Later) {
@@ -1260,13 +1646,29 @@ impl St25r3916 {
         self.later.insert(after, (at, what));
     }
 
-    /// A question of the phone's: the chip answers it, or hands it to the app.
-    fn asked_by_phone(&mut self, f: Frame) {
+    /// What the other says: the chip answers it, or hands it to the app.
+    fn asked_by_other(&mut self, f: Frame) {
+        if self.transparent.is_some() {
+            self.question = Some((self.now + f.time(), f.tech, 0));
+            self.field_miso(&f);
+            return;
+        }
         let mode = self.regs[MODE];
+        if self.active() {
+            self.arrives(f, None);
+            return;
+        }
         if mode & MODE_TARG == 0 || !self.hears() {
             return;
         }
         let om = mode >> 3 & 0xF;
+        // A frame of NFCIP-1's active mode is not one for a card.
+        let active = matches!(self.other, Some(Other::Peer(_)));
+        if active && self.regs[PASSIVE_TARGET] & NO_AP2P != 0 {
+            return;
+        }
+        let shortens = u64::from(self.regs[PASSIVE_TARGET] >> 4);
+        self.question = Some((self.now + f.time(), f.tech, super::tag::fdt(&f) - shortens));
         if om & 8 != 0 {
             // It finds out the rate: 106 kbit/s is ISO 14443-A, the others FeliCa's.
             let takes = if f.tech == Tech::F { om & 4 != 0 } else { om & 1 != 0 };
@@ -1276,7 +1678,7 @@ impl St25r3916 {
             self.regs[NFCIP_RATE] = f.rate << 4;
             self.raise(I_NFCT);
         }
-        if f.tech == Tech::A && self.regs[PASSIVE_TARGET] & NO_AUTO_A == 0 {
+        if f.tech == Tech::A && !active && self.regs[PASSIVE_TARGET] & NO_AUTO_A == 0 {
             let slept = self.played.as_ref().map_or(0, LayerA::code) & 8 != 0;
             if let Some(p) = self.played.as_mut().filter(|p| p.code() & 7 != 5) {
                 let Heard::Done(answer) = p.hear(&f) else { return };
@@ -1287,11 +1689,11 @@ impl St25r3916 {
                 if chosen {
                     self.later(ends, Later::Raise(if slept { I_WU_A_X } else { I_WU_A }));
                 }
-                self.answers_phone(&f, answer);
+                self.answers_other(&f, answer);
                 return;
             }
         }
-        if f.tech == Tech::F && self.regs[PASSIVE_TARGET] & NO_AUTO_F == 0 {
+        if f.tech == Tech::F && !active && self.regs[PASSIVE_TARGET] & NO_AUTO_F == 0 {
             if let Some([6, 0, s0, s1, asks, slots]) = Tech::F.checked(&f.bytes) {
                 let is = |s: u8, mine: u8| s == 0xFF || s == mine;
                 if is(*s0, self.pt[PT_F]) && is(*s1, self.pt[PT_F + 1]) {
@@ -1309,7 +1711,7 @@ impl St25r3916 {
                     let after = 32_768 + 16_384 * u64::from(slot);
                     let answer = Answer { after, frame: Frame::crc(Tech::F, &said).at(f.rate) };
                     self.later(self.now + f.time(), Later::Raise(I_WU_F));
-                    self.answers_phone(&f, Some(answer));
+                    self.answers_other(&f, Some(answer));
                     return;
                 }
             }
@@ -1317,71 +1719,10 @@ impl St25r3916 {
         self.arrives(f, None);
     }
 
-    fn answers_phone(&mut self, asked: &Frame, answer: Option<Answer>) {
+    fn answers_other(&mut self, asked: &Frame, answer: Option<Answer>) {
         let Some(Answer { after, frame }) = answer else { return };
-        let ends = self.now + asked.time() + after + frame.time();
-        if let Some(p) = &mut self.phone {
-            let acts = p.hear(ends, &frame);
-            self.acts(acts);
-        }
+        let shortens = if frame.tech == Tech::A { u64::from(self.regs[PASSIVE_TARGET] >> 4) } else { 0 };
+        let ends = self.now + asked.time() + after - shortens + frame.time();
+        self.loads_with(ends, frame);
     }
-}
-
-/// ISO 15693 as the driver codes it, a bit for each 9.44 us: one pulse of
-/// four in each pair of bits, or one of 256 for a byte.
-fn from_stream(s: &[u8]) -> Option<Frame> {
-    if s == [0x04] {
-        let mut eof = Frame::new(Tech::V, vec![]);
-        eof.slot = true;
-        return Some(eof);
-    }
-    let (sof, body) = s.split_first()?;
-    let bytes = match sof {
-        0x21 => {
-            let (eof, body) = body.split_last()?;
-            if *eof != 0x04 || body.len() % 4 != 0 {
-                return None;
-            }
-            let pair = |b: u8| [0x02, 0x08, 0x20, 0x80].iter().position(|p| *p == b);
-            body.chunks(4)
-                .map(|four| four.iter().enumerate().try_fold(0u8, |v, (i, b)| Some(v | (pair(*b)? as u8) << (2 * i))))
-                .collect::<Option<Vec<u8>>>()?
-        }
-        0x81 => {
-            let (eof, body) = body.split_last()?;
-            if *eof != 0x04 || body.len() % 64 != 0 {
-                return None;
-            }
-            body.chunks(64)
-                .map(|c| {
-                    let at = c.iter().position(|b| *b != 0)?;
-                    Some(((at * 8 + c[at].trailing_zeros() as usize) / 2) as u8)
-                })
-                .collect::<Option<Vec<u8>>>()?
-        }
-        _ => return None,
-    };
-    Some(Frame::new(Tech::V, bytes))
-}
-
-/// An answer of ISO 15693 as the receiver reports it: a bit for each so many
-/// pulses of the subcarrier, one when it was there. None: with another
-/// subcarrier than the card's.
-fn to_stream(f: &Frame, stream: u8) -> Option<(Vec<u8>, u8)> {
-    if stream >> 5 & 3 != 1 {
-        return None;
-    }
-    // Half a bit is eight pulses of fc/32, or thirty-two at the slow rate.
-    let pulses = 1usize << (stream >> 3 & 3);
-    let times = (if f.rate == 0 { 8 } else { 32 }) / pulses;
-    let mut halves = vec![true, true, true, false, true];
-    for i in 0..f.bytes.len() * 8 {
-        let one = f.bytes[i / 8] >> (i % 8) & 1 == 1;
-        halves.extend([!one, one]);
-    }
-    halves.extend([true, false, true, true, true, false, false, false]);
-    let bits: Vec<bool> = halves.iter().flat_map(|h| std::iter::repeat_n(*h, times)).collect();
-    let bytes = bits.chunks(8).map(|e| e.iter().enumerate().fold(0, |v, (i, b)| v | u8::from(*b) << i)).collect();
-    // A stream is taken in whole bytes, the last one's rest with no pulses.
-    Some((bytes, 0))
 }

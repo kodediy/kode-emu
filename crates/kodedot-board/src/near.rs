@@ -3,7 +3,8 @@
 //! the same in kode-emu and in a browser's tab.
 //!
 //! - `{"nfc": {"kind": "ntag213", "uid": "04A1B2C3D4E5F6", "text": "hello"}}`,
-//!   a list of them, `{"nfc": {"phone": true}}`, or null.
+//!   a list of them, `{"nfc": {"phone": true}}`,
+//!   `{"nfc": {"peer": {"text": "hello", "starts": true, "kbps": 424}}}`, or null.
 //! - `{"rfid": {"em4100": "0102030405"}}`, `{"hid": {"site": 118, "card": 1603}}`
 //!   or its 44 bits in hex, `{"fdx_b": "724098100123456"}`, `{"blank": true}`
 //!   or a list of its blocks in hex, `{"load_us": [256, 256]}`,
@@ -52,6 +53,18 @@ fn nfc(j: &Value) -> Result<(Near, Value), String> {
             (Near::Tags(tags), Value::Array(shown))
         }
         _ if j["phone"] == json!(true) => (Near::Phone, json!({"phone": true})),
+        _ if !j["peer"].is_null() => {
+            let p = &j["peer"];
+            let text = p.get("text").map_or(Some(""), Value::as_str).filter(|t| t.len() <= 200);
+            let text = text.ok_or("what another device says is a text of up to 200 bytes")?;
+            let starts = p.get("starts").map_or(Some(false), Value::as_bool);
+            let starts = starts.ok_or("whether another device starts is true or false")?;
+            let kbps = p.get("kbps").map_or(Some(106), Value::as_u64);
+            let rate = kbps.and_then(|k| [106, 212, 424].iter().position(|r| *r == k));
+            let rate = rate.ok_or("another device speaks at 106, 212 or 424 kbps")? as u8;
+            let near = Near::Peer { text: text.to_string(), starts, rate };
+            (near, json!({"peer": {"text": text, "starts": starts, "kbps": kbps}}))
+        }
         _ => {
             let (tag, shown) = tag_of(j)?;
             (Near::Tags(vec![tag]), shown)
@@ -192,7 +205,12 @@ impl Held {
             Out::NfcRead(r) => {
                 let says = r.says.clone().unwrap_or_default();
                 self.nfc.1["read"] = json!({"uid": hex(&r.uid), "sak": r.sak, "text": says});
-                ("nfc", format!("NFC: the phone read a tag, {}, that says {says:?}", hex(&r.uid)))
+                let id = hex(&r.uid);
+                let line = match self.nfc.0 {
+                    Near::Peer { .. } => format!("NFC: the Kode Dot, {id}, told the other device {says:?}"),
+                    _ => format!("NFC: the phone read a tag, {id}, that says {says:?}"),
+                };
+                ("nfc", line)
             }
             Out::RfidWritten(card) => {
                 self.rfid = (Front::Blank(card.clone()), blank(card));
@@ -227,6 +245,7 @@ mod tests {
         for (what, no) in [
             ("nfc", json!({"uid": "0102"})),
             ("nfc", json!({"uid": "01020304", "kind": "bus ticket"})),
+            ("nfc", json!({"peer": {"kbps": 848}})),
             ("rfid", json!({"em4100": "0102"})),
             ("rfid", json!({"fdx_b": "12"})),
             ("rfid", json!({"load_us": [0]})),
@@ -250,5 +269,9 @@ mod tests {
         let tag = Tag::of("ntag213", vec![5, 6, 7, 8], Some("b")).unwrap();
         h.heard(&Out::NfcWritten { at: 1, tag }).unwrap();
         assert_eq!(h.said("nfc")["nfc"][1]["text"], "b");
+        h.hold("nfc", &json!({"peer": {"text": "hi", "starts": true, "kbps": 424}})).unwrap();
+        let said = Out::NfcRead(crate::nfc::Reading { uid: vec![1; 10], sak: None, says: Some("hello".into()) });
+        assert!(h.heard(&said).unwrap().1.contains("told the other device \"hello\""));
+        assert_eq!(h.figures("nfc")["says"], "hello");
     }
 }

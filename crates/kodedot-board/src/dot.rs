@@ -80,6 +80,13 @@ pub enum Near {
     Tags(Vec<Tag>),
     /// A phone, which reads whatever the Dot says it is.
     Phone,
+    /// Another device of NFCIP-1's active mode, that says a text: it calls the
+    /// Dot, at 106, 212 or 424 kbit/s (0, 1, 2), or waits for the Dot to.
+    Peer {
+        text: String,
+        starts: bool,
+        rate: u8,
+    },
 }
 
 pub struct Dot {
@@ -148,14 +155,20 @@ impl Dot {
     /// What the board claims when it registers.
     pub fn claims(&mut self) -> Vec<Claim> {
         let mut claims = vec![Claim::Gpio {
-            drive: (1 << PIN_IOEXP_INT) | (1 << PIN_BUTTON_TOP) | (1 << PIN_NFC_IRQ) | (1 << rfid::PIN_FIELD),
+            // The NFC reader's MISO too: in its transparent mode it is what
+            // the antenna hears, and MOSI, below, its field.
+            drive: (1 << PIN_IOEXP_INT)
+                | (1 << PIN_BUTTON_TOP)
+                | (1 << PIN_NFC_IRQ)
+                | (1 << rfid::PIN_FIELD)
+                | (1 << nfc::PIN_MISO),
             // The NFC reader's chip select: where each of its accesses begins and
             // ends; and the screen's reset.
             watch: (1 << nfc::PIN_CS) | (1 << PIN_SCREEN_RESET),
             // In runs: a motor's PWM is 40 000 of them a second.
             // And so the 125 kHz front end's: its carrier, and what loads its
             // antenna when the Dot is a card.
-            edge: self.outs | (1 << rfid::PIN_CARRIER) | (1 << rfid::PIN_PULL),
+            edge: self.outs | (1 << rfid::PIN_CARRIER) | (1 << rfid::PIN_PULL) | (1 << nfc::PIN_MOSI),
             pwm: self.outs,
         }];
         // The NFC reader on its SPI, its chip select a GPIO the driver drives.
@@ -264,6 +277,9 @@ impl Dot {
             Payload::Level { pin: nfc::PIN_CS, level } => {
                 self.nfc.chip.select(!level);
                 self.nfc.touched = true;
+            }
+            Payload::GpioEdges { pin: nfc::PIN_MOSI, first_level, widths_ns } => {
+                self.nfc.mosi(now, first_level, &widths_ns);
             }
             Payload::Spi(r) => {
                 let mut answer = self.nfc.chip.transfer(&r.tx);
@@ -379,14 +395,15 @@ impl Dot {
 
     /// What is held to the NFC antenna.
     pub fn set_nfc(&mut self, near: Near) {
-        let (tags, phone) = match near {
-            Near::Nothing => (vec![], false),
-            Near::Tags(tags) => (tags, false),
-            Near::Phone => (vec![], true),
-        };
+        let phone = matches!(near, Near::Phone);
+        let peer = if let Near::Peer { text, starts, rate } = &near { Some((text.clone(), *starts, *rate)) } else { None };
+        let tags = if let Near::Tags(tags) = near { tags } else { vec![] };
         self.nfc.said = tags.iter().map(Tag::says).collect();
         self.nfc.chip.set_tags(tags);
-        self.nfc.chip.set_phone(phone);
+        match peer {
+            Some((text, starts, rate)) => self.nfc.chip.set_peer(&text, starts, rate),
+            None => self.nfc.chip.set_phone(phone),
+        }
         self.nfc.touched = true;
     }
 
@@ -464,8 +481,24 @@ impl Nfc {
         self.chip.advance(before + now);
     }
 
+    /// MOSI in the transparent mode: from @now on, so long at each level.
+    fn mosi(&mut self, now: u64, first: bool, widths_ns: &[u32]) {
+        let (mut t, mut level) = (self.before + now, first);
+        self.chip.mosi(t, level);
+        for w in widths_ns {
+            t += u64::from(*w);
+            level = !level;
+            self.chip.mosi(t, level);
+        }
+        self.touched = true;
+    }
+
     fn tick(&mut self, now: u64, sends: &mut Vec<Vec<u8>>, seen: &mut Vec<Out>) {
         let (before, now) = (self.before, self.before + now);
+        sends.extend(self.chip.take_miso().into_iter().map(|(t, on)| {
+            // Its half cycles are of nanoseconds: none is told of late.
+            gpio_drive(t.max(now) - before, nfc::PIN_MISO, on)
+        }));
         let mut put_right = false;
         self.wrong.retain(|t| {
             put_right |= *t <= now;

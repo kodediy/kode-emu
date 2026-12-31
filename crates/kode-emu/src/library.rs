@@ -255,6 +255,57 @@ mod tests {
         }
     }
 
+    /// The models are made in another repository, renders-3d, whose `./kode emu` copies them here
+    /// and leaves in from.json what it copied. Nothing of theirs is mended here.
+    #[test]
+    fn the_models_are_as_they_came_and_what_is_made_of_them_is_of_the_same() {
+        use sha2::{Digest, Sha256};
+        let home = crate::files::home();
+        let models = home.join("web/models");
+        let hash = |f: &Path| {
+            let bytes = std::fs::read(f).unwrap_or_else(|e| panic!("{}: {e}", f.display()));
+            Sha256::digest(bytes).iter().take(8).map(|b| format!("{b:02x}")).collect::<String>()
+        };
+        let from: Value = serde_json::from_slice(&std::fs::read(models.join("from.json")).unwrap()).unwrap();
+        let names = std::fs::read_dir(&models).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap());
+        let files: Vec<String> = names.collect();
+        for name in files.iter().filter_map(|f| f.strip_suffix(".glb")) {
+            let came = &from[name];
+            for what in ["glb", "pins.json"] {
+                let file = models.join(format!("{name}.{what}"));
+                assert_eq!(
+                    came[what],
+                    hash(&file),
+                    "{}: not as renders-3d left it: copy it with its ./kode emu {name}",
+                    file.display()
+                );
+            }
+            if let Some(sc) = came["sc"].as_str() {
+                let p = all().iter().find(|p| p.file["model"] == format!("{name}.glb")).unwrap();
+                let file = home.join(format!("library/{}.sc", p.short));
+                assert_eq!(
+                    sc,
+                    hash(&file),
+                    "{}: not as renders-3d left it: copy it with its ./kode emu {name}",
+                    file.display()
+                );
+            }
+            for (what, there, tool) in [
+                ("shade", files.contains(&format!("{name}.shade")), "shade_models.mjs"),
+                (
+                    "astc",
+                    files.iter().any(|f| f.starts_with(&format!("{name}.")) && f.ends_with(".astc.gz")),
+                    "pack_boards.py",
+                ),
+            ] {
+                assert!(
+                    !there || came[what] == came["glb"],
+                    "{name}: its {what} is of an older model: run tools/{tool} {name}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn the_weight_is_in_its_first_shape() {
         let servo = part("kode:servo").unwrap().geoms().unwrap();

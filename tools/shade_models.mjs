@@ -7,7 +7,8 @@
 // with kode-emu running there, for its pages have three.js and the models.
 
 import { createRequire } from "node:module";
-import { writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
 
 const { chromium } = createRequire(import.meta.url)("playwright");
 const ALL = ["kode-dot", "maker-module", "robotics-module", "camera-module", "mesh-module", "fck-module", "charging-base", "kode-dc-motor", "tt-wheel"];
@@ -109,7 +110,12 @@ for (const name of names.length ? names : ALL) {
     }
     return out;
   }, name);
-  writeFileSync(new URL(`../web/models/${name}.shade`, import.meta.url), Uint8Array.from(bytes));
+  const models = new URL("../web/models/", import.meta.url), record = new URL("from.json", models);
+  writeFileSync(new URL(`${name}.shade`, models), Uint8Array.from(bytes));
+  // Which model it is of: the tests go by it (crates/kode-emu/src/library.rs).
+  const from = JSON.parse(readFileSync(record, "utf8"));
+  from[name].shade = createHash("sha256").update(readFileSync(new URL(`${name}.glb`, models))).digest("hex").slice(0, 16);
+  writeFileSync(record, JSON.stringify(from, null, 1) + "\n");
   console.log(name, bytes.length, "vertices, on average", Math.round(bytes.reduce((a, b) => a + b, 0) / bytes.length / 2.55), "%");
 }
 await browser.close();

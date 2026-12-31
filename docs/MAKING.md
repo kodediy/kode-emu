@@ -251,7 +251,9 @@ What kode-emu goes by is names:
 - **How a piece is held is yours to design**: a screw, a printed pin, a tab, a
   shape that grips. Measure Kode's part as said above, see that yours
   goes in, stays and can be printed, and look for pieces inside each other: the
-  physics does not say how well a joint holds.
+  physics does not say how well a joint holds. `inspect.interference
+  {"skip_within": "component"}` looks for them between pieces only: a servo's shaft
+  in its own case takes longer than the rest and says nothing.
 <!-- DESIGNS -->
 - **Weights** come from the volume and the material: assign `PLA`
   (`material.assign`), or `body.mass` for something weighed. How a piece slides

@@ -10,6 +10,7 @@ the biggest first, one after another. To be run again when a model changes.
     python3 tools/pack_boards.py [NAME...]
 """
 import gzip
+import hashlib
 import io
 import json
 import struct
@@ -80,3 +81,8 @@ for glb in sorted(MODELS.glob("*.glb")):
         to = MODELS / f"{glb.stem}.{i}.astc.gz"
         to.write_bytes(gzip.compress(pack(image, seen), 9, mtime=0))
         print("  ", to.name, to.stat().st_size // 1000, "kB")
+        # Which model it is of: the tests go by it (crates/kode-emu/src/library.rs).
+        record = MODELS / "from.json"
+        known = json.loads(record.read_text())
+        known[glb.stem]["astc"] = hashlib.sha256(glb.read_bytes()).hexdigest()[:16]
+        record.write_text(json.dumps(known, indent=1, sort_keys=True) + "\n")

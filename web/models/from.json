@@ -1,0 +1,57 @@
+{
+ "camera-module": {
+  "astc": "4226ade6a32ed595",
+  "glb": "4226ade6a32ed595",
+  "pins.json": "2be860d326e6d332",
+  "shade": "4226ade6a32ed595"
+ },
+ "charging-base": {
+  "glb": "36c3c1de48ce31ba",
+  "pins.json": "07daf60ff5aa5734",
+  "shade": "36c3c1de48ce31ba"
+ },
+ "fck-module": {
+  "glb": "c92fc64d1eb73c3d",
+  "pins.json": "115e50683b5732c8",
+  "shade": "c92fc64d1eb73c3d"
+ },
+ "kode-dc-motor": {
+  "glb": "143b424fff96a662",
+  "pins.json": "613ddc2835f60435",
+  "sc": "1b901492292f4106",
+  "shade": "143b424fff96a662"
+ },
+ "kode-dot": {
+  "glb": "51fe3bf7361f784c",
+  "pins.json": "cb62fae8b39f14d7",
+  "shade": "51fe3bf7361f784c"
+ },
+ "kode-servo": {
+  "glb": "50ffc153c5616fa2",
+  "pins.json": "283762cf56448b27",
+  "sc": "07b3f6d896dc7905"
+ },
+ "maker-module": {
+  "astc": "8cf7e9cda3f44ba5",
+  "glb": "8cf7e9cda3f44ba5",
+  "pins.json": "100a54522312188f",
+  "shade": "8cf7e9cda3f44ba5"
+ },
+ "mesh-module": {
+  "glb": "8cfabda0cae16228",
+  "pins.json": "55c251fbfb6dd003",
+  "shade": "8cfabda0cae16228"
+ },
+ "robotics-module": {
+  "astc": "4f0dc56c1e373d58",
+  "glb": "4f0dc56c1e373d58",
+  "pins.json": "3353ed5678e32a08",
+  "shade": "4f0dc56c1e373d58"
+ },
+ "tt-wheel": {
+  "glb": "a801d5a8cdfac578",
+  "pins.json": "abd2d1f3ba5977ca",
+  "sc": "dcf9bada1b8e0111",
+  "shade": "a801d5a8cdfac578"
+ }
+}

@@ -128,6 +128,7 @@ impl KodeProject {
         let wired = parts::wired(&self.j3);
         crate::design::Turns {
             servos: wired.servos.iter().map(|s| self.id_of(s)).collect(),
+            smart: wired.smart.iter().map(|(s, _)| self.id_of(s)).collect(),
             motors: wired.motors.iter().map(|m| self.id_of(&m.part)).collect(),
             prints: self.parts["parts"]
                 .as_array()
@@ -334,7 +335,7 @@ fn feed(kind: &Kind) -> Feed {
         "pushbutton" | "ntc_thermistor" => (None, false, true),
         // The encoder's + only feeds its pull-ups, and the chip has its own.
         "led" | "ky040" => (None, true, false),
-        "sg90" | "ws2812" | "mhz19b" => (Some("5V"), true, false),
+        "sg90" | "sts3215" | "ws2812" | "mhz19b" => (Some("5V"), true, false),
         _ => (Some("3V3"), true, false),
     };
     Feed { supply, ground, either }
@@ -434,7 +435,8 @@ fn kind_of(part: &Value) -> Result<Option<(&'static Kind, bool)>, Said> {
     let name: String = part["name"].as_str().unwrap_or("").chars().filter(char::is_ascii_alphanumeric).collect();
     let name = name.to_ascii_lowercase();
     // With whether it is only the nearest that kode-emu has.
-    const NAMES: [(&str, &str, bool); 13] = [
+    const NAMES: [(&str, &str, bool); 14] = [
+        ("sts3215", "sts3215", false),
         ("ttmotor", "tt_motor", false),
         ("vl53l1", "vl53l1x", false),
         ("sg90", "sg90", false),
@@ -641,8 +643,8 @@ fn wire(parts_json: &Value, circuit: &Value, own: &library::Own) -> Result<Wired
                 ));
             }
             if let Some((other, other_pin, other_wire)) = taken.get(&g) {
-                // Two I2C parts on one bus: the same line on the same pin.
-                if !(*wire == parts::Wire::I2c && *other_wire == *wire && other_pin == pin) {
+                // Two parts on one bus: the same line on the same pin.
+                if !(matches!(wire, parts::Wire::I2c | parts::Wire::Bus) && *other_wire == *wire && other_pin == pin) {
                     return Err(said!("{0} and {1} are both on {2}: only one can be", other, id, g));
                 }
             }
@@ -657,7 +659,7 @@ fn wire(parts_json: &Value, circuit: &Value, own: &library::Own) -> Result<Wired
             );
             continue;
         }
-        asked.push(json!({"name": on_j3(id), "kind": kind.id, "pins": at}));
+        asked.push(json!({"name": on_j3(id), "kind": kind.id, "pins": at, "id": part["options"]["id"]}));
     }
     let j3 = parts::plan(&json!(asked)).map_err(|e| said!("The circuit does not fit the Kode Dot: {0}", e))?;
     let pins = versioned.then(|| pins::header(&on_pins, by_id.keys().any(|id| robotics(id))));
@@ -785,6 +787,32 @@ mod tests {
         }
         put(PARTS, json!({"version": 1, "parts": [{"id": "x", "part": "own:../parts"}]}));
         assert!(open().unwrap_err().to_string().contains("is not described"));
+    }
+
+    #[test]
+    fn smart_servos_are_chained_on_one_wire() {
+        let parts = json!({"version": 1, "parts": [
+            {"id": "dot", "part": "kode:dot"}, {"id": "maker", "part": "kode:maker"},
+            {"id": "smart-servo-base", "part": "kode:smart-servo"},
+            {"id": "smart-servo-elbow", "part": "kode:smart-servo", "options": {"id": 2}}]});
+        let c = json!({"connections": [
+            {"from": "smart-servo-base.DATA", "to": "maker.GPIO12"},
+            {"from": "smart-servo-base.5V", "to": "maker.5V"}, {"from": "smart-servo-base.GND", "to": "maker.GND"},
+            // From the other socket of the first.
+            {"from": "smart-servo-elbow.DATA", "to": "smart-servo-base.DATA"},
+            {"from": "smart-servo-elbow.5V", "to": "smart-servo-base.5V"},
+            {"from": "smart-servo-elbow.GND", "to": "smart-servo-base.GND"}]});
+        let own = Default::default();
+        let w = wire(&format::read(parts, &c, &own).unwrap().0, &c, &own).unwrap();
+        assert!(w.notes.is_empty(), "{:?}", w.notes);
+        let pins = w.pins.unwrap();
+        assert!(pins.contains("#define SMART_SERVO_BASE_PIN   12\n#define SMART_SERVO_ELBOW_PIN  12\n"), "{pins}");
+        let crate::uarts::Talks::Bus { on: 12, servos } = &parts::serial(&w.j3)[0] else { panic!("no bus") };
+        let ids: Vec<u8> = servos.iter().map(|s| s.lock().unwrap().id()).collect();
+        assert_eq!(ids, [1, 2]);
+        // The table has the same two.
+        let table = parts::wired(&w.j3).smart;
+        assert!(table.iter().zip(servos).all(|((_, a), b)| std::sync::Arc::ptr_eq(a, b)) && table.len() == 2);
     }
 
     #[test]

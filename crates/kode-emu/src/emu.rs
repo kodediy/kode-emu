@@ -214,7 +214,7 @@ pub fn net_arg(forwards: &[(u16, u16)], restrict: bool) -> String {
 #[derive(Clone, Debug)]
 pub struct Launch {
     /// The parts that talk through a serial port ([`crate::parts::serial`]).
-    pub serial: Vec<(u8, u8)>,
+    pub serial: Vec<crate::uarts::Talks>,
     pub firmware: PathBuf,
     /// The app's ELF, for esp-emu's symbols; an image from elsewhere (a
     /// factory flash) may come without one.
@@ -902,11 +902,13 @@ impl Emu {
 
     /// The parts that talk through a serial port are these now
     /// ([`crate::parts::serial`]).
-    pub fn set_serial(&self, parts: &[(u8, u8)]) -> io::Result<()> {
+    pub fn set_serial(&self, parts: &[crate::uarts::Talks]) -> io::Result<()> {
         let mut uarts = self.uarts.lock().unwrap_or_else(PoisonError::into_inner);
         *uarts = None;
         if let Some(chip) = self.chip.as_ref().filter(|_| !parts.is_empty()) {
-            *uarts = Some(crate::uarts::Uarts::serve(&self.cosim, chip.clone(), parts)?);
+            let clock = self.clock.clone();
+            let now = Box::new(move || clock.get().map_or(0, chips::Handle::now_ns));
+            *uarts = Some(crate::uarts::Uarts::serve(&self.cosim, chip.clone(), parts, now)?);
         }
         Ok(())
     }

@@ -297,6 +297,7 @@ pub struct Emu {
     /// The P4's registers and memory: held, so that nobody else has them.
     chip: Option<crate::registers::Chip>,
     uarts: Mutex<Option<crate::uarts::Uarts>>,
+    touch: Option<crate::touch_pads::Touch>,
     /// The phone on the C5's Bluetooth, if Bumble is there.
     phone: Option<crate::ble::Phone>,
 }
@@ -486,6 +487,7 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
         ir,
         chip: None,
         uarts: Mutex::new(None),
+        touch: None,
         phone: phone.map(|(_, p)| p),
     };
     let fail = |emu: Emu, e: String| async move {
@@ -522,6 +524,7 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
     let board = attached.board();
     // The P4's registers, for whoever does what esp-emu does not.
     let chip = crate::registers::Chip::connect(registers).ok();
+    let touch = chip.clone().and_then(|chip| crate::touch_pads::Touch::serve(chip).ok());
     std::thread::spawn(move || {
         let _ = attached.run(); // until esp-emu goes
     });
@@ -559,7 +562,7 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
             };
         }
     });
-    emu_stub.chip = chip;
+    (emu_stub.chip, emu_stub.touch) = (chip, touch);
     if let Err(e) = emu_stub.set_serial(&cfg.serial) {
         eprintln!("kode-emu: what talks through a serial port reaches UART0 and UART1 only: {e}");
     }
@@ -785,6 +788,13 @@ impl Emu {
 
     /// The emulated time, in ns since the chip's last reset, as the board's
     /// chips last heard it; 0 before they are attached.
+    /// The pads of J3 that have a finger on them now, by their channels.
+    pub fn fingers(&self, channels: u32) {
+        if let Some(pads) = &self.touch {
+            pads.fingers(channels);
+        }
+    }
+
     /// The parts that talk through a serial port are these now
     /// ([`crate::parts::serial`]).
     pub fn set_serial(&self, parts: &[(u8, u8)]) -> io::Result<()> {
@@ -896,6 +906,7 @@ mod tests {
             ir: Arc::new(OnceLock::new()),
             chip: None,
             uarts: Mutex::new(None),
+            touch: None,
             phone: None,
         }
     }

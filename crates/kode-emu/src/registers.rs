@@ -207,6 +207,11 @@ impl Stopped {
         word(&hex[0]).ok_or_else(|| odd(&hex[0]))
     }
 
+    /// Each of [`Stopped::register`]'s numbers and what to put there, in order.
+    pub fn set_registers(&mut self, all: &[(u32, u32)]) -> io::Result<()> {
+        self.ok(all.iter().map(|(n, v)| format!("P{n:x}={:08x}", v.swap_bytes())).collect())
+    }
+
     /// Lets the chip go on for a moment, and stops it again.
     pub fn go_on(&mut self, for_: Duration) -> io::Result<()> {
         self.say(&["c"])?;

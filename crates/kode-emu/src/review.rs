@@ -58,7 +58,7 @@ const SCENARIO_KEYS: [&str; 9] =
     ["timeout_s", "settle_s", "network", "wifi", "sd", "home_reset", "forbid", "steps", "measure"];
 /// Each step's kind, in the order a step is recognised by, and the other
 /// keys it may have. Any of them may also "say" what it is for, to a person.
-const STEP_KEYS: [(&str, &[&str]); 21] = [
+const STEP_KEYS: [(&str, &[&str]); 22] = [
     ("wait", &[]),
     ("button", &["hold_ms"]),
     ("tap", &["hold_ms"]),
@@ -80,6 +80,7 @@ const STEP_KEYS: [(&str, &[&str]); 21] = [
     ("rfid", &[]),
     ("ir", &[]),
     ("usb_c", &[]),
+    ("fingers", &[]),
     ("memory", &["most_bytes", "timeout_s"]),
 ];
 
@@ -660,6 +661,10 @@ pub fn check_scenario(s: &Value) -> Result<Scenario, ReviewError> {
             "ir" => {
                 crate::ir::asked(v).map_err(|e| ReviewError(format!("step {n}: {e}")))?;
                 Step::Near(json!({ "ir": v }))
+            }
+            "fingers" => {
+                crate::touch_pads::channels(v).map_err(|e| ReviewError(format!("step {n}: {e}")))?;
+                Step::Near(json!({ "fingers": v }))
             }
             "memory" => match v.as_str() {
                 Some("mark") if o.keys().all(|k| k == "memory" || k == "say") => Step::MemoryMark,

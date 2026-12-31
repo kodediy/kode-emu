@@ -51,6 +51,7 @@ mod sdcard;
 mod serial;
 mod table;
 mod touch;
+mod touch_pads;
 mod tree;
 mod uarts;
 mod uninstall;

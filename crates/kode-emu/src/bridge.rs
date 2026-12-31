@@ -18,6 +18,7 @@
 //! `{"usb_c": {"plug": "keyboard" | "mouse" | "drive" | "serial", "own_power": bool} | null}`
 //! (what is plugged into the USB-C for an app that is the USB host, or taken
 //! out) and a hand on it, `{"usb_c": {"type": "..."}}` ([`crate::usbc`]),
+//! `{"fingers": ["IO8", ...]}` (the pins of J3 with a finger on them now, of those that feel one),
 //! `{"ble": {"cmd": "scan" | "connect" | ...}}` (the Bluetooth phone, [`crate::ble`]),
 //! `{"j3": [{"name", "kind", "pins": {PIN: position}}]}` (what is plugged into
 //! the expansion header, [`crate::parts`]) and `{"part": {"name", "input"}}`
@@ -2870,6 +2871,13 @@ impl Bridge {
             match crate::usbc::Asked::from_json(c) {
                 Ok(asked) => self.usb_c(asked).await,
                 Err(e) => self.line(&format!("[kode-emu] USB-C: {e}")),
+            }
+        }
+        if let Some(pins) = j.get("fingers") {
+            match (crate::touch_pads::channels(pins), self.lock().running_emu()) {
+                (Ok(channels), Some(emu)) => emu.fingers(channels),
+                (Ok(_), None) => {}
+                (Err(e), _) => self.line(&format!("[kode-emu] fingers: {e}")),
             }
         }
         if let Some(c) = j.get("usb").and_then(UsbCmd::from_json) {

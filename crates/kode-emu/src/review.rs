@@ -58,7 +58,7 @@ const SCENARIO_KEYS: [&str; 9] =
     ["timeout_s", "settle_s", "network", "wifi", "sd", "home_reset", "forbid", "steps", "measure"];
 /// Each step's kind, in the order a step is recognised by, and the other
 /// keys it may have. Any of them may also "say" what it is for, to a person.
-const STEP_KEYS: [(&str, &[&str]); 20] = [
+const STEP_KEYS: [(&str, &[&str]); 21] = [
     ("wait", &[]),
     ("button", &["hold_ms"]),
     ("tap", &[]),
@@ -72,6 +72,7 @@ const STEP_KEYS: [(&str, &[&str]); 20] = [
     ("hand", &["to_mm", "for_s"]),
     ("put", &["to_mm", "turn_deg"]),
     ("tilt", &[]),
+    ("turn", &[]),
     ("battery", &[]),
     ("knock", &["times"]),
     ("walk", &[]),
@@ -239,7 +240,10 @@ pub enum Step {
         turn_deg: f64,
     },
     /// The Kode Dot held at this pitch and roll, in degrees.
-    Tilt(f64, f64),
+    /// Its pitch, its roll and its heading.
+    Tilt([f64; 3]),
+    /// Turned every way for so many seconds.
+    Turn(f64),
     /// What is set of the battery: the rest stays.
     Battery(Value),
     /// Knocks on it, or steps with it: MOVE's three bytes.
@@ -443,15 +447,38 @@ impl Expect {
     }
 }
 
-/// MOTION's ten numbers for a Kode Dot held still, tilted by @pitch and @roll
-/// degrees: as ui/link.js works them out.
-fn tilted(pitch: f64, roll: f64) -> Vec<u8> {
-    let (p, r) = (pitch.to_radians(), roll.to_radians());
-    let turned = |n: f64, u: f64| {
-        let (y, z) = (p.cos() * n + p.sin() * u, -p.sin() * n + p.cos() * u);
-        [-r.sin() * z, y, r.cos() * z]
-    };
-    let all = [turned(0.0, 1000.0), [0.0; 3], turned(250.0, -380.0)];
+/// How often its pose is told while it is turned.
+const TURN_S: f64 = 0.03;
+
+/// Something of the world - to the east, to the north and up - in the axes of
+/// a Kode Dot at a pitch, a roll and a heading, clockwise from north, in degrees.
+fn in_its_axes([e, n, u]: [f64; 3], way: [f64; 3]) -> [f64; 3] {
+    let [p, r, h] = way.map(f64::to_radians);
+    let (x, n) = (h.cos() * e - h.sin() * n, h.sin() * e + h.cos() * n);
+    let (y, z) = (p.cos() * n + p.sin() * u, -p.sin() * n + p.cos() * u);
+    [r.cos() * x - r.sin() * z, y, r.sin() * x + r.cos() * z]
+}
+
+/// How it turns from one way to another in @dt seconds, in degrees a second round its own axes.
+fn spin(from: [f64; 3], to: [f64; 3], dt: f64) -> [f64; 3] {
+    // What stands still in the world goes the other way round in its axes.
+    let world = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    let mut w = [0.0; 3];
+    for v in world {
+        let (a, b) = (in_its_axes(v, from), in_its_axes(v, to));
+        for i in 0..3 {
+            let (j, k) = ((i + 1) % 3, (i + 2) % 3);
+            w[i] -= (a[j] * b[k] - a[k] * b[j]) / 2.0;
+        }
+    }
+    w.map(|v| (v / dt).to_degrees())
+}
+
+/// MOTION's ten numbers for a Kode Dot at a pitch, a roll and a heading, in
+/// degrees, that turns at @spin degrees a second: as ui/link.js works them out.
+fn tilted(way: [f64; 3], spin: [f64; 3]) -> Vec<u8> {
+    let field = in_its_axes([0.0, 250.0, -380.0], way);
+    let all = [in_its_axes([0.0, 0.0, 1000.0], way), spin.map(|v| v * 1000.0), field];
     all.concat().into_iter().chain([250.0]).flat_map(|v| (v.round() as i32).to_le_bytes()).collect()
 }
 
@@ -600,10 +627,17 @@ pub fn check_scenario(s: &Value) -> Result<Scenario, ReviewError> {
             "tilt" => {
                 let at: Vec<f64> = v.as_array().into_iter().flatten().filter_map(Value::as_f64).collect();
                 match at[..] {
-                    [pitch, roll] => Step::Tilt(pitch, roll),
-                    _ => return err(format!("step {n}: a tilt is [pitch, roll], in degrees")),
+                    [pitch, roll] => Step::Tilt([pitch, roll, 0.0]),
+                    [pitch, roll, heading] => Step::Tilt([pitch, roll, heading]),
+                    _ => {
+                        return err(format!("step {n}: a tilt is [pitch, roll] or [pitch, roll, heading], in degrees"))
+                    }
                 }
             }
+            "turn" => match v.as_f64() {
+                Some(s) if s > 0.0 && s <= 120.0 => Step::Turn(s),
+                _ => return err(format!("step {n}: it is turned for up to 120 seconds")),
+            },
             "battery" => {
                 let known = |(k, v): (&String, &Value)| match k.as_str() {
                     "percent" => v.as_u64().is_some_and(|p| p <= 100),
@@ -1090,7 +1124,18 @@ impl Run {
                 let (ok, detail) = self.memory_left(*most, *timeout_s).await;
                 return self.check("memory: left", ok, &detail);
             }
-            Step::Tilt(pitch, roll) => b.from_page(proto::MOTION, &tilted(*pitch, *roll)).await,
+            Step::Tilt(way) => b.from_page(proto::MOTION, &tilted(*way, [0.0; 3])).await,
+            Step::Turn(seconds) => {
+                // Round its three axes, each at a pace of its own, some 100 degrees a second in all.
+                let way = |t: f64| [80.0 * t, 55.0 * t, 20.0 * t];
+                for i in 0..(seconds / TURN_S).ceil() as u32 {
+                    let t = f64::from(i) * TURN_S;
+                    let spin = spin(way(t), way(t + 0.001), 0.001);
+                    b.from_page(proto::MOTION, &tilted(way(t), spin)).await;
+                    self.held(TURN_S).await;
+                }
+                b.from_page(proto::MOTION, &tilted([0.0; 3], [0.0; 3])).await;
+            }
             Step::Battery(what) => {
                 let is = b.battery();
                 let now = |k: &str| if what[k].is_null() { &is[k] } else { &what[k] };
@@ -2094,5 +2139,16 @@ mod tests {
         assert!(bad(json!({"timeout_s": "long"})).contains("\"timeout_s\" is a number of seconds"));
         assert!(bad(json!({"steps": {"wait": 1}})).contains("\"steps\" is a list"));
         assert!(bad(json!({"forbid": "x"})).contains("\"forbid\" is a list"));
+    }
+
+    #[test]
+    fn a_kode_dot_turned_feels_it() {
+        let near = |a: [f64; 3], b: [f64; 3]| assert!((0..3).all(|i| (a[i] - b[i]).abs() < 0.5), "{a:?} {b:?}");
+        near(in_its_axes([0.0, 250.0, -380.0], [0.0, 0.0, 90.0]), [-250.0, 0.0, -380.0]);
+        near(in_its_axes([0.0, 0.0, 1000.0], [30.0, 0.0, 200.0]), [0.0, 500.0, 866.0]);
+        // Clockwise, seen from above, is the other way round the axis that comes out of the glass.
+        near(spin([0.0; 3], [0.0, 0.0, 0.1], 0.001), [0.0, 0.0, -100.0]);
+        near(spin([0.0; 3], [0.1, 0.0, 0.0], 0.001), [100.0, 0.0, 0.0]);
+        near(spin([0.0; 3], [0.0, 0.1, 0.0], 0.001), [0.0, 100.0, 0.0]);
     }
 }

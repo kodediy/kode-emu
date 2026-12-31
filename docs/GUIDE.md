@@ -246,7 +246,7 @@ in the browser's tab:
 
 Its pins that have something of the Kode Dot at the other end: IO3 is the P4's
 GPIO2, so the C5 wakes a sleeping P4, and IO2 its GPIO3, so the P4 wakes the C5; IO4 is the amplifier's; IO6 is the card
-slot's switch, low with a card in (as such slots are, not measured on a board);
+slot's switch, low with a card in (measured on a board);
 IO23 and IO24 are the infrared.
 
 Not the same as on the board:

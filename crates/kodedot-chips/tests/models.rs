@@ -435,22 +435,215 @@ fn the_cell_voltage_reads_as_the_slider_on_kodeos_curve() {
 }
 
 #[test]
-fn es8311_ids() {
+fn es8311_registers() {
     let (mut c, mut ctx) = fresh::<Es8311>();
-    assert_eq!(r1(&mut c, &mut ctx, 0xFD), 0x83);
-    assert_eq!(r1(&mut c, &mut ctx, 0xFE), 0x11);
+    let r = |c: &mut Es8311, ctx: &mut Ctx, reg| r1(c, ctx, reg);
+    assert_eq!([r(&mut c, &mut ctx, 0xFD), r(&mut c, &mut ctx, 0xFE)], [0x83, 0x11]);
+    w1(&mut c, &mut ctx, 0xFD, 0x00);
+    assert_eq!(r(&mut c, &mut ctx, 0xFD), 0x83, "read-only");
+    // The defaults, which a write of 1 to INI_REG brings back; a digital reset does not.
+    assert_eq!([r(&mut c, &mut ctx, 0x0D), r(&mut c, &mut ctx, 0x13), r(&mut c, &mut ctx, 0x1C)], [0xFC, 0x40, 0x4C]);
+    w1(&mut c, &mut ctx, 0x32, 0xBF);
+    w1(&mut c, &mut ctx, 0x00, 0x1F);
+    assert_eq!(r(&mut c, &mut ctx, 0x32), 0xBF);
+    w1(&mut c, &mut ctx, 0x00, 0x80);
+    assert_eq!(r(&mut c, &mut ctx, 0xFC), 0x70, "its state machine is on");
+    w1(&mut c, &mut ctx, 0xFA, 0x01);
+    assert_eq!([r(&mut c, &mut ctx, 0x32), r(&mut c, &mut ctx, 0x00), r(&mut c, &mut ctx, 0xFA)], [0, 0x1F, 1]);
+}
+
+/// An ES8311 on, 48 kHz and 16 bits in stereo, and then @more. The master
+/// clock is on its own pin, and its ADC and its DAC are at 0 dB.
+fn es8311(ctx: &mut Ctx, more: &[(u8, u8)]) -> Es8311 {
+    let mut c = Es8311::default();
+    let on = [
+        (0x01, 0x3F),
+        (0x09, 0x0C),
+        (0x0A, 0x0C),
+        (0x00, 0x80),
+        (0x17, 0xBF),
+        (0x32, 0xBF),
+        (0x0E, 0x02),
+        (0x12, 0x00),
+        (0x14, 0x1A),
+        (0x0D, 0x01),
+        (0x1C, 0x6A),
+        (0x1B, 0x0A),
+    ];
+    c.frames(48000, 32);
+    on.iter().chain(more).for_each(|(r, v)| w1(&mut c, ctx, *r, *v));
+    for _ in 0..48000 {
+        c.adc(0.0, 0.0);
+    }
+    c
+}
+
+fn db(v: f64) -> f64 {
+    20.0 * v.abs().log10()
+}
+
+/// The peak of the last of @n samples of a 1 kHz tone at @peak through @f.
+fn peak_of(n: usize, peak: f64, mut f: impl FnMut(f64) -> f64) -> f64 {
+    let tone = |i: usize| peak * (std::f64::consts::TAU * i as f64 / 48.0).sin();
+    (0..n).map(|i| (i, f(tone(i)))).filter(|(i, _)| i + 96 >= n).fold(0.0, |m: f64, (_, v)| m.max(v.abs()))
 }
 
 #[test]
-fn es8311_volume_stored() {
-    let (mut c, mut ctx) = fresh::<Es8311>();
-    w1(&mut c, &mut ctx, 0x32, 0xBF);
-    assert_eq!(r1(&mut c, &mut ctx, 0x32), 0xBF);
-    assert_eq!(c.out_gain_q8(), 256); // 0 dB
-    w1(&mut c, &mut ctx, 0x32, 0xBF - 12); // -6 dB
-    assert!((126..=130).contains(&c.out_gain_q8()));
-    w1(&mut c, &mut ctx, 0x31, 0x60); // DAC muted
-    assert_eq!(c.out_gain_q8(), 0);
+fn es8311_plays_only_with_all_that_its_dac_needs() {
+    let ctx = &mut Ctx::default();
+    assert_eq!(es8311(ctx, &[]).dac(0.5, 0.25), 0.5);
+    let off = [
+        (0x00, 0x00),
+        (0x00, 0x90),
+        (0x00, 0x88),
+        (0x00, 0x81),
+        (0x01, 0x1F),
+        (0x01, 0x2F),
+        (0x01, 0x3B),
+        (0x01, 0x3E),
+        (0x0D, 0x81),
+        (0x0D, 0x41),
+        (0x0D, 0x09),
+        (0x0D, 0x05),
+        (0x0D, 0x00),
+        (0x12, 0x02),
+        (0x31, 0x40),
+        (0x31, 0x20),
+        (0x09, 0x4C),
+    ];
+    for one in off {
+        assert_eq!(es8311(ctx, &[one]).dac(0.5, 0.25), 0.0, "{one:02x?}");
+    }
+    // What is only the ADC's does not matter to it; and MCLK may be the bit clock.
+    for one in [(0x00, 0x82), (0x00, 0x84), (0x01, 0x35), (0x01, 0xB5), (0x01, 0x95), (0x0D, 0x31), (0x0E, 0x7A)] {
+        assert_eq!(es8311(ctx, &[one]).dac(0.5, 0.25), 0.5, "{one:02x?}");
+    }
+}
+
+#[test]
+fn es8311_dac_s_slot_phase_volume_and_word() {
+    let ctx = &mut Ctx::default();
+    assert_eq!(es8311(ctx, &[(0x09, 0x8C)]).dac(0.5, 0.25), 0.25, "the right slot");
+    assert_eq!(es8311(ctx, &[(0x09, 0x2C)]).dac(0.5, 0.25), 0.25, "LRCK the other way round");
+    assert_eq!(es8311(ctx, &[(0x09, 0xAC)]).dac(0.5, 0.25), 0.5, "both");
+    assert_eq!(es8311(ctx, &[(0x31, 0x10)]).dac(0.5, 0.25), -0.5);
+    let small = 1.0 / 65536.0;
+    assert_eq!(es8311(ctx, &[]).dac(small, 0.0), 0.0, "of 17 bits, and it reads 16");
+    assert_eq!(es8311(ctx, &[(0x09, 0x00)]).dac(small, 0.0), small, "it reads 24");
+    let at = |ctx: &mut Ctx, v: u8| db(es8311(ctx, &[(0x32, v)]).dac(0.5, 0.0) / 0.5);
+    assert!(
+        (at(ctx, 0xBE) + 0.5).abs() < 0.01 && (at(ctx, 0xC1) - 1.0).abs() < 0.01 && (at(ctx, 0) + 95.5).abs() < 0.01
+    );
+    assert_eq!(es8311(ctx, &[(0x32, 0xFF)]).dac(0.5, 0.0), 1.0, "+32 dB: it clips");
+}
+
+#[test]
+fn es8311_soft_ramp_takes_its_time() {
+    let ctx = &mut Ctx::default();
+    // Code 4: 0.25 dB every 32 samples. Down 6 dB, 24 steps.
+    let mut c = es8311(ctx, &[(0x37, 0x48), (0x32, 0xBF - 12)]);
+    let v: Vec<f64> = (0..1000).map(|_| db(c.dac(0.5, 0.0) / 0.5)).collect();
+    assert!((v[31 + 32 * 11] + 3.0).abs() < 0.01, "{}", v[383]);
+    assert!((v[31 + 32 * 23] + 6.0).abs() < 0.01 && v[31 + 32 * 23] == v[999]);
+}
+
+#[test]
+fn es8311_drc_and_alc_bring_the_sound_between_their_levels() {
+    let ctx = &mut Ctx::default();
+    // Windows of 128 samples, between -12 and -9.3 dBFS.
+    let drc = |ctx: &mut Ctx, top: u8, peak: f64| {
+        let mut c = es8311(ctx, &[(0x35, 0xA7), (0x34, 0x86), (0x32, top)]);
+        db(peak_of(96_000, peak, |v| c.dac(v, 0.0)))
+    };
+    assert!((-12.3..=-9.0).contains(&drc(ctx, 0xFF, 0.05)), "a soft one, up");
+    assert!((-12.3..=-9.0).contains(&drc(ctx, 0xFF, 0.9)), "a loud one, down");
+    assert!((drc(ctx, 0xBF, 0.05) - db(0.05)).abs() < 0.1, "never over the volume");
+    let mut c = es8311(ctx, &[(0x19, 0xA7), (0x18, 0x86), (0x17, 0xFF)]);
+    let pga = 10f64.powf(-1.5);
+    assert!((-12.4..=-9.0).contains(&db(peak_of(96_000, 0.05 * pga, |v| c.adc(v, 0.0)))));
+}
+
+#[test]
+fn es8311_adc_s_gains() {
+    let ctx = &mut Ctx::default();
+    let mut at = |more: &[(u8, u8)]| {
+        let mut c = es8311(ctx, more);
+        db(peak_of(4800, 0.001, |v| c.adc(v, 0.0)) / 0.001)
+    };
+    assert!((at(&[]) - 30.0).abs() < 0.1);
+    assert!((at(&[(0x14, 0x13)]) - 9.0).abs() < 0.1, "PGA");
+    assert!((at(&[(0x16, 0x02)]) - 18.0).abs() < 0.1, "ADC_SCALE");
+    assert!((at(&[(0x17, 0xC1)]) - 31.0).abs() < 0.1, "ADC_VOLUME");
+    // The guide's settings for 12 MHz and 48 kHz: another OSR, and the scale that makes up for it.
+    assert!((at(&[(0x03, 0x19), (0x16, 0x01)]) - 30.0).abs() < 3.1);
+}
+
+#[test]
+fn es8311_a_recording_starts_with_a_step() {
+    let ctx = &mut Ctx::default();
+    let mut c = es8311(ctx, &[(0x0E, 0x6A)]);
+    assert_eq!(c.adc(0.0, 0.0), 0.0);
+    w1(&mut c, ctx, 0x0E, 0x02);
+    let mut rms = |from: usize, to: usize| {
+        db(((from..to).map(|_| c.adc(0.0, 0.0).powi(2)).sum::<f64>() / (to - from) as f64).sqrt())
+    };
+    // Kode measured -12 dBFS from 32 to 118 ms, and then -56 with its room.
+    rms(0, 32 * 48);
+    let step = rms(32 * 48, 118 * 48);
+    assert!((-16.0..-8.0).contains(&step), "{step}");
+    rms(118 * 48, 200 * 48);
+    assert!(rms(200 * 48, 285 * 48) < -56.0);
+}
+
+#[test]
+fn es8311_automute_and_its_flag() {
+    let ctx = &mut Ctx::default();
+    // Under -30 dBFS for 2048 samples, 28 dB less.
+    let mut c = es8311(ctx, &[(0x18, 0x40), (0x1A, 0x0F), (0x1B, 0xEA), (0x14, 0x10)]);
+    assert!((db(peak_of(4800, 0.01, |v| c.adc(v, 0.0))) + 68.0).abs() < 0.1);
+    assert_eq!(r1(&mut c, ctx, 0xFC) & 2, 2);
+    assert!((db(peak_of(480, 0.5, |v| c.adc(v, 0.0))) + 6.0).abs() < 0.1);
+    assert_eq!(r1(&mut c, ctx, 0xFC) & 2, 0);
+}
+
+#[test]
+fn es8311_what_the_p4_reads() {
+    let ctx = &mut Ctx::default();
+    let mut read = |more: &[(u8, u8)]| es8311(ctx, more).slots(0.5, 0.25, 0.125);
+    let sel = [[0.5, 0.5], [0.5, 0.0], [0.0, 0.5], [0.0, 0.0], [0.25, 0.5], [0.5, 0.125], [0.25, 0.125], [0.0, 0.0]];
+    for (n, two) in sel.into_iter().enumerate() {
+        assert_eq!(read(&[(0x44, (n as u8) << 4)]), two, "ADCDAT_SEL {n}");
+    }
+    assert_eq!(read(&[(0x44, 0x10), (0x0A, 0x2C)]), [0.0, 0.5], "LRCK the other way round");
+    for off in [(0x0A, 0x4C), (0x07, 0x10), (0x00, 0x00)] {
+        assert_eq!(read(&[off]), [0.0; 2], "{off:02x?}");
+    }
+}
+
+#[test]
+fn es8311_says_what_is_odd_once_it_settles() {
+    let mut ctx = Ctx { now_us: 1_000, ..Default::default() };
+    let mut odd = |out: bool, more: &[(u8, u8)]| {
+        let mut c = es8311(&mut ctx, more);
+        assert_eq!(c.odd(50_000, out), None, "it may be half set up");
+        let what = c.odd(200_000, out);
+        assert_eq!(what.and(c.odd(300_000, out)), None, "once");
+        what.unwrap_or("")
+    };
+    assert_eq!((odd(true, &[]), odd(false, &[])), ("", ""));
+    // From the bit clock, 32 a frame: times 8 is 256, and that is the least.
+    assert_eq!(odd(true, &[(0x01, 0xBF), (0x02, 0x18)]), "");
+    assert!(odd(true, &[(0x01, 0xBF), (0x02, 0x10)]).contains("dividers"));
+    assert!(odd(true, &[(0x05, 0x0E)]).contains("dividers"), "no MCLK does with 15");
+    assert!(odd(true, &[(0x12, 0x02)]).contains("DAC off"));
+    assert!(odd(true, &[(0x37, 0x00)]).contains("equalizer"));
+    assert!(odd(true, &[(0x00, 0xC0)]).contains("master"));
+    assert!(odd(false, &[(0x14, 0x5A)]).contains("digital microphone"));
+    assert!(odd(false, &[(0x14, 0x0A)]).contains("not selected"));
+    assert!(odd(false, &[(0x03, 0x0A)]).contains("ADC_OSR"));
+    // The P4 restarted, and the codec stays as it was: off.
+    let mut later = Ctx { now_us: 9_000_000, ..Default::default() };
+    assert!(es8311(&mut later, &[(0x12, 0x02)]).odd(200_000, true).unwrap().contains("DAC off"));
 }
 
 // ---- The board: what esp-emu's I2C transactions reach -----------------------
@@ -500,18 +693,6 @@ fn what_the_chips_do_comes_out_as_events() {
     board.i2c(0x30, &[0x04, 0x01 << 4], 0, false);
     assert_eq!(board.take_events(), vec![Event::Led { ua: [5000, 0, 0], most_ua: 5000 }]);
     assert!(board.take_events().is_empty());
-}
-
-#[test]
-fn the_codec_s_volume_comes_out_when_it_changes() {
-    let mut board = Board::new();
-    board.take_events();
-    board.i2c(0x18, &[0x32, 0xBF], 0, false); // 0 dB
-    assert_eq!(board.take_events(), vec![Event::Gain(256)]);
-    board.i2c(0x18, &[0x32, 0xBF], 0, false); // the same again: nothing new
-    assert!(board.take_events().is_empty());
-    board.i2c(0x18, &[0x31, 0x60], 0, false); // DAC muted
-    assert_eq!(board.take_events(), vec![Event::Gain(0)]);
 }
 
 // ---- QMI8658A ----------------------------------------------------------------

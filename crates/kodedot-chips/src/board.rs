@@ -23,8 +23,6 @@ pub struct Board {
     pub qmc5883p: Qmc5883p,
     /// Each chip's register pointer, for a read that continues.
     pointer: [u8; 128],
-    /// The codec's gain as last raised.
-    gain: i32,
 }
 
 impl Default for Board {
@@ -48,7 +46,6 @@ impl Board {
             qmi8658a: Qmi8658a::default(),
             qmc5883p: Qmc5883p::default(),
             pointer: [0; 128],
-            gain: 0,
         };
         b.reset();
         b
@@ -76,7 +73,6 @@ impl Board {
         }
         self.ctx = ctx;
         self.pointer = [0; 128];
-        self.gain = self.es8311.out_gain_q8();
     }
 
     /// The addresses the board answers.
@@ -106,11 +102,6 @@ impl Board {
             chip.read(&mut ctx, reg, &mut v).then(|| (reg.wrapping_add(read_len as u8), v))
         });
         self.ctx = ctx;
-        let gain = self.es8311.out_gain_q8();
-        if gain != self.gain {
-            self.gain = gain;
-            self.ctx.events.push(Event::Gain(gain));
-        }
         out.map(|(next, v)| {
             self.pointer[addr as usize & 0x7F] = next;
             v

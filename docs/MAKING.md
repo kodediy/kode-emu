@@ -585,6 +585,12 @@ What is checked. The test ends at the first check that fails:
   has taken for 5 ms or more since the Kode Dot was turned on. So
   `{"expect": {"dot": "led", "most_mA": {"below": 10}}}` at the end says that
   the app never went over 10 mA, whatever library it uses.
+- `"dot": "speaker"`: whether it is `on`, that is, sounds; `level_dB`, under
+  the loudest tone there is; `mW`, the power it takes, and `most_mW`, the most it took
+  in a tenth of a second since the Kode Dot was turned on. So
+  `{"expect": {"dot": "speaker", "on": true}, "timeout_s": 2}` says that it beeps.
+- `"dot": "microphone"`: whether it is `on`, that is, the codec listens, and
+  the `level_dB` that the app reads.
 
 A measure is `{"above": a, "below": b}`, either or both. Pictures:
 
@@ -660,12 +666,13 @@ the computer's clock.
 | `view_error` | something failed in the app's view |
 | `page_error`, `hidden` | something failed in the window; it was covered (it draws nothing then), or seen again |
 
-Three more are figures, and are only given when they are asked for:
+Four more are figures, and are only given when they are asked for:
 
 | `is` | what it says |
 |---|---|
 | `table` | ten times a second, what has changed. `bodies`: x, y, z in mm, where it faces and how far it leans in degrees. `servos`: sent and angle. `motors`: rpm. `sensors`: a distance sensor's mm (-1, nothing in reach), an eye's mV. `near`: mm between two things |
 | `led` | how the Kode Dot's LED is from `ms` on, each time it settles: `red_mA`, `green_mA` and `blue_mA` |
+| `sound` | how the Kode Dot's `speaker` and `microphone` are, each time one goes on or off or changes by 3 dB |
 | `pictures` | each second, `per_second`, the longest one was waited for (`worst_ms`) and the most the window worked in one (`ours_ms`) |
 
 ```sh

@@ -61,9 +61,6 @@ pub enum Event {
     Pin { pin: u8, level: bool },
     /// The BATFET opened on battery: the board is off.
     PowerOff,
-    /// The codec's DAC volume and mute as a gain, 256 = 0 dB, 0 = muted,
-    /// whenever it changes.
-    Gain(i32),
 }
 
 /// The battery the charger and the gauge share, as the page sets it.

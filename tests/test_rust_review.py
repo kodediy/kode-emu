@@ -56,7 +56,7 @@ def test_an_app_that_does_what_the_scenario_asks_passes(exe, setup):
     assert v["ok"] is True
     assert checks(v) == {"kodeos_boots": True, "installs": True, "app_starts": True,
                          "expect_console: echo: hola": True, "home_by_reset": True, "no_crash": True}
-    assert list(v) == ["ok", "checks", "screenshots", "led", "log", "duration_s"]
+    assert list(v) == ["ok", "checks", "screenshots", "led", "speaker", "microphone", "log", "duration_s"]
     assert v["led"] == {"on": False, "red_mA": 0.0, "green_mA": 0.0, "blue_mA": 0.0, "most_mA": 0.0}
     assert v["screenshots"] == ["kodeos.png", "app.png", "after.png", "home.png"]
     assert v["log"] == "console.log" and isinstance(v["duration_s"], float)

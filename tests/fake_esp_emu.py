@@ -264,7 +264,7 @@ async def main() -> int:
         done = loop.create_future()
         chips["waiting"][cid] = done
         t = vf(2, addr) + ld(3, bytes(write)) + vf(4, n)
-        to_chips(vf(1, int(loop.time() * 1e9)) + ld(7, vf(1, cid) + ld(2, t)))
+        to_chips(vf(1, sim_ns()) + ld(7, vf(1, cid) + ld(2, t)))
         await chips["writer"].drain()
         ack, data = await asyncio.wait_for(done, 5)
         return data if ack else None
@@ -484,6 +484,7 @@ async def main() -> int:
                     loop.create_task(heartbeat())
             elif line == "i2sstat":
                 print(f"i2s_in frames {i2s['frames']} peak {i2s['peak']}", flush=True)
+                i2s["peak"] = 0                           # the next one's is since this
             elif line.startswith("spam "):                   # N console lines, as fast as they go
                 for i in range(int(line.split()[1])):
                     print(f"spam {i} {'x' * 100}")

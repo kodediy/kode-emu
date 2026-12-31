@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use cosim::{Client, Payload};
+use kodedot_board::audio::Levels;
 use kodedot_board::Dot;
 use kodedot_chips::{Battery, Event, Motion};
 
@@ -25,6 +26,8 @@ pub enum Out {
     Chip(Event),
     /// The speaker: a PCM_OUT payload (rate u32, one channel, i16 samples).
     Sound(Vec<u8>),
+    /// How loud the speaker and the microphone are, each time it changes.
+    Levels(Levels),
     /// The microphone's rate, once the firmware started the receiver at it.
     MicRate(u32),
     /// What the panel shows: a band of the picture, or its state.
@@ -56,6 +59,7 @@ impl From<kodedot_board::Out> for Out {
         match o {
             B::Chip(e) => Out::Chip(e),
             B::Sound(p) => Out::Sound(p),
+            B::Levels(l) => Out::Levels(l),
             B::MicRate(r) => Out::MicRate(r),
             B::Screen(s) => Out::Screen(s),
             B::Reset => Out::Reset,

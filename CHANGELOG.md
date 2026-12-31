@@ -15,6 +15,14 @@ change how kode-emu is used, and says so here.
   {"below": 10}}}`), a review's verdict has it, and so have `look` and
   `kode-emu log --is led`. The LED also stays as it is when the Kode Dot
   restarts, since its driver has no reset line.
+- **The Kode Dot's sound is its codec's data sheet, its speaker and its
+  microphone.** Any library, or code that writes the ES8311's registers, gets
+  what they do: which slot plays, the gains and volumes with their ramps, the
+  level controls, the filters, and what the microphone's data comes with. The
+  speaker sounds as small as it is: a bass is not heard, and an A (440 Hz) is
+  faint. Tests, a review's verdict and `look` have the level and the power of
+  the speaker and the level of the microphone, `kode-emu log --is sound` too;
+  and `wrong` says it when an app sends sound to a codec that is not set for it.
 - **The bar at the bottom has only the places**: the table, the board, the code and the
   library. The rest is where it belongs: the project's name, at the top left
   beside Kode's logo, opens another one or a recent one; your Kode Dot and the account are at the

@@ -681,7 +681,7 @@ stop talking, not the cable go.
 | Six buttons (GPIO35 + TCA6408A) | ✓ |
 | RGB LED (KTD2026) | ✓ all of its registers, by its data sheet: currents, flashes, fades, sleep (below) |
 | Haptic (AW86233, RTP) | ✓ shake on the page |
-| Speaker / microphone (ES8311) | ✓ through the Mac, on esp-emu's I2S; your computer's microphone with "Computer's microphone" |
+| Speaker / microphone (ES8311) | ✓ all of the codec's registers that touch the sound, by its data sheet, on esp-emu's I2S (below); your computer's microphone with "Computer's microphone" |
 | Charger + gauge, ship mode | ✓ slider and USB switch |
 | Storage (FAT on flash) | ✓ within one run |
 | microSD | ✓ esp-emu's SDMMC, a card image on the Mac kept across runs; "SD card in" on the page takes it out and in while it runs |
@@ -736,6 +736,35 @@ What is not in the data sheets, and so is not modelled or is a guess:
   bus's traffic. Here it stays lit, and `wrong` says so: write `0x18`, always on.
 - How long a "one shot" flash lasts. It is said too when an app uses it.
 
+## The sound
+
+The codec, an ES8311, is modelled whole, by its data sheet (Everest, revision 10)
+and its user guide, so it does the same for kode-sdk, for another library and for
+an app that writes its registers: power, clocks, formats, gains, volumes and their
+ramps, ALC and DRC, automute, high-pass filters, and what goes in each slot that
+the P4 reads. After it come the board's output filter (390 Hz) and the
+speaker, which resonates at 1.3 kHz: under it the sound falls away, as on
+the Kode Dot. The power is what the speaker takes, 352 mW at full scale.
+Before it is the microphone, with its noise.
+
+`wrong` says when an app sends or reads sound with the codec set in a way that
+gives none, or that the data sheet does not allow.
+
+What is not in the data sheets, and so is not modelled or is a guess:
+
+- What the case does to the sound, how much of the speaker reaches the
+  microphone (20 dB less, here), and how loud a sound has to be at your computer to
+  be as loud at the Kode Dot's microphone.
+- The equalizers: nobody publishes how their coefficients are written. The sound goes
+  through one as it is, and `wrong` says so.
+- The codec as master of the I2S clocks: esp-emu's P4 always is. `wrong` says so.
+- Whether the data has the format that the codec was told: esp-emu gives whole
+  samples and not the wires, so a left-justified one is not heard as noise.
+- The amplifier is always on. On the board the C5 turns it on as it starts, and
+  an app that asks the C5 to turn it off still sounds here.
+- The microphone's and the P4's own samples, where an app reads them together to
+  cancel the echo, come some 11 ms late with respect to what was sent.
+
 ## Adding a chip
 
 
@@ -743,7 +772,7 @@ A chip is a file in `crates/kodedot-chips/src/`: a `Chip` with its
 address and `reset`/`read`/`write`, pure logic with no I/O, tested on the
 Mac (`crates/kodedot-chips/tests/models.rs`). Model its data sheet and not only
 what kode-sdk's driver does with it, since an app may bring another library or its
-own code: `ktd2026.rs` is the example. Where the data sheet does not say, write down
+own code: `ktd2026.rs` and `es8311.rs` are the examples. Where the data sheet does not say, write down
 what you chose, and tell with `Event::Odd` when an app gets there. Add it to the `Board`; if the page has to see or
 drive it, give it an `Event` and a frame type in `crates/kodedot-board/src/proto.rs`.
 

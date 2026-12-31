@@ -1,5 +1,5 @@
 /* The two wires between the C5 and the rest of the Kode Dot, by its own hands:
- * one source, built for the C5 and for the P4 (README.md of ../c5_bench). */
+ * one source, built for the C5 and for the P4 (../c5_bench/README.md). */
 #include <inttypes.h>
 #include <stdio.h>
 

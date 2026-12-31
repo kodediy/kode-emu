@@ -195,7 +195,8 @@ up, kdrv_wifi scans and joins, the vault keeps the networks on the C5, BLE
 advertises through NimBLE on the P4 and the C5's controller.
 
 The C5 sees one network, esp-emu's soft AP: **`kode-emu`**, open (no
-password), on channel 1. The C5's vault starts blank, as a new board's
+password), on both of the C5's bands: channel 1 at 2.4 GHz and channel 36 at
+5 GHz. The C5's vault starts blank, as a new board's
 does, so kode-emu joins it for you, typing `wifi_join ssid="kode-emu"` at the
 console: a project's app that uses the network (AO_Net) as it starts, whether
 or not it asks for WiFi, and it has an address some 4 s later; kodeOS, or
@@ -225,9 +226,42 @@ with a C5 that has joined nothing. The C5's own console goes to
 `~/Library/Logs/Kode Emu/c5.log`. `$KODE_EMU_C5` names a folder with
 another C5 image (`merged-binary.bin` and `kode_c5.elf`).
 
-What the C5 does not have in esp-emu: its 32 kHz crystal (it says so at
-boot and runs on its internal clock) and the Kode cloud's identity (a C5
-that was never provisioned: "no identity in the C5").
+The C5 has no Kode cloud identity: it was never provisioned ("no identity
+in the C5").
+
+### What kode-emu adds to the C5
+
+esp-emu 1.7.0 leaves these out, and kode-emu does them for whatever firmware the
+C5 runs, unchanged (`c5core.rs`), in the app and in the console's `kode-emu`; not
+in the browser's tab:
+
+- **Its sleep**, light and deep, and the light one that ESP-IDF does by itself
+  with the Wi-Fi connected. The time goes on while the core stands still. It
+  wakes by its timer, a pin, EXT1, a UART, and in light sleep the Wi-Fi, the
+  Bluetooth and the P4 when it calls over the SDIO link. After a deep sleep the
+  low-power memory and the clock are as they were, and the chip says what woke it.
+- **Its 32 kHz crystal**, for a firmware that asks for it. Kode's own runs on the
+  internal clock.
+- **The 5 GHz network**, above.
+- **The pins the core looks at by itself** (ESP-IDF's dedicated GPIO).
+
+Its pins that have something of the Kode Dot at the other end: IO3 is the P4's
+GPIO2, so the C5 wakes a sleeping P4; IO4 is the amplifier's; IO6 is the card
+slot's switch, low with a card in (as such slots are, not measured on a board);
+IO23 and IO24 are the infrared.
+
+Not the same as on the board:
+
+- What the C5 draws from the battery is not worked out, asleep or awake.
+- Asleep, its radio is not switched off: a packet that comes wakes it at once, and
+  none is lost. A key that wakes it by the console is not lost either.
+- The network is 802.11a/g: no 802.11n, ac or ax rates.
+- A scan of 5 GHz alone, the first one after leaving the network at 2.4 GHz, may
+  not find it; the next one does, and connecting works.
+- The low-power core and its pins (`rtc_gpio_*`), a pin on hold, a pin turned round
+  by the GPIO matrix, the sigma-delta output, the glitch filters, the analog
+  comparator and PARLIO: esp-emu does not have them and kode-emu does not either.
+  `tools/c5_survey` tries each one.
 
 ## The phone (Bluetooth)
 
@@ -913,12 +947,12 @@ which connector the app has its USB-OTG on, and takes it to be the right one.
 | Charger (BQ25896), gauge (CW2217) and battery | ✓ all of their registers, by their data sheets, on a cell that charges and empties with the emulated time (below); slider and USB switch |
 | Storage (FAT on flash) | ✓ within one run |
 | microSD | ✓ esp-emu's SDMMC, a card image on the Mac kept across runs; "SD card in" on the page takes it out and in while it runs |
-| ESP32-C5: WiFi, scans and joins, the vault | ✓ Kode's C5 firmware in a second esp-emu, over ESP-Hosted; one open network, `kode-emu`, joined for you the first time; `--forward` for inbound ports |
+| ESP32-C5: WiFi, scans and joins, the vault | ✓ Kode's C5 firmware in a second esp-emu, over ESP-Hosted; one open network, `kode-emu`, at 2.4 and 5 GHz, joined for you the first time; `--forward` for inbound ports |
 | ESP32-C5: BLE | ✓ a phone in the window (below) |
 | The C5's infrared | ✓ as its circuit: any signal in and out, with its carrier, through the receiver of its data sheet (above) |
-| The C5's 32 kHz crystal | ✗ |
+| The C5's sleep and its 32 kHz crystal | ✓ light and deep sleep and what wakes them, by kode-emu (above); not in the browser's tab, nor what it draws |
 | JPEG, PPA and the H.264 encoder | ✓ esp-emu's, tried with `tools/video_bench`; a JPEG does not decode to YUV |
-| Light and deep sleep | ✓ the P4's, in true time, woken by the timer, the pads (EXT1, GPIO, LP) and the serial ports (above); ✗ the C5's |
+| The P4's light and deep sleep | ✓ in true time, woken by the timer, the pads (EXT1, GPIO, LP), the serial ports and the C5 (above) |
 | IMU (QMI8658A), magnetometer (QMC5883P) | ✓ the page poses the board (pitch, roll, heading), shakes it, knocks on it and brings a magnet near; the chips are their data sheets, events included (below) |
 | 125 kHz RFID | ✓ the front end as a circuit: any card or signal is read, a blank one is written, a reader reads the Kode Dot (below) |
 | NFC | ✓ the ST25R3916B whole, eleven kinds of tag read and written, a phone that reads the Kode Dot, another device to exchange data with (below) |

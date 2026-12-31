@@ -1,6 +1,7 @@
 //! What an ESP32-C5 has and esp-emu 1.7.0 does not give it, put beside its core
 //! over `--gdb`: its sleep, light and deep; the low-power timer that counts
-//! through it; the 32 kHz crystal; and the Wi-Fi network at 5 GHz too.
+//! through it; the 32 kHz crystal; the Wi-Fi network at 5 GHz too; and
+//! the pins that the core looks at by itself (ESP-IDF's dedicated GPIO).
 //!
 //! The firmware is Kode's or anybody's, unchanged: it is stopped where it
 //! touches one of those, given what the chip would give it, and let go.
@@ -21,7 +22,7 @@ use std::io;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use cosim::{register, Client, Payload};
 
@@ -77,6 +78,9 @@ const GPIO_PINS: u32 = 0x6009_10D4;
 const LP_GPIO_STATUS: u32 = 0x600B_4420;
 const LP_GPIO_PINS: u32 = 0x600B_4430;
 const PINS: usize = 29;
+/// The core's own look at eight signals, and what each comes from.
+const CORE_IN: u32 = 0x804;
+const CORE_IN_SELECTS: u32 = 0x6009_1340;
 const LP_PINS: usize = 7;
 /// Which peripherals ask for the processor.
 const ASKING: u32 = 0x6001_0150;
@@ -132,6 +136,9 @@ const PACKET_FRAME: u32 = 0x44;
 const LOOK_US: u64 = 5_000;
 const LONGEST_US: u64 = 1_000_000;
 
+/// How long esp-emu has to listen for a debugger, on a busy computer.
+const LISTENS: Duration = Duration::from_secs(10);
+
 /// Why it stops somewhere.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Why {
@@ -143,6 +150,8 @@ enum Why {
     /// An instruction, so long, between that of its registers and one of ours.
     Reads(u8, u32, u32),
     Writes(u8, u32, u32),
+    /// `csrr` of its own look at the pins, into that register.
+    ReadsPins(u8),
     Calibrates,
     CrystalOn,
     Beacon {
@@ -162,6 +171,7 @@ fn places(fw: &Firmware) -> HashMap<u32, Why> {
     for a in fw.accesses(&[WAKE_CAUSE, SLOW_CLOCK, RESET_CAUSE, EXT1]) {
         at.insert(a.at, if a.write { Why::Writes } else { Why::Reads }(a.reg, a.len, a.address));
     }
+    at.extend(fw.looks(CORE_IN).into_iter().map(|(pc, reg)| (pc, Why::ReadsPins(reg))));
     let named =
         [("pmu_sleep_start", Why::Sleeps), ("rtc_clk_cal", Why::Calibrates), ("rtc_clk_32k_enable", Why::CrystalOn)];
     at.extend(named.into_iter().filter_map(|(name, why)| Some((fw.at(name)?, why))));
@@ -319,6 +329,19 @@ impl Asleep {
     }
 }
 
+/// What the core sees by itself, with the pins at @levels: each of its eight
+/// signals comes from a pin, turned round or not, or is always the same.
+fn core_sees(levels: u32, selects: &[u32]) -> u32 {
+    let one = |select: u32| match select & 0x7F {
+        _ if select >> 8 & 1 == 0 => 0,
+        pin if pin < PINS as u32 => (levels >> pin ^ select >> 7) & 1,
+        // As ESP-IDF has them: 0x40 is always high, 0x60 low.
+        0x40 => 1 ^ select >> 7 & 1,
+        _ => select >> 7 & 1,
+    };
+    selects.iter().enumerate().fold(0, |sees, (n, select)| sees | one(*select) << n)
+}
+
 /// The pins that may wake a chip, of the registers of some.
 fn waking(pins: &[u32]) -> Vec<(u8, u32)> {
     let on = pins.iter().enumerate().filter(|(_, p)| *p >> 10 & 1 == 1);
@@ -367,11 +390,23 @@ impl Core {
     /// To a C5 whose esp-emu stands still from its start (`--gdb-halt`), to let
     /// it go; its firmware is that of @elf.
     pub fn attach(gdb: SocketAddr, cosim: &str, elf: &Path) -> io::Result<Core> {
-        let fw = Firmware::read(&std::fs::read(elf)?);
-        let fw = fw.ok_or_else(|| io::Error::other(format!("{} is no ELF of a C5", elf.display())))?;
-        let mut debugger = Debugger::connect(gdb)?;
+        let fw = std::fs::read(elf).ok().and_then(|elf| Firmware::read(&elf));
+        if fw.is_none() {
+            eprintln!("kode-emu: {} is no ELF of a C5: this one goes without its sleep", elf.display());
+        }
+        // esp-emu may still be on its way to listening.
+        let end = Instant::now() + LISTENS;
+        let mut debugger = loop {
+            match Debugger::connect(gdb) {
+                Err(e) if e.kind() == io::ErrorKind::ConnectionRefused && Instant::now() < end => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                other => break other?,
+            }
+        };
         let rom = debugger.read(&ROM_IS.map(|(at, _)| (at, 1)))?;
-        let at = if rom.iter().zip(ROM_IS).all(|(is, (_, word))| is[0] == word) { places(&fw) } else { HashMap::new() };
+        let known = rom.iter().zip(ROM_IS).all(|(is, (_, word))| is[0] == word);
+        let at = fw.filter(|_| known).map(|fw| places(&fw)).unwrap_or_default();
         debugger.stop_at(at.keys().copied())?;
         let mut first = Batch::default();
         if !at.is_empty() {
@@ -568,6 +603,13 @@ impl Chip {
                 }
                 batch.pc(pc + len);
             }
+            Why::ReadsPins(reg) => {
+                let read = self.debugger.read(&[(GPIO_IN, 1), (CORE_IN_SELECTS, 8)])?;
+                if reg != 0 {
+                    batch.reg(reg as usize, core_sees(read[0][0], &read[1]));
+                }
+                batch.pc(pc + 4);
+            }
             Why::Calibrates => {
                 let crystal = a0 == CAL_CRYSTAL || a0 == CAL_SLOW && self.slow_clock & 3 == FROM_CRYSTAL;
                 if crystal {
@@ -620,14 +662,14 @@ impl Chip {
         let had = self.clock.restart();
         self.timer.turn(had, hz, 0);
         (self.asleep, self.reset) = (None, None);
+        if self.debugger.read(&[(RESET_CAUSE, 1)])?[0][0] & 0x1F == POWERED_ON {
+            self.timer = LpTimer::default();
+            (self.crystal, self.slow_clock, self.ext1, self.cause) = (false, 0, 0, 0);
+        }
         if let Some(mut asleep) = self.falling.take() {
             self.hold(&mut asleep, batch)?;
             self.asleep = Some(asleep);
             return Ok(());
-        }
-        if self.debugger.read(&[(RESET_CAUSE, 1)])?[0][0] & 0x1F == POWERED_ON {
-            self.timer = LpTimer::default();
-            (self.crystal, self.slow_clock, self.ext1, self.cause) = (false, 0, 0, 0);
         }
         batch.pc(START_TO);
         Ok(())
@@ -811,6 +853,13 @@ mod tests {
         let asleep = Asleep { by: BY_PIN, pins: vec![(10, 4)], before, ..Default::default() };
         assert_eq!(asleep.woken(&before).by, 0);
         assert_eq!(asleep.woken(&Outside { sdio: 0x81, ..before }), Woken { by: BY_PIN, pins: 1 << 10, ext1: 0 });
+    }
+
+    #[test]
+    fn the_core_sees_the_pins_it_is_given() {
+        let from = |pin: u32, round: u32| 1 << 8 | round << 7 | pin;
+        assert_eq!(core_sees(0b1010, &[from(0, 0), from(1, 0), from(2, 1), from(3, 1)]), 0b0110);
+        assert_eq!(core_sees(HIGH, &[3, from(0x40, 0), from(0x40, 1)]), 0b010, "the first is not from the matrix");
     }
 
     #[test]

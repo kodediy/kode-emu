@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
-use crate::chips::{Handle, Out};
-use crate::reads::Reads;
+use crate::chips::Handle;
+use crate::reads::{Reads, Sink};
 use crate::registers::{Chip, Stopped};
 use crate::{parlio, wires};
 
@@ -32,7 +32,7 @@ pub struct P4 {
 }
 
 impl P4 {
-    pub fn serve(chip: Chip, board: Handle, sink: Box<dyn Fn(Out) + Send>) -> io::Result<P4> {
+    pub fn serve(chip: Chip, board: Handle, sink: Sink) -> io::Result<P4> {
         let (asks, asked) = mpsc::channel();
         let p4 = P4 { wanted: Arc::default(), asks };
         let wanted = p4.wanted.clone();
@@ -56,8 +56,12 @@ impl P4 {
                 }
                 while wanted.load(Ordering::SeqCst) != 0 {
                     let (all, reads, board) = (wanted.clone(), reads.clone(), board.clone());
+                    let job = move |s: &mut Stopped| {
+                        does(s, all.swap(0, Ordering::SeqCst), &reads, &board);
+                        Ok(())
+                    };
                     // What fails is not done, and the program goes on.
-                    match chip.at_once(move |s| Ok(does(s, all.swap(0, Ordering::SeqCst), &reads, &board))) {
+                    match chip.at_once(job) {
                         Ok(()) => {}
                         Err(e) if matches!(e.kind(), ErrorKind::BrokenPipe | ErrorKind::UnexpectedEof) => return,
                         Err(_) => std::thread::sleep(AGAIN),

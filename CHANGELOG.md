@@ -12,6 +12,12 @@ change how kode-emu is used, and says so here.
   seconds, and it wakes by its pads (EXT1, a GPIO, an LP pad) and serial ports, no
   longer by its timer alone, light or deep. So kodeOS that was switched off comes back
   with the bottom button, and with the cable out it sleeps light.
+- **The ESP32-C5 sleeps**, light and deep, and wakes by its timer, its pins, a
+  UART, the radio or the P4; it has its 32 kHz crystal; and `kode-emu` is a
+  network at 5 GHz too. esp-emu has none of it: kode-emu puts it beside any
+  firmware the C5 runs ([what is not there](docs/GUIDE.md#what-kode-emu-adds-to-the-c5)).
+- **The C5's pins reach the board**: it wakes a sleeping P4, and knows if there is
+  a card in the slot.
 - **Why an app crashed**, in the window and to an AI, and no longer only that it
   did: it used memory that is not there, a check of its own failed, it ran out of
   stack... With the app compiled on this computer, the line too, and a press on it

@@ -37,11 +37,14 @@ const NEAR: u32 = 64;
 /// The DSI host's lines and pixels, the bridge's, and the clock of these.
 const LINK: [u32; 4] = [HOST + 0x50, HOST + 0x10, HOST + 0x838, 0x500E_6000 + 0x3C];
 
+/// Whoever is told of the link.
+pub type Sink = Box<dyn Fn(Out) + Send>;
+
 /// Whoever takes the reads of the P4 and hands it the panel's answers.
 #[derive(Clone)]
 pub struct Reads {
     board: Handle,
-    sink: Arc<Mutex<Box<dyn Fn(Out) + Send>>>,
+    sink: Arc<Mutex<Sink>>,
     seen: Arc<Mutex<Seen>>,
 }
 
@@ -54,7 +57,7 @@ struct Seen {
 }
 
 impl Reads {
-    pub fn new(board: Handle, sink: Box<dyn Fn(Out) + Send>) -> Reads {
+    pub fn new(board: Handle, sink: Sink) -> Reads {
         Reads { board, sink: Arc::new(Mutex::new(sink)), seen: Arc::default() }
     }
 

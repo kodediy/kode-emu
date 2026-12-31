@@ -54,7 +54,7 @@ kode-emu runs on esp-emu 1.7.0, which models the Kode Dot's screen (MIPI-DSI), i
 | IMU and magnetometer | ✅ posed from the window: tilt, heading, a shake, a magnet | |
 | Screen (MIPI-DSI, 410×502) | ✅ esp-emu's DSI, the firmware's own `esp_lcd` | |
 | microSD | ✅ esp-emu's SDMMC, a card image on your computer | in and out while it runs |
-| WiFi (ESP32-C5) | ✅ Kode's C5 firmware, which comes with kode-emu, in esp-emu, over ESP-Hosted; one open network, `kode-emu` | |
+| WiFi (ESP32-C5) | ✅ Kode's C5 firmware, which comes with kode-emu, in esp-emu, over ESP-Hosted; one open network, `kode-emu`, at 2.4 and 5 GHz | |
 | Bluetooth (ESP32-C5) | ✅ a phone in the window: it scans, connects, pairs with the code on the screen, and reads, writes and subscribes (Google Bumble's virtual link, installed the first time) | |
 | JPEG, PPA, the H.264 encoder | ✅ esp-emu's, but for a JPEG decoded to YUV | |
 | USB port | ✅ esp-emu's USB-OTG, the firmware's own TinyUSB, in every binary (SD Reader and BadUSB from the store); kode-emu is the computer on the cable: disks, keyboards and mice | |

@@ -11,3 +11,10 @@ void ms(int n);
 
 /* The vibrations of an app, as kode-sdk plays them today and as proposed, in turns, for a hand. */
 void feel(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw);
+
+/* The accelerometer's 128 samples from now on (it says when that was), and what they were. */
+int64_t imu_start(void);
+void imu_tell(void);
+
+/* Single hits with a stop, to see how short they get. */
+void hits(i2c_master_dev_handle_t aw);

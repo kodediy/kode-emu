@@ -73,14 +73,15 @@ static void imu_cmd(uint8_t c)
     w(s_imu, 0x0A, 0);
     for (int i = 0; i < 100 && (r1(s_imu, 0x2D) & 0x80); i++) {}
 }
-static void imu_start(void)
+int64_t imu_start(void)
 {
     w(s_imu, 0x14, 0x00);
     w(s_imu, 0x02, 0x58);
     imu_cmd(0x04);
     w(s_imu, 0x14, 0x0D);
+    return esp_timer_get_time();
 }
-static void imu_tell(void)
+void imu_tell(void)
 {
     static uint8_t raw[128 * 6];
     uint8_t c[2];
@@ -179,6 +180,11 @@ void app_main(void)
         w(s_imu, 0x08, 0x01);
         ms(50);
         supply();
+#ifdef HAPTIC_HITS
+        steady(0);
+        hits(s_aw);
+        steady(-1);
+#else
         play(&(burst_t){"still", 51, 0, 127, 3});
         /* Where the motor answers best, softly. */
         for (int p = 45; p <= 58; p++) play(&(burst_t){"tune", p, 0x20, 101, 0});
@@ -206,6 +212,7 @@ void app_main(void)
         steady(0);
         SWEEP("rated", 51, 127, 0, 25, 50, 74, 99);
         steady(-1);
+#endif
         supply();
         w(s_aw, 0x00, 0xAA);
         ms(5);

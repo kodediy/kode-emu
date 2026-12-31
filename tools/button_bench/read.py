@@ -13,7 +13,7 @@ APART_US = 15000        # quiet for so long, and what comes next is not the same
 ends = defaultdict(lambda: ([], []))
 press = defaultdict(list)
 for line in open(sys.argv[1], errors="replace"):
-    m = re.search(r"BENCH (soft|hard|quick) (\w+) int (\d+) edges (\d+):(.*)", line)
+    m = re.search(r"BENCH (soft|hard|quick|held) (\w+) int (\d+) edges (\d+):(.*)", line)
     if not m:
         continue
     key, gaps = (m[2], m[1]), [int(g) for g in m[5].split()]

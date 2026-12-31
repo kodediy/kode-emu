@@ -1,1 +1,7 @@
 idf_component_register(SRCS "main.c" REQUIRES esp_driver_i2c esp_driver_gpio esp_timer)
+if(DEFINED ENV{BENCH_SKIP})
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE BENCH_SKIP="$ENV{BENCH_SKIP}")
+endif()
+if(DEFINED ENV{BENCH_FROM})
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE BENCH_FROM=$ENV{BENCH_FROM})
+endif()

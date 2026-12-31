@@ -18,7 +18,11 @@ python read.py bench.log
 
 The light says what to do. Blue: press each button softly, again and again,
 until the light is green, and go on to the next one, in any order. It blinks
-white when all six are done, and then red asks for hard presses, and violet for taps as
-quick as one can. Then the Kode Dot starts again.
+white when all are done, and then red asks for hard presses, violet for taps as
+quick as one can, and yellow for the bottom one alone, held for half a second. Then
+the Kode Dot starts again. Bottom and left together for a second restart it too.
+
+When it is built, `BENCH_SKIP="left"` leaves a button out, and `BENCH_FROM=2` begins at
+the third round.
 
 Kode Emu runs it too, as any merged image.

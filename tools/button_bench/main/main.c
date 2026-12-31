@@ -6,8 +6,10 @@
  * read again with every byte of a long read: a look each 22.5 us at 400 kHz.
  * Its INT, which the same core counts, falls with changes too short for that.
  *
- * Three rounds, by the colour of the light: blue, softly; red, hard; violet,
- * as quick as one can. Green says that the button just pressed has enough. */
+ * Rounds, by the colour of the light: blue, softly; red, hard; violet, as
+ * quick as one can; yellow, the bottom one held for half a second, for its
+ * line is slow to rise after a while down. Green says that the button just
+ * pressed has enough. */
 #include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
@@ -25,11 +27,20 @@
 #define LIMIT_US (20 * 60 * 1000000LL)
 #define LOOK 1024 /* bytes of a read, 23 ms */
 #define EDGES 256
-enum { OFF, GREEN, BLUE = 4, RED = 16, VIOLET = 20, WHITE = 21 };
+enum { OFF, GREEN, BLUE = 4, RED = 16, YELLOW = 17, VIOLET = 20, WHITE = 21 };
+#define ROUNDS 4
+#ifndef BENCH_SKIP
+#define BENCH_SKIP "" /* buttons that are not asked for, as one that is broken */
+#endif
+#ifndef BENCH_FROM
+#define BENCH_FROM 0 /* the first round */
+#endif
 
 /* In the order of the expander's bits, and then TOP. */
 static const char *const NAME[6] = {"bottom", "up", "left", "down", "right", "top"};
-static const struct { const char *name; int light; } ROUND[] = {{"soft", BLUE}, {"hard", RED}, {"quick", VIOLET}};
+static const struct { const char *name; int light; bool bottom; } ROUND[ROUNDS] = {
+    {"soft", BLUE, false}, {"hard", RED, false}, {"quick", VIOLET, false}, {"held", YELLOW, true}};
+
 
 static i2c_master_dev_handle_t s_exp, s_led;
 static int s_failed;
@@ -80,15 +91,27 @@ static uint8_t get(i2c_master_dev_handle_t d, uint8_t r)
 }
 static void light(int which) { put(s_led, 0x04, which); }
 
+static int asked(int round)
+{
+    int n = 0;
+    for (int b = 0; b < 6; b++) n += !strstr(BENCH_SKIP, NAME[b]) && (!b || !ROUND[round].bottom);
+    return n;
+}
+
 /* What the expander does with a command byte that has more than its two bits. */
 static void commands(void)
 {
     uint8_t was = get(s_exp, 2);
     for (int high = 4; high < 256; high <<= 1) {
+        int failed = s_failed;
         put(s_exp, high | 2, 0x15);
+        int refused = s_failed - failed;
         uint8_t got = get(s_exp, 2);
         put(s_exp, 2, 0x15);
-        printf("BENCH command 0x%02x: written %d, read %d\n", high | 2, got == 0x15, get(s_exp, high | 2) == 0x15);
+        failed = s_failed;
+        uint8_t back = get(s_exp, high | 2);
+        printf("BENCH command 0x%02x: written %d, refused %d; read 0x%02x, refused %d\n", high | 2, got == 0x15, refused,
+               back, s_failed - failed);
         put(s_exp, 2, was);
     }
 }
@@ -117,11 +140,11 @@ void app_main(void)
     static uint8_t look[LOOK];
     uint8_t seen = get(s_exp, 0) & 31; /* and the port stays chosen */
     unsigned taken = 0, falls = atomic_load(&s_falls);
-    int round = 0, enough = 0;
+    int round = BENCH_FROM, enough = 0;
     int64_t last = 0, spent = 0, looks = 0, end = esp_timer_get_time() + LIMIT_US;
-    light(ROUND[0].light);
+    light(ROUND[round].light);
     printf("BENCH ready\n");
-    while (round < 3 && esp_timer_get_time() < end) {
+    while (round < ROUNDS && esp_timer_get_time() < end) {
         int64_t t0 = esp_timer_get_time();
         if (i2c_master_receive(s_exp, look, LOOK, 200) != ESP_OK) { s_failed++; continue; }
         int64_t t1 = esp_timer_get_time();
@@ -150,19 +173,19 @@ void app_main(void)
             for (int i = 1; i < k->n && i < EDGES; i++) printf(" %d", (int)(k->at[i] - k->at[i - 1]));
             printf("\n");
             k->n = 0;
-            if (++k->presses == PRESSES) enough++;
+            if (++k->presses == PRESSES && !strstr(BENCH_SKIP, NAME[b]) && (!b || !ROUND[round].bottom)) enough++;
             good |= k->presses >= PRESSES;
         }
         falls = f;
         light(good ? GREEN : ROUND[round].light);
-        if (enough == 6) {
+        if (enough == asked(round)) {
             enough = 0;
             for (int b = 0; b < 6; b++) s_b[b].presses = 0;
             for (int i = 0; i < 6; i++) {
                 light(i & 1 ? OFF : WHITE);
                 vTaskDelay(pdMS_TO_TICKS(200));
             }
-            if (++round < 3) light(ROUND[round].light);
+            if (++round < ROUNDS) light(ROUND[round].light);
             printf("BENCH round %d\n", round);
             get(s_exp, 0);
         }

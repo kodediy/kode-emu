@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
-use kodedot_chips::{Battery, Motion};
+use kodedot_chips::{Battery, Motion, Move};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::process::Command;
@@ -250,6 +250,8 @@ pub enum Input {
     Mic(Vec<u8>),
     /// What the IMU and the magnetometer measure.
     Motion(Motion),
+    /// Something done with the board: a knock, some steps.
+    Move(Move),
     /// The 125 kHz card held to the antenna: its EM4100 ID, or none.
     Rfid(Option<[u8; 5]>),
     /// The NFC tag held to the antenna, or none.
@@ -484,6 +486,7 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
                     Ok(())
                 }
                 Input::Motion(m) => board.set_motion(m),
+                Input::Move(m) => board.make(m),
                 Input::Rfid(card) => {
                     board.set_rfid_card(card);
                     Ok(())

@@ -516,17 +516,53 @@ fn the_codec_s_volume_comes_out_when_it_changes() {
 
 // ---- QMI8658A ----------------------------------------------------------------
 
-fn imu_up() -> (Qmi8658a, Ctx) {
+/// As kdrv_qmi8658 leaves it: +-8 g and +-512 dps at 896.8 Hz, no filter, the CTRL9 handshake on STATUSINT, both on.
+fn imu_starting() -> (Qmi8658a, Ctx) {
     let (mut c, mut ctx) = fresh::<Qmi8658a>();
-    // kdrv_qmi8658_create(): sensors off, CTRL1, +-8 g and +-512 dps at 896.8 Hz, no filter, the CTRL9 handshake, both on.
-    w1(&mut c, &mut ctx, 0x08, 0x00);
-    w1(&mut c, &mut ctx, 0x02, 0x58);
-    w1(&mut c, &mut ctx, 0x03, 0x23);
-    w1(&mut c, &mut ctx, 0x04, 0x53);
-    w1(&mut c, &mut ctx, 0x06, 0x00);
-    w1(&mut c, &mut ctx, 0x09, 0x80);
-    w1(&mut c, &mut ctx, 0x08, 0x03);
+    for (reg, v) in [(0x08, 0x00), (0x02, 0x58), (0x03, 0x23), (0x04, 0x53), (0x06, 0x00), (0x09, 0x80), (0x08, 0x03)] {
+        w1(&mut c, &mut ctx, reg, v);
+    }
     (c, ctx)
+}
+
+fn imu_up() -> (Qmi8658a, Ctx) {
+    let (c, mut ctx) = imu_starting();
+    ctx.now_us += 200_000;
+    (c, ctx)
+}
+
+/// The accelerometer alone, 500 Hz at +-8 g, both pins driven, and @more written before it is on.
+fn accel_up(more: &[(u8, u8)]) -> (Qmi8658a, Ctx) {
+    let (mut c, mut ctx) = fresh::<Qmi8658a>();
+    for (reg, v) in [(0x02, 0x58), (0x03, 0x24)].iter().chain(more) {
+        w1(&mut c, &mut ctx, *reg, *v);
+    }
+    w1(&mut c, &mut ctx, 0x08, 0x01);
+    pass(&mut c, &mut ctx, 100);
+    (c, ctx)
+}
+
+/// Time goes on, as the emulator tells it: a millisecond at a time.
+fn pass(c: &mut Qmi8658a, ctx: &mut Ctx, ms: u64) {
+    for _ in 0..ms {
+        ctx.now_us += 1_000;
+        c.run(ctx);
+    }
+}
+
+/// A CTRL9 command with its CAL registers, acknowledged.
+fn ctrl9(cal: [u8; 8], cmd: u8) -> Vec<(u8, u8)> {
+    let mut w: Vec<_> = cal.iter().enumerate().map(|(i, v)| (0x0B + i as u8, *v)).collect();
+    w.extend([(0x0A, cmd), (0x0A, 0)]);
+    w
+}
+
+fn send(c: &mut Qmi8658a, ctx: &mut Ctx, w: &[(u8, u8)]) {
+    w.iter().for_each(|(reg, v)| w1(c, ctx, *reg, *v));
+}
+
+fn odd_words(ctx: &Ctx) -> Vec<&'static str> {
+    ctx.events.iter().filter_map(|e| if let Event::Odd { what, .. } = e { Some(*what) } else { None }).collect()
 }
 
 fn imu_burst(c: &mut Qmi8658a, ctx: &mut Ctx) -> [i32; 7] {
@@ -558,10 +594,27 @@ fn qmi8658a_at_rest_flat_reads_one_g_on_z_in_the_scale_the_driver_chose() {
 }
 
 #[test]
+fn qmi8658a_each_sensor_has_data_once_it_has_turned_on() {
+    let (mut c, mut ctx) = imu_starting();
+    ctx.motion.gyro_mdps = [100_000, 0, 0];
+    ctx.now_us += 2_000;
+    assert_eq!((r1(&mut c, &mut ctx, 0x2E), imu_burst(&mut c, &mut ctx)[3]), (0, 0), "nothing yet");
+    ctx.now_us += 98_000;
+    assert_eq!(r1(&mut c, &mut ctx, 0x2E), 1, "the accelerometer, 3 ms and three periods in");
+    let d = imu_burst(&mut c, &mut ctx);
+    assert_eq!((d[3], d[4]), (4096, 0));
+    assert_eq!(r1(&mut c, &mut ctx, 0x2E), 0, "read");
+    ctx.now_us += 100_000;
+    assert_eq!(r1(&mut c, &mut ctx, 0x2E), 3, "the gyroscope, 150 ms in");
+    assert_eq!(imu_burst(&mut c, &mut ctx)[4], 6400);
+}
+
+#[test]
 fn qmi8658a_converts_motion_with_each_scale_and_clips_to_sixteen_bits() {
     let (mut c, mut ctx) = imu_up();
     ctx.motion.accel_mg = [-500, 250, 8500];
     ctx.motion.gyro_mdps = [90_000, -45_000, 600_000];
+    ctx.now_us += 300_000;
     let [_, ax, ay, az, gx, gy, gz] = imu_burst(&mut c, &mut ctx);
     assert_eq!((ax, ay), (-2048, 1024));
     assert_eq!(az, 32767, "8.5 g is past +-8 g: clipped");
@@ -569,47 +622,113 @@ fn qmi8658a_converts_motion_with_each_scale_and_clips_to_sixteen_bits() {
     assert_eq!(gz, 32767, "600 dps is past +-512: clipped");
     w1(&mut c, &mut ctx, 0x03, 0x03); // +-2 g
     ctx.motion.accel_mg = [0, 0, 1000];
+    ctx.now_us += 100_000;
     assert_eq!(imu_burst(&mut c, &mut ctx)[3], 16384);
 }
 
 #[test]
-fn qmi8658a_a_sensor_that_is_off_reads_zero() {
+fn qmi8658a_at_rest_it_keeps_its_last_sample_and_the_clock_takes_15_ms_to_start() {
     let (mut c, mut ctx) = imu_up();
-    ctx.motion.gyro_mdps = [10_000; 3];
-    w1(&mut c, &mut ctx, 0x08, 0x01); // accelerometer alone
-    let d = imu_burst(&mut c, &mut ctx);
-    assert_eq!((d[3], d[4], d[5], d[6]), (4096, 0, 0, 0));
+    let was = imu_burst(&mut c, &mut ctx);
     w1(&mut c, &mut ctx, 0x08, 0x00);
-    assert_eq!(imu_burst(&mut c, &mut ctx), [0; 7], "the part at rest");
+    w1(&mut c, &mut ctx, 0x02, 0x59); // sensorDisable
+    ctx.motion.accel_mg = [1000, 0, 0];
+    ctx.now_us += 100_000;
+    assert_eq!(imu_burst(&mut c, &mut ctx), was);
+    w1(&mut c, &mut ctx, 0x02, 0x58);
+    w1(&mut c, &mut ctx, 0x08, 0x01);
+    ctx.now_us += 14_000;
+    assert_eq!(imu_burst(&mut c, &mut ctx), was, "not yet");
+    ctx.now_us += 10_000;
+    assert_eq!(imu_burst(&mut c, &mut ctx)[1], 4096);
+}
+
+#[test]
+fn qmi8658a_counts_its_samples_at_the_rate_of_each_code() {
+    for (ctrl2, ctrl7, hz) in [
+        (0x23, 1, 1000.0),
+        (0x24, 1, 500.0),
+        (0x28, 1, 31.25),
+        (0x2C, 1, 128.0),
+        (0x2D, 1, 21.0),
+        (0x23, 3, 896.8),
+        (0x20, 3, 7174.4),
+    ] {
+        let (mut c, mut ctx) = fresh::<Qmi8658a>();
+        send(&mut c, &mut ctx, &[(0x02, 0x40), (0x03, ctrl2), (0x04, ctrl2 & 15), (0x08, ctrl7)]);
+        let count = |c: &mut Qmi8658a, ctx: &mut Ctx| {
+            let mut t = [0; 4];
+            c.read(ctx, 0x30, &mut t[..3]);
+            u32::from_le_bytes(t) as f64
+        };
+        ctx.now_us += 1_000_000;
+        let was = count(&mut c, &mut ctx);
+        ctx.now_us += 2_000_000;
+        assert!((count(&mut c, &mut ctx) - was - 2.0 * hz).abs() <= 1.0, "{ctrl2:#x} {ctrl7}");
+        assert!(odd_words(&ctx).is_empty());
+    }
+    let (_, ctx) = accel_up(&[(0x03, 0x2A)]);
+    assert!(odd_words(&ctx)[0].contains("N/A"));
+}
+
+#[test]
+fn qmi8658a_a_filter_lets_a_quick_change_through_slowly() {
+    let after = |ctrl5: u8| {
+        let (mut c, mut ctx) = accel_up(&[(0x06, ctrl5)]);
+        ctx.motion.accel_mg = [1000, 0, 0];
+        pass(&mut c, &mut ctx, 45);
+        imu_burst(&mut c, &mut ctx)[1]
+    };
+    assert_eq!(after(0), 4096);
+    let (narrow, wide) = (after(1), after(7));
+    assert!(narrow > 1000 && narrow < wide && wide < 4096, "{narrow} {wide}");
 }
 
 #[test]
 fn qmi8658a_left_big_endian_without_auto_increment_a_burst_is_one_byte_repeated() {
     let (mut c, mut ctx) = fresh::<Qmi8658a>();
     w1(&mut c, &mut ctx, 0x08, 0x03);
+    ctx.now_us += 200_000;
     let mut raw = [0u8; 6];
     assert!(c.read(&mut ctx, 0x33, &mut raw));
     assert!(raw.iter().all(|&b| b == raw[0]), "what the driver's read-back of CTRL1 is there to catch");
+    w1(&mut c, &mut ctx, 0x02, 0x60);
+    ctx.now_us += 10_000;
+    c.read(&mut ctx, 0x35, &mut raw);
+    assert_eq!(raw[4..], [0x40, 0x00], "1 g at +-2 g, high byte first");
 }
 
 #[test]
-fn qmi8658a_ctrl9_commands_report_done_on_statusint_until_acknowledged() {
+fn qmi8658a_ctrl9_commands_report_done_until_acknowledged_on_statusint_or_int1() {
     let (mut c, mut ctx) = imu_up();
     assert_eq!(r1(&mut c, &mut ctx, 0x2D) & 0x80, 0);
     w1(&mut c, &mut ctx, 0x0A, 0x04); // RST_FIFO
-    assert_eq!(r1(&mut c, &mut ctx, 0x2D) & 0x80, 0x80);
+    assert_eq!(r1(&mut c, &mut ctx, 0x2D) & 0x80, 0, "it takes some milliseconds");
+    ctx.now_us += 4_000;
+    assert_eq!(r1(&mut c, &mut ctx, 0x2D) & 0x82, 0x80, "INT1 stays out of it");
     w1(&mut c, &mut ctx, 0x0A, 0x00); // acknowledge
     assert_eq!(r1(&mut c, &mut ctx, 0x2D) & 0x80, 0);
+
+    w1(&mut c, &mut ctx, 0x09, 0x00); // the handshake on INT1
+    w1(&mut c, &mut ctx, 0x0A, 0x0F);
+    assert_eq!((c.int1(), r1(&mut c, &mut ctx, 0x2D) & 0x82), (Some(true), 0x82));
+    w1(&mut c, &mut ctx, 0x0A, 0x00);
+    assert_eq!(c.int1(), Some(false));
+    assert!(odd_words(&ctx).is_empty());
+    w1(&mut c, &mut ctx, 0x0A, 0x0F);
+    w1(&mut c, &mut ctx, 0x0A, 0x77);
+    assert_eq!(odd_words(&ctx).len(), 2, "not acknowledged, and no such command");
 }
 
 #[test]
 fn qmi8658a_self_test_ends_after_its_stimulus_and_leaves_the_shift_for_the_driver_to_judge() {
-    for (reg, st, lsb_per_unit, floor) in [(0x03u8, 0x23u8, 2048.0, 0.2), (0x04, 0x53, 16.0, 300.0)] {
+    for (reg, st, ms, lsb_per_unit, floor) in [(0x03u8, 0x23u8, 25, 2048.0, 0.2), (0x04, 0x53, 400, 16.0, 300.0)] {
         let (mut c, mut ctx) = imu_up();
         w1(&mut c, &mut ctx, 0x08, 0x00);
         w1(&mut c, &mut ctx, reg, st | 0x80);
+        ctx.now_us += ms * 1000 - 1000;
         assert_eq!(r1(&mut c, &mut ctx, 0x2D) & 1, 0, "not yet");
-        ctx.now_us += 3_000;
+        ctx.now_us += 2_000;
         assert_eq!(r1(&mut c, &mut ctx, 0x2D) & 1, 1);
         w1(&mut c, &mut ctx, reg, st); // the driver clears the trigger ...
         assert_eq!(r1(&mut c, &mut ctx, 0x2D) & 1, 0, "... and the flag falls");
@@ -618,31 +737,266 @@ fn qmi8658a_self_test_ends_after_its_stimulus_and_leaves_the_shift_for_the_drive
         let shift = i16::from_le_bytes([dv[0], dv[1]]) as f64 / lsb_per_unit;
         assert!(shift > floor, "shift {shift} must pass the driver's floor {floor}");
         assert_eq!(dv[0..2], dv[2..4]);
+        assert!(odd_words(&ctx).is_empty());
+    }
+    let (mut c, mut ctx) = imu_up();
+    w1(&mut c, &mut ctx, 0x03, 0xA3);
+    assert_eq!(odd_words(&ctx).len(), 1, "with the sensors on");
+}
+
+#[test]
+fn qmi8658a_soft_reset_takes_15_ms_and_says_so() {
+    let (mut c, mut ctx) = imu_up();
+    assert_eq!(r1(&mut c, &mut ctx, 0x4D), 0, "a sensor has been on");
+    w1(&mut c, &mut ctx, 0x60, 0x0B);
+    assert_eq!((r1(&mut c, &mut ctx, 0x08), odd_words(&ctx).len()), (3, 1), "the other code its data sheet gives");
+    w1(&mut c, &mut ctx, 0x60, 0xB0);
+    w1(&mut c, &mut ctx, 0x02, 0x40);
+    assert_eq!(r1(&mut c, &mut ctx, 0x02), 0x20, "too early");
+    assert_eq!(r1(&mut c, &mut ctx, 0x4D), 0, "not up yet");
+    ctx.now_us += 15_000;
+    assert_eq!((r1(&mut c, &mut ctx, 0x4D), r1(&mut c, &mut ctx, 0x08)), (0x80, 0));
+    w1(&mut c, &mut ctx, 0x02, 0x40);
+    assert_eq!(r1(&mut c, &mut ctx, 0x02), 0x40);
+}
+
+#[test]
+fn qmi8658a_host_offsets_are_added() {
+    let (mut c, mut ctx) = imu_up();
+    send(&mut c, &mut ctx, &ctrl9([0x00, 0x08, 0, 0, 0x00, 0xF0, 0, 0], 0x09)); // +0.5 g on x, -1 g on z
+    send(&mut c, &mut ctx, &ctrl9([0, 0, 0x40, 0x01, 0, 0, 0, 0], 0x0A)); // +10 dps on y
+    ctx.now_us += 10_000;
+    assert_eq!(imu_burst(&mut c, &mut ctx)[1..], [2048, 0, 0, 0, 640, 0]);
+}
+
+#[test]
+fn qmi8658a_fifo_fills_holds_its_mark_and_is_read_after_asking() {
+    let (mut c, mut ctx) = imu_up();
+    w1(&mut c, &mut ctx, 0x08, 0x01);
+    w1(&mut c, &mut ctx, 0x13, 20); // the mark, on INT1
+    w1(&mut c, &mut ctx, 0x02, 0x5C);
+    w1(&mut c, &mut ctx, 0x14, 0x0D); // FIFO, 128 samples
+    let count = |c: &mut Qmi8658a, ctx: &mut Ctx| {
+        let mut b = [0u8; 2];
+        c.read(ctx, 0x15, &mut b);
+        (u16::from_le_bytes([b[0], b[1] & 3]), b[1] & 0xF0)
+    };
+    assert_eq!(count(&mut c, &mut ctx), (0, 0), "empty when armed");
+    // Its first sample at 1 kHz came with the change of rate.
+    pass(&mut c, &mut ctx, 19);
+    assert_eq!((count(&mut c, &mut ctx), c.int1()), ((19 * 3, 0x10), Some(false)));
+    pass(&mut c, &mut ctx, 1);
+    assert_eq!((count(&mut c, &mut ctx), c.int1()), ((20 * 3, 0x50), Some(true)));
+    let mut s = [0u8; 120];
+    c.read(&mut ctx, 0x17, &mut s);
+    assert_eq!((s, odd_words(&ctx).len()), ([0; 120], 1), "not asked for");
+    w1(&mut c, &mut ctx, 0x0A, 0x05);
+    w1(&mut c, &mut ctx, 0x0A, 0x00);
+    pass(&mut c, &mut ctx, 5);
+    assert!(c.read(&mut ctx, 0x17, &mut s), "a burst stays on it, with auto-increment on too");
+    assert!(s.chunks(6).all(|s| *s == [0, 0, 0, 0, 0x00, 0x10]), "1 g on z");
+    assert_eq!((count(&mut c, &mut ctx), c.int1()), ((0, 0), Some(true)), "what came meanwhile is lost");
+    w1(&mut c, &mut ctx, 0x14, 0x0D);
+    assert_eq!(c.int1(), Some(false));
+    pass(&mut c, &mut ctx, 200);
+    assert_eq!(count(&mut c, &mut ctx), (384, 0xF0), "full, and some lost");
+}
+
+#[test]
+fn qmi8658a_fifo_streams_and_holds_both_sensors() {
+    let (mut c, mut ctx) = imu_up();
+    ctx.motion.gyro_mdps = [1_000, 0, 0];
+    w1(&mut c, &mut ctx, 0x14, 0x02); // stream, 16 samples
+    ctx.now_us += 100_000;
+    ctx.motion.accel_mg = [500, 0, 0];
+    ctx.now_us += 100_000;
+    w1(&mut c, &mut ctx, 0x0A, 0x05);
+    let mut s = [0u8; 16 * 12];
+    c.read(&mut ctx, 0x17, &mut s);
+    for s in s.chunks(12) {
+        assert_eq!((s[0..2].to_vec(), s[6..8].to_vec()), (vec![0x00, 0x08], vec![64, 0]), "the newest");
     }
 }
 
 #[test]
-fn qmi8658a_fifo_fills_at_a_kilohertz_and_gives_out_the_oldest_sample() {
+fn a_read_that_goes_on_stays_on_the_fifo() {
+    let mut b = Board::new();
+    for w in [[0x02, 0x58], [0x03, 0x23], [0x08, 0x01], [0x14, 0x0D]] {
+        b.i2c(0x6A, &w, 0, false);
+    }
+    b.set_now_us(100_000);
+    b.i2c(0x6A, &[0x0A, 0x05], 0, false);
+    let mut all = b.i2c(0x6A, &[0x17], 32, false).unwrap();
+    all.extend(b.i2c(0x6A, &[], 28, true).unwrap());
+    assert!(all.chunks(6).all(|s| *s == [0, 0, 0, 0, 0x00, 0x10]), "{all:?}");
+}
+
+#[test]
+fn qmi8658a_sync_sample_locks_the_data_until_its_last_byte_is_read() {
     let (mut c, mut ctx) = imu_up();
-    w1(&mut c, &mut ctx, 0x08, 0x01);
-    w1(&mut c, &mut ctx, 0x14, 0x00);
-    w1(&mut c, &mut ctx, 0x0A, 0x04);
-    w1(&mut c, &mut ctx, 0x0A, 0x00);
-    w1(&mut c, &mut ctx, 0x14, 0x0D);
-    let mut cnt = [0u8; 2];
-    assert!(c.read(&mut ctx, 0x15, &mut cnt));
-    assert_eq!(cnt, [0, 0], "empty when armed");
-    ctx.now_us += 20_000;
-    assert!(c.read(&mut ctx, 0x15, &mut cnt));
-    assert_eq!(cnt[0], 60, "20 samples are 60 words");
-    // The driver reads the FIFO with auto-increment off: every byte is FIFO_DATA.
-    w1(&mut c, &mut ctx, 0x02, 0x18);
-    let mut s = [0u8; 6];
-    assert!(c.read(&mut ctx, 0x17, &mut s));
-    assert_eq!(i16::from_le_bytes([s[4], s[5]]), 4096);
-    ctx.now_us += 1_000_000;
-    assert!(c.read(&mut ctx, 0x15, &mut cnt));
-    assert_eq!(u16::from_le_bytes([cnt[0], cnt[1] & 3]), 128 * 3 - 3, "128 samples at most, one taken");
+    send(&mut c, &mut ctx, &ctrl9([1, 0, 0, 0, 0, 0, 0, 0], 0x12)); // the AHB clock gating off
+    w1(&mut c, &mut ctx, 0x08, 0x83);
+    ctx.now_us += 10_000;
+    assert_eq!(r1(&mut c, &mut ctx, 0x2D), 3);
+    ctx.motion.accel_mg = [1000, 0, 0];
+    ctx.now_us += 100_000;
+    assert_eq!(imu_burst(&mut c, &mut ctx)[1], 0, "as it was locked");
+    assert_eq!(r1(&mut c, &mut ctx, 0x2D), 0);
+    ctx.now_us += 10_000;
+    assert_eq!(imu_burst(&mut c, &mut ctx)[1], 4096);
+    assert!(odd_words(&ctx).is_empty());
+    w1(&mut c, &mut ctx, 0x14, 0x01);
+    assert_eq!(odd_words(&ctx).len(), 1, "with the FIFO");
+}
+
+/// Any motion over 0.25 g in 3 samples; none under 0.0625 g in 100; significant from 200 to 1000 samples. Each axis alone will do.
+fn motion_settings() -> Vec<(u8, u8)> {
+    let mut w = ctrl9([8, 8, 8, 2, 2, 2, 0xF7, 1], 0x0E);
+    w.extend(ctrl9([3, 100, 200, 0, 0xE8, 3, 0, 2], 0x0E));
+    w
+}
+
+#[test]
+fn qmi8658a_any_no_and_significant_motion_follow_the_board() {
+    let mut w = motion_settings();
+    w.push((0x09, 0xCE)); // the three, on INT1
+    let (mut c, mut ctx) = accel_up(&w);
+    pass(&mut c, &mut ctx, 300);
+    assert_eq!((r1(&mut c, &mut ctx, 0x2F), c.int1()), (0x40, Some(true)), "still");
+    let mut far = false;
+    let mut jerk = |c: &mut Qmi8658a, ctx: &mut Ctx| {
+        // From one side to the other in 40 ms, 20 samples of 0.3 g.
+        far = !far;
+        ctx.motion.accel_mg = [if far { 3000 } else { -3000 }, 0, 0];
+        pass(c, ctx, 20);
+        let s = r1(c, ctx, 0x2F);
+        pass(c, ctx, 40);
+        (s, r1(c, ctx, 0x2F))
+    };
+    jerk(&mut c, &mut ctx); // from the middle: half of it, too slow
+    pass(&mut c, &mut ctx, 100);
+    jerk(&mut c, &mut ctx);
+    pass(&mut c, &mut ctx, 100);
+    assert_eq!(jerk(&mut c, &mut ctx), (0x20, 0), "any motion, while it lasts; too soon for a significant one");
+    pass(&mut c, &mut ctx, 340);
+    assert_eq!(r1(&mut c, &mut ctx, 0x2F), 0x40);
+    // 560 ms after the first: 280 samples.
+    assert_eq!(jerk(&mut c, &mut ctx), (0xA0, 0x80), "significant");
+    pass(&mut c, &mut ctx, 300);
+    assert_eq!(r1(&mut c, &mut ctx, 0x2F), 0x40, "until it is still again");
+}
+
+/// The data sheet's own example, for 500 Hz: 20, 50 and 250 samples, 0.0625, 0.25, 0.8 and 0.4 g2.
+fn tap_settings() -> Vec<(u8, u8)> {
+    let mut w = ctrl9([20, 0, 50, 0, 250, 0, 0, 1], 0x0C);
+    w.extend(ctrl9([8, 32, 0x20, 0x03, 0x90, 0x01, 0, 2], 0x0C));
+    w
+}
+
+#[test]
+fn qmi8658a_a_knock_is_a_tap_and_two_are_a_double_one() {
+    let mut w = tap_settings();
+    w.push((0x09, 0xC1)); // tap, on INT1
+    let (mut c, mut ctx) = accel_up(&w);
+    c.start_move(&mut ctx, Move::Knock { axis: 2, back: true, times: 1 });
+    pass(&mut c, &mut ctx, 480);
+    assert_eq!(r1(&mut c, &mut ctx, 0x2F), 0, "a second one may still come");
+    pass(&mut c, &mut ctx, 40);
+    assert_eq!(c.int1(), Some(true));
+    assert_eq!((r1(&mut c, &mut ctx, 0x2F), r1(&mut c, &mut ctx, 0x59)), (0x02, 0x80 | 3 << 4 | 1), "one, on -z");
+    assert_eq!((c.int1(), r1(&mut c, &mut ctx, 0x2F)), (Some(false), 0), "read");
+    c.start_move(&mut ctx, Move::Knock { axis: 0, back: false, times: 2 });
+    pass(&mut c, &mut ctx, 500);
+    assert_eq!((r1(&mut c, &mut ctx, 0x2F), r1(&mut c, &mut ctx, 0x59)), (0x02, 1 << 4 | 2), "two, on x");
+    // Too close together it is neither, and a slow turn of the board is none at all.
+    for _ in 0..2 {
+        c.start_move(&mut ctx, Move::Knock { axis: 0, back: false, times: 1 });
+        pass(&mut c, &mut ctx, 80);
+    }
+    pass(&mut c, &mut ctx, 600);
+    ctx.motion.accel_mg = [500, 0, 866];
+    pass(&mut c, &mut ctx, 600);
+    assert_eq!(r1(&mut c, &mut ctx, 0x2F), 0);
+}
+
+#[test]
+fn qmi8658a_the_pedometer_counts_after_ten_steps_and_then_by_fours() {
+    let mut w = ctrl9([50, 0, 0xCC, 0, 0x66, 0, 0, 1], 0x0D); // the data sheet's example, for 50 Hz
+    w.extend(ctrl9([200, 0, 20, 10, 0, 4, 0, 2], 0x0D));
+    w.extend([(0x03, 0x27), (0x09, 0x90)]);
+    let (mut c, mut ctx) = accel_up(&w);
+    let count = |c: &mut Qmi8658a, ctx: &mut Ctx| r1(c, ctx, 0x5A);
+    c.start_move(&mut ctx, Move::Walk { steps: 9 });
+    pass(&mut c, &mut ctx, 9_000);
+    assert_eq!((count(&mut c, &mut ctx), r1(&mut c, &mut ctx, 0x2F)), (0, 0), "too few");
+    c.start_move(&mut ctx, Move::Walk { steps: 24 });
+    pass(&mut c, &mut ctx, 6_500);
+    assert_eq!((count(&mut c, &mut ctx), r1(&mut c, &mut ctx, 0x2F)), (10, 0x10));
+    pass(&mut c, &mut ctx, 8_000);
+    assert_eq!(count(&mut c, &mut ctx), 22);
+    send(&mut c, &mut ctx, &[(0x0A, 0x0F)]);
+    assert_eq!(count(&mut c, &mut ctx), 0);
+    assert!(odd_words(&ctx)[0].contains("revision A"));
+}
+
+#[test]
+fn qmi8658a_wake_on_motion_toggles_its_line_until_status1_is_read() {
+    // 200 mg on INT1, low at rest, the first 4 samples ignored; low power, 21 Hz.
+    let mut w = ctrl9([200, 4, 0, 0, 0, 0, 0, 0], 0x08);
+    w.push((0x03, 0x2D));
+    let (mut c, mut ctx) = accel_up(&w);
+    pass(&mut c, &mut ctx, 1_000);
+    assert_eq!(c.int1(), Some(false));
+    ctx.motion.accel_mg = [0, 500, 866];
+    pass(&mut c, &mut ctx, 40);
+    ctx.motion.accel_mg = [0, 700, 700];
+    pass(&mut c, &mut ctx, 100);
+    assert_eq!(c.int1(), Some(true));
+    assert_eq!((r1(&mut c, &mut ctx, 0x2F), c.int1()), (0x04, Some(false)));
+    assert_eq!(r1(&mut c, &mut ctx, 0x2F), 0);
+}
+
+#[test]
+fn qmi8658a_calibration_on_demand_wants_the_board_still_and_the_gyroscope_off() {
+    let calibrate = |ctrl7: u8, moved: bool| {
+        let (mut c, mut ctx) = imu_up();
+        w1(&mut c, &mut ctx, 0x08, ctrl7);
+        w1(&mut c, &mut ctx, 0x0A, 0xA2);
+        ctx.now_us += 1_000_000;
+        c.run(&mut ctx);
+        if moved {
+            c.start_move(&mut ctx, Move::Knock { axis: 1, back: false, times: 1 });
+        }
+        ctx.now_us += 600_000;
+        assert_eq!(r1(&mut c, &mut ctx, 0x2D) & 0x80, 0x80);
+        r1(&mut c, &mut ctx, 0x46)
+    };
+    assert_eq!((calibrate(0, false), calibrate(0, true), calibrate(2, false)), (0, 0x09, 0x03));
+}
+
+#[test]
+fn qmi8658a_an_engine_with_no_settings_is_told() {
+    let (_, ctx) = accel_up(&[(0x09, 0x81)]);
+    assert!(odd_words(&ctx)[0].contains("no settings"));
+}
+
+#[test]
+fn the_motion_sensors_interrupt_reaches_the_p4_through_the_expander() {
+    let mut b = Board::new();
+    let mut w = motion_settings();
+    w.extend([(0x09, 0xC2), (0x08, 0x01)]);
+    for (reg, v) in [(0x02, 0x58), (0x03, 0x24)].into_iter().chain(w) {
+        b.i2c(0x6A, &[reg, v], 0, false);
+    }
+    let read = |b: &mut Board| b.i2c(0x20, &[0x00], 1, false).unwrap()[0];
+    b.set_now_us(100_000);
+    assert_eq!(read(&mut b) & 0x20, 0, "driven, and nothing to say");
+    b.take_events();
+    b.set_motion(Motion { accel_mg: [7000, 0, 0], ..Motion::default() });
+    b.set_now_us(120_000);
+    let called = Event::Pin { pin: PIN_IOEXP_INT, level: false };
+    assert!(b.take_events().contains(&called), "the expander calls the P4");
+    assert_eq!(read(&mut b) & 0x20, 0x20);
 }
 
 // ---- QMC5883P ----------------------------------------------------------------
@@ -694,13 +1048,17 @@ fn qmc5883p_a_field_past_the_range_sets_overflow_and_the_range_bits_change_the_s
     let (mut c, mut ctx) = mag_up();
     ctx.now_us += 25_000;
     ctx.motion.mag_mg = [31_000, 0, 0];
+    ctx.now_us += 1_000;
     assert_eq!(r1(&mut c, &mut ctx, 0x09), 0x03, "ready, and overflowed");
     ctx.motion.mag_mg = [29_000, 0, 0];
+    ctx.now_us += 1_000;
     assert_eq!(r1(&mut c, &mut ctx, 0x09), 0x01);
     w1(&mut c, &mut ctx, 0x0B, 0x08); // +-8 G
     ctx.motion.mag_mg = [1000, -2000, 0];
+    ctx.now_us += 1_000;
     assert_eq!(mag_read(&mut c, &mut ctx), [3750, -7500, 0]);
     ctx.motion.mag_mg = [9000, 0, 0];
+    ctx.now_us += 1_000;
     assert_eq!(r1(&mut c, &mut ctx, 0x09) & 2, 2);
 }
 
@@ -741,6 +1099,39 @@ fn the_board_answers_at_the_two_motion_addresses_and_takes_the_motion_the_page_s
     b.i2c(0x6A, &[0x02, 0x58], 0, false);
     b.i2c(0x6A, &[0x03, 0x23], 0, false);
     b.i2c(0x6A, &[0x08, 0x01], 0, false);
+    b.set_now_us(100_000);
     let d = b.i2c(0x6A, &[0x33], 14, false).unwrap();
     assert_eq!(i16::from_le_bytes([d[2], d[3]]), 4096);
+}
+
+#[test]
+fn qmc5883p_measures_at_the_rate_of_its_mode_and_reading_status_clears_it() {
+    let (mut c, mut ctx) = fresh::<Qmc5883p>();
+    w1(&mut c, &mut ctx, 0x29, 0x06);
+    w1(&mut c, &mut ctx, 0x0A, 0x01); // normal, 10 Hz
+    ctx.now_us += 99_000;
+    assert_eq!(r1(&mut c, &mut ctx, 0x09), 0);
+    ctx.now_us += 2_000;
+    assert_eq!((r1(&mut c, &mut ctx, 0x09), r1(&mut c, &mut ctx, 0x09)), (1, 0));
+    let was = mag_read(&mut c, &mut ctx);
+    ctx.motion.mag_mg = [500, 0, 0];
+    ctx.now_us += 50_000;
+    assert_eq!(mag_read(&mut c, &mut ctx), was, "it holds what it measured");
+    ctx.now_us += 50_000;
+    assert_eq!(mag_read(&mut c, &mut ctx), [500, 0, 0]);
+    w1(&mut c, &mut ctx, 0x0A, 0x00);
+    w1(&mut c, &mut ctx, 0x0A, 0x02); // single
+    ctx.now_us += 1_000;
+    assert_eq!((r1(&mut c, &mut ctx, 0x09), r1(&mut c, &mut ctx, 0x0A) & 3), (1, 0), "once, and to rest");
+    assert!(odd_words(&ctx).is_empty());
+}
+
+#[test]
+fn qmc5883p_says_what_its_data_sheet_warns_of() {
+    let (mut c, mut ctx) = fresh::<Qmc5883p>();
+    w1(&mut c, &mut ctx, 0x0A, 0x01); // without the signs
+    w1(&mut c, &mut ctx, 0x0A, 0x03); // with no suspend in between
+    w1(&mut c, &mut ctx, 0x0A, 0x00);
+    w1(&mut c, &mut ctx, 0x0B, 0x40); // a self-test at rest
+    assert_eq!((odd_words(&ctx).len(), r1(&mut c, &mut ctx, 0x0B)), (3, 0));
 }

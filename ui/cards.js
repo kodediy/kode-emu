@@ -93,7 +93,8 @@ export class Cards {
     now.ears.onchange = () => { hears.querySelector("button").setAttribute("aria-checked", String(now.ears.on)); why.textContent = now.ears.wrong ? t(now.ears.wrong) : ""; };
     const battery = () => link.battery(now.battery.percent, now.battery.usb);
     return [t("Touch its screen, press its buttons."), pad,
-      el("button.soft.wide", { onclick: shake }, t("Shake it")),
+      el("div.two", {}, el("button.soft", { onclick: shake }, t("Shake it")),
+        el("button.soft", { onclick: () => link.knock() }, t("Knock on it"))),
       now.near.box(),
       hears, why,
       slider(t("Battery"), 0, 100, now.battery.percent, percent, (v) => { now.battery.percent = v; battery(); }),

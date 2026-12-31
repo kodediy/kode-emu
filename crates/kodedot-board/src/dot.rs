@@ -12,7 +12,7 @@
 //! [`Dot::take_outs`]. Whoever carries the bus drains both after each call.
 
 use cosim::{gpio_drive, i2c_reply, i2s_in, register, Claim, Message, Payload};
-use kodedot_chips::{Board, Event, Motion, PIN_BUTTON_TOP, PIN_IOEXP_INT};
+use kodedot_chips::{Board, Event, Motion, Move, PIN_BUTTON_TOP, PIN_IOEXP_INT};
 
 use crate::audio::Codec;
 use crate::nfc::{self, St25r3916, Tag};
@@ -287,6 +287,12 @@ impl Dot {
         self.flush();
     }
 
+    /// Something done with the board, for the motion sensor.
+    pub fn make(&mut self, m: Move) {
+        self.board.make(m);
+        self.flush();
+    }
+
     /// An NFC tag held to the antenna, or taken away.
     pub fn set_nfc_tag(&mut self, tag: Option<Tag>) {
         self.nfc.set_tag(tag);
@@ -311,6 +317,7 @@ impl Dot {
             Input::Touch { pressed, x, y } => self.set_touch(pressed, x, y),
             Input::Battery(b) => self.set_battery(b.percent, b.usb),
             Input::Motion(m) => self.set_motion(m),
+            Input::Move(m) => self.make(m),
             Input::Mic(pcm) => {
                 let s: Vec<i16> = pcm.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)).collect();
                 self.heard(&s);

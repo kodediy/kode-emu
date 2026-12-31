@@ -626,11 +626,30 @@ from its back, and a shake of 1.2 s. The page works out what the chips would
 measure in the board's own axes (1 g on z flat and face up; the Earth's field
 at Madrid, 25 uT north and 38 uT down) and sends it as one `MOTION` frame
 (0x8D: accelerometer in mg, gyroscope in mdps, magnetometer in mG, three each,
-and the temperature in tenths of a degree). The QMI8658A and the QMC5883P
-(`kodedot-chips`) turn that into register reads in the full scale, output rate
-and mode the driver set, with the 16-bit saturation and the magnetometer's
-overflow flag; the FIFO and the IMU's tap, motion and wake events are not
-modelled. A board that reboots is told the pose again.
+and the temperature in tenths of a degree). A knock and a walk, which are too
+quick or too long for poses, go as a `MOVE` frame (0x8F). A board that reboots
+is told the pose again.
+
+The QMI8658A and the QMC5883P (`kodedot-chips`) are their data sheets, whoever
+writes their registers: an app gets the same with kode-sdk, another library or
+its own code. Their data comes at the rate chosen and once the sensor has
+turned on (the gyroscope takes 150 ms), and stays between one sample and the
+next. The motion sensor has its filters, its FIFO, the SyncSample lock, the
+self-tests, every CTRL9 command, and its engines: any, no and significant
+motion, tap and double tap, steps, and wake on motion. Its INT1 is on P5 of
+the expander, which calls the P4 on GPIO6; its INT2 is on no net of the board. The
+magnetometer has its four modes, rates and ranges, and its self-test.
+
+What a data sheet warns of is told once, with the chip's name, as the LED's
+is: a rate marked N/A, an engine turned on with no settings, a self-test with
+the sensors on, or the steps and wake on motion, which the newer revision of its
+data sheet no longer has. Where one does not say, the choice made is at the head of
+`qmi8658a.rs` and `qmc5883p.rs`. Neither has noise: a real one is never this
+still, so leave room in a threshold.
+
+```json
+{"steps": [{"knock": "back", "times": 2}, {"expect_console": "double tap"}, {"walk": 12}]}
+```
 
 kode-app-compass (after the sweep of its calibration), kode-app-level and
 kode-app-metal_detector run on it. `tests/test_page.mjs` checks the page's
@@ -691,7 +710,7 @@ stop talking, not the cable go.
 | The C5's 32 kHz crystal | ✗ |
 | JPEG and PPA | ~ esp-emu's (not decoding to YUV); not yet tried by kode-emu's tests |
 | Light sleep | ~ the P4's is in esp-emu (woken by the timer or a GPIO), not yet tried by kode-emu's tests; ✗ the C5's |
-| IMU (QMI8658A), magnetometer (QMC5883P) | ✓ the page poses the board (pitch, roll, heading), shakes it and brings a magnet near; the chips answer in the scales the driver asked for (below) |
+| IMU (QMI8658A), magnetometer (QMC5883P) | ✓ the page poses the board (pitch, roll, heading), shakes it, knocks on it and brings a magnet near; the chips are their data sheets, events included (below) |
 | 125 kHz RFID | ✓ an EM4100 card held to the antenna (below) |
 | NFC | ✓ a Type 2 tag held to the reader (below) |
 | Console (USB-Serial/JTAG) | ✓ the terminal, the page and a serial port for kcli.py |

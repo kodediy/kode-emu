@@ -548,6 +548,8 @@ What is done to it:
 | `{"button": "top", "hold_ms": 150}` | a button: top, bottom, left, right, up, down |
 | `{"tap": [205, 251]}` | a finger on the 410 × 502 screen |
 | `{"tilt": [30, 0]}` | the Kode Dot held at a pitch and a roll, in degrees, as its motion sensor feels it |
+| `{"knock": "back", "times": 2}` | knocks on its glass, back, left, right, top or bottom, four a second: a tap, or a double one, for an app that has the motion sensor find them |
+| `{"walk": 12}` | so many steps with it in the hand, two a second, while the test goes on |
 | `{"part": "knob", "input": "set:position=80"}` | a hand on a part: see the table of parts |
 | `{"hand": "cube1", "to_mm": [0, 50, 80], "for_s": 1}` | a hand takes a thing of the table there, and lets it go |
 | `{"put": "post", "to_mm": [90, -172], "turn_deg": 0}` | a loose thing of the table there at once, still, and as it stood at the start; a third number is its height |

@@ -15,6 +15,13 @@ change how kode-emu is used, and says so here.
   {"below": 10}}}`), a review's verdict has it, and so have `look` and
   `kode-emu log --is led`. The LED also stays as it is when the Kode Dot
   restarts, since its driver has no reset line.
+- **So are the motion sensor and the compass**: the QMI8658A and the QMC5883P
+  have every register and mode of theirs, and the motion sensor finds
+  taps, steps, motion and stillness by itself, wakes the app through the expander,
+  and keeps its samples in its FIFO. Their data comes when the real one's
+  does: the gyroscope has none for 150 ms after it is turned on. A test can
+  knock on the Kode Dot and walk with it (`{"knock": "back", "times": 2}`, `{"walk": 12}`),
+  and its card has **Knock on it**.
 - **The bar at the bottom has only the places**: the table, the board, the code and the
   library. The rest is where it belongs: the project's name, at the top left
   beside Kode's logo, opens another one or a recent one; your Kode Dot and the account are at the

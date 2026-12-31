@@ -15,7 +15,7 @@ const P4_PIN_WAKES_C5: u8 = 3;
 const PIN_CARD: u8 = 6;
 
 /// The switch closes to ground with a card in, and its pull-up holds it high
-/// without one: as such slots have it, and not measured on a Kode Dot.
+/// without one. Measured on a Kode Dot: 0 with a card in, 1 without.
 fn switch(card: bool) -> bool {
     !card
 }

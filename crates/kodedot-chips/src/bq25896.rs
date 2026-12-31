@@ -25,8 +25,9 @@
 //! - REG0C cannot be read together with others: here it is given and not
 //!   cleared, and it is told.
 //!
-//! Not in it: its own temperature (so no thermal regulation nor shutdown), and
-//! the currents that would trip the BATFET.
+//! Not in it: its own temperature, so no thermal regulation (120 C) nor
+//! shutdown (160 C). How hot it gets is up to the board, its copper and its
+//! case, and the data sheet only has it for Texas's own test board.
 
 use crate::cell::{ts_percent, BOARD_MA, CHARGES_C, CUT_MV, MOST_IN_MA, MOST_OUT_MA, R_CELL};
 use crate::{Chip, Ctx, Event};
@@ -55,6 +56,8 @@ const DONE_US: u64 = 250_000;
 /// The bottom button held this long takes the battery away for a moment.
 const QON_RESET_US: u64 = 16_000_000;
 const HOUR_US: f64 = 3.6e9;
+/// Out of the cell over this, the BATFET opens and stays so (IBATFET_OCP).
+const BATFET_MOST_MA: f64 = 9000.0;
 const LOAD_TEST_MA: f64 = 15.0;
 const BOOST_LIM_MA: [f64; 8] = [500.0, 750.0, 1200.0, 1400.0, 1650.0, 1875.0, 2150.0, 2150.0];
 
@@ -71,6 +74,7 @@ const CABLE: &str = "it is asked for 5 V from the battery (OTG_CONFIG) with the 
 const FAST: &str = "it charges the cell at over 1 A, which is the most that its maker gives for it";
 const HARD: &str =
     "it takes over 2 A from the cell, which is the most that its maker gives for it to give all the time";
+const SHORTED: &str = "over 9 A were taken from the cell, and it cut the battery off: it stays so until the USB cable goes in or the bottom button is pressed";
 const WEATHER: &str = "it charges the cell under 10 C or over 45 C: its maker has it charged between them";
 const BURST: &str = "register 0x0C is read together with others, and its data sheet does not allow it: read it alone";
 const RESERVED: &str = "BOOST_LIM (register 0x0A) is 7, which its data sheet reserves";
@@ -264,12 +268,14 @@ impl Bq25896 {
         if !self.fed(ctx) {
             let boost =
                 if self.boosting { ctx.five_volts_ma * self.boost_mv() / ctx.cell.mv() / EFFICIENCY } else { 0.0 };
-            f.cell_ma = -(BOARD_MA + boost + test);
+            if !self.open(ctx) {
+                f.cell_ma = -(BOARD_MA + ctx.system_ma + boost + test);
+            }
             return f;
         }
         f.vdpm = 2600.0 + (self.vindpm(ctx) & 0x7F) as f64 * 100.0 >= VBUS_MV;
         let gives = if f.vdpm { 0.0 } else { self.limit_ma() * VBUS_MV * EFFICIENCY / self.sys_mv(ctx) };
-        let room = gives - BOARD_MA;
+        let room = gives - BOARD_MA - ctx.system_ma;
         f.charges = self.charge != Charge::Idle && self.charge != Charge::Done && !self.held();
         let wants = if f.charges { self.wants_ma(ctx) } else { 0.0 };
         f.idpm = !f.vdpm && wants > room;
@@ -463,6 +469,13 @@ impl Bq25896 {
         }
         if ma > 0.0 && !CHARGES_C.contains(&ctx.battery.temp_c) {
             self.odd(ctx, WEATHER);
+        }
+        if ma < -BATFET_MOST_MA {
+            // At once, whatever BATFET_DLY says.
+            self.reg[0x09] |= 0x20;
+            self.opens_at = Some(now);
+            ctx.cell.ma = 0.0;
+            self.odd(ctx, SHORTED);
         }
         self.latched |= self.faults(ctx) & !7;
         let flat = ctx.cell.ocv_mv() <= CUT_MV;

@@ -887,7 +887,7 @@ V1.0) are modelled whole, so they do the same for kode-sdk, for another library
 and for an app that writes their registers: the charge in its phases, the
 cable's limit shared with the board, the watchdog that puts it all back after 40 s,
 the timers, the thermistor, the 5 V made for J3 with their limit, the measures,
-the switch that turns the board off, and the bottom button held 16 s.
+the switch that turns the board off, by itself too over 9 A, and the bottom button held 16 s.
 
 The slider says where the battery starts from. From there it charges and empties
 by itself, in the emulated time: the cell is one of 1000 mAh, on the curve that
@@ -909,7 +909,11 @@ What is not in it, or is a guess:
   given the cell's own percentage, and told.
 - The gauge's thermistor pin is in the air on the Kode Dot: it reads −40 °C. The
   charger's is wired, and a test can set the temperature.
-- The charger's own heat, and a cell that ages or is weaker in the cold.
+- The charger's own heat, so it neither charges slower at 120 °C nor stops at 160 °C: how
+  hot it gets depends on the board and its case, and would have to be measured on one.
+- A cell that ages or is weaker in the cold.
+- Nothing on the table takes the 9 A that make the charger cut the battery off: J3's 5 V
+  have their own limit long before. `wrong` speaks from 2 A on.
 - With the Kode Dot off, the chips forget their registers and the battery stays as it was.
 
 ## The vibration

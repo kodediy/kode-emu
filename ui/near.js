@@ -21,7 +21,7 @@ export function sixteen(text) {
   return Number.isInteger(n) && n >= 0 && n <= 0xFFFF ? n : null;
 }
 /** The tags there are, and how many bytes the number of each can have. */
-const TAGS = { ntag213: ["NTAG213", 7, 4], ntag215: ["NTAG215", 7, 4], ntag216: ["NTAG216", 7, 4], ultralight: ["Mifare Ultralight", 7, 4], classic1k: ["Mifare Classic 1K", 4, 7], classic4k: ["Mifare Classic 4K", 4, 7], type4a: ["Type 4A", 7, 4, 10], type4b: ["Type 4B", 4], felica: ["FeliCa", 8], iso15693: ["ISO 15693", 8], topaz: ["Topaz", 4], phone: ["A phone"] };
+const TAGS = { ntag213: ["NTAG213", 7, 4], ntag215: ["NTAG215", 7, 4], ntag216: ["NTAG216", 7, 4], ultralight: ["Mifare Ultralight", 7, 4], classic1k: ["Mifare Classic 1K", 4, 7], classic4k: ["Mifare Classic 4K", 4, 7], type4a: ["Type 4A", 7, 4, 10], type4b: ["Type 4B", 4], felica: ["FeliCa", 8], iso15693: ["ISO 15693", 8], topaz: ["Topaz", 4], phone: ["A phone"], waits: ["A device that waits"], calls: ["A device that calls"] };
 /** The cards of the 125 kHz antenna: what is first in each one's line, and what kode-emu is told of what is written there, or null. */
 const CARDS = {
   em4100: ["EM4100", "0102030405", (v) => { const id = inHex(v, 5); return id && { em4100: id }; }],
@@ -114,14 +114,17 @@ export class Near {
   of_nfc() {
     const { link, tag, nfc } = this;
     if (nfc) {
-      const says = (n) => (n.phone ? t("A phone") : `${TAGS[n.kind]?.[0] ?? n.kind}: ${n.text ? `“${n.text}”` : n.uid}`);
+      const says = (n) => (n.phone ? t("A phone") : n.peer ? `${t(n.peer.starts ? "A device that calls" : "A device that waits")}: “${n.peer.text}”` : `${TAGS[n.kind]?.[0] ?? n.kind}: ${n.text ? `“${n.text}”` : n.uid}`);
       const all = [nfc].flat();
       return [...all.flatMap((n) => [el("p.note", {}, says(n)), ...this.came(n)]), this.hold(true, null, () => link.ask({ nfc: null }))];
     }
     const which = this.pick(TAGS, tag.kind, (kind) => { tag.uid = uidFor(tag.kind = kind, tag.uid); });
     if (tag.kind === "phone") return [which, this.hold(false, () => link.ask({ nfc: { phone: true } }))];
+    const text = this.line(t("What it says"), tag.text, (v) => { tag.text = v; return true; });
+    // Another device, to exchange data with: a console, a phone, another Kode Dot.
+    if (tag.kind === "waits" || tag.kind === "calls") return [which, text, this.hold(false, () => link.ask({ nfc: { peer: { text: tag.text, starts: tag.kind === "calls" } } }))];
     const good = (v) => inHex(v, ...TAGS[tag.kind].slice(1));
-    return [which, this.line(t("What it says"), tag.text, (v) => { tag.text = v; return true; }),
+    return [which, text,
       this.line(t("Number"), tag.uid, (v) => { tag.uid = v; return good(v); }),
       this.hold(false, () => { const uid = good(tag.uid); if (uid) link.ask({ nfc: { kind: tag.kind, uid, text: tag.text } }); })];
   }

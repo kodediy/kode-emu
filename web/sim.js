@@ -132,7 +132,7 @@ function onJson(j) {
   if ("appinstall" in j) kdSay("appinstall", j.appinstall);
   if ("part_state" in j) for (const [name, shown] of Object.entries(j.part_state)) j3Shown(name, shown);
   if ("part_render" in j) j3Render(j.part_render.name, j.part_render.hex);
-  if ("nfc" in j) $("nfcst").textContent = j.nfc ? `${[j.nfc].flat().map((n) => (n.phone ? `A phone${n.read ? `, which read ${n.read.uid} ("${n.read.text}")` : ""}` : `Tag ${n.uid}${n.text ? ` ("${n.text}")` : ""}`)).join(", ")} held to the antenna.` : "No tag at the antenna.";
+  if ("nfc" in j) $("nfcst").textContent = j.nfc ? `${[j.nfc].flat().map((n) => (n.phone || n.peer ? `${n.phone ? "A phone" : "Another device"}${n.read ? `, which read ${n.read.uid} ("${n.read.text}")` : ""}` : `Tag ${n.uid}${n.text ? ` ("${n.text}")` : ""}`)).join(", ")} held to the antenna.` : "No tag at the antenna.";
   if ("rfid" in j) {
     const r = j.rfid, says = r?.says ?? r?.em4100 ?? r?.fdx_b ?? "";
     $("rfidst").textContent = !r || r.em4100 === null ? "No card at the antenna." : r.reader_khz ? `A reader held to the antenna${r.read ? `, which read ${r.read}` : ""}.` : `Card ${says}${says && " "}held to the antenna.`;
@@ -434,7 +434,8 @@ $("blepinsend").onclick = () => {
 // What is wrong with a number, kode-emu says in the console.
 $("nfchold").onclick = () => {
   const kind = $("nfckind").value;
-  sendJson({ nfc: kind === "phone" ? { phone: true } : { kind, uid: $("nfcuid").value, text: $("nfctext").value } });
+  const peer = kind === "waits" || kind === "calls";
+  sendJson({ nfc: kind === "phone" ? { phone: true } : peer ? { peer: { text: $("nfctext").value, starts: kind === "calls" } } : { kind, uid: $("nfcuid").value, text: $("nfctext").value } });
 };
 $("nfcaway").onclick = () => sendJson({ nfc: null });
 

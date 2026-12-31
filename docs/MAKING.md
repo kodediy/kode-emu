@@ -548,7 +548,8 @@ What is done to it:
 | `{"button": "top", "hold_ms": 150}` | a button: top, bottom, left, right, up, down |
 | `{"tap": [205, 251], "hold_ms": 100}` | a finger on the 410 × 502 screen |
 | `{"slide": [[60, 250], [350, 250]], "ms": 300}` | a finger that goes from a place to another, and `"second": [[60, 400], [350, 400]]` another one with it |
-| `{"tilt": [30, 0]}` | the Kode Dot held at a pitch and a roll, in degrees, as its motion sensor feels it |
+| `{"tilt": [30, 0, 90]}` | the Kode Dot held at a pitch and a roll, and with its top toward a heading, clockwise from north and 0 if it is not said: in degrees, as its motion sensor and its compass feel it |
+| `{"turn": 8}` | the Kode Dot turned every way for so many seconds, as a compass asks for to be calibrated, and flat toward north again |
 | `{"battery": {"percent": 10, "usb": false, "temp_c": 40}}` | the battery so, with the USB cable in or out; what is not said stays. From there it charges and empties by itself |
 | `{"knock": "back", "times": 2}` | knocks on its glass, back, left, right, top or bottom, four a second: a tap, or a double one, for an app that has the motion sensor find them |
 | `{"walk": 12}` | so many steps with it in the hand, two a second, while the test goes on |
@@ -594,7 +595,8 @@ What is checked. The test ends at the first check that fails:
   `{"expect": {"dot": "led", "most_mA": {"below": 10}}}` at the end says that
   the app never went over 10 mA, whatever library it uses.
 - `"dot": "battery"`: `percent`, `usb`, `temp_c`, `mV`, `mA` (into the battery; out of
-  it, below 0), `charging` and `five_volts` (whether J3 has them). `mA` counts a board
+  it, below 0), `charging`, `five_volts` (whether J3 has them) and `usb_mA` (all that is
+  taken from the cable, J3's 5 V too). `mA` counts a board
   that does nothing, and the motors and servos: not the screen, the sound nor the radio.
 - `"dot": "haptic"`: its vibration motor: `on` (it is being driven), the voltage
   on it now, `V`, its current, `mA`, and how much it vibrates, `vibration_g`,

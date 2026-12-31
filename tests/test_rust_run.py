@@ -54,7 +54,7 @@ async def test_new_client_gets_shadow_frame(sim):
     p = await next_frame(b, kd.FB_RECT)          # the shadow, whole
     x, y, w, h = struct.unpack_from("<HHHH", p)
     assert (x, y, w, h) == (0, 0, 410, 502)
-    assert p[8:10] == b"\xff\xff" and p[8 + 2 * 2:8 + 2 * 3] == b"\x00\x00"
+    assert p[8:11] == b"\xff\xff\xff" and p[8 + 3 * 2:8 + 3 * 3] == b"\x00\x00\x00"
     await close(a)
     await close(b)
 
@@ -234,7 +234,7 @@ async def test_the_page_s_buttons_and_finger_reach_the_board_s_chips(sim):
 
 async def test_the_page_s_motion_reaches_the_imu_and_the_magnetometer_and_a_reboot_keeps_it(sim):
     """The QMI8658A (0x6A) and the QMC5883P (0x2C) measure what the page says,
-    in the scales the drivers chose; a board that boots again is told it again."""
+    in the scales the drivers chose, on the axes they have on the board; a board that boots again is told it again."""
     a = await ws(sim)
     motion = struct.pack("<10i", 500, -250, 866, 30_000, 0, -64_000, 100, -2000, 300, 215)
     await a.send_bytes(kd.encode(kd.MOTION, motion))
@@ -247,8 +247,9 @@ async def test_the_page_s_motion_reaches_the_imu_and_the_magnetometer_and_a_rebo
     got = await next_json(a, lambda j: str(j.get("console", "")).startswith("i2c 6a 33: "))
     raw = bytes.fromhex(got["console"].split(": ")[1])
     t, ax, ay, az, gx, gy, gz = struct.unpack("<7h", raw)
-    assert (ax, ay, az) == (2048, -1024, 3547)          # 4096 LSB/g
-    assert (gx, gy, gz) == (1920, 0, -4096)             # 64 LSB/dps
+    near = lambda got, want, by: all(abs(g - w) <= by for g, w in zip(got, want))        # they have their noise
+    assert near((ax, ay, az), (-2048, 1024, 3547), 45)          # 4096 LSB/g
+    assert near((gx, gy, gz), (-1920, 0, -4096), 60)             # 64 LSB/dps
     assert t == 21 * 256 + 128                          # 21.5 C, 8.8 fixed point
     await a.send_str(json.dumps({"console_in": "i2c 2c 00 1"}))
     await next_json(a, lambda j: j.get("console") == "i2c 2c 00: 80")
@@ -256,7 +257,7 @@ async def test_the_page_s_motion_reaches_the_imu_and_the_magnetometer_and_a_rebo
     await asyncio.sleep(0.2)
     await a.send_str(json.dumps({"console_in": "i2c 2c 01 6"}))
     got = await next_json(a, lambda j: str(j.get("console", "")).startswith("i2c 2c 01: "))
-    assert struct.unpack("<3h", bytes.fromhex(got["console"].split(": ")[1])) == (100, -2000, 300)
+    assert near(struct.unpack("<3h", bytes.fromhex(got["console"].split(": ")[1])), (2565, -514, 459), 25)        # with the board's magnets
     await a.send_str(json.dumps({"console_in": "reboot"}))                                # a panic's reboot: a new board
     await next_json(a, lambda j: j.get("console") == "fake: reboot")
     await asyncio.sleep(0.5)
@@ -265,7 +266,7 @@ async def test_the_page_s_motion_reaches_the_imu_and_the_magnetometer_and_a_rebo
     await asyncio.sleep(0.2)
     await a.send_str(json.dumps({"console_in": "i2c 6a 33 e"}))
     got = await next_json(a, lambda j: str(j.get("console", "")).startswith("i2c 6a 33: "))
-    assert struct.unpack("<7h", bytes.fromhex(got["console"].split(": ")[1]))[1:4] == (2048, -1024, 3547)
+    assert near(struct.unpack("<7h", bytes.fromhex(got["console"].split(": ")[1]))[1:4], (-2048, 1024, 3547), 45)
     await close(a)
 
 
@@ -320,7 +321,7 @@ async def test_the_speaker_reaches_every_page_mono_at_the_dac_s_volume(sim):
     await a.send_str(json.dumps({"console_in": "play 8"}))
     rate, ch, first = await _pcm_out(a)
     assert (rate, ch, len(first)) == (48000, 1, 8)
-    assert 500 <= first[0] <= 540, "a step of 1000, as the speaker makes it"
+    assert 220 <= first[0] <= 245, "a step of 1000, as the speaker makes it"
     assert await _pcm_out(b) == (rate, ch, first), "every page"
     await a.send_str(json.dumps({"console_in": "i2cw 18 31 60"}))     # the DAC's mute bits
     await next_json(a, lambda j: j.get("console") == "i2cw 18 31: ok")

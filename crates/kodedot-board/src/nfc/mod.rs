@@ -10,11 +10,13 @@ pub mod chip;
 mod classic;
 mod crypto1;
 mod ndef;
+pub mod peer;
 pub mod phone;
 pub mod tag;
 mod type2;
 mod type4;
 mod types;
+mod wave;
 
 pub use chip::{St25r3916, PIN_CLK, PIN_CS, PIN_MISO, PIN_MOSI};
 pub use phone::Reading;

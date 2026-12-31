@@ -127,6 +127,29 @@ fn a_reader_in_front_squares_its_field_and_reads_the_dot_s_pulls() {
 }
 
 #[test]
+fn a_reader_reads_what_the_chip_plays_by_itself() {
+    let mut e = Emitter::new(code::em4100(ID), 64, Modulation::Manchester);
+    // Once round, a bit for each period of the field.
+    let bits: Vec<bool> = (0..64 * 64).map(|_| e.step()).collect();
+    for bit_ns in [None, Some(8000.0)] {
+        let mut r = Rfid::default();
+        r.put(0, Front::Reader(125.0));
+        r.play(1_000_000, Some(Played { bits: bits.clone(), bit_ns, looped: true }));
+        (1..200).for_each(|ms| drop(r.tick(ms * 1_000_000)));
+        assert_eq!(r.take_said(), vec![Said::Em4100(ID)]);
+        // The program's own pin waits, and has it back.
+        r.pull(200_000_000, false, &[]);
+        r.play(201_000_000, None);
+        assert!(!r.known.back().unwrap().1.pull);
+        // Once is once.
+        r.put(201_000_000, Front::Reader(125.0));
+        r.play(202_000_000, Some(Played { bits: bits.clone(), bit_ns, looped: false }));
+        (203..500).for_each(|ms| drop(r.tick(ms * 1_000_000)));
+        assert_eq!(r.take_said(), vec![]);
+    }
+}
+
+#[test]
 fn a_pin_that_moves_takes_back_what_was_queued_after_it() {
     let mut r = reading(Front::em4100(ID), 125.0);
     for ms in 1..40 {

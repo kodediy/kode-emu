@@ -92,9 +92,10 @@ impl Bench {
 fn it_comes_up_as_its_data_sheet_has_it() {
     let mut b = Bench::new(50, true);
     let regs: Vec<u8> = (0..=0x0A).map(|r| b.get(BQ, r)).collect();
-    assert_eq!(regs, [0x48, 0x06, 0x11, 0x1A, 0x20, 0x13, 0x5E, 0x9D, 0x03, 0x44, 0x73]);
+    // IINLIM is 3.25 A: PSEL is low on the Kode Dot.
+    assert_eq!(regs, [0x7F, 0x06, 0x11, 0x1A, 0x20, 0x13, 0x5E, 0x9D, 0x03, 0x44, 0x73]);
     assert_eq!(b.get(BQ, 0x14) >> 3 & 7, 0, "PN: a BQ25896");
-    assert_eq!(b.get(BQ, 0x0B), 0x36, "a computer's port, fast charge, good power");
+    assert_eq!(b.get(BQ, 0x0B), 0x56, "an adapter, fast charge, good power");
     assert_eq!(b.board.i2c(BQ, &[0x15], 1, false), None, "no register there");
 }
 
@@ -106,7 +107,7 @@ fn its_status_follows_the_cable() {
     b.set(80, true, 25);
     assert_eq!(b.get(BQ, 0x0B) >> 5, 0, "it looks at the adapter first");
     b.wait(0.3);
-    assert_eq!(b.get(BQ, 0x0B) >> 5, 1);
+    assert_eq!(b.get(BQ, 0x0B) >> 5, 2, "an adapter, a computer too");
     assert_eq!(b.get(BQ, 0x11) & 0x80, 0x80);
 }
 
@@ -201,7 +202,7 @@ fn at_the_end_it_holds_the_voltage_and_the_current_falls() {
     b.put(BQ, 0x04, 0x08); // 512 mA
     b.wait(0.1);
     let (mv, ma) = (b.mv(), b.ma());
-    assert!((mv - 4192.0).abs() < 1.0, "{mv}");
+    assert!((mv + ma * 0.01 - 4192.0).abs() < 1.0, "{mv}: at the charger, past the gauge's 10 mohm");
     assert!((60.0..512.0).contains(&ma), "{ma}");
     b.wait(120.0);
     assert!(b.ma() < ma);
@@ -211,17 +212,36 @@ fn at_the_end_it_holds_the_voltage_and_the_current_falls() {
 fn the_input_s_limit_is_shared_with_the_board() {
     let mut b = Bench::new(50, true).ready();
     b.wait(1.0);
-    assert!((470.0..510.0).contains(&b.ma()), "of 500 mA of a port, at 5 V: {}", b.ma());
-    assert_eq!(b.get(BQ, 0x13), 0x40 | 8, "IDPM, at 500 mA");
+    assert!((590.0..640.0).contains(&b.ma()), "of the 600 mA of R58, at 5 V: {}", b.ma());
+    assert_eq!(b.get(BQ, 0x13), 0x40 | 10, "IDPM, at 600 mA, though IINLIM has 3.25 A");
+    b.put(BQ, 0x00, 0x48); // 500 mA
+    b.wait(0.1);
+    assert!((470.0..530.0).contains(&b.ma()), "{}", b.ma());
     b.put(BQ, 0x00, 0x40); // 100 mA
     b.wait(0.1);
     assert!((0.0..60.0).contains(&b.ma()), "{}", b.ma());
-    b.put(BQ, 0x00, 0x7F); // 3.25 A, but the ILIM pin has the last word
-    b.wait(0.1);
-    assert_eq!(b.get(BQ, 0x13) & 0x3F, 10, "600 mA");
     b.put(BQ, 0x00, 0x80 | 0x48); // high impedance: all from the cell
     b.wait(0.1);
-    assert_eq!((b.charge(), b.ma().round()), (0, -75.0));
+    assert_eq!((b.charge(), b.ma().round()), (0, -100.0));
+}
+
+#[test]
+fn what_j3_takes_from_the_cable_goes_by_the_charger() {
+    let mut b = Bench::new(50, true).ready();
+    b.wait(1.0);
+    let (alone, charged) = (b.board.power().usb_ma, b.ma());
+    assert!((600.0..602.0).contains(&alone), "R58: {alone}");
+    b.board.set_five_volts_ma(1500.0);
+    b.wait(0.1);
+    assert_eq!(b.board.power().usb_ma, alone + 1500.0);
+    assert!((b.ma() - charged).abs() < 1.0, "and it charges the same");
+    // Full, only the board is left.
+    b.bits(0x03, 0x10, 0);
+    b.board.set_five_volts_ma(0.0);
+    b.wait(0.1);
+    assert!((70.0..110.0).contains(&b.board.power().usb_ma), "{}", b.board.power().usb_ma);
+    b.set(50, false, 25);
+    assert_eq!(b.board.power().usb_ma, 0.0);
 }
 
 #[test]
@@ -294,7 +314,7 @@ fn five_volts_come_from_the_cell_when_asked_and_not_with_the_cable_in() {
     b.board.set_five_volts_ma(0.0);
     b.set(80, true, 25);
     b.wait(0.5);
-    assert_eq!(b.get(BQ, 0x0B) >> 5, 1);
+    assert_eq!(b.get(BQ, 0x0B) >> 5, 2, "an adapter, a computer too");
     b.bits(0x03, 0x20, 0x20);
     assert!(b.odd().iter().any(|w| w.contains("OTG")));
 }
@@ -418,21 +438,64 @@ fn charging_over_the_cell_s_voltage_is_told() {
 fn the_battery_runs_flat_and_the_board_goes_off() {
     let mut b = Bench::new(3, false).ready();
     b.wait(0.2 * HOUR);
-    assert!((-76.0..-74.0).contains(&b.ma()), "{}", b.ma());
+    assert!((-101.0..-99.0).contains(&b.ma()), "{}", b.ma());
     assert_eq!(b.board.power().battery.percent, 1, "15 mAh of 1000");
     b.wait(1.0 * HOUR);
     assert!(b.board.take_events().contains(&Event::PowerOff));
 }
 
 #[test]
+fn from_full_to_3_volts_it_gives_its_1000_mah() {
+    let mut b = Bench::new(100, false).ready();
+    let mut mah = 0.0;
+    while b.mv() - b.ma() * 0.17 > 3000.0 {
+        mah -= b.ma() * 0.01;
+        b.wait(0.01 * HOUR);
+    }
+    assert!((995.0..1005.0).contains(&mah), "{mah}");
+}
+
+#[test]
+fn an_empty_cell_gives_nothing_until_it_is_charged_to_3_volts() {
+    let mut b = Bench::new(1, false).ready();
+    b.wait(1.0 * HOUR);
+    assert!(b.board.take_events().contains(&Event::PowerOff));
+    for (mah, goes) in [(5.0, false), (15.0, true)] {
+        b.board.set_battery(Battery { percent: b.board.power().battery.percent, usb: true, temp_c: 25 });
+        b.wait(0.5);
+        b.bits(0x07, 0x30, 0);
+        b.put(BQ, 0x00, 0x3F);
+        let mut given = 0.0;
+        while given < mah {
+            given += b.ma() / 360.0;
+            b.wait(10.0);
+        }
+        b.board.set_battery(Battery { percent: b.board.power().battery.percent, usb: false, temp_c: 25 });
+        b.wait(1.0);
+        assert_eq!(b.ma() < 0.0, goes, "after {mah} mAh, at {} mV", b.mv());
+    }
+}
+
+#[test]
+fn its_protection_stops_a_charge_over_4_28_volts() {
+    let mut b = Bench::new(99, true).ready();
+    b.bits(0x06, 0xFC, 47 << 2); // 4.592 V
+    b.wait(1.0 * HOUR);
+    let odd = b.odd();
+    assert!(odd.iter().any(|o| o.contains("4.28 V")), "{odd:?}");
+    assert_eq!(b.ma(), 0.0);
+    assert!((4275.0..4285.0).contains(&b.mv()), "{}", b.mv());
+}
+
+#[test]
 fn a_reset_of_the_p4_does_not_take_the_battery_back() {
     let mut b = Bench::new(50, false).ready();
     b.wait(0.4 * HOUR);
-    assert_eq!(b.board.power().battery.percent, 47);
+    assert_eq!(b.board.power().battery.percent, 46);
     b.us = 0; // esp-emu's time starts over
     b.wait(0.001);
     b.wait(1.0);
-    assert_eq!(b.board.power().battery.percent, 47);
+    assert_eq!(b.board.power().battery.percent, 46);
     assert_eq!(b.get(CW, 0x08), 0, "nor does it put the gauge to sleep");
 }
 
@@ -452,6 +515,13 @@ fn an_app_that_goes_over_what_the_cell_takes_is_told() {
     b.board.set_five_volts_ma(2000.0);
     b.wait(0.02);
     assert!(b.odd()[0].contains("2 A"));
+
+    let mut b = Bench::new(50, false).ready();
+    for (temp, told) in [(-10, false), (55, false), (56, true)] {
+        b.set(50, false, temp);
+        b.wait(0.1);
+        assert_eq!(b.odd().iter().any(|o| o.contains("55 C")), told, "at {temp} C");
+    }
 
     let mut b = Bench::new(50, true).ready();
     b.set(50, true, 5);
@@ -473,7 +543,7 @@ fn the_gauge_sleeps_until_it_is_woken_and_takes_a_second() {
     b.wait(0.3);
     assert_eq!(b.get(CW, 0xA7), 0x0C);
     assert!((3700.0..3850.0).contains(&b.mv()), "{}", b.mv());
-    assert!((b.ma() + 75.0).abs() < 0.2, "{}", b.ma());
+    assert!((b.ma() + 100.0).abs() < 0.2, "{}", b.ma());
     b.put(CW, 0x08, 0xF0);
     assert_eq!(b.word(0x02), 0, "asleep again");
 }
@@ -481,6 +551,8 @@ fn the_gauge_sleeps_until_it_is_woken_and_takes_a_second() {
 #[test]
 fn with_no_profile_the_gauge_has_no_percentage_and_with_one_it_is_told() {
     let mut b = Bench::new(50, false).ready();
+    assert_eq!(b.word(0x04), 0x6400, "100 % for the first moment");
+    b.wait(2.0);
     assert_eq!(b.word(0x04), 0xFEB3);
     assert_eq!((b.get(CW, 0x06), b.get(CW, 0xA6)), (0, 0), "-40 C: its pin is in the air");
     assert!(b.odd().is_empty());
@@ -528,7 +600,8 @@ fn kodeos_soc_from_ocv(mv: i32) -> u32 {
 }
 
 /// The slider's percentage is the one kodeOS shows: from the voltage and the
-/// current that the gauge measures, less what the cell itself drops.
+/// current that the gauge measures, less what the cell itself drops. kodeOS takes
+/// 180 mohm for it, over the real one, so in between it may say a point more.
 #[test]
 fn the_cell_reads_as_the_slider_on_kodeos_curve() {
     let mut b = Bench::new(50, false).ready();
@@ -538,9 +611,218 @@ fn the_cell_reads_as_the_slider_on_kodeos_curve() {
         b.wait(0.01);
         let (mv, ma) = (b.mv(), b.ma());
         let shows = kodeos_soc_from_ocv((mv - ma * 0.18).round() as i32);
-        if shows != pct as u32 {
+        if !(pct as u32..=pct as u32 + 1).contains(&shows) {
             bad.push((pct, mv, ma, shows));
         }
     }
     assert!(bad.is_empty(), "slider %, mV, mA, kodeOS shows: {bad:?}");
+}
+
+// ---- their pins, wired in another way than the Kode Dot's -----------------------
+
+/// How many times a pin goes low in `s` seconds.
+fn falls(b: &mut Bench, s: f64, pin: impl Fn(&Board) -> bool) -> u32 {
+    let (mut n, mut was) = (0, pin(&b.board));
+    for _ in 0..(s * 100.0) as u32 {
+        b.wait(0.01);
+        let now = pin(&b.board);
+        n += (was && !now) as u32;
+        was = now;
+    }
+    n
+}
+
+fn int(b: &Board) -> bool {
+    b.charger_outputs().int
+}
+
+#[test]
+fn psel_says_what_is_plugged_in() {
+    let mut b = Bench::new(50, false).ready();
+    b.board.wire_charger(|p| p.psel = true);
+    b.set(50, true, 25);
+    b.wait(0.4);
+    assert_eq!((b.get(BQ, 0x0B) >> 5, b.get(BQ, 0x00) & 0x3F), (1, 8), "a USB host, 500 mA");
+    assert!((499.0..501.0).contains(&b.board.power().usb_ma));
+    b.board.wire_charger(|p| p.psel = false);
+    assert_eq!(b.get(BQ, 0x0B) >> 5, 1, "it only looks when it is plugged in...");
+    b.bits(0x02, 0x02, 0x02);
+    assert_eq!((b.get(BQ, 0x0B) >> 5, b.get(BQ, 0x00) & 0x3F), (2, 0x3F), "...or asked to");
+    assert!(!int(&b.board));
+}
+
+#[test]
+fn ce_stops_the_charge_and_starts_it_again() {
+    let mut b = Bench::new(50, true).ready();
+    assert_eq!(b.charge(), 2);
+    b.board.wire_charger(|p| p.ce = true);
+    b.wait(0.1);
+    assert_eq!(b.charge(), 0);
+    assert!(b.board.charger_outputs().stat, "high: it does not charge");
+    b.board.wire_charger(|p| p.ce = false);
+    b.wait(0.1);
+    assert_eq!(b.charge(), 2);
+    assert!(!b.board.charger_outputs().stat);
+}
+
+#[test]
+fn otg_lets_the_five_volts_out() {
+    let mut b = Bench::new(80, false).ready();
+    b.board.wire_charger(|p| p.otg = false);
+    b.bits(0x03, 0x20, 0x20);
+    b.wait(0.1);
+    assert!(!b.board.five_volts());
+    b.board.wire_charger(|p| p.otg = true);
+    b.wait(0.1);
+    assert!(b.board.five_volts());
+}
+
+#[test]
+fn ilim_limits_the_input_by_its_resistor() {
+    let mut b = Bench::new(50, true).ready();
+    let out = b.board.charger_outputs();
+    assert!((out.ilim_mv - 800.0).abs() < 1.0 && out.regn, "at its limit: {out:?}");
+    // (ohms, mA): 355 / 260; short, the register's; open, nothing.
+    for (ohms, ma) in [(Some(260.0), 1365.0), (Some(0.0), 1500.0), (None, 0.0)] {
+        b.board.wire_charger(|p| p.ilim_ohms = ohms);
+        b.put(BQ, 0x00, 0x40 | 28); // 1500 mA
+        b.wait(0.1);
+        assert!((b.board.power().usb_ma - ma).abs() < 1.0, "{ohms:?}: {}", b.board.power().usb_ma);
+    }
+    b.put(BQ, 0x00, 28); // EN_ILIM off
+    b.wait(0.1);
+    assert!((b.board.power().usb_ma - 1500.0).abs() < 1.0);
+}
+
+#[test]
+fn pg_and_int_follow_the_cable() {
+    let mut b = Bench::new(50, false).ready();
+    assert!(b.board.charger_outputs().pg);
+    b.set(50, true, 25);
+    assert_eq!(falls(&mut b, 1.0, int), 1);
+    assert!(!b.board.charger_outputs().pg);
+    b.set(50, false, 25);
+    assert!(!int(&b.board), "it has gone");
+    assert!(b.board.charger_outputs().pg);
+}
+
+#[test]
+fn stat_blinks_when_the_charge_is_stopped_and_int_tells_a_fault_once_until_it_is_read() {
+    let mut b = Bench::new(50, true).ready();
+    let stat = |b: &Board| b.charger_outputs().stat;
+    b.get(BQ, 0x0C);
+    b.get(BQ, 0x0C);
+    assert_eq!(falls(&mut b, 1.0, int), 0);
+    b.set(50, true, -5);
+    assert!(!int(&b.board), "too cold");
+    assert_eq!(falls(&mut b, 5.0, stat), 5);
+    b.set(50, true, 25);
+    b.wait(0.1);
+    assert!(!stat(&b.board));
+    b.set(50, true, -5);
+    assert!(int(&b.board), "nobody has read the first one");
+    b.bits(0x07, 0x40, 0x40);
+    assert_eq!(falls(&mut b, 2.0, stat), 0, "STAT_DIS");
+    b.set(50, true, 25);
+    b.wait(0.1);
+    b.get(BQ, 0x0C);
+    b.set(50, true, 65);
+    assert!(!int(&b.board));
+}
+
+#[test]
+fn int_tells_that_the_charge_is_done() {
+    let mut b = Bench::new(100, true).ready();
+    b.wait(2.0);
+    b.bits(0x03, 0x10, 0);
+    b.bits(0x03, 0x10, 0x10);
+    assert_eq!(falls(&mut b, 1.0, int), 1);
+    assert_eq!(b.charge(), 3);
+    assert!(b.board.charger_outputs().stat);
+}
+
+#[test]
+fn the_bottom_button_held_1_s_brings_the_battery_back() {
+    let mut b = Bench::new(50, false).ready();
+    b.board.set_buttons(BTN_BOT);
+    b.bits(0x09, 0x28, 0x20);
+    b.wait(3.0);
+    assert_eq!(b.board.power().cell_ma, 0.0, "it was pressed before");
+    b.board.take_events();
+    b.board.set_buttons(0);
+    b.wait(0.1);
+    b.board.set_buttons(BTN_BOT);
+    b.wait(0.8);
+    assert_eq!(b.board.power().cell_ma, 0.0);
+    b.wait(0.3);
+    assert!(b.board.power().cell_ma < 0.0);
+    assert!(b.board.take_events().contains(&Event::PowerCycle), "the board starts");
+    assert_eq!(b.get(BQ, 0x09) & 0x20, 0);
+}
+
+#[test]
+fn the_gauge_reads_a_thermistor_and_its_alarm_goes_on_while_it_is_hot() {
+    let mut b = Bench::new(50, false).ready();
+    let gauge = |b: &Board| b.gauge_int();
+    b.board.wire_gauge(|p| p.ts_ohms = Some(10_000.0));
+    assert_eq!(b.get(CW, 0x06), 130, "25 C");
+    b.put(CW, 0x0A, 0x30); // both temperature alarms
+    assert_eq!(falls(&mut b, 20.0, gauge), 0);
+    b.board.wire_gauge(|p| p.ts_ohms = Some(4_161.0)); // 50 C, over 45
+    assert_eq!(falls(&mut b, 4.5, gauge), 5, "once a second");
+    assert_eq!(b.get(CW, 0x0A), 0x32);
+    b.board.wire_gauge(|p| p.ts_ohms = Some(10_000.0));
+    b.put(CW, 0x0A, 0x30);
+    assert_eq!(falls(&mut b, 3.0, gauge), 0);
+    assert_eq!(b.get(CW, 0x0A), 0x30);
+}
+
+#[test]
+fn telling_the_gauge_the_temperature_changes_nothing_as_on_a_real_one() {
+    let mut b = Bench::new(50, false).ready();
+    b.put(CW, 0x0A, 0x20);
+    for i in 0..18 {
+        b.put(CW, 0xA1, i % 2 + 1);
+        b.wait(1.0);
+    }
+    assert_eq!((b.get(CW, 0x0A), b.get(CW, 0x06)), (0x22, 0));
+}
+
+#[test]
+fn the_gauge_s_current_goes_by_its_shunt() {
+    let mut b = Bench::new(80, false).ready();
+    b.board.wire_gauge(|p| p.shunt_mohms = 50.0);
+    assert!((b.ma() / 5.0 + 100.0).abs() < 0.2, "{}", b.ma());
+    b.board.set_system_ma(1500.0);
+    b.wait(0.1);
+    assert_eq!(b.word(0x0E), 0x8001, "the most it can say");
+}
+
+// ---- against what was measured on real boards ---------------------------------
+
+#[test]
+fn it_goes_as_the_real_ones_measured() {
+    // The first boards had 470 ohm on ILIM: 850 mA into a cell at 3.78 V.
+    let mut b = Bench::new(30, true).ready();
+    b.board.wire_charger(|p| p.ilim_ohms = Some(470.0));
+    b.wait(1.0);
+    assert!((800.0..880.0).contains(&b.ma()), "{} mA at {} mV", b.ma(), b.mv());
+
+    // Once it is full it rests at 4.14 to 4.17 V, and not at the 4.208 it was charged to.
+    let mut b = Bench::new(90, true).ready();
+    b.wait(1.5 * HOUR);
+    assert_eq!(b.charge(), 3);
+    assert!((4140.0..4175.0).contains(&b.mv()), "{} mV", b.mv());
+
+    // From charging at 0.7 A to giving 1.8 A its voltage falls some 320 mV.
+    let mut b = Bench::new(65, true).ready();
+    b.put(BQ, 0x00, 0x3F); // no ILIM
+    b.put(BQ, 0x04, 0x0B); // 704 mA
+    b.wait(1.0);
+    let (mv, ma) = (b.mv(), b.ma());
+    b.bits(0x00, 0x80, 0x80); // EN_HIZ
+    b.board.set_system_ma(1700.0);
+    b.wait(1.0);
+    assert!((ma - 704.0).abs() < 1.0 && (b.ma() + 1800.0).abs() < 1.0);
+    assert!((300.0..350.0).contains(&(mv - b.mv())), "{}", mv - b.mv());
 }

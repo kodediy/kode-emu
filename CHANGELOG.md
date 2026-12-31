@@ -137,11 +137,16 @@ change how kode-emu is used, and says so here.
   and keeps its samples in its FIFO. Their data comes when the real one's
   does: the gyroscope has none for 150 ms after it is turned on. A test can
   knock on the Kode Dot and walk with it (`{"knock": "back", "times": 2}`, `{"walk": 12}`),
-  and its card has **Knock on it**.
+  and its card has **Knock on it**. They read as a real Kode Dot's: they have
+  their noise, they sit on the board as its do, the motion sensor feels the
+  vibration motor, and the compass measures the board's own magnets, so an app
+  must be calibrated here too. A test can turn the Kode Dot every way (`{"turn": 15}`)
+  and point it somewhere (`{"tilt": [30, 0, 90]}`), turning as a hand would.
 - **The screen, the touch and the buttons are their data sheets too** (CO5300,
   CST820 and TCA6408A). The screen has its own memory and window, so writing
   into it without video works, and one set up wrong looks as wrong as on the
-  Kode Dot; its 16.7 million colours reach the window, the screenshots and the web; it is dark until the expander's P7 gives it its supply, and GPIO7
+  Kode Dot; its 16.7 million colours reach the window, the screenshots and the web; an app can read its registers and its memory; it dims from
+  a brightness to another if it is asked to; it is dark until the expander's P7 gives it its supply, and GPIO7
   resets it, and the touch. The touch tells gestures, sleeps and answers after
   its reset as the real one. What an app asks that the real chip would not do is
   said in `look` and in a review. Back and Left held for a second restart the
@@ -158,7 +163,12 @@ change how kode-emu is used, and says so here.
   faint. With the amplifier off, which an app asks the C5 for, nothing is
   heard. Tests, a review's verdict and `look` have the level and the power of
   the speaker and the level of the microphone, `kode-emu log --is sound` too;
-  and `wrong` says it when an app sends sound to a codec that is not set for it.
+  and `wrong` says it when an app uses something of the codec that is not emulated.
+  The codec, the amplifier and the microphone also have what the Kode Dot leaves
+  unwired: a digital microphone, the second address, the codec as the I2S's master.
+  The codec's equalizers work, an app that does not send the master clock or sends
+  another format sounds as on the board, and the amplifier's start (172 ms), the
+  speaker in its case and what the microphone hears of it are those of a real Kode Dot.
 - **The infrared is its circuit**, and not a list of protocols: any signal goes in and
   out. What an app sends is seen with its carrier, and what is in front of the
   Kode Dot (a NEC key, one learned from a real remote, a Pronto code or something
@@ -168,11 +178,16 @@ change how kode-emu is used, and says so here.
 - **The NFC reader is the whole ST25R3916B**, and not only what kode-sdk uses
   of it. It reads and writes eleven kinds of tag (NTAG213, 215 and 216,
   Ultralight, Mifare Classic, Type 4, FeliCa, ISO 15693 and Topaz), several at
-  once, and a phone can read the card that the Kode Dot is being.
+  once, a phone can read the card that the Kode Dot is being, and another
+  device can exchange data with it (`{"nfc": {"peer": {"text": "hello"}}}`).
+  Its raw modes work too, for an app that makes the signal itself, and what it
+  measures follows how the app drives the antenna. A NTAG can show its number
+  and its counter in its text.
 - **The 125 kHz RFID is its circuit**, so it is not a list of cards: any signal
   can be in front, such as an EM4100, a HID card, a pet's microchip or a
   recording. The app can write a blank card, and a reader can read the Kode
-  Dot. A test can ask what a tag or a card says (`{"expect": {"dot": "rfid",
+  Dot, as kode-sdk plays a card or any other way. A test can ask what a tag or
+  a card says (`{"expect": {"dot": "rfid",
   "says": "0102030405"}}`).
 - **The bar at the bottom has only the places**: the table, the board, the code and the
   library. The rest is where it belongs: the project's name, at the top left

@@ -1,6 +1,6 @@
-//! Type 2 tags: NXP's NTAG213, 215 and 216, with their counter, password and
-//! locks, and the MIFARE Ultralight they come from. What is left out: the
-//! ASCII mirror, which an app sees as text that changes by itself.
+//! Type 2 tags: NXP's NTAG213, 215 and 216, with their counter, password,
+//! locks and the mirror of their number and counter in their text, and the
+//! MIFARE Ultralight they come from.
 
 use super::air::{Answer, Frame, Tech};
 use super::ndef;
@@ -99,7 +99,38 @@ impl Type2 {
         if self.size > 0 && n + 2 >= self.pages.len() {
             return [0; 4];
         }
-        self.pages[n]
+        let mut page = self.pages[n];
+        if let Some((from, text)) = self.mirror() {
+            for (i, b) in page.iter_mut().enumerate() {
+                if let Some(c) = (4 * n + i).checked_sub(from).and_then(|k| text.as_bytes().get(k)) {
+                    *b = *c;
+                }
+            }
+        }
+        page
+    }
+
+    /// The number, the counter or both, in hex, that it reads as from a byte
+    /// of its memory on, if it is told to.
+    fn mirror(&self) -> Option<(usize, String)> {
+        let [conf, _, page, _] = self.config(0);
+        let what = conf >> 6;
+        if self.size == 0 || what == 0 || page < 4 {
+            return None;
+        }
+        let access = self.config(1)[0];
+        // The counter, if it counts, and is not kept behind the password.
+        let counts = access & 0x10 != 0 && (access & 0x08 == 0 || self.authentic);
+        let uid: String = [&self.pages[0][..3], &self.pages[1]].concat().iter().map(|b| format!("{b:02X}")).collect();
+        let text = match (what, counts) {
+            (1, _) | (3, false) => uid,
+            (2, true) => format!("{:06X}", self.reads),
+            (3, true) => format!("{uid}x{:06X}", self.reads),
+            _ => return None,
+        };
+        let from = 4 * usize::from(page) + usize::from(conf >> 4 & 3);
+        // It has to fit in the user's memory.
+        (from + text.len() <= 4 * (self.pages.len() - 5)).then_some((from, text))
     }
 
     fn locked(&self, page: usize) -> bool {

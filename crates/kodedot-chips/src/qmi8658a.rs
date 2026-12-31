@@ -4,14 +4,20 @@
 //! pedometer and wake on motion are in revision A and gone from D: they work
 //! here, and using them is told.
 //!
-//! What it feels is [`Motion`](crate::Motion), in the board's own axes, and
-//! each [`Move`] made with the board. It is sampled at the rate that CTRL2 and
+//! What it feels is [`Motion`](crate::Motion) and each [`Move`] made with the
+//! board, on its own axes: it sits half a turn round, its x to the glass's left
+//! and its y to the bottom, as kode-sdk's board map has it. It is sampled at the rate that CTRL2 and
 //! CTRL3 choose, from the moment a sensor has turned on (3 ms the
 //! accelerometer, 150 ms the gyroscope, and three periods), filtered as CTRL5
 //! says and clipped to its scale. The samples go to the output registers, the
 //! FIFO and the engines: any, no and significant motion, tap, pedometer and
-//! wake on motion. INT1 reaches the expander's P5; INT2 is on no net of the
-//! board, and is seen on STATUSINT.
+//! wake on motion. INT1 reaches the expander's P5.
+//!
+//! The Kode Dot leaves pins of it unconnected, and they are here for a board
+//! that does not: INT2 ([`Qmi8658a::int2`]), also seen on STATUSINT; SA0, which
+//! chooses the address ([`Qmi8658a::sa0`]); and CS, which makes the bus an SPI
+//! ([`Qmi8658a::spi`]). Its I3C is not modelled. SDx, SCx and the two RESV do
+//! nothing, by the data sheet.
 //!
 //! Where the data sheet does not say, or says two things:
 //! - A soft reset is B0h; revision A's section 7.4 has 0Bh.
@@ -29,11 +35,24 @@
 //! - A FIFO reset takes 3 ms, measured by kode-sdk; the other commands, none.
 //! - A pin left at high impedance reads high on the expander.
 //!
-//! It has no noise. The page tells how the board is some 30 times a second:
-//! between two of them it moves evenly.
+//! Its noise is the data sheet's: a density by mode, over a bandwidth of 27.5 %
+//! of the rate; over 1 kHz the gyroscope's grows more than that, and it does
+//! not say how much. A real one's accelerometer had a third less of it
+//! (tools/motion_bench), and its gyroscope as much.
+//!
+//! Both feel the vibration motor ([`Lra`](crate::lra::Lra)) as much as a real
+//! Kode Dot's did on a table: how it is held changes that. The slower they
+//! sample the less they feel it, as through three averages over a period, one
+//! after another: that has the data sheet's bandwidth, and what was measured
+//! at 890, 445, 224 and 112 Hz.
+//!
+//! The page tells how the board is some 30 times a second: between two of them
+//! it moves evenly.
 
 use std::collections::VecDeque;
 
+use crate::lra::{Shake, F0_HZ};
+use crate::noise::Noise;
 use crate::{Chip, Ctx, Event, Motion, Move};
 
 const WHO_AM_I: u8 = 0x00;
@@ -75,6 +94,8 @@ const RESET: u8 = 0x60;
 
 const C1_AUTO_INC: u8 = 0x40;
 const C1_BIG_ENDIAN: u8 = 0x20;
+const C1_SPI_3_WIRE: u8 = 0x80;
+const C1_INT2_EN: u8 = 0x10;
 const C1_INT1_EN: u8 = 0x08;
 const C1_FIFO_INT1: u8 = 0x04;
 const C1_SENSOR_DISABLE: u8 = 0x01;
@@ -112,10 +133,21 @@ const ST_ACCEL: i16 = 1100;
 const ST_GYRO: i16 = 8000;
 const RST_FIFO_US: u64 = 3_000;
 const COD_US: u64 = 1_500_000;
+/// The bit of an SPI transaction's first byte that asks to read.
+const SPI_READ: u8 = 0x80;
 /// Samples of the two sensors this close are of one instant.
 const SAME_US: u64 = 2;
 /// The longest a change of [`Motion`] takes to arrive.
 const GLIDE_US: u64 = 40_000;
+
+/// The part of the rate that is its bandwidth, with no filter of CTRL5's.
+const BAND: f64 = 0.275;
+/// Noise densities, in mg and mdps by the root of a hertz.
+const ACCEL_NOISE: f64 = 0.150;
+const GYRO_NOISE: f64 = 13.0;
+/// What gets to each axis of the motor's shake, by each g on its maker's jig: g and dps.
+const SHAKEN: [f64; 3] = [0.20, 0.15, 0.54];
+const SPUN: [f64; 3] = [5.4, 10.5, 1.2];
 
 /// This part's firmware version and unique number; any would do.
 const FIRMWARE: [u8; 3] = [0x01, 0x03, 0x0A];
@@ -172,6 +204,8 @@ struct World {
     began: u64,
     lasts: u64,
     moves: Vec<(u64, Move)>,
+    /// The vibration motor, from each time on.
+    shakes: VecDeque<(u64, Shake)>,
 }
 
 impl World {
@@ -185,6 +219,17 @@ impl World {
         (accel, mix(self.from.gyro_mdps, self.to.gyro_mdps))
     }
 
+    /// What the motor adds at @t, in g. The times come one after another.
+    fn shake(&mut self, t: u64) -> f64 {
+        while self.shakes.get(1).is_some_and(|(from, _)| *from <= t) {
+            self.shakes.pop_front();
+        }
+        match self.shakes.front() {
+            Some((from, s)) if *from <= t => s.g((t - from) as f64 / 1e6),
+            _ => 0.0,
+        }
+    }
+
     fn change(&mut self, now: u64, to: Motion) {
         // As it was going, without what is being done with it: that is on its own clock.
         let moves = std::mem::take(&mut self.moves);
@@ -196,6 +241,17 @@ impl World {
         self.began = now;
         self.to = to;
     }
+}
+
+/// From the board's axes to this part's.
+fn mounted([x, y, z]: [f64; 3]) -> [f64; 3] {
+    [-x, -y, z]
+}
+
+/// What is left of the motor's shake in a sensor that samples at @hz.
+fn felt_at(hz: f64) -> f64 {
+    let x = std::f64::consts::PI * F0_HZ / hz.max(1.0);
+    (x.sin() / x).powi(3)
 }
 
 /// A one-pole filter an axis.
@@ -308,6 +364,8 @@ struct Wom {
 }
 
 pub struct Qmi8658a {
+    /// SA0 is wired to ground; left alone, as on the Kode Dot, it is high.
+    sa0_low: bool,
     reg: [u8; 0x80],
     world: World,
     /// Up to when it has been worked out.
@@ -320,6 +378,7 @@ pub struct Qmi8658a {
     accel: Option<Beat>,
     gyro: Option<Beat>,
     filters: [Filter; 2],
+    noise: Noise,
     /// The output registers.
     a: [i16; 3],
     g: [i16; 3],
@@ -363,6 +422,7 @@ impl Default for Qmi8658a {
         reg[REVISION as usize] = 0x7C;
         reg[CTRL1 as usize] = C1_BIG_ENDIAN;
         Qmi8658a {
+            sa0_low: false,
             reg,
             world: World::default(),
             at: 0,
@@ -373,6 +433,7 @@ impl Default for Qmi8658a {
             accel: None,
             gyro: None,
             filters: Default::default(),
+            noise: Noise::new(0x8658),
             a: [0; 3],
             g: [0; 3],
             temp: 0,
@@ -452,6 +513,18 @@ impl Qmi8658a {
         match (self.r(CTRL3) & 15) as usize {
             code @ 0..=8 => (7_174_400 >> code, true),
             _ => (28_025, false),
+        }
+    }
+
+    /// The accelerometer's noise density: more in its four low power rates.
+    fn accel_noise(&self) -> f64 {
+        match self.r(CTRL2) & 15 {
+            _ if self.has(CTRL7, C7_G) => ACCEL_NOISE,
+            12 => 0.125,
+            13 => 0.180,
+            14 => 0.285,
+            15 => 0.700,
+            _ => ACCEL_NOISE,
         }
     }
 
@@ -537,6 +610,10 @@ impl Qmi8658a {
             self.world.change(then, ctx.motion);
             self.disturb();
         }
+        if !ctx.shakes.is_empty() {
+            self.world.shakes.extend(ctx.shakes.drain(..));
+            self.disturb();
+        }
         loop {
             let due = [self.accel, self.gyro].into_iter().flatten().map(|b| b.next()).min();
             let Some(t) = due.filter(|t| *t <= now) else { break };
@@ -547,9 +624,10 @@ impl Qmi8658a {
                     *took = true;
                 }
             }
-            self.sample(t, took);
+            self.sample(t, took, ctx.perfect);
         }
         self.at = now;
+        self.world.shake(now);
         self.world.moves.retain(|(began, m)| now.saturating_sub(*began) < m.lasts_us());
         if self.done_at.is_some_and(|t| t <= now) {
             self.done_at = None;
@@ -566,15 +644,22 @@ impl Qmi8658a {
         }
     }
 
-    fn sample(&mut self, t: u64, [a, g]: [bool; 2]) {
+    fn sample(&mut self, t: u64, [a, g]: [bool; 2], perfect: bool) {
+        let noisy = if perfect { 0.0 } else { 1.0 };
         let (accel, gyro) = self.world.at(t);
+        let (accel, gyro, shake) = (mounted(accel), mounted(gyro), self.world.shake(t));
+        let hz = |b: Option<Beat>| b.map_or(0.0, |b| b.mhz as f64 / 1000.0);
         let clip = |v: f64, lsb: f64| (v * lsb / 1000.0).round().clamp(i16::MIN as f64, i16::MAX as f64) as i16;
         let sync = self.has(CTRL7, C7_SYNC);
         let mut felt = [0.0; 3];
         if a {
             let lsb = (16384u32 >> ((self.r(CTRL2) >> 4) & 3)) as f64;
             let most = 32768.0 * 1000.0 / lsb;
-            let v = [0, 1, 2].map(|i| (accel[i] + self.offset[0][i]).clamp(-most, most));
+            let hz = hz(self.accel);
+            let shake = shake * 1000.0 * felt_at(hz);
+            let (noise, n) = (noisy * self.accel_noise() * (hz * BAND).sqrt(), self.noise.three());
+            let v = [0, 1, 2].map(|i| accel[i] + shake * SHAKEN[i] + n[i] * noise + self.offset[0][i]);
+            let v = v.map(|v| v.clamp(-most, most));
             felt = self.filters[0].pass(self.r(CTRL5) & 7, v);
             if !self.locked {
                 self.a = felt.map(|v| clip(v, lsb));
@@ -583,7 +668,12 @@ impl Qmi8658a {
         if g {
             let lsb = (2048u32 >> ((self.r(CTRL3) >> 4) & 7)) as f64;
             let most = 32768.0 * 1000.0 / lsb;
-            let v = [0, 1, 2].map(|i| (gyro[i] + self.offset[1][i]).clamp(-most, most));
+            let hz = hz(self.gyro);
+            let shake = shake * 1000.0 * felt_at(hz);
+            let noise = noisy * GYRO_NOISE * (hz * BAND).sqrt();
+            let n = self.noise.three();
+            let v =
+                [0, 1, 2].map(|i| (gyro[i] + shake * SPUN[i] + n[i] * noise + self.offset[1][i]).clamp(-most, most));
             let v = self.filters[1].pass((self.r(CTRL5) >> 4) & 7, v);
             if !self.locked {
                 self.g = v.map(|v| clip(v, lsb));
@@ -903,6 +993,43 @@ impl Qmi8658a {
         self.has(CTRL1, C1_INT1_EN).then(|| self.line(false))
     }
 
+    /// What INT2's pad drives; None while it is at high impedance.
+    pub fn int2(&self) -> Option<bool> {
+        self.has(CTRL1, C1_INT2_EN).then(|| self.line(true))
+    }
+
+    // ---- The other pins ----
+
+    /// How SA0 is wired: high, or unconnected, it answers at 6Ah; low, at 6Bh.
+    pub fn sa0(&mut self, high: bool) {
+        self.sa0_low = !high;
+    }
+
+    /// One SPI transaction, CS low from the first byte of @sdi to its last:
+    /// the read bit and the register, then the data. What it drives with each
+    /// byte is given back, None at high impedance; on SDO, or on SDI's own wire
+    /// when [`three_wire`](Self::three_wire) is chosen.
+    pub fn spi(&mut self, ctx: &mut Ctx, sdi: &[u8]) -> Vec<Option<u8>> {
+        let mut sdo = vec![None; sdi.len()];
+        let Some((&first, data)) = sdi.split_first() else { return sdo };
+        let reg = first & !SPI_READ;
+        if first & SPI_READ == 0 {
+            self.write(ctx, reg, data);
+        } else {
+            let mut v = vec![0; data.len()];
+            self.read(ctx, reg, &mut v);
+            for (out, b) in sdo[1..].iter_mut().zip(v) {
+                *out = Some(b);
+            }
+        }
+        sdo
+    }
+
+    /// Whether SPI data goes both ways on one wire (CTRL1's SIM).
+    pub fn three_wire(&self) -> bool {
+        self.has(CTRL1, C1_SPI_3_WIRE)
+    }
+
     // ---- Registers ----
 
     fn word(&self, v: i16) -> [u8; 2] {
@@ -1061,6 +1188,7 @@ impl Qmi8658a {
     fn soft_reset(&mut self, ctx: &Ctx) {
         let new = Self::default();
         *self = Qmi8658a {
+            sa0_low: self.sa0_low,
             world: std::mem::take(&mut self.world),
             said: std::mem::take(&mut self.said),
             at: ctx.now_us,
@@ -1141,12 +1269,16 @@ impl Qmi8658a {
 
 impl Chip for Qmi8658a {
     fn addr(&self) -> u8 {
-        0x6A
+        if self.sa0_low {
+            0x6B
+        } else {
+            0x6A
+        }
     }
 
     fn reset(&mut self, ctx: &mut Ctx) {
         let motion = ctx.motion;
-        *self = Self::default();
+        *self = Self { sa0_low: self.sa0_low, ..Self::default() };
         self.at = ctx.now_us;
         self.world = World { from: motion, to: motion, ..World::default() };
     }

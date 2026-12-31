@@ -10,12 +10,12 @@
 //!
 //!  - the Mac's microphone, when the page has it on ([`Codec::heard`]);
 //!  - the board's own speaker through the case, [`COUPLE`] of what it played
-//!    [`ECHO_NS`] before (a guess - nobody has measured a board's);
+//!    [`ECHO_NS`] before, as measured on a real one;
 //!  - the microphone's own noise, by its data sheet.
 //!
-//! The parts, from kode-sdk (kdrv_es8311.h) and their data sheets: amplifier
-//! NS4150B, which the C5 turns on ([`Codec::set_amp`]), microphone ZTS6211E (-38 dBV at 94 dB SPL, 65 dB of signal to
-//! noise).
+//! The parts are the models of [`kodedot_chips`], wired here as on the board:
+//! the amplifier, [`Ns4150b`], fed by VSYS and turned on by the C5
+//! ([`Codec::set_amp`]), and the microphone, [`zts6211e`], analog.
 //!
 //! The receiver is fed [`LEAD_NS`] ahead of emulated time, at every message
 //! from esp-emu (its heartbeat comes every emulated millisecond). The lead is
@@ -25,41 +25,80 @@
 //! that lets its samples be in (esp-emu hands them over a DMA buffer, 5 ms,
 //! at a time) when the microphone's are made, LEAD_NS ahead. So are the P4's own
 //! samples where the codec sends them back (ADCDAT_SEL).
+//!
+//! How the P4 puts the samples on the wires is not in those messages:
+//! [`Codec::wired`] has it, read from the P4's registers each time that
+//! [`Codec::asks`] for it. Until then, and where nobody can read them (a
+//! browser's tab), the two ends are taken to agree.
 
 use std::collections::VecDeque;
 
 use cosim::I2sFormat;
-use kodedot_chips::Es8311;
+use kodedot_chips::{zts6211e, Es8311, Input, Ns4150b, Words};
+
+use crate::filter::{Curve, Shape};
+use crate::wires::{word, Reads, Wires};
 
 /// How far ahead of emulated time the receiver is fed.
 pub const LEAD_NS: u64 = 5_000_000;
-/// How late the microphone hears the speaker: the lead and a DMA buffer.
+/// How late the microphone hears the speaker: the lead and a DMA buffer of 5
+/// ms. With a longer one it is later ([`Codec::echo_ns`]).
 pub const ECHO_NS: u64 = LEAD_NS + 6_000_000;
 /// The output filter's corner, between the codec and the amplifier: "near 390
 /// Hz" (ktone.h). A first-order one, as a capacitor in series makes.
 const OUT_HZ: f64 = 390.0;
-/// The speaker's resonance, 1.3 kHz: under it the sound falls 12 dB an octave,
-/// so a 440 Hz note is faint and a bass is not there. At it, 5 dB more than
-/// above. What it makes of the highs (within 6 dB) and what the case does to it
-/// are not modelled.
-const SPEAKER_HZ: f64 = 1300.0;
-const SPEAKER_Q: f64 = 1.7;
-/// The page's full scale is the loudest the speaker goes, at its resonance.
-const PAGE: f64 = 0.5623;
-/// What the speaker takes of a sine at full scale: 352 mW, measured on Kode's
-/// bench (ktone.h). The resistors before the amplifier set its gain so that the
-/// codec's full scale stays within the speaker's 0.5 W: no app gets a louder tone.
-const FULL_MW: f64 = 352.0;
-/// The amplifier's start, with nothing out of it: 30 ms by its data sheet.
-const AMP_NS: u64 = 30_000_000;
+/// The codec's full scale between OUTP and OUTN: 1.9 Vrms, measured by Kode.
+const OUT_V: f64 = 2.687;
+/// The resistors before the amplifier, which set its gain, and the speaker.
+const AMP_IN_OHM: f64 = 270_000.0;
+const SPEAKER_OHM: f64 = 8.0;
+/// The speaker at the codec's full scale: 2.85 V of a sine, measured by Kode.
+const FULL_V: f64 = OUT_V * 286.0 / 270.0;
+/// VSYS until the board says another.
+const SUPPLY_V: f64 = 3.7;
+/// The speaker by its data sheet, within 1 dB from 200 Hz to 20 kHz: at 1.3 kHz
+/// it resonates, and under it the sound falls 12 dB an octave, so a 440 Hz note
+/// is faint and a bass is not there. The last is the Kode Dot's case, measured
+/// on a real one with a Mac's microphone 10 cm from it: up to 11 kHz it leaves
+/// the speaker as it is, within some 4 dB, and past 12 it takes 15 off.
+const SPEAKER: [Shape; 5] = [
+    Shape::HighPass { hz: 1308.0, q: 2.494 },
+    Shape::Peak { hz: 150.0, q: 0.481, db: -4.18 },
+    Shape::Above { hz: 6088.0, q: 0.8, db: 9.94 },
+    Shape::Peak { hz: 9700.0, q: 8.0, db: -6.76 },
+    Shape::Above { hz: 13_407.0, q: 1.0, db: -25.0 },
+];
+/// What that gives at 3 kHz, a part of 1: 0 dB in the data sheet's drawing.
+const SPEAKER_BY: f64 = 0.7345;
+/// The page's full scale is the loudest the speaker goes, near 1.4 kHz.
+const PAGE: f64 = 0.5477;
+/// What the speaker takes of a sine at full scale, where the output filter lets
+/// it all through. No app gets a louder one: it stays about the 0.5 W that the
+/// speaker is tested with.
+const FULL_MW: f64 = 1000.0 * FULL_V * FULL_V / 2.0 / SPEAKER_OHM;
 /// The Mac's microphone at full scale is a sound of 102 dB SPL, a guess: with
 /// the 30 dB of gain that Espressif's driver sets, it is the ADC's full scale.
-const MIC: f64 = 0.031_622_776_6;
-/// What of the speaker's full scale the microphone hears, in the same measure.
-const COUPLE: f64 = MIC * 0.1;
-/// The microphone's noise, 65 dB under the -38 dBV of 94 dB SPL, and the ADC's,
-/// 100 dB under full scale: both as a part of the peak of a full-scale sine.
-const MIC_NOISE: f64 = 5.0e-6;
+/// In sounds of 94 dB SPL, as [`zts6211e`] takes them.
+const MIC: f64 = 2.511_9;
+/// What of the speaker's full scale the board's microphone hears, in the same
+/// measure, and how the way there changes it. Measured on a real Kode Dot on a
+/// table: some 109 dB SPL from 1 to 4 kHz, and a hole at 5.7. The real one has
+/// narrower holes too, that go with what is about it.
+const COUPLE: f64 = 5.13;
+const WAY: [Shape; 3] = [
+    Shape::Peak { hz: 3793.0, q: 3.04, db: 12.55 },
+    Shape::Peak { hz: 5653.0, q: 9.42, db: -45.0 },
+    Shape::Above { hz: 10_670.0, q: 0.7, db: -15.0 },
+];
+/// The microphone by its data sheet: flat, and 3 dB more at 10 kHz as it nears
+/// its own resonance.
+const EAR: [Shape; 1] = [Shape::Peak { hz: 19_385.0, q: 1.376, db: 30.0 }];
+/// The peak of the ADC's full scale, a sine of 1 Vrms.
+const ADC_V: f64 = std::f64::consts::SQRT_2;
+/// Under this the capacitors before the codec's input let little through. A
+/// round figure: under what the speaker and most sounds have.
+const MIC_HZ: f64 = 20.0;
+/// The ADC's noise, 100 dB under full scale, as a part of that peak.
 const ADC_NOISE: f64 = 7.1e-6;
 /// Samples of the speaker per PCM_OUT frame, and the fewest of a loopback's.
 const CHUNK: usize = 1024;
@@ -67,6 +106,10 @@ const LEAST: usize = 240;
 /// Further behind than this and the receiver is fed from now, not from where
 /// it was: a jump of the clock is not a backlog to make up.
 const BEHIND_NS: u64 = 200_000_000;
+/// A silence between two pieces of sound that the P4 sends is its I2S stopped.
+const STOPPED_NS: u64 = 200_000;
+/// Slots in a frame, at most.
+const SLOTS: usize = 16;
 /// How long each of the [`Levels`] is taken over.
 const LEVELS_NS: u64 = 100_000_000;
 
@@ -95,12 +138,27 @@ pub struct Levels {
 struct Past {
     at: u64,
     heard: f32,
+    /// What the codec took of the P4, left and right.
     sent: [f32; 2],
 }
+
+/// What the codec has its serial port set for: its words, and the bits of a
+/// frame if it is the one that gives the clocks.
+type Port = ([Words; 2], Option<u32>);
 
 const NEVER: Past = Past { at: u64::MAX, heard: 0.0, sent: [0.0; 2] };
 
 pub struct Codec {
+    /// The P4's side of the wires, and how each end reads the other with the
+    /// codec's side as it was.
+    wires: Option<Wires>,
+    reads: Option<(Port, Reads)>,
+    asks: bool,
+    /// When the last of what the P4 sent was over.
+    sent_ns: u64,
+    /// [`ECHO_NS`], or what the P4's DMA buffers need.
+    echo_ns: u64,
+    said: [bool; 2],
     tx: Option<I2sFormat>,
     /// The receive format and the emulated time it was fed from.
     rx: Option<(I2sFormat, u64)>,
@@ -112,10 +170,15 @@ pub struct Codec {
     mic: VecDeque<i16>,
     /// The output filter's last sample in and out.
     filter: [f64; 2],
-    /// When the amplifier gives sound from; None, it is off.
-    amp: Option<u64>,
-    /// The speaker's last two in and out.
-    cone: [f64; 4],
+    amp: Ns4150b,
+    /// VSYS, which feeds it.
+    supply_v: f64,
+    /// What the capacitors after the microphone hold.
+    held: f64,
+    speaks: Curve<5>,
+    /// The way from the speaker to the microphone, and the microphone itself.
+    way: Curve<3>,
+    hears: Curve<1>,
     /// The ADC played by the DAC, on its way to the page.
     looped: Vec<i16>,
     noise: u32,
@@ -135,14 +198,24 @@ impl Default for Codec {
 impl Codec {
     pub fn new() -> Codec {
         Codec {
+            wires: None,
+            reads: None,
+            asks: false,
+            sent_ns: 0,
+            echo_ns: ECHO_NS,
+            said: [false; 2],
             tx: None,
             rx: None,
             fed: 0,
             past: vec![],
             mic: VecDeque::new(),
             filter: [0.0; 2],
-            amp: Some(0),
-            cone: [0.0; 4],
+            amp: Ns4150b::new(AMP_IN_OHM, SPEAKER_OHM),
+            supply_v: SUPPLY_V,
+            held: 0.0,
+            speaks: Curve::new(SPEAKER),
+            way: Curve::new(WAY),
+            hears: Curve::new(EAR),
             looped: vec![],
             noise: 0x2545_F491,
             levels_ns: 0,
@@ -155,9 +228,12 @@ impl Codec {
     /// A format the chip programmed. The receiver's rate, when it is the
     /// receive format and new: what the Mac's microphone should send at.
     pub fn format(&mut self, es: &mut Es8311, f: I2sFormat, now_ns: u64) -> Option<u32> {
+        self.wired(es, None);
         es.frames(f.rate_hz, f.bits * f.channels);
+        self.asks = true;
         if !f.receive {
             if self.tx != Some(f) {
+                self.echo_ns = ECHO_NS;
                 self.past = vec![NEVER; (f.rate_hz / 2).max(1) as usize];
             }
             self.tx = Some(f);
@@ -172,27 +248,72 @@ impl Codec {
         Some(f.rate_hz)
     }
 
+    /// The P4's side of the wires may be another: whether to look at it again,
+    /// asked once each time.
+    pub fn asks(&mut self) -> bool {
+        std::mem::take(&mut self.asks)
+    }
+
+    /// The codec's serial port or its clocks were set, and so may the P4's.
+    pub fn set_up(&mut self) {
+        self.asks = self.tx.is_some() || self.rx.is_some();
+    }
+
+    /// What the P4 has on the wires. None: nobody knows.
+    pub fn wired(&mut self, es: &mut Es8311, wires: Option<Wires>) {
+        es.mclk(wires.and_then(|w| w.mclk));
+        if let (Some(w), Some(f)) = (wires, self.tx.or(self.rx.map(|(f, _)| f))) {
+            es.frames(f.rate_hz, if w.leads { w.frame() } else { f.bits * f.channels });
+        }
+        (self.wires, self.reads) = (wires, None);
+    }
+
+    /// How each end reads the other, as they are set now; and whether there
+    /// are clocks at all.
+    fn agree(&mut self, es: &Es8311) -> bool {
+        let Some(wires) = &self.wires else { return true };
+        // Its SCLKs in a frame are the same whatever its MCLK.
+        let master = es.clocks(12_288_000).map(|(sclk, lrck)| (sclk / lrck).round() as u32);
+        let port = (es.words(), master);
+        if self.reads.as_ref().is_none_or(|(p, _)| *p != port) {
+            self.reads = Some((port, wires.reads(port.0, master)));
+        }
+        wires.leads || master.is_some()
+    }
+
+    /// What of the wires is not emulated, once each.
+    pub fn odd(&mut self, es: &Es8311) -> Option<&'static str> {
+        let wires = self.wires?;
+        let all = [
+            (wires.pdm(), "the P4 has its I2S in PDM, which the codec does not read: how that sounds is not emulated"),
+            (
+                wires.leads && es.clocks(12_288_000).is_some(),
+                "it is the master of the I2S (register 0, bit 6), and so is the P4: how two at once sound is not emulated",
+            ),
+        ];
+        let i = all.iter().zip(self.said).position(|((is, _), said)| *is && !said)?;
+        self.said[i] = true;
+        Some(all[i].1)
+    }
+
     /// The amplifier's enable. On from the start, for a board with no C5.
     pub fn set_amp(&mut self, on: bool, now_ns: u64) {
-        if on != self.amp.is_some() {
-            self.amp = on.then_some(now_ns + AMP_NS);
-        }
+        self.amp.ctrl(on, now_ns);
+    }
+
+    /// What VSYS gives now.
+    pub fn set_supply(&mut self, volts: f64) {
+        self.supply_v = volts;
     }
 
     /// The codec's output, through the board's filter to the speaker: its sound.
-    fn speak(&mut self, v: f64, rate: u32, amp: bool) -> f64 {
+    fn speak(&mut self, v: f64, rate: u32, now_ns: u64) -> f64 {
         let w = (std::f64::consts::PI * OUT_HZ / rate as f64).tan();
         let out = (v - self.filter[0] + (1.0 - w) * self.filter[1]) / (1.0 + w);
         self.filter = [v, out];
-        let out = if amp { out } else { 0.0 };
+        let out = self.amp.out(out * OUT_V, self.supply_v, now_ns) / FULL_V;
         self.speaker += out * out / rate as f64;
-        // The resonance: a second-order high-pass.
-        let w = std::f64::consts::TAU * (SPEAKER_HZ / rate as f64).min(0.45);
-        let (c, a) = (w.cos(), w.sin() / (2.0 * SPEAKER_Q));
-        let [x1, x2, y1, y2] = self.cone;
-        let y = ((1.0 + c) / 2.0 * (out - 2.0 * x1 + x2) + 2.0 * c * y1 - (1.0 - a) * y2) / (1.0 + a);
-        self.cone = [out, x1, y, y1];
-        y
+        self.speaks.pass(out * SPEAKER_BY, rate)
     }
 
     /// What the chip played, its last sample clocked out at `now_ns`: PCM_OUT
@@ -204,28 +325,42 @@ impl Codec {
         if width == 0 || slots == 0 || f.rate_hz == 0 {
             return vec![];
         }
+        let long_ns = (pcm.len() / (width * slots)) as u64 * 1_000_000_000 / f.rate_hz as u64;
+        self.asks |= now_ns.saturating_sub(long_ns) > self.sent_ns + STOPPED_NS;
+        self.sent_ns = now_ns;
+        // No later than what is kept of what went out.
+        self.echo_ns = self.echo_ns.max(long_ns + ECHO_NS - 5_000_000).min(400_000_000);
+        let clocked = self.agree(es);
         let end = index(now_ns, f.rate_hz);
         let first = end.saturating_sub((pcm.len() / (width * slots)) as u64);
         let n = self.past.len() as u64;
         // With no receiver the DAC still plays the ADC, if it is told to.
         let (looped, alone) = (es.loops(), self.rx.is_none());
-        let amp = self.amp.is_some_and(|from| now_ns >= from);
         let mut out = Vec::with_capacity(pcm.len() / (width * slots));
         for (i, frame) in pcm.chunks_exact(width * slots).enumerate() {
             let slot = |k: usize| sample(&frame[k * width..(k + 1) * width]);
-            // LRCK is low for the first half of the slots, however many.
-            let sent = [slot(0), slot(slots / 2)];
+            let sent = match &self.reads {
+                Some((_, reads)) => {
+                    let mut all = [0.0; SLOTS];
+                    all.iter_mut().take(slots).enumerate().for_each(|(k, v)| *v = slot(k));
+                    reads.codec.each_ref().map(|bits| word(bits, &all, f.bits))
+                }
+                // LRCK is low for the first half of the slots, however many.
+                None => [slot(0), slot(slots / 2)],
+            };
             let v = match (looped, alone) {
+                _ if !clocked => 0.0,
+                (false, _) if self.reads.is_some() => es.takes(sent[0], sent[1]),
                 (false, _) => es.dac(sent[0], sent[1]),
                 (true, true) => {
-                    let heard = self.hears(es, 0.0);
+                    let heard = self.hears(es, 0.0, f.rate_hz);
                     es.convert(heard)
                 }
                 (true, false) => 0.0,
             };
             let mut heard = 0.0;
             if !looped || alone {
-                heard = self.speak(v, f.rate_hz, amp);
+                heard = self.speak(v, f.rate_hz, now_ns);
                 out.push(pcm16(heard));
             }
             let at = first + i as u64;
@@ -246,10 +381,13 @@ impl Codec {
         }
     }
 
-    /// One sample of the ADC, with @sound at the microphone.
-    fn hears(&mut self, es: &mut Es8311, sound: f64) -> f64 {
-        let (own, adc) = (self.noise() * MIC_NOISE, self.noise() * ADC_NOISE);
-        es.adc(sound + own, adc)
+    /// One sample of the ADC, with @sound at the microphone, at @rate.
+    fn hears(&mut self, es: &mut Es8311, sound: f64, rate: u32) -> f64 {
+        let sound = self.hears.pass(sound, rate);
+        let v = zts6211e(sound, self.noise());
+        self.held += (v - self.held) * std::f64::consts::TAU * MIC_HZ / rate as f64;
+        let adc = self.noise() * ADC_NOISE;
+        es.adc(Input::Analog((v - self.held) / ADC_V), adc)
     }
 
     /// The receiver's samples up to [`LEAD_NS`] past `now_ns`, in its
@@ -268,16 +406,16 @@ impl Codec {
             return None;
         }
         // The index of what went out for the receiver's first new sample,
-        // ECHO_NS earlier; only when both run at one rate.
+        // echo_ns earlier; only when both run at one rate.
         let from = self
             .tx
             .filter(|t| t.rate_hz == f.rate_hz && !self.past.is_empty())
-            .map(|_| (at(since) + self.fed) as i64 - at(ECHO_NS) as i64);
+            .map(|_| (at(since) + self.fed) as i64 - at(self.echo_ns) as i64);
         let n = (due - self.fed) as usize;
         self.fed = due;
         let width = (f.bits / 8) as usize;
-        let looped = es.loops();
-        let amp = self.amp.is_some_and(|from| now_ns >= from);
+        let clocked = self.agree(es);
+        let looped = es.loops() && clocked;
         let mut out = Vec::with_capacity(n * width * f.channels as usize);
         for k in 0..n {
             let past = from
@@ -286,14 +424,23 @@ impl Codec {
                 .filter(|(i, p)| p.at == *i)
                 .map_or(NEVER, |(_, p)| p);
             let mac = self.mic.pop_front().unwrap_or(0) as f64 / 32768.0;
-            let v = self.hears(es, mac * MIC + past.heard as f64 * COUPLE);
+            let own = self.way.pass(past.heard as f64 * COUPLE, f.rate_hz);
+            let v = if clocked { self.hears(es, mac * MIC + own, f.rate_hz) } else { 0.0 };
             self.listened += v * v / f.rate_hz as f64;
             if looped {
                 let played = es.convert(v);
-                let heard = self.speak(played, f.rate_hz, amp);
+                let heard = self.speak(played, f.rate_hz, now_ns);
                 self.looped.push(pcm16(heard));
             }
-            let two = es.slots(v, past.sent[0] as f64, past.sent[1] as f64);
+            let sent = past.sent.map(|v| v as f64);
+            if let Some(((words, _), reads)) = &self.reads {
+                let two = es.gives(v, sent[0], sent[1]);
+                for c in 0..f.channels as usize {
+                    put(&mut out, reads.p4.get(c).map_or(0.0, |bits| word(bits, &two, words[1].bits)), width);
+                }
+                continue;
+            }
+            let two = es.slots(v, sent[0], sent[1]);
             for c in 0..f.channels {
                 // The first slot of each half; the others are empty.
                 let half = (f.channels / 2).max(1);
@@ -323,7 +470,7 @@ impl Codec {
         let db = |mean: f64| (mean > 1e-10).then(|| 10.0 * mean.log10());
         let (speaker, mic) = (mean(self.speaker), mean(self.listened));
         let now = Levels {
-            amp_off: self.amp.is_none(),
+            amp_off: !self.amp.is_on(),
             speaker_db: db(speaker),
             speaker_mw: if db(speaker).is_some() { speaker * FULL_MW } else { 0.0 },
             listens: self.rx.is_some() && es.listens(),
@@ -337,14 +484,16 @@ impl Codec {
     }
 
     /// The chip reset at `now_ns`: a new timeline, and nothing queued.
-    pub fn reset(&mut self, now_ns: u64) {
+    pub fn reset(&mut self, es: &mut Es8311, now_ns: u64) {
+        self.wired(es, None);
+        self.sent_ns = now_ns;
         if let Some((_, since)) = &mut self.rx {
             *since = now_ns;
         }
         self.fed = 0;
         self.mic.clear();
         self.past.fill(NEVER);
-        self.amp = self.amp.map(|_| 0);
+        self.amp.restart();
         (self.levels_ns, self.speaker, self.listened) = (now_ns, 0.0, 0.0);
     }
 
@@ -434,7 +583,7 @@ mod tests {
         }
         es.frames(48000, 32);
         for _ in 0..48000 {
-            es.adc(0.0, 0.0);
+            es.adc(Input::Analog(0.0), 0.0);
         }
         (Codec::new(), es)
     }
@@ -478,11 +627,11 @@ mod tests {
         assert_eq!(samples(&out[0][5..]).len(), 2);
         let full = PAGE * 16384.0 / 2f64.sqrt();
         let db = |hz: f64| 20.0 * (rms_of(hz, &[]) / full).log10();
-        assert!(db(8000.0).abs() < 0.5, "a high tone, whole");
-        assert!((3.5..5.0).contains(&db(1300.0)), "at the resonance, more: {}", db(1300.0));
-        // The filter's 2.6 dB and the speaker's 18.
-        assert!((-21.5..-19.5).contains(&db(440.0)), "an A is faint: {}", db(440.0));
+        // The filter, the speaker by its data sheet and the case.
         assert!(db(100.0) < -50.0, "a bass is not there");
+        for (hz, is) in [(440.0, -24.9), (1300.0, 4.6), (3000.0, -0.7), (8000.0, 5.0), (14_000.0, -6.8)] {
+            assert!((db(hz) - is).abs() < 0.5, "{hz} Hz: {}", db(hz));
+        }
     }
 
     #[test]
@@ -557,7 +706,7 @@ mod tests {
     fn the_microphone_hears_the_speaker_echo_ns_after_it_played() {
         // The speaker plays a loud tone from 100 ms to 105 ms; the receiver,
         // fed from 0, hears it from 111 ms to 116 ms.
-        let (mut c, mut es) = up(&[]);
+        let (mut c, mut es) = up(&[(0x14, 0x14), (0x16, 0x00)]);
         c.format(&mut es, TX, 0);
         c.format(&mut es, RX, 0);
         let mut heard = vec![];
@@ -569,11 +718,32 @@ mod tests {
                 heard.extend(left(&p));
             }
         }
-        let loud: Vec<usize> = (0..heard.len()).filter(|&i| heard[i].abs() > 1200).collect();
+        let most = *heard.iter().max().unwrap();
+        let loud: Vec<usize> = (0..heard.len()).filter(|&i| heard[i].abs() > most / 3).collect();
         let (first, last) = (loud[0], loud[loud.len() - 1]);
-        assert!((111 * MS..111 * MS + 12).contains(&first), "{first}");
-        assert!((116 * MS - 12..116 * MS).contains(&last), "{last}");
-        assert!((2_300..3_000).contains(heard.iter().max().unwrap()), "-20 dB");
+        assert!((111 * MS..111 * MS + 24).contains(&first), "{first}");
+        assert!((116 * MS - 12..117 * MS + 24).contains(&last), "{last}");
+        // On the real one, set the same, 660.
+        assert!((560..780).contains(&most), "{most}");
+    }
+
+    #[test]
+    fn the_microphone_hears_the_speaker_whole_with_long_dma_buffers() {
+        let (mut c, mut es) = up(&[]);
+        let slow = |f: I2sFormat| I2sFormat { rate_hz: 16_000, ..f };
+        c.format(&mut es, slow(TX), 0);
+        c.format(&mut es, slow(RX), 0);
+        // 240 frames, 15 ms, as each is over.
+        let sound = stereo(&tone(6000.0, 3000.0, 240));
+        let mut heard = vec![];
+        for ms in 0..=300u64 {
+            if ms > 0 && ms.is_multiple_of(15) {
+                c.played(&mut es, &sound, ms * 1_000_000);
+            }
+            heard.extend(c.supply(&mut es, ms * 1_000_000).map_or(vec![], |p| left(&p)));
+        }
+        let loud = heard[100 * 16..].iter().max().unwrap() / 2;
+        assert!(heard[100 * 16..].chunks(16).all(|ms| ms.iter().any(|v| *v > loud)), "a hole");
     }
 
     #[test]
@@ -599,8 +769,8 @@ mod tests {
         let out = c.take_looped();
         let s = samples(&out[0][5..]);
         assert_eq!(s.len(), 10 * MS);
-        // 3 dB over the highs: 2 kHz is near the speaker's resonance.
-        assert!((rms(&s) / (7071.0 * PAGE * 1.44) - 1.0).abs() < 0.1, "{}", rms(&s));
+        // 2 kHz is near the speaker's resonance.
+        assert!((rms(&s) / (7071.0 * PAGE * 1.14) - 1.0).abs() < 0.1, "{}", rms(&s));
     }
 
     #[test]
@@ -612,12 +782,28 @@ mod tests {
         };
         assert_eq!(second(&mut c, &mut es, 100), 1, "on, if nobody turns it off");
         c.set_amp(false, 100_000_000);
-        second(&mut c, &mut es, 105); // the speaker comes to rest
-        assert_eq!(second(&mut c, &mut es, 200), 0);
+        for at in [105, 110, 115] {
+            second(&mut c, &mut es, at); // the speaker comes to rest
+        }
+        assert_eq!(second(&mut c, &mut es, 195), 0);
         assert!(c.levels(&es, 200_000_000).unwrap().amp_off);
         c.set_amp(true, 200_000_000);
-        assert_eq!(second(&mut c, &mut es, 225), 0, "it takes 30 ms to start");
-        assert_eq!(second(&mut c, &mut es, 235), 1);
+        assert_eq!(second(&mut c, &mut es, 371), 0, "it takes 172 ms to wake up");
+        assert_eq!(second(&mut c, &mut es, 378), 1);
+    }
+
+    #[test]
+    fn a_square_is_cut_at_what_feeds_the_amplifier() {
+        // The filter makes its steps twice as tall: 4.8 V, and VSYS has less.
+        let mw = |supply: f64| {
+            let (mut c, mut es) = up(&[]);
+            c.format(&mut es, TX, 0);
+            c.set_supply(supply);
+            let square = |i: usize| (if (i / 40).is_multiple_of(2) { 32767 } else { -32767 }, 0);
+            c.played(&mut es, &stereo(&(0..100 * MS).map(square).collect::<Vec<_>>()), 100_000_000);
+            c.levels(&es, 100_000_000).unwrap().speaker_mw
+        };
+        assert!(mw(3.5) < mw(5.5) * 0.99, "{} {}", mw(3.5), mw(5.5));
     }
 
     #[test]
@@ -627,7 +813,7 @@ mod tests {
         assert_eq!(c.levels(&es, 50_000_000), None, "too soon");
         c.played(&mut es, &stereo(&tone(4000.0, 32767.0, 100 * MS)), 100_000_000);
         let now = c.levels(&es, 100_000_000).unwrap();
-        assert!((now.speaker_mw - 352.0).abs() < 8.0, "{now:?}");
+        assert!((now.speaker_mw - 501.0).abs() < 8.0, "{now:?}");
         assert!(now.speaker_db.unwrap().abs() < 0.2 && !now.listens, "{now:?}");
         assert_eq!(c.levels(&es, 200_000_000), Some(Levels::default()));
         assert_eq!(c.levels(&es, 300_000_000), None, "still silent");
@@ -648,7 +834,7 @@ mod tests {
         c.format(&mut es, RX, 5_000_000_000);
         c.heard(&[10_000; 100]);
         c.played(&mut es, &stereo(&tone(4000.0, 25_600.0, 1000)), 5_020_000_000);
-        c.reset(0);
+        c.reset(&mut es, 0);
         let l = left(&c.supply(&mut es, 0).unwrap());
         assert_eq!(l.len(), 5 * MS);
         assert!(l.iter().all(|v| v.abs() <= 40));

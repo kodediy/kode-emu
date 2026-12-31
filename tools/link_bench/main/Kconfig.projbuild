@@ -1,0 +1,15 @@
+menu "Link bench"
+    config BENCH_SECONDS
+        int "Seconds of each picture when it measures alone"
+        default 3
+    config BENCH_PICTURES
+        int "How many of the pictures it measures with"
+        range 1 5
+        default 5
+    config BENCH_SHOWN
+        int "Seconds a picture for a person stays, at most"
+        default 60
+    config BENCH_ROUNDS
+        int "Times the pictures for a person go round"
+        default 2
+endmenu

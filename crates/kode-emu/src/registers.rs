@@ -25,19 +25,121 @@ impl Registers {
         Ok(r)
     }
 
-    /// The 32-bit registers at @addresses, all at one instant.
+    /// What stops it, from another thread.
+    pub fn stopper(&self) -> io::Result<Stopper> {
+        Ok(Stopper(self.stream.try_clone()?))
+    }
+
+    /// Wait until it stops, and why. A chip that runs says nothing for as long as it likes.
+    pub fn stopped(&mut self) -> io::Result<String> {
+        self.stream.set_read_timeout(None)?;
+        let why = loop {
+            match self.answer() {
+                Ok(said) if !said.starts_with('T') => {}
+                why => break why,
+            }
+        };
+        self.stream.set_read_timeout(Some(PATIENCE))?;
+        why
+    }
+
+    // What follows is for a chip that is stopped.
+
+    pub fn go(&mut self) -> io::Result<()> {
+        self.say("c")
+    }
+
+    /// It goes on as if nobody had been here.
+    pub fn detach(&mut self) -> io::Result<()> {
+        self.done("D")
+    }
+
+    fn ask(&mut self, packet: &str) -> io::Result<String> {
+        self.say(packet)?;
+        // It may have been told to stop again as it stopped, and says so again.
+        loop {
+            let said = self.answer()?;
+            if !said.starts_with("T02") {
+                return Ok(said);
+            }
+        }
+    }
+
+    fn done(&mut self, packet: &str) -> io::Result<()> {
+        match self.ask(packet)?.as_str() {
+            "OK" => Ok(()),
+            no => Err(io::Error::other(format!("{packet} is answered {no:?}"))),
+        }
+    }
+
+    fn hex(&mut self, packet: &str, len: usize) -> io::Result<Vec<u8>> {
+        let said = self.ask(packet)?;
+        let byte = |i: usize| said.get(2 * i..2 * i + 2).and_then(|h| u8::from_str_radix(h, 16).ok());
+        let bytes: Option<Vec<u8>> = (0..len).map(byte).collect();
+        bytes.ok_or_else(|| io::Error::other(format!("{packet} is answered {said:?}")))
+    }
+
+    pub fn memory(&mut self, at: u32, len: usize) -> io::Result<Vec<u8>> {
+        let mut all = Vec::with_capacity(len);
+        while all.len() < len {
+            let n = (len - all.len()).min(0x1000);
+            all.extend(self.hex(&format!("m{:x},{n:x}", at as usize + all.len()), n)?);
+        }
+        Ok(all)
+    }
+
+    pub fn word(&mut self, at: u32) -> io::Result<u32> {
+        Ok(self.words(at, 1)?[0])
+    }
+
+    /// @n registers in a row.
+    pub fn words(&mut self, at: u32, n: usize) -> io::Result<Vec<u32>> {
+        let bytes = self.memory(at, 4 * n)?;
+        Ok(bytes.chunks_exact(4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect())
+    }
+
+    pub fn write(&mut self, at: u32, value: u32) -> io::Result<()> {
+        self.done(&format!("M{at:x},4:{:08x}", value.swap_bytes()))
+    }
+
+    /// One of the processor's, 32 for its pc.
+    pub fn register(&mut self, n: u8) -> io::Result<u32> {
+        let b = self.hex(&format!("p{n:x}"), 4)?;
+        Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    }
+
+    pub fn set_register(&mut self, n: u8, v: u32) -> io::Result<()> {
+        self.done(&format!("P{n:x}={:08x}", v.swap_bytes()))
+    }
+
+    /// Stop it, or not any more, before an instruction of @len bytes.
+    pub fn breaks(&mut self, at: u32, len: u8, on: bool) -> io::Result<()> {
+        self.done(&format!("{}0,{at:x},{len}", if on { 'Z' } else { 'z' }))
+    }
+
+    /// One instruction.
+    pub fn step(&mut self) -> io::Result<()> {
+        self.ask("s").map(drop)
+    }
+
+    /// The 32-bit registers at @addresses, all at one instant, of a chip that runs.
     pub fn read<const N: usize>(&mut self, addresses: [u32; N]) -> io::Result<[u32; N]> {
         self.stream.write_all(b"\x03")?;
-        self.answer()?;
-        let mut values = [0; N];
-        for (value, at) in values.iter_mut().zip(addresses) {
-            self.say(&format!("m{at:x},4"))?;
-            let hex = self.answer()?;
-            let word = u32::from_str_radix(&hex, 16).ok().filter(|_| hex.len() == 8);
-            *value = word.ok_or_else(|| io::Error::other(format!("0x{at:x} reads {hex:?}")))?.swap_bytes();
+        loop {
+            let said = self.answer()?;
+            if said.starts_with("T02") {
+                break;
+            } else if said.starts_with('T') {
+                // It stands still for the debugger, and tells why once there is none.
+                self.detach()?;
+                return Err(io::Error::other("the firmware crashed"));
+            }
         }
-        self.say("c")?;
-        Ok(values)
+        let mut values = [0; N];
+        let read = values.iter_mut().zip(addresses).try_for_each(|(v, at)| self.word(at).map(|w| *v = w));
+        // Whatever it answered, it goes on.
+        self.go()?;
+        read.map(|()| values)
     }
 
     fn say(&mut self, packet: &str) -> io::Result<()> {
@@ -64,6 +166,14 @@ impl Registers {
                 n => self.heard.extend_from_slice(&some[..n]),
             }
         }
+    }
+}
+
+pub struct Stopper(TcpStream);
+
+impl Stopper {
+    pub fn stop(&self) -> io::Result<()> {
+        (&self.0).write_all(b"\x03")
     }
 }
 
@@ -97,5 +207,18 @@ mod tests {
         });
         assert_eq!(Registers::connect(at).unwrap().read([0x6000_6048]).unwrap(), [0x041c_041d]);
         chip.join().unwrap();
+    }
+
+    #[test]
+    fn a_chip_that_crashed_is_left_to_say_why() {
+        let stub = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut r = Registers::connect(stub.local_addr().unwrap()).unwrap();
+        let (mut s, _) = stub.accept().unwrap();
+        s.write_all(b"$T0bthread:1;#00$OK#9a").unwrap();
+        assert!(r.read([0x6000_6048]).is_err());
+        drop(r);
+        let mut told = String::new();
+        s.read_to_string(&mut told).unwrap();
+        assert!(told.ends_with("+$D#44+"), "{told:?}");
     }
 }

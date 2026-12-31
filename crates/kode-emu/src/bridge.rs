@@ -644,6 +644,7 @@ impl State {
             all["mA"] = json!(p.cell_ma.round());
             all["charging"] = json!(p.charging);
             all["five_volts"] = json!(p.five_volts);
+            all["usb_mA"] = json!(p.usb_ma.round());
         }
         all
     }
@@ -1733,6 +1734,15 @@ impl Bridge {
                     Out::FiveVolts(on) => {
                         if let Some(t) = me.table() {
                             t.power(on);
+                        }
+                        continue;
+                    }
+                    Out::Link(link) => {
+                        if let Some((text, wrong)) = link.over() {
+                            me.note("chip", json!({"chip": "CO5300", "text": text}));
+                            if wrong {
+                                me.lock().odd.push(format!("CO5300: {text}"));
+                            }
                         }
                         continue;
                     }

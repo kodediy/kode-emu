@@ -49,8 +49,12 @@
 //! ([`Panel::set_im`], [`Panel::spi`]). TE1, OLED_EN and SWIRE are not: nothing is
 //! published of when they move.
 //!
-//! The emulator answers the P4's reads over DSI with zeros by itself. Dimming
-//! is a jump.
+//! With dimming on (53h), as it comes up, the brightness goes to its new value in
+//! [`DIM_US`], evenly: how it goes and how long it takes is not published, so this
+//! is a guess.
+//!
+//! The emulator answers the P4's reads over DSI with zeros by itself. What the
+//! panel answers is in [`Panel::read_word`], for who can hand it to the P4.
 
 use cosim::{DpiPixels, Dsi};
 use kodedot_chips::Event;
@@ -111,8 +115,9 @@ const MY: u8 = 0x80;
 const MX: u8 = 0x40;
 const SWAP: u8 = 0x20;
 const BGR: u8 = 0x08;
-/// 53h: brightness control on.
+/// 53h: brightness control on, and its dimming.
 const BCTRL: u8 = 0x20;
+const DD: u8 = 0x08;
 
 /// The page of the lock (FEh), and what locks it.
 const LOCK_PAGE: u8 = 0x80;
@@ -120,6 +125,8 @@ const LOCKED: [u8; 2] = [0xAC, 0xE1];
 
 /// A picture of the glass, at 60 Hz.
 const FRAME_US: u64 = 16_667;
+/// What dimming takes from a brightness to another.
+const DIM_US: u64 = 32 * FRAME_US;
 /// Its lines, with those of the porches, which go first.
 const PORCH: u64 = 14;
 const LINES: u64 = H as u64 + PORCH;
@@ -135,7 +142,7 @@ const TOO_SOON: &str =
     "it got a command less than 5 ms after a reset or a change of sleep, which its data sheet does not allow";
 const SLEEP_SOON: &str = "it was put to sleep or woken less than 120 ms after the last time, or after a reset while awake, which its data sheet does not allow";
 const READ: &str =
-    "one of its registers was read: here every read of the screen gives 0, and the real one answers with its value";
+    "one of its registers was read by a code that kode-emu could not follow: it got 0, and the real one answers with its value";
 const NO_SUPPLY: &str = "it was turned on without its supply: pin P7 of the expander (0x20) must be driven high";
 const MAKERS: &str = "one of its maker's own registers was written (a page of FEh other than 0): here that does nothing, and the picture may look different on the real one";
 const UNKNOWN: &str = "it got a command that is not in its data sheet: here that does nothing";
@@ -271,6 +278,9 @@ pub struct Panel {
     cut: Vec<u8>,
     /// And where the next of a read does.
     read_at: usize,
+    /// Somebody hands its answers to the P4, and what is left of the last one.
+    pub answers: bool,
+    answer: Vec<u8>,
     /// Its IM pins: QSPI is heard, and what goes over DSI too.
     qspi: bool,
     now: u64,
@@ -289,6 +299,9 @@ pub struct Panel {
     dirty: Option<(usize, usize)>,
     next: u64,
     told: Option<[u8; 2]>,
+    /// Where the brightness goes, and from which one since when.
+    level: u8,
+    dims: Option<(u8, u64)>,
     said: Vec<&'static str>,
     out: Vec<Shown>,
     odd: Vec<Event>,
@@ -303,6 +316,8 @@ impl Default for Panel {
             at: 0,
             cut: vec![],
             read_at: 0,
+            answers: false,
+            answer: vec![],
             qspi: false,
             now: 0,
             supplied: false,
@@ -315,6 +330,8 @@ impl Default for Panel {
             dirty: Some((0, H)),
             next: 0,
             told: None,
+            level: 0,
+            dims: None,
             said: vec![],
             out: vec![],
             odd: vec![],
@@ -466,6 +483,9 @@ impl Panel {
         if now_us >= self.next {
             self.show();
         }
+        if self.dims.is_some() {
+            self.state();
+        }
     }
 
     // ---- The link -----------------------------------------------------------
@@ -483,7 +503,7 @@ impl Panel {
             }
             // Reads. The panel's ID and its state are what drivers ask only to log.
             Dsi::Command { dt: 0x06 | 0x04 | 0x14 | 0x24, data } => {
-                if !matches!(data.first(), None | Some(0x04 | 0x0A | 0xDA..=0xDC)) {
+                if !self.answers && !matches!(data.first(), None | Some(0x04 | 0x0A | 0xDA..=0xDC)) {
                     self.say(READ);
                 }
             }
@@ -682,7 +702,7 @@ impl Panel {
             }
             (0x02, _) => self.command(c, v),
             (0x03, _) => {
-                for (to, from) in answer.iter_mut().zip(self.register(c, read_len)) {
+                for (to, from) in answer.iter_mut().zip(self.register(c, read_len, true)) {
                     *to = from;
                 }
             }
@@ -691,8 +711,21 @@ impl Panel {
         answer
     }
 
+    /// Four bytes of what it answers to a read of @c over DSI: the @first ones, or those that follow.
+    pub fn read_word(&mut self, c: u8, first: bool) -> u32 {
+        if first {
+            self.answer = if self.deaf() { vec![] } else { self.register(c, 4, false) };
+        }
+        while !self.deaf() && matches!(c, RAMRD | RAMRDC) && self.answer.len() < 4 {
+            let more = self.register(RAMRDC, 1, false);
+            self.answer.extend(more);
+        }
+        let rest = self.answer.split_off(self.answer.len().min(4));
+        std::mem::replace(&mut self.answer, rest).iter().rev().fold(0, |w, b| w << 8 | *b as u32)
+    }
+
     /// What a read of a command gives, by its list of commands.
-    fn register(&mut self, c: u8, n: usize) -> Vec<u8> {
+    fn register(&mut self, c: u8, n: usize, qspi: bool) -> Vec<u8> {
         let r = &self.r;
         let bits = |all: [bool; 8]| all.iter().fold(0, |v, &b| v << 1 | b as u8);
         let of = |(from, to): (u16, u16)| [from.to_be_bytes(), to.to_be_bytes()].concat();
@@ -720,7 +753,7 @@ impl Panel {
                 if c == RAMRD {
                     self.read_at = 0;
                 }
-                self.read(n)
+                self.read(n, self.format(qspi))
             }
             STESL => r.te_at.to_be_bytes().to_vec(),
             0x45 => ((self.now % FRAME_US * LINES / FRAME_US) as u16).to_be_bytes().to_vec(),
@@ -758,20 +791,19 @@ impl Panel {
     }
 
     /// `n` bytes of the memory's pixels, from where the last read left off.
-    fn read(&mut self, n: usize) -> Vec<u8> {
+    fn read(&mut self, n: usize, format: Option<Format>) -> Vec<u8> {
         let [columns, rows] = self.r.window;
         let (width, area) = (span(columns), span(columns) * span(rows));
-        let short = self.format(true) == Some(Format::Rgb565);
         let mut out = vec![];
         while area != 0 && out.len() < n {
             let i = self.read_at % area;
             self.read_at = i + 1;
             let at = self.cell(columns.0 as usize + i % width, rows.0 as usize + i / width);
             let v = at.map_or([0; 3], |(c, r)| self.memory[r * COLUMNS + c]);
-            if short {
-                out.extend(to_565(v).to_be_bytes());
-            } else {
-                out.extend(v);
+            match format {
+                Some(Format::Rgb565) => out.extend(to_565(v).to_be_bytes()),
+                Some(Format::Packed) => out.extend(to_565([v[2], v[1], v[0]]).to_le_bytes()),
+                _ => out.extend(v),
             }
         }
         out
@@ -943,6 +975,15 @@ impl Panel {
             (_, true) => r.brightness,
             _ => 0xFF,
         };
+        let was = self.told.is_some_and(|t| t[0] == 1);
+        if level != self.level {
+            self.dims = (lit && was && r.control & DD != 0).then(|| (self.shown_level(), self.now));
+            self.level = level;
+        }
+        if !lit || self.dims.is_some_and(|(_, since)| self.now >= since + DIM_US) {
+            self.dims = None;
+        }
+        let level = self.shown_level();
         let percent = if level == 0 { 0 } else { (((level as u32 + 1) * 100 + 128) / 256).max(1) as u8 };
         let state = [lit as u8, percent];
         if self.told != Some(state) {
@@ -951,6 +992,17 @@ impl Panel {
             }
             self.told = Some(state);
             self.out.push(Shown::Panel(state));
+        }
+    }
+
+    /// The brightness now, on its way or there.
+    fn shown_level(&self) -> u8 {
+        match self.dims {
+            None => self.level,
+            Some((from, since)) => {
+                let (gone, all) = ((self.now - since).min(DIM_US) as i64, DIM_US as i64);
+                (from as i64 + (self.level as i64 - from as i64) * gone / all) as u8
+            }
         }
     }
 
@@ -1090,6 +1142,7 @@ mod tests {
         let mut b = Bench::new();
         b.send(&[0x11]).wait(60).send(&[0x29]);
         assert_eq!(b.state(), [1, 0], "black until it is given a brightness");
+        b.send(&[0x53, 0x20]);
         for (dbv, percent) in [(0x80, 50), (0xFF, 100), (0x01, 1), (0, 0)] {
             assert_eq!(b.send(&[0x51, dbv]).state(), [1, percent]);
         }
@@ -1103,6 +1156,40 @@ mod tests {
         assert_eq!(b.odd(), 0);
         b.p.event(Dsi::Command { dt: 0x06, data: vec![0x52, 0] }, b.now);
         assert_eq!(b.odd(), 1);
+    }
+
+    #[test]
+    fn it_answers_a_read_word_by_word() {
+        let mut b = Bench::up();
+        b.p.answers = true;
+        let mut read = |c: u8, words: usize| (0..words).map(|n| b.p.read_word(c, n == 0)).collect::<Vec<_>>();
+        assert_eq!(read(0x0A, 1), [0x9C], "awake, normal and on");
+        assert_eq!(read(0x04, 1), [0x1133]);
+        assert_eq!(read(0x2A, 1), [0xAF01_1600]);
+        assert_eq!(read(0xA1, 2), [0x0000_1033, 0xFF]);
+        assert_eq!(read(0xA1, 1), [0x0000_1033], "from its beginning again");
+        assert_eq!(read(0x99, 1), [0], "nothing there");
+        b.send(&[0x2C, 0x1F, 0x00, 0xE0, 0x07, 0x34, 0x12]);
+        assert_eq!(b.p.read_word(0x2E, true), 0x07E0_001F, "as they were written");
+        assert_eq!(b.p.read_word(0x2E, false) as u16, 0x1234);
+        b.p.event(Dsi::Command { dt: 0x06, data: vec![0x52, 0] }, b.now);
+        assert_eq!(b.odd(), 0);
+    }
+
+    #[test]
+    fn it_dims_only_if_it_is_asked_to() {
+        let mut b = Bench::up();
+        assert_eq!(b.send(&[0x51, 0x80]).state(), [1, 50]);
+        assert_eq!(b.send(&[0x53, 0x28]).send(&[0x51, 0]).state(), [1, 50]);
+        let half = b.wait(DIM_US / 2000).state()[1];
+        assert!((23..=27).contains(&half), "{half}");
+        b.send(&[0x51, 0xFF]);
+        let back = b.wait(DIM_US / 2000).state()[1];
+        assert!((60..=65).contains(&back), "from where it was: {back}");
+        assert_eq!(b.wait(DIM_US / 1000).state(), [1, 100]);
+        b.p.take_shown();
+        b.wait(100);
+        assert!(b.p.take_shown().is_empty(), "there, it stays");
     }
 
     #[test]

@@ -325,11 +325,18 @@ it, the console says what it says from then on, and so does the page.
 
 Limits:
 
-- The antenna's quality and how strongly a card loads it are typical values,
-  not measured on a board. So how far a card is read from is not emulated.
+- The antenna is as Kode measured it (129.6 kHz, Q 3.8), with a card held to
+  it: how far a card is read from is not emulated. How little a pet's chip
+  loads it is assumed.
 - The Kode Dot plays a card by loading its antenna with GPIO45, from any
   peripheral that esp-emu has, such as the RMT. esp-emu 1.7.0 has no PARLIO,
-  and kode-sdk's `kdrv_rfid` plays cards with it: that job waits forever there.
+  with which kode-sdk's `kdrv_rfid` plays cards, so kode-emu plays that one
+  itself: on GPIO45, over and over, as kode-sdk does, and heard by a reader
+  within a tenth of a second. An app that plays something once with it and waits
+  for its end waits forever, and in a browser tab, which has only esp-emu's own,
+  any that uses it does.
+- esp-emu 1.7.0 has no analog comparator either. An app that reads GPIO54 with
+  it, and not with the ADC, as Kode's RFID app does, never sees a card there.
 - With a reader in front, the emulation runs about five times slower: its
   field is a square wave on GPIO46 for as long as it is there.
 - GPIO46 does not follow the Kode Dot's own carrier, only a reader's.
@@ -341,7 +348,8 @@ kode-sdk's `rfid_read` example reads a card with TOP.
 
 The Kode Dot's NFC reader is an ST25R3916B on SPI, and kode-emu is the chip:
 its registers in both spaces, its commands, the FIFO, the interrupts and their
-line, the timers, the field and the regulators. So it answers whatever drives
+line, the timers, the field, the regulators and its raw modes, those its
+data sheet documents, with all its pins. So it answers whatever drives
 it: kode-sdk, ST's RFAL, another library or an app that writes its registers.
 It is a reader of ISO 14443 A and B, FeliCa, ISO 15693 and Topaz, and a card
 to a phone.
@@ -352,6 +360,7 @@ to a phone.
 | `{"kind": "classic1k", "uid": "04A1B2C3"}` | another kind: `ntag213`, `ntag215`, `ntag216`, `ultralight`, `classic1k`, `classic4k`, `type4a`, `type4b`, `felica`, `iso15693` or `topaz` |
 | `[{"uid": …}, {"uid": …}]` | up to 8 at once |
 | `{"phone": true}` | a phone, which reads the card that the Kode Dot is being |
+| `{"peer": {"text": "hello", "starts": true, "kbps": 424}}` | another device, to exchange data with (NFCIP-1, active mode): it says its text, and hears the Kode Dot's. It calls, or waits to be called; at 106, 212 or 424 kbps |
 | `null` | nothing |
 
 A UID has 4 or 7 bytes; 10 too in a Type 4A, 8 in FeliCa and ISO 15693, and 4
@@ -362,11 +371,18 @@ phone reads the Kode Dot, they say what it read.
 
 Limits:
 
-- Every tag is well placed: the antenna's tuning and the levels that the chip
-  measures are those of a good one, and an app's settings do not change them.
-- Missing: the transparent and stream modes other than ISO 15693's, BPSK for
-  VHBR, active peer to peer, the test registers, and the NTAG's mirror of its
-  UID in its text.
+- Every tag is well placed: how far it is read from is not emulated. The
+  driver's, the regulators' and the antenna's settings change what the chip
+  measures, but a tag near it is always heard.
+- How strongly the antenna loads the chip, the shape of its tuning curve and
+  how much a tag changes them are assumed. So are the polarities and the pace
+  that the data sheet leaves out of the transparent and stream modes.
+- ST's data sheet names a few of the test registers and not what the others
+  do: those keep what is written, and do nothing.
+- In the transparent mode, what a tag answers gets to MISO some tens to some
+  hundreds of µs late, and now and then two of its 848 kHz cycles come as one.
+- The other device speaks NFC-DEP with one frame of text to a side, in the
+  active mode only.
 
 kode-sdk's `nfc_read` reads the UID with TOP and the text with BOT.
 
@@ -507,9 +523,13 @@ Two cards timed on a Kode Dot, in MB/s, write / read, to plan an app with:
 | SPI, 20 MHz | 0.9 / 1.6 | 1.4 / 1.8 |
 
 Keeping one line of 512 bytes took the first card 8 ms, and the longest pause in
-128 MB was 89 ms: an app that cannot wait that long needs a buffer. Three things
+128 MB was 89 ms: an app that cannot wait that long needs a buffer. The card
+itself is what takes that time: about 8 ms for each 32 KB written, on 4 lines or
+on one, at 10 MHz or at 40. Three things
 the board does and the emulator does not show: SPI above 20 MHz mounted neither
-card there (ESP-IDF v6.1 fails as it moves the card to high speed), some poor
+card there (in high speed a card answers half a clock sooner, and ESP-IDF v6.1's
+`sdspi` still reads at the old point, so all of it comes one bit off; read with
+`SPI_SAMPLING_POINT_PHASE_1` it is right up to 40 MHz, 1.1 / 2.5 MB/s), some poor
 cards take no write on 4 lines (kode-sdk moves those to one line by itself), and
 a card whose supply is not driven may not answer.
 
@@ -729,15 +749,25 @@ turned on (the gyroscope takes 150 ms), and stays between one sample and the
 next. The motion sensor has its filters, its FIFO, the SyncSample lock, the
 self-tests, every CTRL9 command, and its engines: any, no and significant
 motion, tap and double tap, steps, and wake on motion. Its INT1 is on P5 of
-the expander, which calls the P4 on GPIO6; its INT2 is on no net of the board. The
+the expander, which calls the P4 on GPIO6; its INT2, its second address (SA0) and
+its SPI are in the model too, on no net of the board. The
 magnetometer has its four modes, rates and ranges, and its self-test.
 
 What a data sheet warns of is told once, with the chip's name, as the LED's
 is: a rate marked N/A, an engine turned on with no settings, a self-test with
 the sensors on, or the steps and wake on motion, which the newer revision of its
 data sheet no longer has. Where one does not say, the choice made is at the head of
-`qmi8658a.rs` and `qmc5883p.rs`. Neither has noise: a real one is never this
-still, so leave room in a threshold.
+`qmi8658a.rs` and `qmc5883p.rs`.
+
+They read as a real Kode Dot's did (`tools/motion_bench`). Both have their
+noise, the same on every run, so leave room in a threshold. Each sits on the
+board as it does on the real one, so a library that gives the chip's own axes
+gives them turned: the motion sensor's x and y are against the board's, and the
+compass's x looks to the glass's bottom and its y to its right. The motion
+sensor feels the vibration motor. And the compass measures, with the Earth's field,
+that of the board's own magnets, which is almost twice as strong: an app that
+does not take it away points anywhere. Turning the Kode Dot every way finds it,
+and in a test `{"turn": 15}` does; it is that of one Kode Dot, and yours has another.
 
 ```json
 {"steps": [{"knock": "back", "times": 2}, {"expect_console": "double tap"}, {"walk": 12}]}
@@ -837,7 +867,7 @@ against a real Kode Dot.
 | Light sleep | ~ the P4's is in esp-emu (woken by the timer or a GPIO), not yet tried by kode-emu's tests; ✗ the C5's |
 | IMU (QMI8658A), magnetometer (QMC5883P) | ✓ the page poses the board (pitch, roll, heading), shakes it, knocks on it and brings a magnet near; the chips are their data sheets, events included (below) |
 | 125 kHz RFID | ✓ the front end as a circuit: any card or signal is read, a blank one is written, a reader reads the Kode Dot (below) |
-| NFC | ✓ the ST25R3916B whole, eleven kinds of tag read and written, a phone that reads the Kode Dot (below) |
+| NFC | ✓ the ST25R3916B whole, eleven kinds of tag read and written, a phone that reads the Kode Dot, another device to exchange data with (below) |
 | Console (USB-Serial/JTAG) | ✓ the terminal, the page and a serial port for kcli.py |
 | Wall clock (the P4's RTC) | ✓ set from the network, as on a board |
 | USB-OTG (dock port) | ✓ a device on a cable to a simulated computer: an app's TinyUSB runs as is, the page's "Computer (USB)" mounts its disk or reads its keyboard (below) |
@@ -887,23 +917,39 @@ V1.0) are modelled whole, so they do the same for kode-sdk, for another library
 and for an app that writes their registers: the charge in its phases, the
 cable's limit shared with the board, the watchdog that puts it all back after 40 s,
 the timers, the thermistor, the 5 V made for J3 with their limit, the measures,
-the switch that turns the board off, by itself too over 9 A, and the bottom button held 16 s.
+the switch that turns the board off, by itself too over 9 A, and the bottom button,
+held 1 s to switch it on again and 16 s to restart it.
+
+Their pins are modelled too, those that the Kode Dot leaves unconnected or ties to ground
+included, for a board that wires them in another way: on the charger, PSEL, CE, OTG, ILIM,
+TS, QON, INT, STAT, PG and REGN; on the gauge, INT_N, the thermistor and the shunt. An app
+sees them as the Kode Dot has them; another board sets them in `kodedot-chips`, with
+`wire_charger` and `wire_gauge`.
 
 The slider says where the battery starts from. From there it charges and empties
-by itself, in the emulated time: the cell is one of 1000 mAh, on the curve that
-kode-sdk has of it. `wrong` says so when an app charges it over 4.2 V, at over 1 A,
-or outside 10 to 45 °C, or takes over 2 A from it: its maker's limits. The current,
+by itself, in the emulated time. The cell is its data sheet's: 1000 mAh down to 3.0 V,
+130 mΩ as measured on a real one (its data sheet allows up to 170), and a protection of its own that takes no more at 4.28 V (until it is back at
+4.08) and gives no more at 2.5 V (until it is charged to 3.0). `wrong` says so when an
+app charges it over 4.2 V, at over 1 A, or outside 10 to 45 °C, or takes from it over 2 A,
+over the 3 A that it stands in peaks, or outside −10 to 55 °C. The current,
 the voltage and the rest are in `look`, in a review's verdict and in
 `kode-emu log --is battery`, and a test can set the battery and ask for them
 ([MAKING.md](MAKING.md#a-test)).
 
 What is not in it, or is a guess:
 
-- **What the board takes.** 75 mA, measured with an app that does nothing and the screen
-  off, plus what the motors and servos on the table take from J3's 5 V. The screen,
-  the sound, the LED, the radio at work and other parts on J3 are not counted: how long a
-  battery lasts here is not a measure of an app.
-- The cable is a computer's port: 5 V and 500 mA.
+- **The voltage against the charge.** The data sheet has no curve, so it is kode-sdk's.
+  `tools/battery_bench` measures it on a real Kode Dot.
+  Between 95 and 30 % a real one seemed to fall sooner than this curve does.
+- **What the board takes.** 100 mA, about what a real one took with kodeOS and WiFi
+  joined, doing nothing (with no kodeOS, 61), plus what the motors and servos on the table
+  take from J3's 5 V. The screen, the sound, the LED, the radio at work and other parts on
+  J3 are not counted: how long a battery lasts here is not a measure of an app.
+- The cable gives 5 V whatever is taken from it, be it a computer or a wall charger. The
+  limits are the Kode Dot's own: R58 leaves about 600 mA to the charger, for the board and
+  the battery, and J3's 5 V come straight from the cable, apart from those. `usb_mA` in
+  `look` is all of it. The charger takes whatever is plugged in for an adapter, a computer
+  too, as on the Kode Dot (its PSEL pin is always low): an app cannot tell which it is.
 - The gauge has no profile of the cell on the Kode Dot, nor here, so its percentage says
   nothing (`0xFEB3`), and kodeOS works it out of the voltage. An app that loads one is
   given the cell's own percentage, and told.
@@ -911,16 +957,17 @@ What is not in it, or is a guess:
   charger's is wired, and a test can set the temperature.
 - The charger's own heat, so it neither charges slower at 120 °C nor stops at 160 °C: how
   hot it gets depends on the board and its case, and would have to be measured on one.
-- A cell that ages or is weaker in the cold.
+- A cell that ages (80 % is left after 300 cycles) or is weaker in the cold.
 - Nothing on the table takes the 9 A that make the charger cut the battery off: J3's 5 V
-  have their own limit long before. `wrong` speaks from 2 A on.
+  have their own limit long before. `wrong` speaks from 2 A on. The battery's own
+  protection, which cuts somewhere from 5 to 10 A, is not apart from that one.
 - With the Kode Dot off, the chips forget their registers and the battery stays as it was.
 
 ## The vibration
 
 The AW86233 is modelled whole, by its data sheet (Awinic, AW8623X V1.4), for
 kode-sdk, another library or an app that writes its registers. Behind it is
-the motor, an LD0832BC, by its maker's (Leader) specification: 235 Hz, 21 ohm, 1.8 V rms rated and 1.9 at most,
+the motor, an LD0832BC, by its maker's (Leader) specification: 21 ohm, 1.8 V rms rated and 1.9 at most,
 and 1 g rms there on a 100 g jig, the least that a good one gives.
 
 A full scale sample at a gain of 128 is the whole supply, some 4 V of peak, so
@@ -928,15 +975,21 @@ A full scale sample at a gain of 128 is the whole supply, some 4 V of peak, so
 gives it. It is not in `wrong`, since a short push over the rating is how these
 motors are often started; how long one stands it is not in its specification.
 
+How fast the motor starts and stops, its pitch (240 Hz), how little a soft push
+moves it and the chip's brake are measured on a real Kode Dot with its accelerometer
+(`tools/haptic_bench`). Sixteen vibrations, soft, strong, growing, fading and braked,
+come out within some 5 % of the real one's peak on average, and 8 % the lightest. The
+real one starts a little slower and bounces a little after a brake. So a vibration can
+be drawn here and then felt once on the real one.
+
 What is not in the data sheets, and so is a guess or is not modelled:
 
-- How fast the motor starts and stops. The specification only has limits, and
-  here it takes the slowest start it allows: half the vibration in 50 ms. So a
-  click of 12 ms is weaker here than on a motor that is quicker than that.
 - How much the Kode Dot itself shakes in a hand: the g are those of the jig.
-- How hard the chip brakes the motor for each of its gains.
+- How hard the chip brakes the motor at other gains than those kode-sdk sets.
+- The tail that a long vibration leaves, which on the real one dies slower.
 - What the motor gives back is not taken off its current, which is the most it can be.
-- Its trigger and PWM pins are not modelled, since nothing on the board uses them.
+- Its trigger, PWM and interrupt pins work in the model, but the Kode Dot wires none, so no app reaches them.
+  How it goes by level, and what PWM puts out, are read from the data sheet's figures.
 
 `wrong` says so when an app plays with the chip in standby, writes more
 samples than fit or when it is not playing, uses its memory without opening it,
@@ -982,11 +1035,17 @@ What an app asks of them that the real ones do not do, or that is not modelled,
 is said once in `wrong` and in a review. The notes at the top of each chip's file
 have every choice made where a data sheet does not say. Not modelled, or a guess:
 
-- What the panel answers to a read: the emulator gives zeros. The app is told if
-  it reads anything but its ID or its state.
+- What the panel answers to a read: the emulator gives zeros, so kode-emu puts the
+  panel's own answer in the P4 as the app takes it, over the emulator's GDB. Code
+  that reads it from RAM, and the web tab, get zeros and are told.
+- The screen's link when it is asked for too much: a real one shakes or breaks, and
+  here it is seen well. The app is told if its video does not fit in the lane, or
+  if the lane goes faster than the panel's data sheet and a Kode Dot bear (500 Mbps
+  with pixels of 24 bits, 360 with 18 and 16).
 - The maker's own registers (pages of `FEh` other than 0), its current limit and
-  its sunlight mode, which change how the picture looks and not what it is.
-- Dimming, which is a jump here.
+  its sunlight mode, which change how the picture looks: no figures are published.
+- Dimming (`53h`, on as the panel comes up): the brightness glides to its new value
+  in half a second. How long the real one takes is not published.
 
 ## The sound
 
@@ -994,28 +1053,49 @@ The codec, an ES8311, is modelled whole, by its data sheet (Everest, revision 10
 and its user guide, so it does the same for kode-sdk, for another library and for
 an app that writes its registers: power, clocks, formats, gains, volumes and their
 ramps, ALC and DRC, automute, high-pass filters, and what goes in each slot that
-the P4 reads. After it come the board's output filter (390 Hz) and the
-speaker, which resonates at 1.3 kHz: under it the sound falls away, as on
-the Kode Dot. The power is what the speaker takes, 352 mW at full scale:
-the board's resistors hold the amplifier there, under the speaker's 0.5 W, and no
-app gets a louder tone out of it.
-The amplifier is off until the C5 turns it on, as it starts, and an app that
-asks the C5 to turn it off is not heard; without the C5 (`--no-wifi`) it is
-always on. Before the codec is the microphone, with its noise.
+the P4 reads, and its two equalizers. After it come the board's output filter
+(390 Hz) and the speaker with its curve: it resonates near 1.3 kHz, under it the
+sound falls away, and the Kode Dot's case takes what is over 12 kHz. The power is
+what the speaker takes: some 0.5 W at full scale, where the board's resistors hold
+the amplifier, so no app gets a louder tone out of it.
+The amplifier, an NS4150B, is off until the C5 turns it on, as it starts, and it takes
+172 ms to wake up: what is played meanwhile is lost. An app that asks the C5 to turn it off
+is not heard from then on; without the C5 (`--no-wifi`) it is always on. It is fed by
+the battery's side of the charger, and cuts what does not fit in those volts. Before
+the codec is the microphone, a ZTS6211E, with its curve, its noise and the loudest that
+it hears, and it hears the Kode Dot's own speaker.
 
-`wrong` says when an app sends or reads sound with the codec set in a way that
-gives none, or that the data sheet does not allow.
+The wires between the P4 and the codec count too. What the P4's registers say of the
+master clock, of LRCK and of where each bit goes is read as the I2S starts or as the
+codec is set up: with no master clock on GPIO 36 there is silence, and with a format
+that is not the codec's the sound comes out a bit off, or as noise.
+
+The amplifier's start, the speaker in its case, how much of it the microphone hears and
+the equalizers were measured on a real Kode Dot, with `tools/audio_bench`.
+
+The chips also have what this board leaves unwired, for another that uses it: the
+codec's second address (its CE pin), a digital microphone on MIC1P, headphones, and the
+codec as the master of the I2S; and the amplifier's other gains, loads and
+supplies. On the Kode Dot an app can have the codec as the master, if it sets the
+P4 as the slave.
+
+`wrong` says when an app uses something of the codec that is not emulated.
 
 What is not in the data sheets, and so is not modelled or is a guess:
 
-- What the case does to the sound, how much of the speaker reaches the
-  microphone (20 dB less, here), and how loud a sound has to be at your computer to
-  be as loud at the Kode Dot's microphone.
-- The equalizers: nobody publishes how their coefficients are written. The sound goes
-  through one as it is, and `wrong` says so.
-- The codec as master of the I2S clocks: esp-emu's P4 always is. `wrong` says so.
-- Whether the data has the format that the codec was told: esp-emu gives whole
-  samples and not the wires, so a left-justified one is not heard as noise.
+- How loud a sound has to be at your computer to be as loud at the Kode Dot's
+  microphone.
+- One Kode Dot was measured, lying on a table. How another one is, or one held in a
+  hand, and the narrow holes and peaks of a few dB that it had, are not modelled.
+- The clocks that the data sheet does not allow, or the codec as master at another
+  rate than the P4's: how that sounds. `wrong` says so.
+- The P4 and the codec both giving the clocks, and PDM on those wires: `wrong` says so.
+- What changes on the wires with the I2S running and no register of the codec written
+  is seen at the next start. In a browser's tab the wires are not read, and the two ends
+  are taken to agree.
+- The codec's DAC_OFFSET, the times of its power-up sequence, its bias settings and
+  what its low-power modes cost in noise: the data sheet names them and gives no figures.
+- The amplifier turning off by heat or by too much current: no figures either.
 - The microphone's and the P4's own samples, where an app reads them together to
   cancel the echo, come some 11 ms late with respect to what was sent.
 

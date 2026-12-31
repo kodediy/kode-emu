@@ -13,8 +13,9 @@ idf.py -B build/ram -D SDKCONFIG=build/ram.sdk -D SDKCONFIG_DEFAULTS="sdkconfig.
 caffeinate -i python run.py /dev/cu.usbmodemXXXX build/ram/battery_bench.bin discharge.csv
 ```
 
-It charges the cell full, and then takes 50 mAh at a time from it with the P4's
-own work (25 near the end), with five minutes of rest at no current after each.
+It charges the cell full, and then takes 50 mAh at a time from it (25 near the
+end), with five minutes of rest at no current after each. What spends it is the
+P4 at work, the C5 on and the LED, white and bright all the time: cover it.
 It stops at 3.3 V, where kodeOS turns off (the cell stands 3.0 V), and charges
 it again at 512 mA. It takes a night. `run.py discharge.csv` says the curve:
 the voltage at rest for each percentage, and the battery's resistance.

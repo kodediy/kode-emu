@@ -760,10 +760,10 @@ What is not in it, or is a guess:
 - **The voltage against the charge.** The data sheet has no curve, so it is kode-sdk's.
   `tools/battery_bench` measures it on a real Kode Dot. And 170 mΩ is the most that a
   battery may have: yours may have less.
-- **What the board takes.** 75 mA, measured with an app that does nothing and the screen
-  off, plus what the motors and servos on the table take from J3's 5 V. The screen,
-  the sound, the LED, the radio at work and other parts on J3 are not counted: how long a
-  battery lasts here is not a measure of an app.
+- **What the board takes.** 100 mA, about what a real one took with kodeOS and WiFi
+  joined, doing nothing (with no kodeOS, 61), plus what the motors and servos on the table
+  take from J3's 5 V. The screen, the sound, the LED, the radio at work and other parts on
+  J3 are not counted: how long a battery lasts here is not a measure of an app.
 - The cable gives 5 V whatever is taken from it, be it a computer or a wall charger. The
   limits are the Kode Dot's own: R58 leaves about 600 mA to the charger, for the board and
   the battery, and J3's 5 V come straight from the cable, apart from those. `usb_mA` in

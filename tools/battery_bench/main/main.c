@@ -51,7 +51,7 @@ typedef struct {
 static reading_t s_kept[KEPT];
 static int s_n;
 static float s_out; /* mAh taken out since full */
-static i2c_master_dev_handle_t s_bq, s_cw;
+static i2c_master_dev_handle_t s_bq, s_cw, s_led;
 static int s_errors, s_sign;
 static volatile bool s_burn;
 
@@ -76,6 +76,18 @@ static bool set(uint8_t reg, uint8_t mask, uint8_t v)
 static bool power(bool cable, bool charge)
 {
     return set(0x03, 0x30, charge ? 0x10 : 0) && set(0x00, 0x80, cable ? 0 : 0x80);
+}
+
+/* What it spends the battery on: this, the C5 and the LED, white at 24 mA a
+ * colour, its driver's most. About 165 mA in all. */
+static void spend(bool on)
+{
+    static const uint8_t LED[][2] = {{0x00, 0x18}, {0x06, 191}, {0x07, 191}, {0x08, 191}, {0x04, 0x15}};
+    gpio_set_level(C5_EN, on);
+    if (on)
+        for (int i = 0; i < 5; i++) wr(s_led, LED[i][0], LED[i][1]);
+    else
+        wr(s_led, 0x00, 0x07); /* a reset: off */
 }
 
 static void burn(void *arg)
@@ -179,6 +191,7 @@ static const char *spell(int phase, int s, float until, reading_t *r)
 static void charge(int phase, reading_t *r)
 {
     s_burn = false;
+    spend(false);
     while (!power(true, true)) vTaskDelay(pdMS_TO_TICKS(1000)); /* or its watchdog does it */
     int out = 0;
     for (;;) {
@@ -242,13 +255,13 @@ static const char *start(void)
         .clk_source = I2C_CLK_SRC_DEFAULT, .glitch_ignore_cnt = 7, .flags.enable_internal_pullup = true};
     ESP_ERROR_CHECK(i2c_new_master_bus(&bc, &bus));
     i2c_device_config_t dc = {.dev_addr_length = I2C_ADDR_BIT_LEN_7, .scl_speed_hz = 100000};
-    i2c_master_dev_handle_t led, pins;
+    i2c_master_dev_handle_t pins;
     dc.device_address = 0x6B; ESP_ERROR_CHECK(i2c_master_bus_add_device(bus, &dc, &s_bq));
     dc.device_address = 0x64; ESP_ERROR_CHECK(i2c_master_bus_add_device(bus, &dc, &s_cw));
-    dc.device_address = 0x30; ESP_ERROR_CHECK(i2c_master_bus_add_device(bus, &dc, &led));
+    dc.device_address = 0x30; ESP_ERROR_CHECK(i2c_master_bus_add_device(bus, &dc, &s_led));
     dc.device_address = 0x20; ESP_ERROR_CHECK(i2c_master_bus_add_device(bus, &dc, &pins));
     uint8_t b;
-    wr(led, 0x00, 0x07);                                       /* reset: off */
+    spend(false);
     if (rd(pins, 0x01, &b, 1)) wr(pins, 0x01, b & 0x7F);       /* the screen's supply */
 
     if (!rd(s_cw, 0x00, &b, 1) || b != 0xA0) return "no gauge: is the battery in?";
@@ -289,6 +302,7 @@ void app_main(void)
     /* Which way the gauge counts depends on the board: ask it. */
     if (!power(false, false)) { why = "EN_HIZ does not hold"; goto out; }
     s_burn = true;
+    spend(true);
     wait(2 * EVERY_S);
     uint8_t c[2];
     if (!rd(s_cw, 0x0E, c, 2)) { why = "no gauge"; goto out; }
@@ -316,6 +330,7 @@ void app_main(void)
     why = NULL;
 out:
     if (why) {
+        if (s_led) spend(false);
         printf("# not measured: %s\n", why);
         if (s_bq) power(true, true);
     }

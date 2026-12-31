@@ -43,10 +43,11 @@ pub(crate) const MOST_OUT_MA: f64 = 2000.0;
 pub(crate) const PEAK_OUT_MA: f64 = 3000.0;
 pub(crate) const CHARGES_C: std::ops::RangeInclusive<i8> = 10..=45;
 pub(crate) const GIVES_C: std::ops::RangeInclusive<i8> = -10..=55;
-/// What the board takes with an app that does nothing: Kode's own measure of
-/// it with the C5 linked and the screen off. The screen, the sound, the LED,
-/// the radio at work and what hangs from J3 are not counted.
-pub(crate) const BOARD_MA: f64 = 75.0;
+/// What the board takes doing nothing: about what a real one took (31 Dec 2026)
+/// with kodeOS 0.1.6 and WiFi joined, 96 mA with the screen off and 108 left as
+/// it was. With no kodeOS and the C5 idle it was 61. The screen, the sound, the
+/// LED, the radio at work and what hangs from J3 are not counted.
+pub(crate) const BOARD_MA: f64 = 100.0;
 
 /// The divider of the charger's TS pin (R65, R74) and the pack's thermistor,
 /// 10 kohm at 25 C with a beta of 3435.

@@ -10,8 +10,8 @@ import time
 
 import serial
 
-# kode_sys_rest()'s parts: 1 screen, 2 panel, 32 radio
-STATES = [("as it is, screen on", None), ("screen off", 3), ("screen and radio off", 35)]
+# kode_sys_rest()'s parts: 1 screen, 2 panel, 4 touch, 8 sound, 32 radio
+STATES = [("as it is, screen on", None), ("screen off", 7), ("screen, sound and radio off", 47)]
 
 s = serial.Serial(timeout=0.2)
 s.port, s.dtr, s.rts = sys.argv[1], True, True         # or opening it resets the chip
@@ -42,7 +42,10 @@ try:
         raise SystemExit("EN_HIZ does not hold")
     for name, parts in STATES:
         if parts:
-            print(ask(f"rest parts={parts}"))
+            said = ask(f"rest parts={parts}")
+            print(said)
+            if ">ok" not in said:
+                continue
         time.sleep(25)
         got = []
         for _ in range(40):

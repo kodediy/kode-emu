@@ -222,7 +222,7 @@ fn the_input_s_limit_is_shared_with_the_board() {
     assert!((0.0..60.0).contains(&b.ma()), "{}", b.ma());
     b.put(BQ, 0x00, 0x80 | 0x48); // high impedance: all from the cell
     b.wait(0.1);
-    assert_eq!((b.charge(), b.ma().round()), (0, -75.0));
+    assert_eq!((b.charge(), b.ma().round()), (0, -100.0));
 }
 
 #[test]
@@ -239,7 +239,7 @@ fn what_j3_takes_from_the_cable_goes_by_the_charger() {
     b.bits(0x03, 0x10, 0);
     b.board.set_five_volts_ma(0.0);
     b.wait(0.1);
-    assert!((50.0..90.0).contains(&b.board.power().usb_ma), "{}", b.board.power().usb_ma);
+    assert!((70.0..110.0).contains(&b.board.power().usb_ma), "{}", b.board.power().usb_ma);
     b.set(50, false, 25);
     assert_eq!(b.board.power().usb_ma, 0.0);
 }
@@ -438,7 +438,7 @@ fn charging_over_the_cell_s_voltage_is_told() {
 fn the_battery_runs_flat_and_the_board_goes_off() {
     let mut b = Bench::new(3, false).ready();
     b.wait(0.2 * HOUR);
-    assert!((-76.0..-74.0).contains(&b.ma()), "{}", b.ma());
+    assert!((-101.0..-99.0).contains(&b.ma()), "{}", b.ma());
     assert_eq!(b.board.power().battery.percent, 1, "15 mAh of 1000");
     b.wait(1.0 * HOUR);
     assert!(b.board.take_events().contains(&Event::PowerOff));
@@ -491,11 +491,11 @@ fn its_protection_stops_a_charge_over_4_28_volts() {
 fn a_reset_of_the_p4_does_not_take_the_battery_back() {
     let mut b = Bench::new(50, false).ready();
     b.wait(0.4 * HOUR);
-    assert_eq!(b.board.power().battery.percent, 47);
+    assert_eq!(b.board.power().battery.percent, 46);
     b.us = 0; // esp-emu's time starts over
     b.wait(0.001);
     b.wait(1.0);
-    assert_eq!(b.board.power().battery.percent, 47);
+    assert_eq!(b.board.power().battery.percent, 46);
     assert_eq!(b.get(CW, 0x08), 0, "nor does it put the gauge to sleep");
 }
 
@@ -543,7 +543,7 @@ fn the_gauge_sleeps_until_it_is_woken_and_takes_a_second() {
     b.wait(0.3);
     assert_eq!(b.get(CW, 0xA7), 0x0C);
     assert!((3700.0..3850.0).contains(&b.mv()), "{}", b.mv());
-    assert!((b.ma() + 75.0).abs() < 0.2, "{}", b.ma());
+    assert!((b.ma() + 100.0).abs() < 0.2, "{}", b.ma());
     b.put(CW, 0x08, 0xF0);
     assert_eq!(b.word(0x02), 0, "asleep again");
 }

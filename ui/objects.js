@@ -1,7 +1,8 @@
 // What a person puts in front of the Kode Dot, on the table: a tag, a card, a
 // remote... taken from the library. The Kode Dot reads by its back, so it goes on
 // top of what it reads; with a module in it or its wires, the thing is slid under
-// it; and on something that moves, it is held to its back and goes with it. A
+// it; and on something that moves, it is held to its back and goes with it, or beside it
+// where something is behind it. A
 // remote is heard only from the side of the Kode Dot's infrared window.
 //
 // What is near is kode-emu's to know: an AI or a test holds things to it too, and
@@ -180,6 +181,9 @@ export class Objects {
     // The biggest at the bottom.
     for (const p of this.under.sort((a, b) => b.w * b.d - a.w * a.d)) { p.low = high; high += p.h; p.at = p.kind === "tag" ? TAGS_AT[tags++ % TAGS_AT.length] : UNDER[p.kind]; }
     const { to } = this;
+    this.high = high;
+    const held = this.under.map((p) => p.id).join();
+    if (this.rides && held !== this.offOf) { this.off = high ? this.aSide(high) : null; this.offOf = held; }
     if (!this.rides) to.y = HEIGHT + this.ground(this.its()) + high;
     for (const p of this.under) { p.to.at.set(to.x + p.at[0], to.y - HEIGHT - high + p.low, to.z + p.at[1]); p.to.turn.identity(); }
     // What is in the way moves over.
@@ -187,6 +191,26 @@ export class Objects {
     for (const p of this.all.values()) if (!p.near && p !== this.held?.p && taken.some((o) => over(p.takes, o, 1))) p.to.at.copy(this.beside(p));
     clearTimeout(this.saving);
     this.saving = setTimeout(() => this.save(), 300);
+  }
+
+  /** How far from the Kode Dot's back what is @high there goes, in its own axes, to be seen: null if nothing that goes with it is there. */
+  aSide(high) {
+    const { dot: { group } } = this, all = new THREE.Box3();
+    for (const p of this.under) all.union(new THREE.Box3(V(p.at[0] - p.w / 2, -high, p.at[1] - p.d / 2), V(p.at[0] + p.w / 2, 0, p.at[1] + p.d / 2)));
+    group.updateMatrixWorld(true);
+    const { min, max } = all, into = group.matrixWorld.clone().invert(), back = all.clone().translate(V(0, -HEIGHT - 0.3, 0));
+    const walls = this.world.joined(this.rides.body).map((o) => {
+      o.geometry.boundingBox ?? o.geometry.computeBoundingBox();
+      return o.geometry.boundingBox.clone().applyMatrix4(into.clone().multiply(o.matrixWorld));
+    });
+    if (!walls.some((b) => b.intersectsBox(back))) return null;
+    // Level with its screen, past all that goes with it on the side where there is less; its infrared looks out of the right one.
+    const its = new THREE.Box3(V(-24, -1, -1), V(24, 1, 1)), row = new THREE.Box3(V(-1e4, min.y, min.z), V(1e4, 0, max.z));
+    for (const b of walls) if (b.intersectsBox(row)) its.union(b);
+    const left = its.min.x - GAP - max.x, right = its.max.x + GAP - min.x, off = V(-left <= right + 20 ? left : right, HEIGHT, 0);
+    const low = Math.min(...[min.x, max.x].flatMap((x) => [min.z, max.z].map((z) => group.localToWorld(V(x, -high, z).add(V(off.x, 0, 0))).y)));
+    if (low < GAP) off.add(V(0, GAP - low, 0).applyQuaternion(group.quaternion.clone().invert()));
+    return off;
   }
 
   // ---- Bringing things to it, and taking them away ----
@@ -398,7 +422,9 @@ export class Objects {
     }
     p.to.at.set(at.x, this.rides ? 14 : 9, at.z);
     const near = this.its();
-    held.side = p.kind !== "remote" && over({ x: at.x, z: at.z, w: p.w, d: p.d }, this.rides ? { ...near, w: near.w + 40, d: near.d + 30 } : near, 2);
+    // On a robot the Kode Dot is up from the table: over it, as it is seen, is near it too.
+    held.side = p.kind !== "remote" && (over({ x: at.x, z: at.z, w: p.w, d: p.d }, this.rides ? { ...near, w: near.w + 40, d: near.d + 30 } : near, 2)
+      || !!this.rides && this.stage.ray(e).ray.intersectsBox(new THREE.Box3().setFromObject(this.dot.glass).expandByScalar(15)));
   }
 
   /** Let go: the id of the thing whose card is to be opened, if one is. */
@@ -461,7 +487,7 @@ export class Objects {
       if (p.near && this.rides) {   // held to its back, and it goes with it
         p.held = k === 1 ? 1 : Math.min(1, p.held + since * 3);
         const s = THREE.MathUtils.smoothstep(p.held, 0, 1);
-        p.group.position.lerpVectors(p.from.at, d.localToWorld(V(p.at[0], -HEIGHT - 0.3 - p.low - p.h, p.at[1])), s);
+        p.group.position.lerpVectors(p.from.at, d.localToWorld(V(p.at[0], -HEIGHT - 0.3 - this.high + p.low, p.at[1]).add(this.off ?? V())), s);
         p.group.quaternion.slerpQuaternions(p.from.turn, d.quaternion, s);
       } else {
         if (p.kind === "remote") {
@@ -494,7 +520,7 @@ export class Objects {
       const s = ((now - this.ripples.at) / 1000 - i * 0.22) / 1.1;
       m.visible = s > 0 && s < 1;
       if (!m.visible) return;
-      m.position.copy(d.localToWorld(V(0, -HEIGHT + 0.8, 11.2))); m.quaternion.copy(d.quaternion);
+      m.position.copy(d.localToWorld(V(0, this.off ? -4 : -HEIGHT + 0.8, 11.2))); m.quaternion.copy(d.quaternion);
       m.scale.setScalar(1 + 0.45 * s); m.material.opacity = 1 - s;
     });
     this.beams = this.beams.filter((b) => {
@@ -515,6 +541,6 @@ export class Objects {
 
   /** For whoever asks how the table is (look.js). */
   figures() {
-    return Object.fromEntries([...this.all.values()].map((p) => [p.id.slice("object:".length), { near: !!p.near, says: says(p) || undefined, heard: p.kind === "remote" ? this.hears(p) : undefined, at_mm: p.near && this.rides ? undefined : [p.to.at.x, -p.to.at.z].map(Math.round) }]));
+    return Object.fromEntries([...this.all.values()].map((p) => [p.id.slice("object:".length), { near: !!p.near, says: says(p) || undefined, beside: p.near && this.off ? true : undefined, heard: p.kind === "remote" ? this.hears(p) : undefined, at_mm: p.near && this.rides ? undefined : [p.to.at.x, -p.to.at.z].map(Math.round) }]));
   }
 }

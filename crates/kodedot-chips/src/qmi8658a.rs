@@ -178,11 +178,12 @@ impl World {
     fn at(&self, t: u64) -> ([f64; 3], [f64; 3]) {
         let k = if self.lasts == 0 { 1.0 } else { (t.saturating_sub(self.began) as f64 / self.lasts as f64).min(1.0) };
         let mix = |a: [i32; 3], b: [i32; 3]| [0, 1, 2].map(|i| a[i] as f64 + (b[i] as f64 - a[i] as f64) * k);
-        let mut accel = mix(self.from.accel_mg, self.to.accel_mg);
+        let (mut accel, mut gyro) =
+            (mix(self.from.accel_mg, self.to.accel_mg), mix(self.from.gyro_mdps, self.to.gyro_mdps));
         for (began, m) in &self.moves {
-            m.add(t.saturating_sub(*began), &mut accel);
+            m.add(t.saturating_sub(*began), &mut accel, &mut gyro);
         }
-        (accel, mix(self.from.gyro_mdps, self.to.gyro_mdps))
+        (accel, gyro)
     }
 
     fn change(&mut self, now: u64, to: Motion) {

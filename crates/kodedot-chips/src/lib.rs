@@ -134,6 +134,8 @@ pub enum Move {
     Knock { axis: u8, back: bool, times: u8 },
     /// So many steps with it in the hand, two a second.
     Walk { steps: u8 },
+    /// Shaken from side to side in the hand, for so many tenths of a second.
+    Shake { tenths: u8 },
 }
 
 const KNOCK_US: u64 = 6_000;
@@ -141,6 +143,11 @@ const KNOCK_EVERY_US: u64 = 250_000;
 const KNOCK_MG: f64 = 3_000.0;
 const STEP_US: u64 = 500_000;
 const STEP_MG: f64 = 350.0;
+/// A hand goes some 13 mm to each side, six times a second, and turns the
+/// wrist with it: 2 g along its side, some of it along the others.
+const SHAKE_EVERY_US: u64 = 160_000;
+const SHAKE_MG: [f64; 3] = [2_000.0, 700.0, 500.0];
+const SHAKE_MDPS: [f64; 3] = [60_000.0, 90_000.0, 250_000.0];
 
 /// The sides of the Kode Dot that a knock may come on, as a person names
 /// them, and the way each pushes it.
@@ -155,7 +162,8 @@ pub const SIDES: [(&str, u8, bool); 6] = [
 
 impl Move {
     /// A frame's [what, of what, how many]: 0, a side of [`SIDES`] and the
-    /// knocks on it; 1, any, and the steps.
+    /// knocks on it; 1, any, and the steps; 2, any, and the tenths of a second
+    /// it is shaken.
     pub fn of(b: &[u8]) -> Option<Move> {
         match *b {
             [0, side, times] => {
@@ -163,6 +171,7 @@ impl Move {
                 Some(Move::Knock { axis, back, times })
             }
             [1, _, steps] => Some(Move::Walk { steps }),
+            [2, _, tenths] => Some(Move::Shake { tenths }),
             _ => None,
         }
     }
@@ -171,11 +180,12 @@ impl Move {
         match self {
             Move::Knock { times, .. } => *times as u64 * KNOCK_EVERY_US,
             Move::Walk { steps } => *steps as u64 * STEP_US,
+            Move::Shake { tenths } => *tenths as u64 * 100_000,
         }
     }
 
-    /// Its part in @accel, in mg, this long after it began.
-    fn add(&self, us: u64, accel: &mut [f64; 3]) {
+    /// Its part in @accel, in mg, and in @gyro, in mdps, this long after it began.
+    fn add(&self, us: u64, accel: &mut [f64; 3], gyro: &mut [f64; 3]) {
         if us >= self.lasts_us() {
             return;
         }
@@ -193,6 +203,14 @@ impl Move {
                 let bob = STEP_MG * (std::f64::consts::TAU * us as f64 / STEP_US as f64).sin();
                 let g = accel.iter().map(|v| v * v).sum::<f64>().sqrt().max(1.0);
                 *accel = accel.map(|v| v * (1.0 + bob / g));
+            }
+            Move::Shake { .. } => {
+                // It is pushed hardest at each end, and turns fastest half-way.
+                let (push, turn) = (std::f64::consts::TAU * us as f64 / SHAKE_EVERY_US as f64).sin_cos();
+                for i in 0..3 {
+                    accel[i] += SHAKE_MG[i] * push;
+                    gyro[i] += SHAKE_MDPS[i] * turn;
+                }
             }
         }
     }

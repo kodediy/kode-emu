@@ -1630,6 +1630,35 @@ fn qmi8658a_a_knock_is_a_tap_and_two_are_a_double_one() {
 }
 
 #[test]
+fn qmi8658a_a_shake_is_felt_to_both_sides_and_by_the_gyroscope_and_ends() {
+    let (mut c, mut ctx) = fresh::<Qmi8658a>();
+    for (reg, v) in [(0x02, 0x58), (0x03, 0x24), (0x04, 0x54), (0x08, 0x03)] {
+        w1(&mut c, &mut ctx, reg, v);
+    }
+    moves_on(&mut c, &mut ctx, 300);
+    let still = |c: &mut Qmi8658a, ctx: &mut Ctx| {
+        let mut raw = [0u8; 12];
+        assert!(c.read(ctx, 0x35, &mut raw));
+        [0, 2, 4, 6, 8, 10].map(|i| i16::from_le_bytes([raw[i], raw[i + 1]]))
+    };
+    let before = still(&mut c, &mut ctx);
+    c.start_move(&mut ctx, Move::Shake { tenths: 8 });
+    let (mut low, mut high) = ([i16::MAX; 6], [i16::MIN; 6]);
+    for _ in 0..80 {
+        moves_on(&mut c, &mut ctx, 10);
+        for (i, v) in still(&mut c, &mut ctx).into_iter().enumerate() {
+            low[i] = low[i].min(v);
+            high[i] = high[i].max(v);
+        }
+    }
+    // Along its side about 2 g each way, at 4096 a g; and its wrist turns.
+    assert!(high[0] > 7_500 && low[0] < -7_500, "{low:?} {high:?}");
+    assert!(high[5] > 3_000 && low[5] < -3_000, "{low:?} {high:?}");
+    moves_on(&mut c, &mut ctx, 100);
+    assert_eq!(still(&mut c, &mut ctx), before, "and it is over");
+}
+
+#[test]
 fn qmi8658a_the_pedometer_counts_after_ten_steps_and_then_by_fours() {
     let mut w = ctrl9([50, 0, 0xCC, 0, 0x66, 0, 0, 1], 0x0D); // the data sheet's example, for 50 Hz
     w.extend(ctrl9([200, 0, 20, 10, 0, 4, 0, 2], 0x0D));

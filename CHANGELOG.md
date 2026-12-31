@@ -14,6 +14,8 @@ change how kode-emu is used, and says so here.
   is part of something. The remote's keys are pressed on it, and it is heard only
   from the side of the infrared window. The Kode Dot's own card keeps only what is
   its own: "Shake it" and "Knock on it" are gone from it; a test still knocks on it.
+  What would be inside a robot, at the Kode Dot's back, is drawn beside it.
+- **A test shakes the Kode Dot**: `{"shake": 1}`, so many seconds.
 - **Why an app crashed**, in the window and to an AI, and no longer only that it
   did: it used memory that is not there, a check of its own failed, it ran out of
   stack... With the app compiled on this computer, the line too, and a press on it

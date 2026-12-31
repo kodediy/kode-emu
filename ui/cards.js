@@ -132,7 +132,7 @@ export class Cards {
     }
     const hold = p.near ? el("button.soft.wide", { onclick: () => objects.leave([p]) }, t("Take it away"))
       : el("button.soft.wide.go", { onclick: () => objects.bring(p) }, objects.free ? t("Put the Kode Dot on it") : t("Hold it to its back"));
-    const note = p.near ? (objects.rides ? t("At the Kode Dot's back.") : t("Under the Kode Dot.")) : objects.free ? t("Or drag the Kode Dot onto it.") : t("Or drag it to the Kode Dot.");
+    const note = p.near ? (objects.off ? t("At the Kode Dot's back, and drawn beside it so that it is seen.") : objects.rides ? t("At the Kode Dot's back.") : t("Under the Kode Dot.")) : objects.free ? t("Or drag the Kode Dot onto it.") : t("Or drag it to the Kode Dot.");
     return [note, el("div.near", {}, ...(p.near || kind === "phone" || kind === "reader" ? this.asItIs(p) : this.toWrite(p)), hold, off)];
   }
 

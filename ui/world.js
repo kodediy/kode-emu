@@ -198,6 +198,13 @@ export class World {
     return false;
   }
 
+  /** The meshes of all the pieces that go where body @i goes. */
+  joined(i) {
+    const { bodies } = this.about, root = (j) => { while (bodies[j].parent > 0) j = bodies[j].parent; return j; };
+    const its = this.bodies.filter((_, j) => root(j) === root(i));
+    return [...this.pieces.values()].flatMap((p) => p.meshes).filter((o) => o.visible && its.some((b) => under(o, b)));
+  }
+
   /** What everything joined to body @i weighs, itself too, in kg. The table (0) joins nothing. */
   massOfAll(i) {
     const { bodies } = this.about, root = (j) => { while (bodies[j].parent > 0) j = bodies[j].parent; return j; };

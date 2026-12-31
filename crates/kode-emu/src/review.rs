@@ -58,7 +58,7 @@ const SCENARIO_KEYS: [&str; 9] =
     ["timeout_s", "settle_s", "network", "wifi", "sd", "home_reset", "forbid", "steps", "measure"];
 /// Each step's kind, in the order a step is recognised by, and the other
 /// keys it may have. Any of them may also "say" what it is for, to a person.
-const STEP_KEYS: [(&str, &[&str]); 21] = [
+const STEP_KEYS: [(&str, &[&str]); 22] = [
     ("wait", &[]),
     ("button", &["hold_ms"]),
     ("tap", &["hold_ms"]),
@@ -76,6 +76,7 @@ const STEP_KEYS: [(&str, &[&str]); 21] = [
     ("battery", &[]),
     ("knock", &["times"]),
     ("walk", &[]),
+    ("shake", &[]),
     ("nfc", &[]),
     ("rfid", &[]),
     ("ir", &[]),
@@ -656,6 +657,10 @@ pub fn check_scenario(s: &Value) -> Result<Scenario, ReviewError> {
             "walk" => match v.as_u64() {
                 Some(steps @ 1..=200) => Step::Move([1, 0, steps as u8]),
                 _ => return err(format!("step {n}: a walk is how many steps, 1 to 200")),
+            },
+            "shake" => match v.as_f64() {
+                Some(s) if (0.1..=20.0).contains(&s) => Step::Move([2, 0, (s * 10.0).round() as u8]),
+                _ => return err(format!("step {n}: a shake is how many seconds, 0.1 to 20")),
             },
             "ir" => {
                 crate::ir::asked(v).map_err(|e| ReviewError(format!("step {n}: {e}")))?;
@@ -1818,14 +1823,21 @@ mod tests {
     }
 
     #[test]
-    fn a_knock_and_a_walk_are_the_boards_own_moves() {
+    fn a_knock_a_walk_and_a_shake_are_the_boards_own_moves() {
         let one = |step: Value| check_scenario(&json!({"steps": [step]})).map(|s| s.steps[0].clone());
         assert_eq!(one(json!({"knock": "back", "times": 2})), Ok(Step::Move([0, 1, 2])));
         assert_eq!(one(json!({"knock": "glass"})), Ok(Step::Move([0, 0, 1])));
         assert_eq!(one(json!({"walk": 12})), Ok(Step::Move([1, 0, 12])));
+        assert_eq!(one(json!({"shake": 1.5})), Ok(Step::Move([2, 0, 15])));
         let back = kodedot_chips::Move::Knock { axis: 2, back: false, times: 2 };
         assert_eq!(kodedot_chips::Move::of(&[0, 1, 2]), Some(back));
-        for wrong in [json!({"knock": "corner"}), json!({"knock": "back", "times": 0}), json!({"walk": 0})] {
+        for wrong in [
+            json!({"knock": "corner"}),
+            json!({"knock": "back", "times": 0}),
+            json!({"walk": 0}),
+            json!({"shake": 0}),
+            json!({"shake": true}),
+        ] {
             assert!(one(wrong.clone()).is_err(), "{wrong}");
         }
     }

@@ -7,7 +7,7 @@ on:
   # Once for each version, which is when its number changes: GitHub's Macs are few,
   # and each run that waits too long for one ends as a failure and an email.
   push:
-    branches: ["claude/project-thread-modqqp", "claude/project-thread-q778le"]
+    branches: ["claude/project-thread-modqqp"]
     paths: ["app/Cargo.toml", "tools/try_installer.sh"]
 
 concurrency:

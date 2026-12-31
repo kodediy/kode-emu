@@ -26,3 +26,5 @@ void six(i2c_master_dev_handle_t aw);
 int braked(int8_t *wave, int ms_on, int strength, int level);
 void levels(i2c_master_dev_handle_t aw);
 void feel_levels(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw);
+/* The built-in ones against a finer version of each, for a hand. */
+void feel_finer(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t aw);

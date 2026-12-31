@@ -168,7 +168,9 @@ void app_main(void)
     ms(5);
     int id = r1(s_aw, 0x57) << 8 | r1(s_aw, 0x69), who = r1(s_imu, 0x00);
     printf("BENCH driver 0x%04x  accelerometer 0x%02x\n", id, who);
-#ifdef HAPTIC_LEVELS_FEEL
+#ifdef HAPTIC_FINER
+    if (id >> 8 == 0x23) feel_finer(bus, s_aw);
+#elif defined HAPTIC_LEVELS_FEEL
     if (id >> 8 == 0x23) feel_levels(bus, s_aw);
 #elif defined HAPTIC_FEEL
     if (id >> 8 == 0x23) feel(bus, s_aw);

@@ -24,7 +24,7 @@ impl Bus {
         b.wait(1_000);
         b.write(0x02, &[0xC0]);
         b.command(0xC8);
-        b.wait(7_000);
+        b.wait(9_000);
         // No response after 20 ms (64/fc a step).
         b.write(0x10, &[0x10, 0x8C]);
         b.irqs();
@@ -185,7 +185,7 @@ fn a_question_with_no_answer_takes_the_time_its_timer_says() {
     assert_eq!(b.irqs(), [0, 0x40, 0, 0], "NRE");
     b.write(0x13, &[0x06, 0x9F]);
     b.command(0xE0);
-    assert_eq!(b.read(0x24, 1)[0] & 0x0F, 0x04, "it runs");
+    assert_eq!(b.read(0x24, 1)[0] & 0x0F, 0x05, "it runs, and so does the mask of the receiver");
     assert_eq!(b.until_irq(), 1_000);
     assert_eq!(b.irqs(), [0, 0x20, 0, 0], "GPE");
 }
@@ -310,6 +310,32 @@ fn a_raw_frame_has_its_parity_in_the_fifo_both_ways() {
         (5, 0, 4 << 1),
         "36 bits: four bytes and their parity"
     );
+}
+
+#[test]
+fn set_default_puts_every_register_as_the_data_sheet_has_it() {
+    let mut b = Bus::reader(vec![]);
+    b.write(0x00, &[0xFF; 2]);
+    b.write(0x0B, &[0xFF; 5]);
+    b.command(0xC1);
+    assert_eq!(b.read(0x00, 4), [0, 0, 0xC8, 0x08], "all but the operation control");
+    assert_eq!(b.read(0x0B, 5), [0, 0x2D, 0xD8, 0, 0x0C]);
+    assert_eq!(b.read(0x26, 6), [0x80, 0x80, 0x70, 0x60, 0x33, 0x22]);
+    let in_b = |b: &mut Bus, at: u8, n: usize| b.access(&[&[0xFB], &[0x40 | at], &vec![0; n]]);
+    assert_eq!(in_b(&mut b, 0x0B, 2), [0x0C, 0x93]);
+    assert_eq!((in_b(&mut b, 0x15, 1), in_b(&mut b, 0x28, 2)), (vec![0x33], vec![0x10, 0x7C]));
+}
+
+#[test]
+fn without_its_clock_it_takes_no_mode_but_measures() {
+    let mut b = Bus { chip: St25r3916::default(), ns: 0, seen: [0; 4] };
+    b.write(0x03, &[0x18]);
+    assert_eq!(b.read(0x03, 1), [0x08]);
+    b.command(0xC4);
+    b.command(0xD3);
+    b.wait(100);
+    assert_eq!(b.irqs(), [0, 0x80, 0, 0], "DCT, and nothing was sent");
+    assert_ne!(b.read(0x25, 1), [0]);
 }
 
 /// A reader of MIFARE Classic, over the air.

@@ -56,6 +56,8 @@ const NO_CRC_RX: u8 = 0x80;
 const MASK_RX_TIMER: usize = 0x0F;
 const NO_RESPONSE_TIMER: usize = 0x10;
 const TIMER_CONTROL: usize = 0x12;
+/// The no-response timer ends by itself, whatever comes.
+const NRT_EMV: u8 = 0x02;
 const GPT: usize = 0x13;
 const PPON2: usize = 0x15;
 const IRQ_MASK: usize = 0x16; // ..0x19
@@ -79,19 +81,25 @@ const IC_IDENTITY: usize = 0x3F;
 const IDENTITY: u8 = 0x31;
 /// Space B: what the regulators were adjusted to.
 const B_REGULATOR: usize = 0x2C;
+/// Space B: how long its field is on before it says so.
+const B_GUARD: usize = 0x15;
 
-/// Registers as they are after the power comes or "set default"; the others, 0.
-const DEFAULTS: [(usize, u8); 9] = [
+/// Registers as they are after the power comes or "set default", in each
+/// space; the others, 0.
+const DEFAULTS: [(usize, u8); 11] = [
     (MODE, 0x08),
-    (0x0B, 0x08),
     (0x0C, 0x2D),
     (0x0D, 0xD8),
-    (0x28, 0x70),
-    (0x29, 0x5F),
-    (0x2A, 0x13),
-    (0x2B, 0x02),
+    (MASK_RX_TIMER, 0x0C),
     (PPON2, 0x80),
+    (0x26, 0x80),
+    (0x27, 0x80),
+    (0x28, 0x70),
+    (0x29, 0x60),
+    (0x2A, 0x33),
+    (0x2B, 0x22),
 ];
+const DEFAULTS_B: [(usize, u8); 5] = [(0x0B, 0x0C), (0x0C, 0x93), (B_GUARD, 0x33), (0x28, 0x10), (0x29, 0x7C)];
 
 type Irq = (usize, u8);
 const I_OSC: Irq = (0, 0x80);
@@ -114,6 +122,7 @@ const I_WT: Irq = (2, 0x08);
 const I_WAM: Irq = (2, 0x04);
 const I_WPH: Irq = (2, 0x02);
 const I_PPON2: Irq = (3, 0x80);
+const I_SL_WL: Irq = (3, 0x40);
 const I_APON: Irq = (3, 0x20);
 const I_RXE_PTA: Irq = (3, 0x10);
 const I_WU_F: Irq = (3, 0x08);
@@ -131,13 +140,12 @@ const OSC_START: u64 = 9_500;
 const MEASURE: u64 = 340;
 const ADJUST: u64 = 68_000;
 /// The initial RF collision avoidance: 4096/fc of listening, 512/fc for each
-/// of `nfc_n`; and then 5 ms of field before a card must answer.
+/// of `nfc_n`; and then the guard, 75 us of field and what its register adds.
 const T_IDT: u64 = 4096;
 const T_RFW: u64 = 512;
-const T_IRFG: u64 = 69_000;
-/// The response one's: 768/fc, and 75 us of field.
+const T_GUARD: u64 = 1017;
+/// The response one's: 768/fc.
 const T_ADT: u64 = 768;
-const T_ARFG: u64 = 1024;
 
 /// What the A/D says of the antenna: with nothing near, and with a card.
 const AMPLITUDES: (u8, u8) = (140, 118);
@@ -459,7 +467,7 @@ impl St25r3916 {
             self.arrives(frame, clash);
         } else if due(self.no_response) {
             self.no_response = None;
-            self.deaf |= self.regs[TIMER_CONTROL] & 0x02 == 0;
+            self.deaf |= self.coming.is_none();
             self.raise(I_NRE);
         } else if due(self.general) {
             self.general = None;
@@ -582,6 +590,9 @@ impl St25r3916 {
                 if let Some(p) = self.pt.get_mut(at) {
                     *p = b;
                 }
+                if at == PT_TSN {
+                    self.slot = 0;
+                }
                 self.access = Access::PtLoad(at + 1);
                 self.play();
                 0
@@ -594,11 +605,16 @@ impl St25r3916 {
     }
 
     fn set_default(&mut self) {
+        // The operation control goes back only when the power does.
+        let (op, aux) = (self.regs[OP_CONTROL], self.regs[AUX_DISPLAY]);
         self.regs = [0; 64];
         self.regs_b = [0; 64];
         DEFAULTS.iter().for_each(|(r, v)| self.regs[*r] = *v);
+        DEFAULTS_B.iter().for_each(|(r, v)| self.regs_b[*r] = *v);
+        (self.regs[OP_CONTROL], self.regs[AUX_DISPLAY]) = (op, aux);
         self.irq = [0; 4];
-        self.power_down();
+        self.stop();
+        (self.busy, self.general, self.ppon2, self.no_response) = (None, None, None, None);
         self.wake_up = None;
         self.averages = [None; 2];
         self.played = None;
@@ -610,13 +626,17 @@ impl St25r3916 {
         self.regs[AUX_DISPLAY] = 0;
         self.busy = None;
         self.stop();
+        self.no_response = None;
         self.field_off();
         (self.general, self.ppon2) = (None, None);
     }
 
     /// The frames under way, the FIFO and the timers that stop with them.
     fn stop(&mut self) {
-        (self.sending, self.coming, self.mask_rx, self.no_response) = (None, None, None, None);
+        (self.sending, self.coming, self.mask_rx) = (None, None, None);
+        if self.regs[TIMER_CONTROL] & NRT_EMV == 0 {
+            self.no_response = None;
+        }
         self.air.clear();
         self.clear_fifo();
         self.deaf = false;
@@ -648,6 +668,8 @@ impl St25r3916 {
         let was = self.regs[addr];
         match addr {
             IRQ..=COLLISION | TARGET_STATE | NFCIP_RATE | AD_RESULT | RSSI | 0x2E | AUX_DISPLAY | IC_IDENTITY => return,
+            // Without its clock it does not take a mode.
+            MODE if !self.osc_ok() => return,
             _ if addr == AMPLITUDE + 3 || addr == PHASE + 3 => return,
             _ => self.regs[addr] = v,
         }
@@ -731,7 +753,7 @@ impl St25r3916 {
             self.set_default();
             return;
         }
-        if !self.osc_ok() && c != 0xE1 {
+        if !self.osc_ok() && !matches!(c, 0xD0 | 0xD1 | 0xD3 | 0xD9 | 0xE1) {
             return;
         }
         match c {
@@ -753,7 +775,8 @@ impl St25r3916 {
                     return;
                 }
                 let n = u64::from(self.regs[AUX] & 3) * T_RFW;
-                let (wait, guard) = if c == 0xC8 { (T_IDT, T_IRFG) } else { (T_ADT, T_ARFG) };
+                let wait = if c == 0xC8 { T_IDT } else { T_ADT };
+                let guard = T_GUARD + 2048 * u64::from(self.regs_b[B_GUARD]);
                 self.field = Field::Avoiding { until: self.now + wait + n, guard };
             }
             0xCD => {
@@ -773,7 +796,10 @@ impl St25r3916 {
             0xD1 => (self.deaf, self.mask_rx) = (false, None),
             0xD2 | 0xD5 => {}
             0xDA => self.regs[RSSI] = 0,
-            0xDB => self.clear_fifo(),
+            0xDB => {
+                self.sending = None;
+                self.clear_fifo();
+            }
             0xDC => self.odd("the transparent mode is not modelled: nothing goes out nor comes in through it"),
             0xE0 => self.start_general(),
             0xE1 => self.sets_out(),
@@ -781,6 +807,8 @@ impl St25r3916 {
             0xE3 => self.start_no_response(),
             0xE4 => self.ppon2 = Some(self.now + 64 * u64::from(self.regs[PPON2])).filter(|t| *t > self.now),
             0xE8 => self.no_response = None,
+            // The levels are set by hand: there is nothing to adjust.
+            0xD6 if self.regs[REGULATOR] & 0x80 != 0 => {}
             0xD3 | 0xD6 | 0xD8 | 0xD9 | 0xDF | 0xEA => {
                 let takes = if c == 0xD6 { ADJUST } else { MEASURE };
                 self.busy = Some((self.now + takes, c));
@@ -801,11 +829,8 @@ impl St25r3916 {
                 self.regs[AD_RESULT] = if self.regs[REGULATOR] & 7 == 0 { VDD } else { regulated };
             }
             0xD6 => {
-                // From 3.3 V, the most that leaves it the drop it needs: 3.0 V;
-                // or the level set by hand.
-                let by_hand = self.regs[REGULATOR] & 0x80 != 0;
-                let level = if by_hand { self.regs[REGULATOR] >> 3 & 0xF } else { 11 };
-                self.regs_b[B_REGULATOR] = level << 4;
+                // From 3.3 V, the most that leaves it the drop it needs: 3.0 V.
+                self.regs_b[B_REGULATOR] = 11 << 4;
             }
             _ => {}
         }
@@ -819,10 +844,7 @@ impl St25r3916 {
             // Another's field is in the antenna.
             return [200, 90][which];
         }
-        let waking = self.regs[OP_CONTROL] & OP_WU != 0;
-        if which == 0 && self.field == Field::Off && !waking {
-            return 0;
-        }
+        // It turns the field on for it, if it was off.
         if self.tags.is_empty() && self.phone.is_none() {
             alone
         } else {
@@ -891,8 +913,9 @@ impl St25r3916 {
 
     fn start_mask(&mut self) {
         let step = if self.regs[TIMER_CONTROL] & 0x08 != 0 { 512 } else { 64 };
-        let n = u64::from(self.regs[MASK_RX_TIMER]);
-        self.mask_rx = (n > 0).then(|| self.now + n * step);
+        // It never masks less than four steps.
+        let n = u64::from(self.regs[MASK_RX_TIMER]).max(4);
+        self.mask_rx = Some(self.now + n * step);
     }
 
     fn start_no_response(&mut self) {
@@ -960,7 +983,8 @@ impl St25r3916 {
                 let raw = t == Tech::A && self.regs[ISO14443A] & NO_TX_PAR != 0;
                 let byte = if raw { f.byte() / 9 * 8 } else { f.byte() };
                 let crc = if crc { 2 * f.byte() } else { 0 };
-                (byte, f.head(), f.time() - f.head() - f.byte() + crc)
+                let len = if crc > 0 && t == Tech::F { f.byte() } else { 0 };
+                (byte, f.head() + len, f.time() - f.head() - f.byte() + crc)
             }
         };
         self.sending = Some(Sending { bits, gone: vec![], crc, at: self.now + head, byte, tail, ending: false });
@@ -1008,8 +1032,8 @@ impl St25r3916 {
     fn sent(&mut self, s: Sending) {
         self.raise(I_TXE);
         let targ = self.regs[MODE] & MODE_TARG != 0;
-        self.start_mask();
-        if !targ || self.regs[TIMER_CONTROL] & 0x04 != 0 {
+        if !targ {
+            self.start_mask();
             self.start_no_response();
         }
         self.general_at(3);
@@ -1041,8 +1065,8 @@ impl St25r3916 {
                         (0..s.bits.min(gone.len() * 8)).map(|i| gone[i / 8] >> (i % 8) & 1 == 1).collect();
                     from_air(&bits).at(rate)
                 } else {
-                    if t == Tech::F && !gone.is_empty() {
-                        // The chip puts the length of the frame before it.
+                    if t == Tech::F && s.crc {
+                        // The chip puts the length of the frame before it, as it does the CRC after.
                         gone.insert(0, gone.len() as u8 + 1);
                     }
                     let mut f = Frame::new(t, if s.crc { t.with_crc(&gone) } else { gone }).at(rate);
@@ -1151,7 +1175,7 @@ impl St25r3916 {
         });
         self.regs[RSSI] = 0x99;
         // With nrt_emv it goes on by itself; else an answer stops it.
-        if self.regs[TIMER_CONTROL] & 0x02 == 0 {
+        if self.regs[TIMER_CONTROL] & NRT_EMV == 0 {
             self.no_response = None;
         }
         self.raise(I_RXS);
@@ -1276,8 +1300,13 @@ impl St25r3916 {
                     let n = if *asks == 0 { 17 } else { 19 };
                     let said = [&[n as u8 + 1], &pt[..n]].concat();
                     // The slots of its list, one after another.
-                    let slot = self.pt[PT_TSN + self.slot / 2] >> (4 * (self.slot % 2)) & 0xF & slots;
+                    // Of each, as many of its first bits as slots there are.
+                    let four = self.pt[PT_TSN + self.slot / 2] >> (4 * (self.slot % 2)) & 0xF;
+                    let slot = four >> (slots & 0xF).leading_zeros().saturating_sub(4);
                     self.slot = (self.slot + 1) % 24;
+                    if self.slot == 20 {
+                        self.raise(I_SL_WL);
+                    }
                     let after = 32_768 + 16_384 * u64::from(slot);
                     let answer = Answer { after, frame: Frame::crc(Tech::F, &said).at(f.rate) };
                     self.later(self.now + f.time(), Later::Raise(I_WU_F));

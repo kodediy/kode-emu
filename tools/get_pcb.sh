@@ -5,12 +5,12 @@
 # 280: kode-emu unpacks them with the first board. The chips of its families of
 # FPGAs and big processors are left out, a third of it all.
 set -eu
-version=0.3.2
+version=0.3.4
 cd "$(dirname "$0")/.."
 here=$PWD
 case "$(uname -s)-$(uname -m)" in
-  Darwin-arm64) for=macos-arm64.dmg sha=3c39498e0046d55676069478a1e3b310fb865d5876e1d99b842a2735e65dad0b ;;
-  Linux-x86_64) for=linux-x86_64.tar.xz sha=205d4cccc589cb0167dbabed458438bf3f675da297120ff09a5ab23069507949 ;;
+  Darwin-arm64) for=macos-arm64.dmg sha=5039944dd4e08a7cab5e4b5403db4d1898d08b2b73f00b84b945b2b695969b46 ;;
+  Linux-x86_64) for=linux-x86_64.tar.xz sha=51e955c0a586d8071c6bfa70d7b6431ba8c929c98e6a678b4256d6c31f3385b5 ;;
   *) echo "get_pcb: no Kelvin $version for $(uname -sm)" >&2; exit 1 ;;
 esac
 [ "$(cat target/pcb/version 2>/dev/null)" = "$version" ] && exit 0

@@ -980,16 +980,25 @@ The codec, an ES8311, is modelled whole, by its data sheet (Everest, revision 10
 and its user guide, so it does the same for kode-sdk, for another library and for
 an app that writes its registers: power, clocks, formats, gains, volumes and their
 ramps, ALC and DRC, automute, high-pass filters, and what goes in each slot that
-the P4 reads. After it come the board's output filter (390 Hz) and the
-speaker, which resonates at 1.3 kHz: under it the sound falls away, as on
-the Kode Dot. The power is what the speaker takes, 352 mW at full scale:
-the board's resistors hold the amplifier there, under the speaker's 0.5 W, and no
-app gets a louder tone out of it.
-The amplifier, an NS4150B, is off until the C5 turns it on, as it starts, and an app
-that asks the C5 to turn it off is not heard, 80 ms later; without the C5
-(`--no-wifi`) it is always on. It is fed by the battery's side of the charger, and
-cuts what does not fit in those volts. Before the codec is the microphone, a
-ZTS6211E, with its noise and the loudest that it hears.
+the P4 reads, and its two equalizers. After it come the board's output filter
+(390 Hz) and the speaker with its curve: it resonates near 1.3 kHz, under it the
+sound falls away, and the Kode Dot's case takes what is over 12 kHz. The power is
+what the speaker takes: some 0.5 W at full scale, where the board's resistors hold
+the amplifier, so no app gets a louder tone out of it.
+The amplifier, an NS4150B, is off until the C5 turns it on, as it starts, and it takes
+172 ms to wake up: what is played meanwhile is lost. An app that asks the C5 to turn it off
+is not heard from then on; without the C5 (`--no-wifi`) it is always on. It is fed by
+the battery's side of the charger, and cuts what does not fit in those volts. Before
+the codec is the microphone, a ZTS6211E, with its curve, its noise and the loudest that
+it hears, and it hears the Kode Dot's own speaker.
+
+The wires between the P4 and the codec count too. What the P4's registers say of the
+master clock, of LRCK and of where each bit goes is read as the I2S starts or as the
+codec is set up: with no master clock on GPIO 36 there is silence, and with a format
+that is not the codec's the sound comes out a bit off, or as noise.
+
+The amplifier's start, the speaker in its case, how much of it the microphone hears and
+the equalizers were measured on a real Kode Dot, with `tools/audio_bench`.
 
 The chips also have what this board leaves unwired, for another that uses it: the
 codec's second address (its CE pin), a digital microphone on MIC1P, headphones, and the
@@ -1001,21 +1010,19 @@ P4 as the slave.
 
 What is not in the data sheets, and so is not modelled or is a guess:
 
-- What the case does to the sound, how much of the speaker reaches the
-  microphone (20 dB less, here), and how loud a sound has to be at your computer to
-  be as loud at the Kode Dot's microphone.
-- The equalizers: nobody publishes how their coefficients are written. The sound goes
-  through one as it is, and `wrong` says so.
+- How loud a sound has to be at your computer to be as loud at the Kode Dot's
+  microphone.
+- One Kode Dot was measured, lying on a table. How another one is, or one held in a
+  hand, and the narrow holes and peaks of a few dB that it had, are not modelled.
 - The clocks that the data sheet does not allow, or the codec as master at another
   rate than the P4's: how that sounds. `wrong` says so.
-- The master clock's pin, GPIO 36, is not seen: a codec that waits for it with an app
-  that does not send it plays here, and would not on the board. Nor is it seen that the
-  codec and the P4 are both the master, or neither is.
+- The P4 and the codec both giving the clocks, and PDM on those wires: `wrong` says so.
+- What changes on the wires with the I2S running and no register of the codec written
+  is seen at the next start. In a browser's tab the wires are not read, and the two ends
+  are taken to agree.
 - The codec's DAC_OFFSET, the times of its power-up sequence, its bias settings and
   what its low-power modes cost in noise: the data sheet names them and gives no figures.
 - The amplifier turning off by heat or by too much current: no figures either.
-- Whether the data has the format that the codec was told: esp-emu gives whole
-  samples and not the wires, so a left-justified one is not heard as noise.
 - The microphone's and the P4's own samples, where an app reads them together to
   cancel the echo, come some 11 ms late with respect to what was sent.
 

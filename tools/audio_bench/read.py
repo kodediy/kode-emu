@@ -56,7 +56,7 @@ end = 0.0
 for i, (name, r, a, tones) in enumerate(segments):
     if i == after:
         end += amp + 0.2
-    at, sure = find(end, end + (6 if i == 0 else 1.2))
+    at, sure = find(end - 0.2, end + (3 if i == 0 else 1.2))
     if sure < 0.2:
         at = end + 0.05
     print(f"\nS {name} rate {r} amp {a} at {at:.3f} s, sure {sure:.2f}")

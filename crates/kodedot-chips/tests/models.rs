@@ -1013,6 +1013,56 @@ fn es8311_automute_and_its_flag() {
     assert_eq!(r1(&mut c, ctx, 0xFC) & 2, 0);
 }
 
+/// How many dB a tone of @hz at 48 kHz changes through @of.
+fn tone_db(hz: f64, mut of: impl FnMut(f64) -> f64) -> f64 {
+    let at = |i: u32| 0.3 * (std::f64::consts::TAU * hz * f64::from(i) / 48_000.0).sin();
+    let sum = |sum: f64, i: u32| sum + of(at(i)).powi(2) * f64::from(u8::from(i >= 4800));
+    10.0 * ((0..9600).fold(0.0, sum) / (4800.0 * 0.045)).log10()
+}
+
+/// @words, each in four registers from the ones that @at says.
+fn coefficients(at: &[u8], words: &[u32]) -> Vec<(u8, u8)> {
+    let four = |(at, word): (&u8, &u32)| (0..4).map(|i| (at + i, word.to_be_bytes()[i as usize])).collect::<Vec<_>>();
+    at.iter().zip(words).flat_map(four).collect()
+}
+
+#[test]
+fn es8311_a_coefficient_is_six_powers_of_two() {
+    // The words that drivers for it have been published with.
+    for (word, value) in [(0x0184_EDAF, 0.99771), (0x206C_E9BE, -0.98724), (0x1FF7_FDFF, 0.0), (0, 6.0)] {
+        assert!((coefficient(word) - value).abs() < 1e-4, "{word:08x} {}", coefficient(word));
+    }
+}
+
+#[test]
+fn es8311_the_equalizers_do_what_a_real_one_did() {
+    // Both were measured on a real Kode Dot (tools/audio_bench), with the same words.
+    let ctx = &mut Ctx::default();
+    let low = coefficients(&[0x38, 0x3C, 0x40], &[0x09AF_BFEF, 0x09AF_BFEF, 0x0134_BFEF]);
+    let mut c = es8311(ctx, &low);
+    assert!(tone_db(4000.0, |v| c.dac(v, 0.0)).abs() < 0.01, "bypassed");
+    w1(&mut c, ctx, 0x37, 0x00);
+    for (hz, db) in [(300.0, -0.4), (1000.0, -3.0), (4000.0, -12.4), (7500.0, -18.5)] {
+        let is = tone_db(hz, |v| c.dac(v, 0.0));
+        assert!((is - db).abs() < 0.3, "the DAC's at {hz} Hz: {is}");
+    }
+    let words = [0x013A_A56D, 0x0012_A1AD, 0x234A_A18F, 0x211A_E3BD, 0x022B_A9EF];
+    let cut = coefficients(&[0x1D, 0x21, 0x25, 0x29, 0x2D], &words);
+    let mut c = es8311(ctx, &cut);
+    let mut flat = [0.0; 4];
+    for (round, reg) in [(0, 0x6A), (1, 0x2A)] {
+        w1(&mut c, ctx, 0x1C, reg);
+        for (n, (hz, db)) in [(1000.0, -3.9), (2000.0, -12.0), (4000.0, -3.8), (7500.0, -1.0)].into_iter().enumerate() {
+            let is = tone_db(hz, |v| c.adc(Input::Analog(v / 32.0), 0.0));
+            if round == 0 {
+                flat[n] = is;
+                continue;
+            }
+            assert!((is - flat[n] - db).abs() < 0.3, "the ADC's at {hz} Hz: {}", is - flat[n]);
+        }
+    }
+}
+
 #[test]
 fn es8311_what_the_p4_reads() {
     let ctx = &mut Ctx::default();
@@ -1042,7 +1092,7 @@ fn es8311_says_what_is_odd_once_it_settles() {
     assert_eq!(odd(true, &[(0x01, 0xBF), (0x02, 0x18)]), "");
     assert!(odd(true, &[(0x01, 0xBF), (0x02, 0x10)]).contains("dividers"));
     assert!(odd(true, &[(0x05, 0x0E)]).contains("dividers"), "no MCLK does with 15");
-    assert!(odd(true, &[(0x37, 0x00)]).contains("equalizer"));
+    assert_eq!(odd(true, &[(0x37, 0x00)]), "", "an equalizer is no oddity");
     // As the master, 256 MCLKs a frame and 4 a bit: what the P4 is set for, or not.
     assert_eq!(odd(true, &[(0x00, 0xC0), (0x07, 0x00), (0x08, 0xFF)]), "");
     assert!(odd(true, &[(0x00, 0xC0), (0x07, 0x00), (0x08, 0x64)]).contains("master"));
@@ -1051,7 +1101,7 @@ fn es8311_says_what_is_odd_once_it_settles() {
     assert!(odd(false, &[(0x03, 0x0A)]).contains("ADC_OSR"));
     // The P4 restarted, and the codec stays as it was.
     let mut later = Ctx { now_us: 9_000_000, ..Default::default() };
-    assert!(es8311(&mut later, &[(0x37, 0x00)]).odd(200_000, true).unwrap().contains("equalizer"));
+    assert!(es8311(&mut later, &[(0x05, 0x0E)]).odd(200_000, true).unwrap().contains("dividers"));
 }
 
 #[test]
@@ -1100,21 +1150,17 @@ fn es8311_gives_the_clocks_as_the_master() {
 #[test]
 fn ns4150b_gain_limits_and_enable() {
     const MS: u64 = 1_000_000;
-    let mut a = Ns4150b::new(120_000.0, 8.0);
-    assert_eq!(a.out(1.0, 5.0, 0), 2.0, "240 k over 120 k, and on with CTRL open");
-    let watts = |a: &Ns4150b, ohm: f64| a.out(9.0, 5.0, 0).powi(2) / 2.0 / ohm;
-    assert!((watts(&a, 8.0) - 1.3).abs() < 0.05, "1.3 W in 8 ohm at 5 V");
-    assert!((watts(&Ns4150b::new(120_000.0, 4.0), 4.0) - 2.0).abs() < 0.15, "2 W in 4");
-    assert_eq!(a.out(-9.0, 3.7, 0), -3.7 * 8.0 / 8.85, "with a lower supply, less");
+    let mut a = Ns4150b::new(143_000.0, 8.0);
+    assert_eq!(a.out(1.0, 5.0, 0), 2.0, "286 k over 143 k, and on with CTRL open");
+    assert!((a.out(9.0, 3.2, 0) - 3.1).abs() < 0.01, "3.1 V of 3.2, measured");
+    assert_eq!(a.out(-9.0, 3.2, 0), -a.out(9.0, 3.2, 0));
     assert_eq!(a.out(1.0, 2.9, 0), 0.0, "under-voltage");
-    assert_eq!(Ns4150b::new(120_000.0, 0.0).out(1.0, 5.0, 0), 0.0, "a short");
+    assert_eq!(Ns4150b::new(143_000.0, 0.0).out(1.0, 5.0, 0), 0.0, "a short");
     a.ctrl(false, 100 * MS);
-    assert_eq!((a.out(1.0, 5.0, 179 * MS), a.out(1.0, 5.0, 180 * MS)), (2.0, 0.0));
+    assert_eq!(a.out(1.0, 5.0, 100 * MS), 0.0, "off at once");
     a.ctrl(true, 200 * MS);
-    assert_eq!((a.out(1.0, 5.0, 234 * MS), a.out(1.0, 5.0, 235 * MS)), (0.0, 2.0));
-    a.ctrl(false, 300 * MS);
-    a.ctrl(true, 310 * MS);
-    assert_eq!(a.out(1.0, 5.0, 310 * MS), 2.0, "it had not got to stop");
+    a.ctrl(true, 300 * MS);
+    assert_eq!((a.out(1.0, 5.0, 371 * MS), a.out(1.0, 5.0, 372 * MS)), (0.0, 2.0), "172 ms from the first");
 }
 
 #[test]

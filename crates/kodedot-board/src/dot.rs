@@ -12,7 +12,9 @@
 //! [`Dot::take_outs`]. Whoever carries the bus drains both after each call.
 
 use cosim::{en_drive, gpio_drive, i2c_reply, i2s_in, register, Claim, Message, Payload};
-use kodedot_chips::{Battery, Board, Event, Motion, Move, Power, BTN_BOT, BTN_LEFT, PIN_BUTTON_TOP, PIN_IOEXP_INT};
+use kodedot_chips::{
+    Battery, Board, Chip, Event, Motion, Move, Power, BTN_BOT, BTN_LEFT, PIN_BUTTON_TOP, PIN_IOEXP_INT,
+};
 
 use crate::audio::{Codec, Levels};
 use crate::nfc::{self, Reading, St25r3916, Tag};
@@ -37,6 +39,8 @@ pub const PIN_SCREEN_RESET: u8 = 7;
 pub const USB_PORT: u8 = 1;
 
 /// Back and Left held this long pull the P4's EN low (U12), whatever it runs.
+/// A codec set up a register at a time is taken as set after this long.
+const CODEC_SETTLES_US: u64 = 20_000;
 const RESTART_US: u64 = 1_000_000;
 
 /// What the board does that someone outside it sees or hears.
@@ -86,6 +90,8 @@ pub struct Dot {
     board: Board,
     now_ns: u64,
     codec: Codec,
+    /// When the codec's serial port was last written to, until it is seen to.
+    codec_set_us: Option<u64>,
     panel: Panel,
     rfid: Rfid,
     nfc: Nfc,
@@ -112,6 +118,7 @@ impl Dot {
             board: Board::new(),
             now_ns: 0,
             codec: Codec::new(),
+            codec_set_us: None,
             panel: Panel::default(),
             rfid: Rfid::default(),
             nfc: Nfc::default(),
@@ -243,6 +250,10 @@ impl Dot {
                 self.sends.push(i2c_reply(t.id, read.as_deref()));
             }
             Payload::I2c(t) => {
+                // The codec's clocks and its serial port.
+                if t.addr == self.board.es8311.addr() && t.write.len() > 1 && t.write[0] <= 0x0A {
+                    self.codec_set_us = Some(self.board.now_us());
+                }
                 let answer = self.board.i2c(t.addr, &t.write, t.read_len, t.continues);
                 self.sends.push(i2c_reply(t.id, answer.as_deref()));
             }
@@ -252,7 +263,7 @@ impl Dot {
             // P4's pins: it keeps its picture, and whether it is lit, as
             // kodeOS's restart relies on.
             Payload::ChipReset { pin_levels } => {
-                self.codec.reset(now);
+                self.codec.reset(&mut self.board.es8311, now);
                 self.panel.link_reset();
                 self.set_screen_reset(pin_levels >> PIN_SCREEN_RESET & 1 == 0);
                 self.rfid.reset(now);
@@ -304,6 +315,10 @@ impl Dot {
             _ => {}
         }
         self.flush();
+        if self.codec_set_us.is_some_and(|at| self.board.now_us() > at + CODEC_SETTLES_US) {
+            self.codec_set_us = None;
+            self.codec.set_up();
+        }
         self.codec.set_supply(self.board.sys_v());
         // Every message moves emulated time on: the receiver is kept fed,
         // and so is the 125 kHz envelope.
@@ -322,9 +337,21 @@ impl Dot {
 
     /// Sound goes through the codec, out or in: what is odd in how it is set.
     fn odd_sound(&mut self, out: bool) {
-        if let Some(what) = self.board.es8311.odd(self.now_ns / 1000, out) {
+        let es = &mut self.board.es8311;
+        if let Some(what) = es.odd(self.now_ns / 1000, out).or_else(|| self.codec.odd(es)) {
             self.seen.push(Out::Chip(Event::Odd { chip: "ES8311", what }));
         }
+    }
+
+    /// Whether the P4's side of the codec's wires has to be read again, for
+    /// [`Dot::set_wires`]: asked once each time.
+    pub fn asks_wires(&mut self) -> bool {
+        self.codec.asks()
+    }
+
+    /// The P4's side of the codec's wires, as its registers have it now.
+    pub fn set_wires(&mut self, wires: Option<crate::wires::Wires>) {
+        self.codec.wired(&mut self.board.es8311, wires);
     }
 
     /// The speaker's amplifier, which the C5 turns on and off.

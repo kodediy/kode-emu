@@ -157,6 +157,9 @@ change how kode-emu is used, and says so here.
   and `wrong` says it when an app uses something of the codec that is not emulated.
   The codec, the amplifier and the microphone also have what the Kode Dot leaves
   unwired: a digital microphone, the second address, the codec as the I2S's master.
+  The codec's equalizers work, an app that does not send the master clock or sends
+  another format sounds as on the board, and the amplifier's start (172 ms), the
+  speaker in its case and what the microphone hears of it are those of a real Kode Dot.
 - **The infrared is its circuit**, and not a list of protocols: any signal goes in and
   out. What an app sends is seen with its carrier, and what is in front of the
   Kode Dot (a NEC key, one learned from a real remote, a Pronto code or something

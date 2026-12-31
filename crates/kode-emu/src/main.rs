@@ -56,6 +56,7 @@ mod uninstall;
 mod usbc;
 mod web;
 mod window;
+mod wires;
 
 use std::path::PathBuf;
 use std::process::ExitCode;

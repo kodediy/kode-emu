@@ -6,11 +6,12 @@
 
 use std::io;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{mpsc, Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use cosim::{Client, Payload};
 use kodedot_board::audio::Levels;
+use kodedot_board::wires::Wires;
 use kodedot_board::Dot;
 use kodedot_chips::{Battery, Event, Motion, Move, Power};
 
@@ -120,6 +121,8 @@ impl Shared {
 pub struct Chips {
     shared: Arc<Shared>,
     client: Client,
+    /// Whoever reads the codec's wires ([`crate::wires`]), told when to.
+    pub wires: Option<mpsc::Sender<()>>,
 }
 
 impl Chips {
@@ -159,7 +162,7 @@ impl Chips {
             sink: Mutex::new(sink),
         });
         shared.flush(&mut shared.dot())?;
-        Ok(Chips { shared, client })
+        Ok(Chips { shared, client, wires: None })
     }
 
     /// The board, to press buttons and set the battery from elsewhere.
@@ -176,6 +179,9 @@ impl Chips {
             let mut dot = self.shared.dot();
             dot.handle(m);
             self.shared.flush(&mut dot)?;
+            if let Some(wires) = self.wires.as_ref().filter(|_| dot.asks_wires()) {
+                let _ = wires.send(()); // or nobody can read them any more
+            }
             // Going back is a reset: the time counts from 0 again.
             if now < said || now - said >= CLOCK_NS {
                 said = now;
@@ -232,6 +238,11 @@ impl Handle {
     /// What is held to the 125 kHz antenna.
     pub fn set_rfid(&self, front: kodedot_board::rfid::Front) {
         self.shared.dot().set_rfid(front);
+    }
+
+    /// How the P4 has the codec's wires, now.
+    pub fn set_wires(&self, wires: Option<Wires>) {
+        self.shared.dot().set_wires(wires);
     }
 
     /// The speaker's amplifier, which the C5 turns on and off.

@@ -1,6 +1,6 @@
 //! The board's microphone, ZTS6211E: an analog one, with its figures of the
-//! data sheet. How it hears each frequency is a drawing there, near flat, and
-//! is not modelled.
+//! data sheet. How it hears each frequency is a drawing there, which the board
+//! puts before this.
 
 /// Volts (rms) of a sound of 94 dB SPL: -38 dBV.
 const SENSITIVITY_V: f64 = 0.012_589;

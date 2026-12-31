@@ -320,7 +320,7 @@ async def test_the_speaker_reaches_every_page_mono_at_the_dac_s_volume(sim):
     await a.send_str(json.dumps({"console_in": "play 8"}))
     rate, ch, first = await _pcm_out(a)
     assert (rate, ch, len(first)) == (48000, 1, 8)
-    assert 500 <= first[0] <= 540, "a step of 1000, as the speaker makes it"
+    assert 220 <= first[0] <= 245, "a step of 1000, as the speaker makes it"
     assert await _pcm_out(b) == (rate, ch, first), "every page"
     await a.send_str(json.dumps({"console_in": "i2cw 18 31 60"}))     # the DAC's mute bits
     await next_json(a, lambda j: j.get("console") == "i2cw 18 31: ok")

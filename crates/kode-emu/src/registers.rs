@@ -7,6 +7,10 @@ use std::net::{SocketAddr, TcpStream};
 use std::time::Duration;
 
 const PATIENCE: Duration = Duration::from_millis(500);
+/// What it says when it stops, before the signal.
+const STOPPED: char = 'T';
+/// That signal when it was asked to: any other, and the firmware crashed.
+const ASKED: &str = "T02";
 
 pub struct Registers {
     stream: TcpStream,
@@ -27,17 +31,69 @@ impl Registers {
 
     /// The 32-bit registers at @addresses, all at one instant.
     pub fn read<const N: usize>(&mut self, addresses: [u32; N]) -> io::Result<[u32; N]> {
+        let blocks = self.blocks(&addresses.map(|at| (at, 1)))?;
+        Ok(std::array::from_fn(|i| blocks[i][0]))
+    }
+
+    /// As many registers in a row as each of @blocks says, from its address on:
+    /// all at one instant.
+    pub fn blocks(&mut self, blocks: &[(u32, usize)]) -> io::Result<Vec<Vec<u32>>> {
         self.stream.write_all(b"\x03")?;
-        self.answer()?;
-        let mut values = [0; N];
-        for (value, at) in values.iter_mut().zip(addresses) {
-            self.say(&format!("m{at:x},4"))?;
-            let hex = self.answer()?;
-            let word = u32::from_str_radix(&hex, 16).ok().filter(|_| hex.len() == 8);
-            *value = word.ok_or_else(|| io::Error::other(format!("0x{at:x} reads {hex:?}")))?.swap_bytes();
+        loop {
+            let said = self.answer()?;
+            if said.starts_with(ASKED) {
+                break;
+            } else if said.starts_with(STOPPED) {
+                return self.leave();
+            }
         }
+        let values = blocks.iter().map(|&(at, words)| self.block(at, words)).collect();
+        // Whatever it answered, it goes on.
         self.say("c")?;
+        values
+    }
+
+    fn block(&mut self, at: u32, words: usize) -> io::Result<Vec<u32>> {
+        self.say(&format!("m{at:x},{:x}", words * 4))?;
+        let hex = loop {
+            let said = self.answer()?;
+            // It may have stopped by itself too, just then.
+            if !said.starts_with(STOPPED) {
+                break said;
+            }
+        };
+        let values: Vec<u32> = (hex.as_bytes().chunks(8))
+            .filter_map(|w| u32::from_str_radix(std::str::from_utf8(w).ok()?, 16).ok())
+            .map(u32::swap_bytes)
+            .collect();
+        if hex.len() != words * 8 || values.len() != words {
+            return Err(io::Error::other(format!("0x{at:x} reads {hex:?}")));
+        }
         Ok(values)
+    }
+
+    /// Leaves it if it crashed: it then stands still for the debugger, and tells
+    /// why it crashed once there is none. An error too when it is gone.
+    pub fn look(&mut self) -> io::Result<()> {
+        self.stream.set_nonblocking(true)?;
+        let mut some = [0; 256];
+        let read = self.stream.read(&mut some);
+        self.stream.set_nonblocking(false)?;
+        match read {
+            Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+            Ok(n) => self.heard.extend_from_slice(&some[..n]),
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(()),
+            Err(e) => return Err(e),
+        }
+        if self.heard.contains(&b'$') && self.answer()?.starts_with(STOPPED) {
+            return self.leave();
+        }
+        Ok(())
+    }
+
+    fn leave<T>(&mut self) -> io::Result<T> {
+        self.say("D")?;
+        Err(io::Error::other("the firmware crashed"))
     }
 
     fn say(&mut self, packet: &str) -> io::Result<()> {
@@ -97,5 +153,27 @@ mod tests {
         });
         assert_eq!(Registers::connect(at).unwrap().read([0x6000_6048]).unwrap(), [0x041c_041d]);
         chip.join().unwrap();
+    }
+    #[test]
+    fn a_chip_that_crashed_is_left_to_say_why() {
+        for asking in [true, false] {
+            let stub = TcpListener::bind("127.0.0.1:0").unwrap();
+            let mut r = Registers::connect(stub.local_addr().unwrap()).unwrap();
+            let (mut s, _) = stub.accept().unwrap();
+            s.write_all(b"$T0bthread:1;#00").unwrap();
+            let left = if asking {
+                r.read([0x6000_6048]).map(|_| ())
+            } else {
+                (0..100).try_for_each(|_| {
+                    std::thread::sleep(Duration::from_millis(5));
+                    r.look()
+                })
+            };
+            assert!(left.is_err());
+            drop(r);
+            let mut told = String::new();
+            s.read_to_string(&mut told).unwrap();
+            assert!(told.ends_with("+$D#44"), "{told:?}");
+        }
     }
 }

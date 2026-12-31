@@ -30,7 +30,7 @@ pub use bq25896::Bq25896;
 pub use cell::{Cell, CELL_OCV_MV, CELL_OCV_PCT};
 pub use cst820::Cst820;
 pub use cw2217::Cw2217;
-pub use es8311::{Es8311, Input};
+pub use es8311::{coefficient, Es8311, Input, Words};
 pub use ktd2026::Ktd2026;
 pub use ns4150b::Ns4150b;
 pub use qmc5883p::Qmc5883p;

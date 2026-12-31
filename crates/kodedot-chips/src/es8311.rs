@@ -19,8 +19,12 @@
 //!
 //! Where the data sheet does not say, or says two things:
 //! - The equalizers' coefficients: neither paper gives their format, only a
-//!   tool that Everest sends. An equalizer that is on lets the sound through
-//!   as it is, and that is told.
+//!   tool that Everest sends. It is six powers of two with their signs
+//!   ([`coefficient`]): the sheet of an older codec of theirs, ES8388, writes
+//!   the value of zero in fields of 5 bits, and others who measured the filters
+//!   of an ES8311 (autana) and who publish what Everest gave them (Firia Labs)
+//!   have the same. The filters add their feedback, and are taken to be before
+//!   the volume: the ADC's after the high-pass one, the DAC's first of all.
 //! - PDN_VREF (0x0D, bit 2) is "1, enable" in its text. Every driver runs the
 //!   chip with it at 0 and sleeps with it at 1, as its name says: so here.
 //! - A high-pass stage's coefficient n is a pole at 2^-n. With kode-sdk's 0x0A
@@ -116,6 +120,52 @@ const SETTLES_US: u64 = 100_000;
 /// The MCLK that a P4 gives, in times the sample rate (i2s_mclk_multiple_t).
 const MCLKS: [u32; 9] = [128, 192, 256, 384, 512, 576, 768, 1024, 1152];
 
+/// The equalizers' coefficients, where each starts in the registers: B0, B1, B2,
+/// A1, A2 of the ADC's, and B0, B1, A1 of the DAC's.
+const ADC_EQ: [usize; 5] = [0x1D, 0x29, 0x2D, 0x21, 0x25];
+const DAC_EQ: [usize; 3] = [0x38, 0x3C, 0x40];
+
+/// A coefficient of an equalizer: 30 bits, six fields of 5. Each is a power of
+/// two, 2^-n with n in its lower 4 bits, and the fifth is its sign. So 0 is
+/// written as pairs that cancel out, and a word of zeros is 6.
+pub fn coefficient(word: u32) -> f64 {
+    let field = |i: u32| {
+        let f = word >> (5 * i) & 31;
+        let v = 1.0 / (1u32 << (f & 15)) as f64;
+        if f & 16 != 0 {
+            -v
+        } else {
+            v
+        }
+    };
+    (0..6).map(field).sum()
+}
+
+/// One of the equalizers: a filter of the second order.
+#[derive(Default)]
+struct Equalizer {
+    /// B0, B1, B2, A1, A2.
+    by: [f64; 5],
+    /// The last two in, and the last two out.
+    x: [f64; 2],
+    y: [f64; 2],
+}
+
+impl Equalizer {
+    fn pass(&mut self, v: f64) -> f64 {
+        let [b0, b1, b2, a1, a2] = self.by;
+        // It holds no more than full scale: a filter that grows ends up there.
+        let out = (b0 * v + b1 * self.x[0] + b2 * self.x[1] + a1 * self.y[0] + a2 * self.y[1]).clamp(-1.0, 1.0);
+        self.x = [v, self.x[0]];
+        self.y = [out, self.y[0]];
+        out
+    }
+
+    fn forget(&mut self) {
+        (self.x, self.y) = ([0.0; 2], [0.0; 2]);
+    }
+}
+
 fn times(db: f64) -> f64 {
     10f64.powf(db / 20.0)
 }
@@ -191,6 +241,17 @@ pub enum Input {
     Digital([f64; 2]),
 }
 
+/// Where the words are in a frame of the serial port, by its registers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Words {
+    pub bits: u32,
+    /// Bits after LRCK's edge until a word starts.
+    pub after: u32,
+    /// LRCK's level for the left one. The DSP formats start both at one rise.
+    pub left_high: bool,
+    pub dsp: bool,
+}
+
 /// What the P4's side of the serial port is like.
 #[derive(Clone, Copy, PartialEq)]
 struct Frame {
@@ -204,6 +265,10 @@ pub struct Es8311 {
     ce: bool,
     reg: [u8; 256],
     frame: Option<Frame>,
+    /// The periods of MCLK in a frame, if that is known.
+    mclk: Option<u32>,
+    dac_eq: Equalizer,
+    adc_eq: Equalizer,
     dac: Gain,
     adc: Gain,
     /// The DC that each stage of the high-pass filter takes off.
@@ -234,6 +299,9 @@ impl Default for Es8311 {
             ce: false,
             reg: defaults(),
             frame: None,
+            mclk: None,
+            dac_eq: Equalizer::default(),
+            adc_eq: Equalizer::default(),
             dac: Gain::default(),
             adc: Gain::default(),
             offset: [0.0; 2],
@@ -261,8 +329,8 @@ impl Es8311 {
     /// on, and so are its clocks (@clocks of register 1).
     fn runs(&self, resets: u8, clocks: u8) -> bool {
         let on = self.reg[REG_CLK_ON];
-        // The master clock comes in on MCLK's pin, or it is the bit clock.
-        let master = on & 0xA0 != 0;
+        // The master clock is the bit clock, or it comes in on MCLK's pin.
+        let master = on & 0x80 != 0 || on & 0x20 != 0 && self.mclk != Some(0);
         self.has(REG_RESET, 0x80) && !self.has(REG_RESET, 0x18 | resets) && master && on & clocks == clocks
     }
 
@@ -318,12 +386,18 @@ impl Es8311 {
     }
 
     /// As the master it gives the P4 the rate it was set for, and room for its bits.
-    /// Which MCLK the P4 sends is not seen: any that it can give will do.
+    /// With an MCLK that is not known, any that the P4 can give will do.
     fn leads(&self) -> bool {
         self.frame.is_none_or(|f| {
             let is = |(sclk, lrck): (f64, f64)| (lrck - f.rate as f64).abs() < 1.0 && sclk >= (f.rate * f.bits) as f64;
-            MCLKS.into_iter().any(|m| self.clocks(f.rate * m).is_some_and(is))
+            self.mclks().any(|m| self.clocks(f.rate * m).is_some_and(is))
         })
+    }
+
+    /// The MCLKs that there may be, in times the sample rate.
+    fn mclks(&self) -> impl Iterator<Item = u32> {
+        let known = self.mclk;
+        MCLKS.into_iter().filter(move |_| known.is_none()).chain(known)
     }
 
     /// The gain between MIC1 and the ADC (its PGA), if they are joined: it is
@@ -340,6 +414,31 @@ impl Es8311 {
         [24, 20, 18, 16, 32, 24, 24, 24][(self.reg[reg] as usize >> 2) & 7]
     }
 
+    /// What its pin MCLK has, in periods a frame: 0 for nothing, and None when
+    /// that is not known.
+    pub fn mclk(&mut self, a_frame: Option<u32>) {
+        self.mclk = a_frame;
+    }
+
+    /// The words that it reads from the P4, and the ones that it sends.
+    pub fn words(&self) -> [Words; 2] {
+        [REG_SDP_IN, REG_SDP_OUT].map(|reg| {
+            let (format, lrp) = (self.reg[reg] & 3, self.has(reg, 0x20));
+            // The guide has no format 2: here as 0, I2S.
+            let dsp = format == 3;
+            Words {
+                bits: self.word_bits(reg),
+                after: match format {
+                    1 => 0,
+                    3 => u32::from(!lrp),
+                    _ => 1,
+                },
+                left_high: dsp || (format == 1) != lrp,
+                dsp,
+            }
+        })
+    }
+
     /// The serial port's frames: @rate of them a second, of @bits.
     pub fn frames(&mut self, rate: u32, bits: u32) {
         self.frame = Some(Frame { rate, bits });
@@ -348,9 +447,19 @@ impl Es8311 {
     /// One frame that the P4 sends: what comes out between OUTP and OUTN.
     pub fn dac(&mut self, left: f64, right: f64) -> f64 {
         let serial = self.reg[REG_SDP_IN];
-        // SDP_IN_SEL, and LRCK the other way round (not in the DSP modes).
-        let right_one = (serial >> 7) ^ (serial >> 5 & u8::from(serial & 3 != 3)) & 1 == 1;
-        let v = if serial & 0x40 != 0 { 0.0 } else { [left, right][usize::from(right_one)] };
+        // LRCK the other way round (not in the DSP modes).
+        if serial & 0x20 != 0 && serial & 3 != 3 {
+            self.takes(right, left)
+        } else {
+            self.takes(left, right)
+        }
+    }
+
+    /// [`Es8311::dac`] of what it takes for the left word and for the right one.
+    pub fn takes(&mut self, left: f64, right: f64) -> f64 {
+        let serial = self.reg[REG_SDP_IN];
+        // SDP_IN_SEL.
+        let v = if serial & 0x40 != 0 { 0.0 } else { [left, right][usize::from(serial >> 7)] };
         self.convert(word(v, self.word_bits(REG_SDP_IN)))
     }
 
@@ -361,6 +470,7 @@ impl Es8311 {
         }
         let [volume, ramp, auto, levels] =
             [self.reg[REG_DAC_VOL], self.reg[REG_DAC_RAMP] >> 4, self.reg[REG_DRC], self.reg[REG_DRC_LEVEL]];
+        let v = if self.has(REG_DAC_RAMP, 0x08) { v } else { self.dac_eq.pass(v) };
         let v = self.dac.pass(v, volume, ramp, auto, levels);
         match (self.plays(), self.has(REG_DAC_MUTE, 0x10)) {
             (false, _) => 0.0,
@@ -407,6 +517,9 @@ impl Es8311 {
             }
             v -= self.offset[i];
         }
+        if !self.has(REG_HPF2, 0x40) {
+            v = self.adc_eq.pass(v);
+        }
         let gate = self.reg[REG_AUTOMUTE];
         if v.abs() >= times(GATES_DB[(gate & 15) as usize]) {
             self.under = 0;
@@ -428,6 +541,17 @@ impl Es8311 {
     /// it sent itself (@left, @right), as ADCDAT_SEL has them.
     pub fn slots(&self, adc: f64, left: f64, right: f64) -> [f64; 2] {
         let serial = self.reg[REG_SDP_OUT];
+        let [l, r] = self.gives(adc, left, right);
+        if serial & 0x20 != 0 && serial & 3 != 3 {
+            [r, l]
+        } else {
+            [l, r]
+        }
+    }
+
+    /// [`Es8311::slots`], as the left word and the right one.
+    pub fn gives(&self, adc: f64, left: f64, right: f64) -> [f64; 2] {
+        let serial = self.reg[REG_SDP_OUT];
         if serial & 0x40 != 0 || self.has(REG_TRISTATE, 0x10) || !self.runs(0, 0x10) {
             return [0.0; 2];
         }
@@ -440,12 +564,7 @@ impl Es8311 {
             6 => [left, right],
             _ => [0.0; 2],
         };
-        let [l, r] = two.map(|v| word(v, self.word_bits(REG_SDP_OUT)));
-        if serial & 0x20 != 0 && serial & 3 != 3 {
-            [r, l]
-        } else {
-            [l, r]
-        }
+        two.map(|v| word(v, self.word_bits(REG_SDP_OUT)))
     }
 
     /// A clock for the DAC, or for the ADC, that its data sheet takes.
@@ -466,8 +585,7 @@ impl Es8311 {
         if self.has(REG_CLK_ON, 0x80) {
             good(f.bits)
         } else {
-            // The P4's MCLK is not seen here: any that it can give will do.
-            MCLKS.into_iter().any(good)
+            self.mclks().any(good)
         }
     }
 
@@ -481,7 +599,6 @@ impl Es8311 {
         if now_us - self.written_us < SETTLES_US {
             return None;
         }
-        let equalized = if out { !self.has(REG_DAC_RAMP, 0x08) } else { !self.has(REG_HPF2, 0x40) };
         let all = [
             (
                 self.has(REG_RESET, 0x40) && !self.leads(),
@@ -495,10 +612,6 @@ impl Es8311 {
                 if out { self.dac_runs() && !self.clocked(false) } else { self.adc_runs() && !self.clocked(true) },
                 "its clock dividers (registers 0x01, 0x02 and 0x05) give a clock that the data sheet does not allow for this sample rate: how that sounds is not emulated",
             ),
-            (
-                equalized,
-                "its equalizer is on, and the data sheet does not say what its coefficients are: here the sound goes through as it is",
-            ),
         ];
         let (_, what) = all.into_iter().find(|(is, what)| *is && !self.said.contains(what))?;
         self.said.push(what);
@@ -507,6 +620,17 @@ impl Es8311 {
 
     /// What a write made of the volumes and the filters.
     fn settle(&mut self) {
+        let by = |at: usize| coefficient(self.reg[at..at + 4].iter().fold(0, |word, b| word << 8 | *b as u32));
+        self.adc_eq.by = ADC_EQ.map(by);
+        let [b0, b1, a1] = DAC_EQ.map(by);
+        self.dac_eq.by = [b0, b1, 0.0, a1, 0.0];
+        // RAM_CLR empties them, as a reset does.
+        if self.has(REG_RESET, 0x11) || self.has(REG_DAC_MUTE, 0x08) {
+            self.dac_eq.forget();
+        }
+        if self.has(REG_RESET, 0x12) || self.has(REG_ADC_SCALE, 0x08) {
+            self.adc_eq.forget();
+        }
         // A block held in reset forgets; and with no ramp a volume is at once.
         if self.has(REG_RESET, 0x11) {
             self.dac = Gain::default();

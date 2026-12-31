@@ -401,11 +401,12 @@ pub fn refresh(root: &Path, turns: &Turns, notes: &mut Vec<Said>) {
         }
     };
     let elsewhere = by_hand.as_deref().map(actuated).unwrap_or_default();
+    // Only where there are some: what was made before there were any stays as it is.
+    let smart = if turns.smart.is_empty() { String::new() } else { format!("{:?} ", turns.smart) };
     let print = hex(format!(
-        "{MAKER} {} {:?} {:?} {:?} {:?} {elsewhere:?}",
+        "{MAKER} {} {:?} {smart}{:?} {:?} {elsewhere:?}",
         print_of(&file),
         turns.servos,
-        turns.smart,
         turns.motors,
         turns.prints
     )

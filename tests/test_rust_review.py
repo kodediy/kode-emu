@@ -56,7 +56,7 @@ def test_an_app_that_does_what_the_scenario_asks_passes(exe, setup):
     assert v["ok"] is True
     assert checks(v) == {"kodeos_boots": True, "installs": True, "app_starts": True,
                          "expect_console: echo: hola": True, "home_by_reset": True, "no_crash": True}
-    assert list(v) == ["ok", "checks", "screenshots", "led", "battery", "haptic", "speaker", "microphone", "ir", "log", "duration_s"]
+    assert list(v) == ["ok", "checks", "screenshots", "led", "battery", "haptic", "speaker", "microphone", "ir", "nfc", "rfid", "log", "duration_s"]
     assert v["led"] == {"on": False, "red_mA": 0.0, "green_mA": 0.0, "blue_mA": 0.0, "most_mA": 0.0}
     assert v["battery"]["percent"] == 80 and v["battery"]["usb"] is True and v["battery"]["mA"] > 0
     assert v["haptic"] == {"on": False, "V": 0.0, "mA": 0, "vibration_g": 0.0, "most_V": 0.0, "most_g": 0.0, "buzzes": 0}

@@ -132,8 +132,11 @@ function onJson(j) {
   if ("appinstall" in j) kdSay("appinstall", j.appinstall);
   if ("part_state" in j) for (const [name, shown] of Object.entries(j.part_state)) j3Shown(name, shown);
   if ("part_render" in j) j3Render(j.part_render.name, j.part_render.hex);
-  if ("nfc" in j) $("nfcst").textContent = j.nfc ? `Tag ${j.nfc.uid}${j.nfc.text ? ` ("${j.nfc.text}")` : ""} held to the antenna.` : "No tag at the antenna.";
-  if ("rfid" in j) $("rfidst").textContent = j.rfid.em4100 ? `Card ${j.rfid.em4100} held to the antenna.` : "No card at the antenna.";
+  if ("nfc" in j) $("nfcst").textContent = j.nfc ? `${[j.nfc].flat().map((n) => (n.phone ? `A phone${n.read ? `, which read ${n.read.uid} ("${n.read.text}")` : ""}` : `Tag ${n.uid}${n.text ? ` ("${n.text}")` : ""}`)).join(", ")} held to the antenna.` : "No tag at the antenna.";
+  if ("rfid" in j) {
+    const r = j.rfid, says = r?.says ?? r?.em4100 ?? r?.fdx_b ?? "";
+    $("rfidst").textContent = !r || r.em4100 === null ? "No card at the antenna." : r.reader_khz ? `A reader held to the antenna${r.read ? `, which read ${r.read}` : ""}.` : `Card ${says}${says && " "}held to the antenna.`;
+  }
   if ("battery" in j) { $("pct").value = j.battery.percent; $("pctv").textContent = `${j.battery.percent} %`; $("usb").checked = j.battery.usb; }
 }
 
@@ -427,27 +430,21 @@ $("blepinsend").onclick = () => {
   if (Number.isInteger(v) && v >= 0 && v <= 999999) bleSend({ cmd: "passkey", value: v });
 };
 
-// ---- An NFC tag held to the antenna (a Type 2, NTAG-like) --------------------
+// ---- What is held to the NFC antenna: a tag or a phone ---------------------
+// What is wrong with a number, kode-emu says in the console.
 $("nfchold").onclick = () => {
-  const uid = $("nfcuid").value.replace(/[\s:-]/g, "");
-  if (!/^([0-9a-fA-F]{8}|[0-9a-fA-F]{14})$/.test(uid)) {
-    $("nfcst").textContent = "A tag's UID is 4 or 7 bytes: 8 or 14 hex digits.";
-    return;
-  }
-  sendJson({ nfc: { uid: uid.toUpperCase(), text: $("nfctext").value } });
+  const kind = $("nfckind").value;
+  sendJson({ nfc: kind === "phone" ? { phone: true } : { kind, uid: $("nfcuid").value, text: $("nfctext").value } });
 };
 $("nfcaway").onclick = () => sendJson({ nfc: null });
 
-// ---- A 125 kHz card held to the antenna (an EM4100 tag) --------------------
+// ---- What is held to the 125 kHz antenna: a card or a reader ---------------
 $("rfidhold").onclick = () => {
-  const id = $("rfidid").value.replace(/[\s:-]/g, "");
-  if (!/^[0-9a-fA-F]{10}$/.test(id)) {
-    $("rfidst").textContent = "An EM4100 ID is 10 hex digits.";
-    return;
-  }
-  sendJson({ rfid: { em4100: id } });
+  const kind = $("rfidkind").value, id = $("rfidid").value.trim();
+  const [site, card] = id.split(/[\s,:-]+/).map(Number);
+  sendJson({ rfid: { em4100: { em4100: id }, hid: { hid: { site, card } }, fdx_b: { fdx_b: id }, blank: { blank: true }, reader: { reader_khz: 125 } }[kind] });
 };
-$("rfidaway").onclick = () => sendJson({ rfid: { em4100: null } });
+$("rfidaway").onclick = () => sendJson({ rfid: null });
 
 // ---- The computer on the USB cable ---------------------------------------
 // usbhost.rs enumerates, mounts and types; this only shows it and asks.

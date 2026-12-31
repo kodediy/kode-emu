@@ -30,8 +30,8 @@ codec, and the QMI8658A IMU and the QMC5883P magnetometer, which measure
 what the page's "Motion" card poses. The codec's sound is esp-emu's I2S
 too: kode-emu is the codec's end of the data pads, so what the firmware plays
 reaches the Mac's speaker and the Mac's microphone reaches the firmware's
-recordings, under the stock I2S driver. Chips that are not simulated (the NFC
-reader) do not answer, so the drivers see them absent, as on a board without them.
+recordings, under the stock I2S driver. A chip that is not simulated does not
+answer, so the drivers see it absent, as on a board without it.
 
 The rest is esp-emu's too, since 1.1.0. The AMOLED is the panel on the P4's
 MIPI-DSI link: the firmware's own `esp_lcd` DSI bus, DBI commands and DPI
@@ -300,40 +300,81 @@ kodeOS asks for the time, as a new board would.
 
 ## A 125 kHz card
 
-The Kode Dot's 125 kHz front end drives its carrier out of GPIO47 (an LEDC
-PWM) and reads the demodulated envelope on GPIO54, ADC2, at 80 kSPS.
-kode-emu hears the carrier as the PWM's state and, while it is on and a card
-is held to the antenna, plays that card's envelope into the ADC: an EM4100
-tag loading the field in Manchester at RF/64, a 64-bit frame (nine ones, ten
-rows of four ID bits with their parity, four column parities, a zero) every
-32.8 ms, kept some 200 ms ahead of the chip's clock. kode-sdk's own decoder
-reads it, as it does a card on the board.
+The Kode Dot has no RFID chip: a pin drives the carrier, another one the
+antenna's load, and the ADC hears what the front end makes of the field. So
+kode-emu emulates the circuit, not a list of cards. The carrier that the app
+puts on GPIO47 excites the antenna, at any frequency; whatever is in front
+loads it; and the voltage that comes out of the envelope detector, the filter
+and the amplifier goes to GPIO54. An app decodes it with kode-sdk, another
+library or its own code.
 
-The window's **125 kHz card** holds one: type its 10-hex-digit ID and
-**Hold**, **Take away** to remove it. kode-sdk's `rfid_read` example reads it
-with TOP. Writing a T5577 and playing an ID as a tag are not modelled.
+What can be in front, as the page, a test's step or an AI says it:
+
+| `"rfid"` | what it is |
+|---|---|
+| `{"em4100": "0102030405"}` | an EM4100 card, by its 10 hex digits |
+| `{"hid": {"site": 118, "card": 1603}}` | a HID card of 26 bits; or its 44 bits in hex |
+| `{"fdx_b": "724098100123456"}` | a pet's microchip (ISO 11784/5), by its 15 digits |
+| `{"blank": true}` | a T5577, to write on; or a list of its first blocks in hex |
+| `{"load_us": [256, 512, 256]}` | any signal, recorded or made up: how many µs it loads the field, then how many it does not, and so on, over and over |
+| `{"reader_khz": 125}` | a reader, which gives the field and reads what the Kode Dot's antenna says |
+| `null` | nothing |
+
+The T5577 is the whole chip: its two pages, its password and its locks, the
+gaps in the field that write it, and what its configuration makes it send
+(direct, Manchester, biphase, FSK or PSK, at any rate). When the app writes
+it, the console says what it says from then on, and so does the page.
+
+Limits:
+
+- The antenna's quality and how strongly a card loads it are typical values,
+  not measured on a board. So how far a card is read from is not emulated.
+- The Kode Dot plays a card by loading its antenna with GPIO45, from any
+  peripheral that esp-emu has, such as the RMT. esp-emu 1.7.0 has no PARLIO,
+  and kode-sdk's `kdrv_rfid` plays cards with it: that job waits forever there.
+- With a reader in front, the emulation runs about five times slower: its
+  field is a square wave on GPIO46 for as long as it is there.
+- GPIO46 does not follow the Kode Dot's own carrier, only a reader's.
+- Of the T5577, the sequence terminator and the analog settings are missing.
+
+kode-sdk's `rfid_read` example reads a card with TOP.
+
+## An NFC tag
+
+The Kode Dot's NFC reader is an ST25R3916B on SPI, and kode-emu is the chip:
+its registers in both spaces, its commands, the FIFO, the interrupts and their
+line, the timers, the field and the regulators. So it answers whatever drives
+it: kode-sdk, ST's RFAL, another library or an app that writes its registers.
+It is a reader of ISO 14443 A and B, FeliCa, ISO 15693 and Topaz, and a card
+to a phone.
+
+| `"nfc"` | what it is |
+|---|---|
+| `{"uid": "04A1B2C3D4E5F6", "text": "hello"}` | an NTAG213 that says a text, or a link |
+| `{"kind": "classic1k", "uid": "04A1B2C3"}` | another kind: `ntag213`, `ntag215`, `ntag216`, `ultralight`, `classic1k`, `classic4k`, `type4a`, `type4b`, `felica`, `iso15693` or `topaz` |
+| `[{"uid": …}, {"uid": …}]` | up to 8 at once |
+| `{"phone": true}` | a phone, which reads the card that the Kode Dot is being |
+| `null` | nothing |
+
+A UID has 4 or 7 bytes; 10 too in a Type 4A, 8 in FeliCa and ISO 15693, and 4
+in Type 4B and Topaz. Tags are written as the real ones are, with their
+passwords, locks and keys (a new Classic has the factory's). When the app
+writes one, the console and the page say what it says from then on. When the
+phone reads the Kode Dot, they say what it read.
+
+Limits:
+
+- Every tag is well placed: the antenna's tuning and the levels that the chip
+  measures are those of a good one, and an app's settings do not change them.
+- Missing: the transparent and stream modes other than ISO 15693's, BPSK for
+  VHBR, active peer to peer, the test registers, and the NTAG's mirror of its
+  UID in its text.
+
+kode-sdk's `nfc_read` reads the UID with TOP and the text with BOT.
 
 On the new table (`/ui/`) the tag, the card and the remote are on the Kode
 Dot's own card, and so is **It can hear you**, which gives it the computer's
 microphone; it is off until you turn it on.
-
-## An NFC tag
-
-The Kode Dot's NFC reader is an ST25R3916B on SPI, which kode-sdk drives
-through ST's RFAL. kode-emu is that chip, as far as RFAL goes to read a tag:
-its identity, oscillator, regulators and field, the interrupt registers and
-the IRQ line, the FIFO, and the transmit commands. The chip select is a GPIO
-the driver drives by hand, so kode-emu watches it for where each access
-begins and ends. A transmission reaches an ISO 14443-3A Type 2 tag (an
-NTAG-like one): REQA and WUPA, anticollision and select at one or two
-cascade levels, HLTA, and READ of its pages, with an NDEF text record in
-them.
-
-The window's **NFC tag** holds one: a UID of 4 or 7 bytes in hex, a text if
-you want one, and **Hold**; **Take away** removes it. kode-sdk's `nfc_read`
-reads the UID with TOP and the text with BOT. Other tag types (Mifare
-Classic, Type 4), writing, and the reader emulating a card are not
-modelled.
 
 ## A project
 
@@ -731,8 +772,8 @@ stop talking, not the cable go.
 | JPEG and PPA | ~ esp-emu's (not decoding to YUV); not yet tried by kode-emu's tests |
 | Light sleep | ~ the P4's is in esp-emu (woken by the timer or a GPIO), not yet tried by kode-emu's tests; ✗ the C5's |
 | IMU (QMI8658A), magnetometer (QMC5883P) | ✓ the page poses the board (pitch, roll, heading), shakes it, knocks on it and brings a magnet near; the chips are their data sheets, events included (below) |
-| 125 kHz RFID | ✓ an EM4100 card held to the antenna (below) |
-| NFC | ✓ a Type 2 tag held to the reader (below) |
+| 125 kHz RFID | ✓ the front end as a circuit: any card or signal is read, a blank one is written, a reader reads the Kode Dot (below) |
+| NFC | ✓ the ST25R3916B whole, eleven kinds of tag read and written, a phone that reads the Kode Dot (below) |
 | Console (USB-Serial/JTAG) | ✓ the terminal, the page and a serial port for kcli.py |
 | Wall clock (the P4's RTC) | ✓ set from the network, as on a board |
 | USB-OTG (dock port) | ✓ a device on a cable to a simulated computer: an app's TinyUSB runs as is, the page's "Computer (USB)" mounts its disk or reads its keyboard (below) |

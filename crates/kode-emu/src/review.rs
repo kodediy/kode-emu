@@ -258,7 +258,7 @@ enum Thing {
     Servo,
     Motor,
     Part,
-    /// Something of the Kode Dot itself: its LED, its infrared...
+    /// Something of the Kode Dot itself: its LED, what is at its antennas...
     Dot,
     /// Two bodies, and how far they are from each other.
     Pair,
@@ -278,16 +278,18 @@ const OF_SERVO: [&str; 5] = ["angle_deg", "sent_deg", "off_deg", "torque_mNm", "
 const OF_MOTOR: [&str; 4] = ["rpm", "current_mA", "torque_mNm", "stalled_ms"];
 
 /// …and of what the Kode Dot itself has: see [`Bridge::dot_figures`].
-const OF_DOT: [(&str, &[&str]); 6] = [
+const OF_DOT: [(&str, &[&str]); 8] = [
     ("led", &["on", "red_mA", "green_mA", "blue_mA", "most_mA"]),
     ("battery", &["percent", "usb", "temp_c", "mV", "mA", "charging", "five_volts"]),
     ("haptic", &["on", "V", "mA", "vibration_g", "most_V", "most_g", "buzzes"]),
     ("speaker", &["on", "amplifier", "level_dB", "mW", "most_mW"]),
     ("microphone", &["on", "level_dB"]),
     ("ir", &["sent", "said", "carrier_kHz", "marks", "lasts_ms"]),
+    ("nfc", &["says", "uid"]),
+    ("rfid", &["says", "uid"]),
 ];
 /// What is no measure: so or not, or a text.
-const SAYS: [&str; 7] = ["touches", "on", "amplifier", "usb", "charging", "five_volts", "said"];
+const SAYS: [&str; 9] = ["touches", "on", "amplifier", "usb", "charging", "five_volts", "said", "says", "uid"];
 
 const OF_PAIR: [&str; 2] = ["mm", "closest_mm"];
 /// Between the two names of a pair, in one.
@@ -1679,6 +1681,19 @@ mod tests {
         for wrong in [json!({}), json!(10), json!({"percent": 101}), json!({"usb": 1}), json!({"volts": 3})] {
             assert!(step(wrong.clone()).is_err(), "{wrong}");
         }
+    }
+
+    #[test]
+    fn what_a_card_says_is_asked_for() {
+        let how = json!({"dot": {"nfc": {"uid": "04A1B2C3", "says": "hello"}, "rfid": {"says": null}}});
+        let met = |what: Value| {
+            let e = Expect::read(&what).unwrap();
+            e.among(&how).map(|it| e.met(&it).0)
+        };
+        assert_eq!(met(json!({"dot": "nfc", "says": "hello", "uid": "04A1B2C3"})), Ok(true));
+        assert_eq!(met(json!({"dot": "nfc", "says": "hola"})), Ok(false));
+        assert_eq!(met(json!({"dot": "rfid", "says": "0102030405"})), Ok(false));
+        assert!(Expect::read(&json!({"dot": "nfc", "most_mA": {"below": 3}})).is_err());
     }
 
     #[test]

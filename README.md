@@ -60,8 +60,8 @@ kode-emu runs on esp-emu 1.7.0, which models the Kode Dot's screen (MIPI-DSI), i
 | USB port | ✅ esp-emu's USB-OTG, the firmware's own TinyUSB, in every binary (SD Reader and BadUSB from the store); kode-emu is the computer on the cable: disks, keyboards and mice | |
 | Infrared (on the ESP32-C5) | ✅ as its circuit: any signal, of any remote, in and out | |
 | Light sleep, the 32 kHz crystal | 🟡 the P4's are in esp-emu, not yet tried by kode-emu's tests; the C5 has neither | esp-emu, for the C5 |
-| 125 kHz RFID | ✅ an EM4100 card held to the antenna from the window, read by the front end's own ADC | |
-| NFC | ✅ the ST25R3916B reader answered as ST's RFAL drives it; a Type 2 tag (a 4- or 7-byte UID and an NDEF text) held to it from the window | |
+| 125 kHz RFID | ✅ the front end as a circuit: any card or signal is read, a blank one is written, and a reader reads the Kode Dot | kode-sdk plays cards with a peripheral that esp-emu does not have yet |
+| NFC | ✅ the ST25R3916B whole, whatever library drives it: eleven kinds of tag read and written, and a phone that reads the Kode Dot | |
 | Expansion header (J3) | 🟡 Espressif's virtual parts plugged into its positions from the window (a button, a knob, a thermistor, SHT31, SSD1306, TMP123, MH-Z19B, KY-040, SG90, DHT22, WS2812), and Kode's Camera and Robotics modules | in and out while it runs; a LED restarts the Kode Dot |
 | In a browser tab | 🟡 the whole Kode Dot in a tab, with no server behind it ([web-tab/](web-tab/README.md)): esp-emu's WebAssembly build, slower than on your computer; no building, no Bluetooth pairing | [esp-emulator#53](https://github.com/espressif/esp-emulator/issues/53) |
 | Speed | 🟡 kodeOS boots and runs in real time on an Apple M-series Mac; heavy apps and smaller computers go slower, since each emulator runs on one core. Settings shows the speed | [esp-emulator#53](https://github.com/espressif/esp-emulator/issues/53) |

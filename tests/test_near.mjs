@@ -8,7 +8,7 @@ register(`data:text/javascript,${encodeURIComponent(`export async function resol
   return s.endsWith("api/language.js") ? { url: "data:text/javascript,export const language='en', languages={}, words={}", shortCircuit: true } : next(s, c);
 }`)}`);
 globalThis.document = { documentElement: {} };
-const { inHex, sixteen } = await import("../ui/near.js");
+const { inHex, sixteen, card, uidFor } = await import("../ui/near.js");
 
 test("a card's number is so many bytes, however they are written", () => {
   assert.equal(inHex("04:a1 b2-c3", 4, 7), "04A1B2C3");
@@ -20,4 +20,18 @@ test("a remote's address and command are sixteen bits", () => {
   assert.equal(sixteen("0xE718"), 0xE718);
   assert.equal(sixteen(" 24 "), 24);
   for (const no of ["", "0x10000", "-1", "1.5", "x"]) assert.equal(sixteen(no), null, no);
+});
+
+test("each kind of 125 kHz card has its own way to be written", () => {
+  assert.deepEqual(card("em4100", "01:02:03:04:05"), { em4100: "0102030405" });
+  assert.deepEqual(card("hid", "118 01603"), { hid: { site: 118, card: 1603 } });
+  assert.deepEqual(card("fdx_b", "724 098100123456"), { fdx_b: "724098100123456" });
+  assert.deepEqual([card("blank"), card("reader")], [{ blank: true }, { reader_khz: 125 }]);
+  for (const [kind, no] of [["em4100", "01"], ["hid", "256 1"], ["hid", "118"], ["hid", "1 2 3"], ["fdx_b", "7240981"]]) assert.equal(card(kind, no), null, no);
+});
+
+test("a tag of another kind keeps its number if it can have it", () => {
+  assert.equal(uidFor("classic1k", "04A1B2C3D4E5F6"), "04A1B2C3D4E5F6");
+  assert.equal(uidFor("felica", "04A1B2C3D4E5F6"), "04A1B2C3D4E5F607");
+  assert.equal(uidFor("topaz", "04A1B2C3D4E5F6"), "04A1B2C3");
 });

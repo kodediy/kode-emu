@@ -916,6 +916,7 @@ version = "1.0.0-alpha.49"
 dependencies = [
  "cosim",
  "kodedot-chips",
+ "serde_json",
 ]
 
 [[package]]

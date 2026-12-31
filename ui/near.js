@@ -20,6 +20,21 @@ export function sixteen(text) {
   const n = text.trim() === "" ? NaN : Number(text);
   return Number.isInteger(n) && n >= 0 && n <= 0xFFFF ? n : null;
 }
+/** The tags there are, and how many bytes the number of each can have. */
+const TAGS = { ntag213: ["NTAG213", 7, 4], ntag215: ["NTAG215", 7, 4], ntag216: ["NTAG216", 7, 4], ultralight: ["Mifare Ultralight", 7, 4], classic1k: ["Mifare Classic 1K", 4, 7], classic4k: ["Mifare Classic 4K", 4, 7], type4a: ["Type 4A", 7, 4, 10], type4b: ["Type 4B", 4], felica: ["FeliCa", 8], iso15693: ["ISO 15693", 8], topaz: ["Topaz", 4], phone: ["A phone"] };
+/** The cards of the 125 kHz antenna: what is first in each one's line, and what kode-emu is told of what is written there, or null. */
+const CARDS = {
+  em4100: ["EM4100", "0102030405", (v) => { const id = inHex(v, 5); return id && { em4100: id }; }],
+  hid: ["HID", "118 1603", (v) => { const [site, card, more] = v.trim().split(/[\s,:-]+/).map(Number); return more === undefined && whole(site, 255) && whole(card, 0xFFFF) ? { hid: { site, card } } : null; }],
+  fdx_b: ["Pet microchip", "724098100123456", (v) => { const n = v.replace(/[\s-]/g, ""); return /^\d{15}$/.test(n) ? { fdx_b: n } : null; }],
+  blank: ["Blank card", null, () => ({ blank: true })],
+  reader: ["A reader", null, () => ({ reader_khz: 125 })],
+};
+const whole = (n, most) => Number.isInteger(n) && n >= 0 && n <= most;
+/** What kode-emu is told of a card of @kind with @written in its line; null if it cannot be. */
+export const card = (kind, written) => CARDS[kind][2](written ?? "");
+/** @uid if a tag of @kind can have it, else one it can. */
+export const uidFor = (kind, uid) => { const [, ...sizes] = TAGS[kind]; return !sizes.length || inHex(uid, ...sizes) ? uid : "04A1B2C3D4E5F60718293A".slice(0, 2 * sizes[0]); };
 const ICON = {
   nfc: '<path d="M4 6.5v11M8 8.5a7 7 0 0 1 0 7M12 6.5a11 11 0 0 1 0 11M16 4.5a15 15 0 0 1 0 15"/>',
   rfid: '<rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="M6.5 15h5M15.5 9.5h2"/>',
@@ -29,12 +44,17 @@ const ICON = {
 export class Near {
   constructor(link) {
     Object.assign(this, { link, open: null, nfc: null, rfid: null, note: "", any: "" });
-    this.tag = { uid: "04A1B2C3D4E5F6", text: "Hello from Kode Emu" };
-    this.card = "0102030405";
+    this.tag = { kind: "ntag213", uid: "04A1B2C3D4E5F6", text: "Hello from Kode Emu" };
+    this.card = { kind: "em4100", written: Object.fromEntries(Object.entries(CARDS).map(([k, [, first]]) => [k, first])) };
     this.addr = hex(both(0)); this.cmd = hex(both(0x18));
     // As kode-emu has them: an AI may have held them, too.
-    link.on("nfc", (n) => { this.nfc = n; if (n) this.tag = { uid: n.uid, text: n.text ?? "" }; this.draw(); });
-    link.on("rfid", ({ em4100 }) => { this.rfid = em4100; if (em4100) this.card = em4100; this.draw(); });
+    link.on("nfc", (n) => { this.nfc = n; if (n?.uid) this.tag = { kind: n.kind, uid: n.uid, text: n.text ?? "" }; this.draw(); });
+    link.on("rfid", (r) => {
+      this.rfid = r && r.em4100 !== null ? r : null;
+      const kind = r?.reader_khz ? "reader" : Object.keys(CARDS).find((k) => r?.[k]);
+      if (kind) { this.card.kind = kind; if (this.card.written[kind]) this.card.written[kind] = r.says ?? r[kind]; }
+      this.draw();
+    });
     link.on("ir", ({ sent, came }) => {
       if (sent) this.note = t("It sent {x}", sent.said);
       else if (came) this.note = came.wrong ? t("That is not a signal") : came.heard ? "" : t("Its receiver does not hear that");
@@ -79,19 +99,43 @@ export class Near {
     return el(`button.soft.wide${held ? "" : ".go"}`, { onclick: held ? away : put }, t(held ? "Take it away" : "Hold it to the Kode Dot"));
   }
 
+  /** Which one of @all it is, to choose; @set gets it. */
+  pick(all, is, set) {
+    const names = Object.entries(all).map(([value, [name]]) => el("option", { value, selected: value === is }, t(name)));
+    return el("label", {}, el("span", {}, t("Kind")), el("select", { "aria-label": t("Kind"), onchange: (e) => { set(e.target.value); this.shown = null; this.draw(); } }, ...names));
+  }
+
+  /** A line of what came of it, once the app has read or written. */
+  came(it) {
+    if (!it.written && !it.read) return [];
+    return [el("p.note", {}, it.written ? t("The app has written it") : t("It has read {x}", it.read.text || it.read.uid || it.read))];
+  }
+
   of_nfc() {
     const { link, tag, nfc } = this;
-    if (nfc) return [el("p.note", {}, nfc.text ? `“${nfc.text}”` : nfc.uid), this.hold(true, null, () => link.ask({ nfc: null }))];
-    return [this.line(t("What it says"), tag.text, (v) => { tag.text = v; return true; }),
-      this.line(t("Number"), tag.uid, (v) => { tag.uid = v; return inHex(v, 4, 7); }),
-      this.hold(false, () => { const uid = inHex(tag.uid, 4, 7); if (uid) link.ask({ nfc: { uid, text: tag.text } }); })];
+    if (nfc) {
+      const says = (n) => (n.phone ? t("A phone") : `${TAGS[n.kind]?.[0] ?? n.kind}: ${n.text ? `“${n.text}”` : n.uid}`);
+      const all = [nfc].flat();
+      return [...all.flatMap((n) => [el("p.note", {}, says(n)), ...this.came(n)]), this.hold(true, null, () => link.ask({ nfc: null }))];
+    }
+    const which = this.pick(TAGS, tag.kind, (kind) => { tag.uid = uidFor(tag.kind = kind, tag.uid); });
+    if (tag.kind === "phone") return [which, this.hold(false, () => link.ask({ nfc: { phone: true } }))];
+    const good = (v) => inHex(v, ...TAGS[tag.kind].slice(1));
+    return [which, this.line(t("What it says"), tag.text, (v) => { tag.text = v; return true; }),
+      this.line(t("Number"), tag.uid, (v) => { tag.uid = v; return good(v); }),
+      this.hold(false, () => { const uid = good(tag.uid); if (uid) link.ask({ nfc: { kind: tag.kind, uid, text: tag.text } }); })];
   }
 
   of_rfid() {
-    const { link, rfid } = this;
-    if (rfid) return [el("p.note", {}, rfid), this.hold(true, null, () => link.ask({ rfid: { em4100: null } }))];
-    return [this.line(t("Number"), this.card, (v) => { this.card = v; return inHex(v, 5); }),
-      this.hold(false, () => { const id = inHex(this.card, 5); if (id) link.ask({ rfid: { em4100: id } }); })];
+    const { link, rfid, card: { kind, written } } = this;
+    if (rfid) {
+      const is = rfid.load_us ? t("A recorded card") : t(CARDS[kind][0]), says = rfid.says ?? rfid[kind];
+      return [el("p.note", {}, typeof says === "string" ? `${is}: ${says}` : is), ...this.came(rfid), this.hold(true, null, () => link.ask({ rfid: null }))];
+    }
+    const which = this.pick(CARDS, kind, (k) => { this.card.kind = k; });
+    const put = this.hold(false, () => { const it = card(kind, written[kind]); if (it) link.ask({ rfid: it }); });
+    if (written[kind] === null) return [which, put];
+    return [which, this.line(t("Number"), written[kind], (v) => { written[kind] = v; return card(kind, v); }), put];
   }
 
   of_ir() {

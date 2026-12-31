@@ -729,7 +729,8 @@ turned on (the gyroscope takes 150 ms), and stays between one sample and the
 next. The motion sensor has its filters, its FIFO, the SyncSample lock, the
 self-tests, every CTRL9 command, and its engines: any, no and significant
 motion, tap and double tap, steps, and wake on motion. Its INT1 is on P5 of
-the expander, which calls the P4 on GPIO6; its INT2 is on no net of the board. The
+the expander, which calls the P4 on GPIO6; its INT2, its second address (SA0) and
+its SPI are in the model too, on no net of the board. The
 magnetometer has its four modes, rates and ranges, and its self-test.
 
 What a data sheet warns of is told once, with the chip's name, as the LED's

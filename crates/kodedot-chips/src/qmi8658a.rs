@@ -11,8 +11,13 @@
 //! accelerometer, 150 ms the gyroscope, and three periods), filtered as CTRL5
 //! says and clipped to its scale. The samples go to the output registers, the
 //! FIFO and the engines: any, no and significant motion, tap, pedometer and
-//! wake on motion. INT1 reaches the expander's P5; INT2 is on no net of the
-//! board, and is seen on STATUSINT.
+//! wake on motion. INT1 reaches the expander's P5.
+//!
+//! The Kode Dot leaves pins of it unconnected, and they are here for a board
+//! that does not: INT2 ([`Qmi8658a::int2`]), also seen on STATUSINT; SA0, which
+//! chooses the address ([`Qmi8658a::sa0`]); and CS, which makes the bus an SPI
+//! ([`Qmi8658a::spi`]). Its I3C is not modelled. SDx, SCx and the two RESV do
+//! nothing, by the data sheet.
 //!
 //! Where the data sheet does not say, or says two things:
 //! - A soft reset is B0h; revision A's section 7.4 has 0Bh.
@@ -89,6 +94,8 @@ const RESET: u8 = 0x60;
 
 const C1_AUTO_INC: u8 = 0x40;
 const C1_BIG_ENDIAN: u8 = 0x20;
+const C1_SPI_3_WIRE: u8 = 0x80;
+const C1_INT2_EN: u8 = 0x10;
 const C1_INT1_EN: u8 = 0x08;
 const C1_FIFO_INT1: u8 = 0x04;
 const C1_SENSOR_DISABLE: u8 = 0x01;
@@ -126,6 +133,8 @@ const ST_ACCEL: i16 = 1100;
 const ST_GYRO: i16 = 8000;
 const RST_FIFO_US: u64 = 3_000;
 const COD_US: u64 = 1_500_000;
+/// The bit of an SPI transaction's first byte that asks to read.
+const SPI_READ: u8 = 0x80;
 /// Samples of the two sensors this close are of one instant.
 const SAME_US: u64 = 2;
 /// The longest a change of [`Motion`] takes to arrive.
@@ -355,6 +364,8 @@ struct Wom {
 }
 
 pub struct Qmi8658a {
+    /// SA0 is wired to ground; left alone, as on the Kode Dot, it is high.
+    sa0_low: bool,
     reg: [u8; 0x80],
     world: World,
     /// Up to when it has been worked out.
@@ -411,6 +422,7 @@ impl Default for Qmi8658a {
         reg[REVISION as usize] = 0x7C;
         reg[CTRL1 as usize] = C1_BIG_ENDIAN;
         Qmi8658a {
+            sa0_low: false,
             reg,
             world: World::default(),
             at: 0,
@@ -981,6 +993,43 @@ impl Qmi8658a {
         self.has(CTRL1, C1_INT1_EN).then(|| self.line(false))
     }
 
+    /// What INT2's pad drives; None while it is at high impedance.
+    pub fn int2(&self) -> Option<bool> {
+        self.has(CTRL1, C1_INT2_EN).then(|| self.line(true))
+    }
+
+    // ---- The other pins ----
+
+    /// How SA0 is wired: high, or unconnected, it answers at 6Ah; low, at 6Bh.
+    pub fn sa0(&mut self, high: bool) {
+        self.sa0_low = !high;
+    }
+
+    /// One SPI transaction, CS low from the first byte of @sdi to its last:
+    /// the read bit and the register, then the data. What it drives with each
+    /// byte is given back, None at high impedance; on SDO, or on SDI's own wire
+    /// when [`three_wire`](Self::three_wire) is chosen.
+    pub fn spi(&mut self, ctx: &mut Ctx, sdi: &[u8]) -> Vec<Option<u8>> {
+        let mut sdo = vec![None; sdi.len()];
+        let Some((&first, data)) = sdi.split_first() else { return sdo };
+        let reg = first & !SPI_READ;
+        if first & SPI_READ == 0 {
+            self.write(ctx, reg, data);
+        } else {
+            let mut v = vec![0; data.len()];
+            self.read(ctx, reg, &mut v);
+            for (out, b) in sdo[1..].iter_mut().zip(v) {
+                *out = Some(b);
+            }
+        }
+        sdo
+    }
+
+    /// Whether SPI data goes both ways on one wire (CTRL1's SIM).
+    pub fn three_wire(&self) -> bool {
+        self.has(CTRL1, C1_SPI_3_WIRE)
+    }
+
     // ---- Registers ----
 
     fn word(&self, v: i16) -> [u8; 2] {
@@ -1139,6 +1188,7 @@ impl Qmi8658a {
     fn soft_reset(&mut self, ctx: &Ctx) {
         let new = Self::default();
         *self = Qmi8658a {
+            sa0_low: self.sa0_low,
             world: std::mem::take(&mut self.world),
             said: std::mem::take(&mut self.said),
             at: ctx.now_us,
@@ -1219,12 +1269,16 @@ impl Qmi8658a {
 
 impl Chip for Qmi8658a {
     fn addr(&self) -> u8 {
-        0x6A
+        if self.sa0_low {
+            0x6B
+        } else {
+            0x6A
+        }
     }
 
     fn reset(&mut self, ctx: &mut Ctx) {
         let motion = ctx.motion;
-        *self = Self::default();
+        *self = Self { sa0_low: self.sa0_low, ..Self::default() };
         self.at = ctx.now_us;
         self.world = World { from: motion, to: motion, ..World::default() };
     }

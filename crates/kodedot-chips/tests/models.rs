@@ -1300,6 +1300,59 @@ fn qmi8658a_left_big_endian_without_auto_increment_a_burst_is_one_byte_repeated(
 }
 
 #[test]
+fn qmi8658a_int2_is_a_pin_a_board_could_use() {
+    let (mut c, mut ctx) = accel_up(&[]);
+    // DRDY: high for half of each period of the 2 ms.
+    let high = (0..100).filter(|_| {
+        ctx.now_us += 100;
+        c.run(&mut ctx);
+        assert_eq!(c.int2(), Some(r1(&mut c, &mut ctx, 0x2D) & 1 == 1), "as STATUSINT says");
+        c.int2() == Some(true)
+    });
+    let high = high.count();
+    assert!((40..=60).contains(&high), "{high} of 100");
+    w1(&mut c, &mut ctx, 0x08, 0x21); // DRDY_DIS
+    assert_eq!(c.int2(), Some(false));
+    w1(&mut c, &mut ctx, 0x02, 0x48); // INT2_EN off
+    assert_eq!(c.int2(), None, "high impedance");
+
+    // The FIFO's watermark, on INT2 while CTRL1's bit 2 is 0.
+    let (mut c, mut ctx) = accel_up(&[(0x13, 4), (0x14, 0x01)]);
+    c.run(&mut ctx);
+    assert_eq!((c.int1(), c.int2()), (Some(false), Some(true)));
+}
+
+#[test]
+fn qmi8658a_sa0_chooses_the_address_and_a_reset_does_not_change_it() {
+    let (mut c, mut ctx) = fresh::<Qmi8658a>();
+    assert_eq!(c.addr(), 0x6A, "unconnected");
+    c.sa0(false);
+    w1(&mut c, &mut ctx, 0x60, 0xB0);
+    assert_eq!(c.addr(), 0x6B);
+    c.reset(&mut ctx);
+    assert_eq!(c.addr(), 0x6B);
+    c.sa0(true);
+    assert_eq!(c.addr(), 0x6A);
+}
+
+#[test]
+fn qmi8658a_over_spi_gives_the_registers_i2c_does() {
+    let (mut c, mut ctx) = fresh::<Qmi8658a>();
+    assert_eq!(c.spi(&mut ctx, &[0x80, 0]), [None, Some(0x05)], "WHO_AM_I");
+    assert_eq!(c.spi(&mut ctx, &[0x02, 0x40]), [None, None], "a write drives nothing");
+    assert!(!c.three_wire());
+    c.spi(&mut ctx, &[0x03, 0x24]);
+    c.spi(&mut ctx, &[0x08, 0x01]);
+    moves_on(&mut c, &mut ctx, 100);
+    let mut i2c = [0; 6];
+    c.read(&mut ctx, 0x35, &mut i2c);
+    let spi: Vec<u8> = c.spi(&mut ctx, &[0xB5, 0, 0, 0, 0, 0, 0]).into_iter().flatten().collect();
+    assert_eq!((spi.as_slice(), i2c[4..].to_vec()), (&i2c[..], vec![0x00, 0x10]), "1 g at +-8 g");
+    c.spi(&mut ctx, &[0x02, 0xC0]);
+    assert!(c.three_wire());
+}
+
+#[test]
 fn qmi8658a_ctrl9_commands_report_done_until_acknowledged_on_statusint_or_int1() {
     let (mut c, mut ctx) = imu_up();
     assert_eq!(r1(&mut c, &mut ctx, 0x2D) & 0x80, 0);

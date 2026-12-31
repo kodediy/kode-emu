@@ -24,7 +24,8 @@
 //! round it bent the field by less than 2 %, and the vibration motor did not
 //! move it: neither is here.
 //!
-//! It has no offset that set and reset would take away.
+//! It has no offset that set and reset would take away. Of its pins, only the
+//! bus does anything a program sees: it has no interrupt and one address.
 
 use std::collections::VecDeque;
 

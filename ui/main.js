@@ -291,6 +291,12 @@ link.on("show", (to) => { (to.board && !plate.hidden ? board.see(to.board) : nul
 // In the app its menus change too, so it is the app that starts the page again (app/src/main.rs).
 link.on("language", () => { if (window.inApp) location.href = "kode-emu://language"; else location.reload(); });
 
+// The app's window goes nowhere else: a link out of it is opened by the app, in the person's browser.
+if (window.inApp) addEventListener("click", (e) => {
+  const to = e.target.closest?.("a[target=_blank]");
+  if (to) { e.preventDefault(); location.href = `kode-emu://browse?url=${encodeURIComponent(to.href)}`; }
+});
+
 tidy(stage);
 
 window.kode = { stage, dot, world, link, now, cards, look, shelf, code, board };   // for the console, and the tests

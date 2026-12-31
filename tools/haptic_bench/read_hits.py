@@ -3,7 +3,9 @@
 
 For each kind, the mean of its repeats: the peak in thousandths of g, how many
 ms it stays over a quarter and a tenth of it, what is left 30 ms after the last
-push, and the envelope every 4 ms from the first sample on."""
+push, and the envelope every 4 ms from the first sample on. With `--whole`, each
+vibration in one line instead: its pieces joined, every 2 ms from its first
+sample, and how much its repeats differ at the peak."""
 import cmath
 import re
 import sys
@@ -43,6 +45,16 @@ if __name__ == "__main__":
             kinds[key].append((envelope(bytes.fromhex(raw)), (on + stop) * 500 / hz, int(ear) / 1000, int(b1) / 1000, int(states)))
         else:
             print("left out:", key, n)
+    if "--whole" in sys.argv:
+        whole, apart = defaultdict(dict), {}
+        for key, got in kinds.items():
+            name, ear = key.split()[0], got[0][2]
+            apart.setdefault(name, []).append((max(max(g[0]) for g in got) - min(max(g[0]) for g in got)) / 2)
+            for i in range(3, 125):  # its ends lack half the window
+                whole[name].setdefault(round(ear + i), sum(g[0][i] for g in got) / len(got))
+        for name, at in whole.items():
+            print(f"{name} | +-{max(apart[name]):.0f} | {' '.join(f'{at[t]:.0f}' for t in range(0, max(at) + 1, 2) if t in at)}")
+        sys.exit()
     for key, got in kinds.items():
         env = [sum(g[0][i] for g in got) / len(got) for i in range(128)]
         ear, end = got[0][2], got[0][1]

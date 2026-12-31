@@ -52,6 +52,7 @@ use kodedot_board::audio::Levels;
 use kodedot_chips::{Battery, Event, Motion};
 
 use crate::chips::Out;
+use crate::memory::{give_back, Mapped};
 use kodedot_board::near::Held;
 use kodedot_board::page::{from_page_len, picture_of};
 use serde_json::{json, Value};
@@ -1094,7 +1095,10 @@ impl Bridge {
         };
         let journal = self.cfg.journal.clone();
         match crate::table::Table::open(xml, &wired, said, senses, move |what| journal.put(what)) {
-            Ok(t) => drop(self.table.set(t)),
+            Ok(t) => {
+                drop(self.table.set(t));
+                kode_physics::forget_files();
+            }
             Err(e) => {
                 self.lock().wrong.push(format!("the table is empty, as its scene does not load: {e}"));
                 self.line(&format!("[kode-emu] the table: {e}"));
@@ -1261,6 +1265,8 @@ impl Bridge {
         self.lock().send_battery();
         self.spawn_ports(emu.clone());
         self.keep_saving(emu.clone());
+        // What laying the table, the flash and reading its firmwares leave.
+        drop(tokio::task::spawn_blocking(give_back));
         self.install_project_app(emu, flash, installed);
         Ok(())
     }
@@ -1382,6 +1388,7 @@ impl Bridge {
             if let Err(e) = me.keep_install(&emu, lines, &image).await {
                 eprintln!("kode-emu: this install is not kept for the next time: {e}");
             }
+            drop(tokio::task::spawn_blocking(give_back));
         });
     }
 
@@ -1394,7 +1401,7 @@ impl Bridge {
         let kodeos = self.firmware.lock().unwrap_or_else(PoisonError::into_inner).0.clone();
         let image = image.to_vec();
         let file = tokio::task::spawn_blocking(move || {
-            Some(installed::kept_at(&emu::cache_dir().join("installed"), &std::fs::read(kodeos).ok()?, &image))
+            Some(installed::kept_at(&emu::cache_dir().join("installed"), &Mapped::open(&kodeos).ok()?, &image))
         });
         file.await.ok()?
     }
@@ -1408,7 +1415,7 @@ impl Bridge {
         let kodeos = launch.firmware.clone();
         let dir = self.temp_dir("installed").ok()?;
         let laid = tokio::task::spawn_blocking(move || {
-            let laid = installed::lay(&file, &std::fs::read(kodeos).ok()?, &image, &dir.0.join("flash.bin"));
+            let laid = installed::lay(&file, &Mapped::open(&kodeos).ok()?, &image, &dir.0.join("flash.bin"));
             laid.is_ok_and(|yes| yes).then_some(dir)
         });
         laid.await.ok()?

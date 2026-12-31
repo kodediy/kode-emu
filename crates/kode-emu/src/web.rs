@@ -252,7 +252,11 @@ async fn scene(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Respons
         return forbidden();
     }
     match bridge.table() {
-        Some(t) => Json(json!({"scene": t.scene(), "project": bridge.cfg.about})).into_response(),
+        Some(t) => {
+            let project = json!(bridge.cfg.about);
+            let all = format!(r#"{{"scene":{},"project":{project}}}"#, t.scene());
+            ([(axum::http::header::CONTENT_TYPE, "application/json")], all).into_response()
+        }
         None => refuse(StatusCode::NOT_FOUND, "nothing on this table moves"),
     }
 }

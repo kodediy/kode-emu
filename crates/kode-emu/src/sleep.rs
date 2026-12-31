@@ -21,6 +21,7 @@ use std::time::Duration;
 
 use crate::loads::{images, Address, Load, Special, Store};
 use crate::lp_core::LpCore;
+use crate::memory::{give_back, Mapped};
 use crate::missing::{reaches, Missing, Reach};
 use crate::pads::Pads;
 use crate::registers::{Chip, Stopped};
@@ -136,7 +137,7 @@ fn after(line: &str, what: &str) -> Option<u32> {
 pub struct Waiting(Receiver<News>);
 
 /// The flash as it now is, that many bytes of it.
-pub type ReadFlash = Box<dyn Fn(usize) -> io::Result<Vec<u8>> + Send>;
+pub type ReadFlash = Box<dyn Fn(usize) -> io::Result<Mapped> + Send>;
 
 impl Waiting {
     /// Watch over @chip's sleep, from before its firmware in @flash starts,
@@ -170,7 +171,7 @@ impl Waiting {
             of(&woke).map_or(Ok(()), |why| why.tell(s))
         };
         watch.chip.break_at(ROM, Box::new(again))?;
-        let flash = std::fs::read(flash)?;
+        let flash = Mapped::open(flash)?;
         watch.size = size(&flash);
         watch.learn(Loads::of(&flash))?;
         std::thread::Builder::new().name("sleep".into()).spawn(move || while watch.turn().is_ok() {})?;
@@ -260,6 +261,7 @@ impl Watch {
                     if now != self.loads {
                         let _ = self.learn(now);
                     }
+                    give_back();
                 }
                 Ok(())
             }

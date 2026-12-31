@@ -39,6 +39,7 @@ mod loads;
 mod lp_core;
 mod mcp;
 mod measure;
+mod memory;
 mod missing;
 mod open;
 mod p4;

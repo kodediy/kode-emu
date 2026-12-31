@@ -149,6 +149,10 @@ change how kode-emu is used, and says so here.
 
 ### Changed
 
+- **Less memory, for the same.** The Bluetooth phone runs only while it is used; the
+  firmwares are read where they are, with no copies of them; the Kode Dot's flash is
+  given to esp-emu without the part that is erased, which it would hold twice; and what
+  opening a project leaves behind goes back to the system.
 - **"My projects" is wider than tall**: its title stays put, those on this computer
   and those only in the account are apart, and all of a project is what is pressed.
   What scrolls in the window has a thin bar of its own.

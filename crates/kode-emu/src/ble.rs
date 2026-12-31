@@ -8,19 +8,24 @@
 //! discovers the GATT database, reads, writes and subscribes, as the page
 //! asks, in JSON lines.
 //!
+//! That process runs only while it is used: kode-emu itself listens to the
+//! C5, keeps what it commands, and says it again to the next process.
+//!
 //! Bumble is installed once, the first time a Kode Dot with its C5 runs,
 //! into a venv in kode-emu's tools folder, from PyPI, with the Python
 //! ESP-IDF brings. Without it the C5 keeps esp-emu's own controller: it
 //! advertises, and nothing connects.
 
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
 /// The Bumble kode-emu's phone is written for.
 const BUMBLE: &str = "bumble==0.0.236";
@@ -85,18 +90,235 @@ pub fn ensure() -> Result<(), String> {
 /// Where the phone's events go.
 pub type Sink = Arc<dyn Fn(Value) + Send + Sync>;
 
-/// The phone, running: its virtual controller listens for the C5 on `port`.
+/// How long the phone stays with nobody using it.
+const IDLE: Duration = Duration::from_secs(20);
+/// The first command of whoever starts to use a controller: it is as new.
+const HCI_RESET: [u8; 4] = [1, 3, 0x0c, 0];
+/// What is kept of the C5's commands to a controller, at most: kodeOS's are some 30.
+const MOST_SAID: usize = 500;
+
+/// The phone. Its Python takes some 40 MB, and most apps never use Bluetooth:
+/// it is there from the first command of the C5 to its controller, or
+/// from the first thing that the page asks of it, and goes when nobody has
+/// used it for a while. The C5's commands since it last reset its controller
+/// are kept, and said again to the next one, which is then where the one before was.
 pub struct Phone {
-    child: Mutex<Child>,
-    stdin: Mutex<ChildStdin>,
+    todo: mpsc::Sender<Do>,
+    runs: Arc<Mutex<Runs>>,
+    port: u16,
+}
+
+enum Do {
+    /// One of the page's commands.
+    Page(Value),
+    /// The C5's esp-emu has come: where its controller's answers go.
+    C5(TcpStream),
+    /// A packet of the C5's to its controller.
+    Hci(Vec<u8>),
+}
+
+enum Runs {
+    No,
+    Yes(Child),
+    /// Whoever had it let it go: it starts no more.
+    Over,
 }
 
 impl Phone {
-    /// Start the phone with its controller on 127.0.0.1:`port`, and wait for
-    /// it to say it is ready, so the C5 finds it listening.
-    pub fn start(port: u16, sink: Sink) -> io::Result<Phone> {
-        let script = dir().join("ble_phone.py");
-        std::fs::write(&script, SCRIPT)?;
+    /// A phone that will say what it does to @sink, and the port where the
+    /// C5 finds its controller, from now on.
+    pub fn new(sink: Sink) -> io::Result<(u16, Phone)> {
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let port = listener.local_addr()?.port();
+        let (todo, asked) = mpsc::channel();
+        let runs = Arc::new(Mutex::new(Runs::No));
+        let (c5, until) = (todo.clone(), runs.clone());
+        std::thread::Builder::new().name("ble-c5".into()).spawn(move || {
+            for stream in listener.incoming() {
+                if matches!(*lock(&until), Runs::Over) {
+                    return;
+                }
+                let _ = stream.and_then(|s| hears(s, &c5));
+            }
+        })?;
+        let owner = Owner { sink, runs: runs.clone(), c5: None, said: vec![], used: Arc::default(), scans: false };
+        std::thread::Builder::new().name("ble-phone".into()).spawn(move || owner.serve(&asked))?;
+        Ok((port, Phone { todo, runs, port }))
+    }
+
+    /// One of the page's commands (`{"cmd": "scan", ...}`), to the phone.
+    pub fn command(&self, c: &Value) {
+        let _ = self.todo.send(Do::Page(c.clone()));
+    }
+}
+
+/// All that the C5 says by @c5, until it goes.
+fn hears(c5: TcpStream, to: &mpsc::Sender<Do>) -> io::Result<()> {
+    c5.set_nodelay(true)?;
+    let gone = |_| io::Error::other("nobody listens");
+    to.send(Do::C5(c5.try_clone()?)).map_err(gone)?;
+    let mut c5 = BufReader::new(c5);
+    loop {
+        to.send(Do::Hci(packet(&mut c5)?)).map_err(gone)?;
+    }
+}
+
+/// The next HCI packet of a serial line (H4), whole: its kind, its header and its data.
+fn packet(from: &mut impl Read) -> io::Result<Vec<u8>> {
+    let mut p = vec![0];
+    from.read_exact(&mut p)?;
+    // Commands, ACL data, SCO data, events, ISO data.
+    let header = match p[0] {
+        1 | 3 => 3,
+        2 | 5 => 4,
+        4 => 2,
+        kind => return Err(io::Error::other(format!("HCI has no packets of kind {kind}"))),
+    };
+    p.resize(1 + header, 0);
+    from.read_exact(&mut p[1..])?;
+    let len = match p[0] {
+        2 | 5 => usize::from(u16::from_le_bytes([p[3], p[4]]) & if p[0] == 5 { 0x3fff } else { 0xffff }),
+        _ => usize::from(p[header]),
+    };
+    p.resize(1 + header + len, 0);
+    from.read_exact(&mut p[1 + header..])?;
+    Ok(p)
+}
+
+/// Whoever has the phone on, and lets it go.
+struct Owner {
+    sink: Sink,
+    runs: Arc<Mutex<Runs>>,
+    c5: Option<TcpStream>,
+    /// The C5's commands since its last reset of the controller, that one first.
+    said: Vec<Vec<u8>>,
+    /// The phone has been connected to something: it has a bond to keep.
+    used: Arc<AtomicBool>,
+    scans: bool,
+}
+
+impl Owner {
+    fn serve(mut self, asked: &mpsc::Receiver<Do>) {
+        let mut on: Option<(ChildStdin, TcpStream)> = None;
+        loop {
+            let what = match asked.recv_timeout(IDLE) {
+                Ok(Do::C5(c5)) => {
+                    // Another one, and its controller with it.
+                    (self.c5, on) = (Some(c5), None);
+                    self.said.clear();
+                    self.stop();
+                    continue;
+                }
+                Ok(what) => what,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if on.is_some() && self.may_go() {
+                        on = None;
+                        self.stop();
+                    }
+                    continue;
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            };
+            if on.is_none() {
+                match self.start() {
+                    Ok(it) => on = Some(it),
+                    Err(_) if matches!(*lock(&self.runs), Runs::Over) => return,
+                    Err(e) => {
+                        self.stop();
+                        (self.sink)(json!({"ev": "error", "what": e.to_string()}));
+                    }
+                }
+            }
+            match what {
+                Do::Page(c) => {
+                    if c["cmd"] == "scan" {
+                        self.scans = c["on"] != false;
+                    }
+                    if let Some((page, _)) = &mut on {
+                        let _ = writeln!(page, "{c}").and_then(|()| page.flush());
+                    }
+                }
+                Do::Hci(p) => {
+                    if let Some((_, hci)) = &mut on {
+                        let _ = hci.write_all(&p);
+                    }
+                    self.keep(p);
+                }
+                Do::C5(_) => {}
+            }
+        }
+    }
+
+    /// Would another phone, told what this one was, be as this one?
+    fn may_go(&self) -> bool {
+        !self.scans && !self.used.load(Ordering::Relaxed) && self.said.len() < MOST_SAID
+    }
+
+    fn keep(&mut self, p: Vec<u8>) {
+        if p == HCI_RESET {
+            self.said.clear();
+        }
+        if p[0] == 1 && self.said.len() < MOST_SAID {
+            self.said.push(p);
+        }
+    }
+
+    fn stop(&self) {
+        let mut runs = lock(&self.runs);
+        if let Runs::Yes(child) = &mut *runs {
+            end(child);
+            *runs = Runs::No;
+        }
+    }
+
+    /// The phone, on, and its controller as the C5 left the one before.
+    fn start(&self) -> io::Result<(ChildStdin, TcpStream)> {
+        let used = self.used.clone();
+        let sink = self.sink.clone();
+        let (page, port) = start(
+            &self.runs,
+            Arc::new(move |ev| {
+                if ev["ev"] == "connected" {
+                    used.store(true, Ordering::Relaxed);
+                }
+                sink(ev);
+            }),
+        )?;
+        let mut hci = TcpStream::connect(("127.0.0.1", port))?;
+        hci.set_nodelay(true)?;
+        let mut answers = BufReader::new(hci.try_clone()?);
+        // One at a time, as the C5 said them. It has had its answers.
+        hci.set_read_timeout(Some(Duration::from_secs(5)))?;
+        for p in &self.said {
+            hci.write_all(p)?;
+            // Command Complete, or Command Status.
+            while !matches!(packet(&mut answers)?[..], [4, 0x0e | 0x0f, ..]) {}
+        }
+        hci.set_read_timeout(None)?;
+        if let Some(mut c5) = self.c5.as_ref().map(TcpStream::try_clone).transpose()? {
+            std::thread::Builder::new().name("ble-hci".into()).spawn(move || {
+                let _ = io::copy(&mut answers, &mut c5);
+            })?;
+        }
+        Ok((page, hci))
+    }
+}
+
+fn end(child: &mut Child) {
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Its Python, started, with its controller on a port of its own: ready.
+fn start(runs: &Mutex<Runs>, sink: Sink) -> io::Result<(ChildStdin, u16)> {
+    let script = dir().join("ble_phone.py");
+    std::fs::write(&script, SCRIPT)?;
+    let port = TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
+    let (stdin, stdout) = {
+        let mut runs = lock(runs);
+        if matches!(*runs, Runs::Over) {
+            return Err(io::Error::other("there is no Kode Dot any more"));
+        }
         let mut child = Command::new(python())
             .arg(&script)
             .arg(port.to_string())
@@ -104,42 +326,41 @@ impl Phone {
             .stdout(Stdio::piped())
             .stderr(std::fs::File::create(dir().join("phone.log"))?)
             .spawn()?;
-        let stdin = child.stdin.take().expect("piped");
-        let stdout = child.stdout.take().expect("piped");
-        let (ready_tx, ready_rx) = mpsc::channel();
-        std::thread::Builder::new().name("ble-phone".into()).spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                let Ok(ev) = serde_json::from_str::<Value>(&line) else { continue };
-                if ev["ev"] == "ready" {
-                    let _ = ready_tx.send(());
-                } else {
-                    sink(ev);
-                }
+        let pipes = (child.stdin.take().expect("piped"), child.stdout.take().expect("piped"));
+        *runs = Runs::Yes(child);
+        pipes
+    };
+    let (ready_tx, ready_rx) = mpsc::channel();
+    std::thread::Builder::new().name("ble-says".into()).spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            let Ok(ev) = serde_json::from_str::<Value>(&line) else { continue };
+            if ev["ev"] == "ready" {
+                let _ = ready_tx.send(());
+            } else {
+                sink(ev);
             }
-        })?;
-        if ready_rx.recv_timeout(READY_WAIT).is_err() {
-            let _ = child.kill();
-            return Err(io::Error::other(format!(
-                "the Bluetooth phone did not start: see {}",
-                dir().join("phone.log").display()
-            )));
         }
-        Ok(Phone { child: Mutex::new(child), stdin: Mutex::new(stdin) })
+    })?;
+    if ready_rx.recv_timeout(READY_WAIT).is_err() {
+        return Err(io::Error::other(format!(
+            "the Bluetooth phone did not start: see {}",
+            dir().join("phone.log").display()
+        )));
     }
+    Ok((stdin, port))
+}
 
-    /// One of the page's commands (`{"cmd": "scan", ...}`), to the phone.
-    pub fn command(&self, c: &Value) {
-        let mut stdin = self.stdin.lock().unwrap_or_else(PoisonError::into_inner);
-        let _ = writeln!(stdin, "{c}");
-        let _ = stdin.flush();
-    }
+fn lock(runs: &Mutex<Runs>) -> std::sync::MutexGuard<'_, Runs> {
+    runs.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Drop for Phone {
     fn drop(&mut self) {
-        let mut child = self.child.lock().unwrap_or_else(PoisonError::into_inner);
-        let _ = child.kill();
-        let _ = child.wait();
+        if let Runs::Yes(mut child) = std::mem::replace(&mut *lock(&self.runs), Runs::Over) {
+            end(&mut child);
+        }
+        // So that whoever waits for the C5 sees that it is over.
+        let _ = TcpStream::connect(("127.0.0.1", self.port));
     }
 }
 
@@ -165,7 +386,6 @@ pub fn said(ev: &Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
     fn the_console_hears_what_a_person_wants_to_see() {
@@ -179,6 +399,16 @@ mod tests {
             "BLE: MTU 517, so a notify carries up to 514 bytes"
         );
         assert!(said(&json!({"ev": "notify", "handle": 3, "data": "01"})).is_none(), "a stream: the page's");
+    }
+
+    #[test]
+    fn an_hci_packet_is_read_whole_and_no_further() {
+        let line = [&HCI_RESET[..], &[2, 1, 0, 2, 0, 7, 8], &[4, 0x0e, 4, 1, 3, 0x0c, 0], &[9]].concat();
+        let mut from = &line[..];
+        assert_eq!(packet(&mut from).unwrap(), HCI_RESET);
+        assert_eq!(packet(&mut from).unwrap(), [2, 1, 0, 2, 0, 7, 8]);
+        assert_eq!(packet(&mut from).unwrap(), [4, 0x0e, 4, 1, 3, 0x0c, 0]);
+        assert!(packet(&mut from).is_err());
     }
 
     #[test]

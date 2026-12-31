@@ -26,6 +26,7 @@ use tokio::sync::{mpsc, watch};
 
 use crate::chips;
 use crate::ir::Line;
+use crate::memory::Mapped;
 use crate::p4::P4;
 
 /// The esp-emu kode-emu runs: the first with MIPI-DSI, SDMMC and a C5 as
@@ -352,7 +353,7 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
     // The C5 first: the P4 connects to its socket as it boots.
     // What the board, the infrared and the Bluetooth phone do, for the bridge.
     let (ev_tx, ev_rx) = mpsc::unbounded_channel();
-    // The phone first: its controller is listening when the C5 boots.
+    // The phone first: its port is listening when the C5 boots.
     let phone = if cfg.wifi && cfg.phone { start_phone(ev_tx.clone()).await } else { None };
     let ble_port = phone.as_ref().map(|(port, _)| *port);
     let c5 = if cfg.wifi { Some(start_c5(&exe, cfg, ble_port).await?) } else { None };
@@ -641,7 +642,7 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
 }
 
 /// The first @len bytes of the flash, as it now is.
-fn read_flash(control: &str, len: usize) -> io::Result<Vec<u8>> {
+fn read_flash(control: &str, len: usize) -> io::Result<Mapped> {
     use std::io::{BufRead, Write};
     let port = control.rsplit(':').next().unwrap_or_default();
     let to = std::env::temp_dir().join(format!("kode-emu-flash-{port}.bin"));
@@ -650,7 +651,7 @@ fn read_flash(control: &str, len: usize) -> io::Result<Vec<u8>> {
     writeln!(s, "read-region 0 0x{len:x} {}", to.display())?;
     let mut said = String::new();
     std::io::BufReader::new(s).read_line(&mut said)?;
-    let flash = if said.starts_with("ok") { std::fs::read(&to) } else { Err(io::Error::other(said)) };
+    let flash = if said.starts_with("ok") { Mapped::open(&to) } else { Err(io::Error::other(said)) };
     let _ = std::fs::remove_file(&to);
     flash
 }
@@ -708,18 +709,16 @@ fn c5_scratch(name: &str) -> PathBuf {
 /// The C5's esp-emu, listening on its SDIO socket: Kode's C5 firmware, the
 /// network behind it (esp-emu's open soft AP, [`crate::c5::SSID`], NAT'd
 /// through the Mac, with the forwards), its console into the cache's c5.log.
-/// The Bluetooth phone, its controller on a port of its own: None, and the C5
+/// The Bluetooth phone, reached on a port of its own: None, and the C5
 /// keeps esp-emu's own controller, when Bumble is not there and will not
 /// install.
 async fn start_phone(ev_tx: mpsc::UnboundedSender<chips::Out>) -> Option<(u16, crate::ble::Phone)> {
     let started = tokio::task::spawn_blocking(move || -> Result<(u16, crate::ble::Phone), String> {
         crate::ble::ensure()?;
-        let port = TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).map_err(|e| e.to_string())?.port();
         let sink: crate::ble::Sink = Arc::new(move |ev| {
             let _ = ev_tx.send(chips::Out::Ble(ev));
         });
-        let phone = crate::ble::Phone::start(port, sink).map_err(|e| e.to_string())?;
-        Ok((port, phone))
+        crate::ble::Phone::new(sink).map_err(|e| e.to_string())
     })
     .await;
     match started {

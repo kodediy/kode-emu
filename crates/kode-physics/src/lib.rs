@@ -15,7 +15,7 @@ mod news;
 
 use std::collections::BTreeMap;
 
-use std::ffi::{c_char, c_int, CStr, CString};
+use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::path::Path;
 
 use serde_json::{json, Value};
@@ -96,6 +96,8 @@ extern "C" {
     fn kp_going(m: *const Model, d: *const Data, i: c_int, speed: *mut f64, spin: *mut f64);
     fn kp_put(m: *const Model, d: *mut Data, i: c_int, pos: *const f64, quat: *const f64) -> c_int;
 
+    fn mj_getCache() -> *mut c_void;
+    fn mj_clearCache(cache: *mut c_void);
     fn mj_makeData(m: *const Model) -> *mut Data;
     fn mj_deleteData(d: *mut Data);
     fn mj_deleteModel(m: *mut Model);
@@ -277,6 +279,13 @@ pub struct World {
     heed: news::Heed,
     /// What hits what, for whoever makes it sound.
     knocks: knock::Knocks,
+}
+
+/// MuJoCo keeps the meshes it has read, in case the same scene is opened
+/// again: once it is laid, nobody will.
+pub fn forget_files() {
+    // SAFETY: MuJoCo's own, with its own lock.
+    unsafe { mj_clearCache(mj_getCache()) };
 }
 
 // MuJoCo's model and data are plain memory, only ever touched through this.

@@ -23,3 +23,6 @@ export IDF_COMPONENT_MANAGER=0 BENCH_MB=8 BENCH_LONG_MB=128
 idf.py -B build/ram -D SDKCONFIG=build/ram.sdk -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.ram" build
 python run.py /dev/cu.usbmodemXXXX build/ram/sd_bench.bin
 ```
+
+A card that takes no write on four lines, as some counterfeit ones do, is
+measured on one line and over SPI.

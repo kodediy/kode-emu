@@ -143,10 +143,11 @@ static bool files(sdmmc_card_t *card)
     return ok;
 }
 
-static void one(road_t road, int khz, bool cycle, bool first)
+static bool one(road_t road, int khz, bool cycle, bool first)
 {
     sdmmc_card_t *card = NULL;
     esp_err_t e;
+    bool ok = false;
     s_div = khz <= 400 ? 16 : 1;
     if (cycle) power_cycle();
     esp_vfs_fat_sdmmc_mount_config_t m = {.format_if_mount_failed = false, .max_files = 4};
@@ -157,7 +158,7 @@ static void one(road_t road, int khz, bool cycle, bool first)
         spi_bus_config_t b = {.mosi_io_num = CMD, .miso_io_num = D0, .sclk_io_num = CLK, .quadwp_io_num = -1,
                               .quadhd_io_num = -1, .max_transfer_sz = CHUNK};
         e = spi_bus_initialize(bus, &b, SDSPI_DEFAULT_DMA);
-        if (e) { printf("BENCH spi bus: %s\n", esp_err_to_name(e)); return; }
+        if (e) { printf("BENCH spi bus: %s\n", esp_err_to_name(e)); return false; }
         gpio_pullup_en(D0); gpio_pullup_en(D1); gpio_pullup_en(D2);
         sdspi_device_config_t s = SDSPI_DEVICE_CONFIG_DEFAULT();
         s.gpio_cs = D3; s.host_id = bus;
@@ -179,11 +180,13 @@ static void one(road_t road, int khz, bool cycle, bool first)
             esp_vfs_fat_info("/sdcard", &total, &avail);
             printf("BENCH volume %" PRIu64 " MB, free %" PRIu64 " MB, AU %d KB\n", total >> 20, avail >> 20, (int)card->ssr.alloc_unit_kb);
         }
-        printf("BENCH   -> %s\n", files(card) ? "OK" : "FAILED");
+        ok = files(card);
+        printf("BENCH   -> %s\n", ok ? "OK" : "FAILED");
         esp_vfs_fat_sdcard_unmount("/sdcard", card);
     } else printf("\n");
     if (road == SPI) spi_bus_free(bus);
     fflush(stdout);
+    return ok;
 }
 
 void app_main(void)
@@ -194,10 +197,15 @@ void app_main(void)
     sd_pwr_ctrl_ldo_config_t l = {.ldo_chan_id = 4};
     ESP_ERROR_CHECK(sd_pwr_ctrl_new_on_chip_ldo(&l, &s_ldo));
     printf("BENCH start, %d MB a file\n", BENCH_MB);
-    one(SDIO4, 40000, true, true);
-    one(SDIO4, 20000, true, false);
-    one(SDIO4, 10000, true, false);
+    /* Some counterfeit cards read on four lines and take no write there. They
+     * are asked once more, slowly, and then left alone: each miss may cost. */
+    bool four = one(SDIO4, 40000, true, true);
+    if (four) {
+        one(SDIO4, 20000, true, false);
+        one(SDIO4, 10000, true, false);
+    }
     one(SDIO4, 400, true, false);
+    road_t best = four ? SDIO4 : SDIO1;
     one(SDIO1, 40000, true, false);
     one(SDIO1, 20000, true, false);
     one(SDIO1, 400, true, false);
@@ -209,7 +217,7 @@ void app_main(void)
 #ifdef BENCH_LONG_MB
     /* Long enough for the pauses a card makes when it tidies itself up. */
     s_mb = BENCH_LONG_MB;
-    one(SDIO4, 40000, true, false);
+    one(best, 40000, true, false);
     s_mb = 1;
 #endif
     /* Not a road but a question: is the card there if nobody drives its supply? */
@@ -220,7 +228,7 @@ void app_main(void)
     gpio_pullup_dis(PWR);
     vTaskDelay(pdMS_TO_TICKS(500));
     printf("BENCH with GPIO22 left alone: ");
-    one(SDIO4, 20000, false, false);
+    one(best, 20000, false, false);
     power_cycle();
     printf("BENCH done\n");
     while (1) vTaskDelay(1000);

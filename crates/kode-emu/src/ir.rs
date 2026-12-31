@@ -11,7 +11,6 @@
 //! has a line to wake the P4, so all three are watched here.
 
 use std::io;
-use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -20,7 +19,7 @@ pub use kodedot_board::ir::{hears, Sent, Signal};
 use kodedot_board::ir::{Front, PIN_RX, PIN_TX};
 use serde_json::{json, Value};
 
-use crate::registers::Chip;
+use crate::c5core::Core;
 
 /// The C5's IO that turns the speaker's amplifier on. Its pull-down keeps it
 /// off until the C5's firmware raises it, as it starts.
@@ -101,10 +100,10 @@ pub enum Line {
 pub struct Ir(Arc<Mutex<Front>>);
 
 impl Ir {
-    /// Connect to the C5's `--cosim-tcp` as its infrared front, and to its
-    /// `--gdb` for its registers. What the app
-    /// sends goes to `sink` from a thread of its own, and the C5's lines to `lines`.
-    pub fn attach(cosim: &str, registers: SocketAddr, sink: Sink, lines: LineSink) -> io::Result<Ir> {
+    /// Connect to the C5's `--cosim-tcp` as its infrared front, with its core
+    /// for its registers. What the app sends goes to `sink` from a thread of
+    /// its own, and the C5's lines to `lines`.
+    pub fn attach(cosim: &str, core: Option<Core>, sink: Sink, lines: LineSink) -> io::Result<Ir> {
         let mut client = Client::connect(cosim, Duration::from_secs(10))?;
         client.send(&register(
             "kodedot-ir",
@@ -134,20 +133,12 @@ impl Ir {
         client.send(&gpio_drive(0, PIN_RX, true))?;
         let front = Arc::new(Mutex::new(Front::default()));
         let ir = Ir(front.clone());
-        let registers = Chip::connect(registers).ok();
-        // Once a read fails they are left alone, and the connection kept: it is
-        // what shuts everybody else out of them.
-        let mut answers = true;
         std::thread::Builder::new().name("ir".into()).spawn(move || {
             while let Ok(Some(m)) = client.next_message() {
                 let starts = |f: &Mutex<Front>| f.lock().unwrap_or_else(PoisonError::into_inner).starts(m.sim_time_ns);
                 if matches!(m.payload, Payload::GpioEdges { pin: PIN_TX, .. }) && starts(&front) {
-                    match registers.as_ref().filter(|_| answers).map(|r| r.read(CARRIER)) {
-                        Some(Ok(said)) => {
-                            front.lock().unwrap_or_else(PoisonError::into_inner).carrier(carrier_hz(said));
-                        }
-                        Some(Err(_)) => answers = false,
-                        None => {}
+                    if let Some(Ok(said)) = core.as_ref().map(|c| c.read(CARRIER)) {
+                        front.lock().unwrap_or_else(PoisonError::into_inner).carrier(carrier_hz(said));
                     }
                 }
                 match &m.payload {

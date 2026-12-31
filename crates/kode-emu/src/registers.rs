@@ -84,7 +84,6 @@ impl Chip {
     }
 
     /// The 32-bit registers at @addresses, all at one instant.
-    #[cfg(test)]
     pub fn read<const N: usize>(&self, addresses: [u32; N]) -> io::Result<[u32; N]> {
         self.at_once(move |s| {
             let words = s.words(&addresses)?;

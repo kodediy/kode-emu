@@ -1,0 +1,557 @@
+//! The chip driven as a driver would, register by register, with the time
+//! that each thing takes.
+
+use super::air::{crc_a, Frame, Tech};
+use super::crypto1::{successor, Crypto1};
+use super::*;
+
+const UID7: [u8; 7] = [0x04, 0xA1, 0xB2, 0xC3, 0xD4, 0xE5, 0xF6];
+
+/// The chip on its bus, and the clock.
+struct Bus {
+    chip: St25r3916,
+    ns: u64,
+    /// What each look at the interrupts found.
+    seen: [u8; 4],
+}
+
+impl Bus {
+    /// Its field on, set to read ISO 14443-A, every timer long.
+    fn reader(tags: Vec<Tag>) -> Bus {
+        let mut b = Bus { chip: St25r3916::default(), ns: 0, seen: [0; 4] };
+        b.chip.set_tags(tags);
+        b.write(0x02, &[0x80]);
+        b.wait(1_000);
+        b.write(0x02, &[0xC0]);
+        b.command(0xC8);
+        b.wait(7_000);
+        // No response after 20 ms (64/fc a step).
+        b.write(0x10, &[0x10, 0x8C]);
+        b.irqs();
+        b
+    }
+
+    fn access(&mut self, transfers: &[&[u8]]) -> Vec<u8> {
+        self.chip.advance(self.ns);
+        self.chip.select(true);
+        let out = transfers.iter().map(|t| self.chip.transfer(t)).last().unwrap();
+        self.chip.select(false);
+        out
+    }
+
+    fn write(&mut self, addr: u8, v: &[u8]) {
+        self.access(&[&[addr], v]);
+    }
+
+    fn read(&mut self, addr: u8, n: usize) -> Vec<u8> {
+        self.access(&[&[0x40 | addr], &vec![0; n]])
+    }
+
+    fn command(&mut self, c: u8) {
+        self.access(&[&[c]]);
+    }
+
+    fn irqs(&mut self) -> [u8; 4] {
+        self.seen = self.read(0x1A, 4).try_into().unwrap();
+        self.seen
+    }
+
+    fn wait(&mut self, us: u64) {
+        self.ns += us * 1000;
+        self.chip.advance(self.ns);
+    }
+
+    /// Until the IRQ line rises by itself; microseconds.
+    fn until_irq(&mut self) -> u64 {
+        let at = self.chip.next_irq(1_000_000_000).expect("nothing will happen");
+        assert!(at >= self.ns, "in the past");
+        self.chip.advance(at - 100);
+        assert!(!self.chip.irq_line(), "before it was said");
+        let took = (at - self.ns) / 1000;
+        self.ns = at;
+        self.chip.advance(at);
+        assert!(self.chip.irq_line(), "not when it was said");
+        took
+    }
+
+    fn fifo(&mut self) -> Vec<u8> {
+        let s = self.read(0x1E, 2);
+        let n = usize::from(s[0]) | usize::from(s[1] >> 6) << 8;
+        self.access(&[&[0x9F], &vec![0; n]])
+    }
+
+    /// @bits of @frame out, and what came back within 25 ms.
+    fn send_bits(&mut self, frame: &[u8], bits: usize, crc: bool) -> Vec<u8> {
+        self.command(0xDB);
+        self.write(0x22, &(bits as u16).to_be_bytes());
+        self.access(&[&[0x80], frame]);
+        self.irqs();
+        self.command(if crc { 0xC4 } else { 0xC5 });
+        self.wait(25_000);
+        self.irqs();
+        self.fifo()
+    }
+
+    fn send(&mut self, frame: &[u8], crc: bool) -> Vec<u8> {
+        self.send_bits(frame, frame.len() * 8, crc)
+    }
+
+    /// The same, for an answer with its CRC, which goes away.
+    fn ask(&mut self, frame: &[u8]) -> Vec<u8> {
+        let mut r = self.send(frame, true);
+        assert_eq!(self.seen[2], 0, "no error in the answer to {frame:02X?}");
+        r.truncate(r.len().saturating_sub(2));
+        r
+    }
+
+    /// WUPA to SELECT: the UID and the SAK.
+    fn select(&mut self) -> (Vec<u8>, u8) {
+        self.command(0xDB);
+        self.command(0xC7);
+        self.wait(1_000);
+        assert_eq!(self.fifo().len(), 2, "ATQA");
+        let mut uid = vec![];
+        for level in [0x93, 0x95, 0x97] {
+            let cl = self.send(&[level, 0x20], false);
+            let sak = self.ask(&[&[level, 0x70], &cl[..]].concat())[0];
+            uid.extend(&cl[usize::from(sak & 4 != 0)..4]);
+            if sak & 4 == 0 {
+                return (uid, sak);
+            }
+        }
+        panic!("a fourth level")
+    }
+}
+
+fn tag(kind: &str, uid: &[u8], says: &str) -> Tag {
+    Tag::of(kind, uid.to_vec(), Some(says)).unwrap()
+}
+
+#[test]
+fn it_starts_as_its_data_sheet_says_and_its_oscillator_takes_its_time() {
+    let mut b = Bus { chip: St25r3916::default(), ns: 0, seen: [0; 4] };
+    b.command(0xC1);
+    assert_eq!(b.read(0x3F, 1), [0x31]);
+    assert_eq!(b.read(0x31, 1), [0], "no oscillator before en");
+    b.write(0x02, &[0x80]);
+    assert_eq!(b.irqs(), [0; 4]);
+    assert!((600..900).contains(&b.until_irq()));
+    assert_eq!(b.irqs(), [0x80, 0, 0, 0], "OSC");
+    assert_eq!(b.irqs(), [0; 4], "read to clear");
+    assert_eq!(b.read(0x31, 1), [0x10]);
+    b.command(0xDF);
+    b.until_irq();
+    assert_eq!((b.read(0x25, 1), b.irqs()[1]), (vec![0x8C], 0x80), "3.3 V, and DCT");
+    b.write(0x3F, &[0]);
+    assert_eq!(b.read(0x3F, 1), [0x31], "it cannot be written");
+}
+
+#[test]
+fn space_b_the_test_registers_and_the_pt_memory_are_not_space_a_s() {
+    let mut b = Bus::reader(vec![]);
+    b.access(&[&[0xFB], &[0x05, 0x55]]);
+    b.access(&[&[0xFC], &[0x01, 0x40]]);
+    assert_eq!(b.access(&[&[0xFB], &[0x45, 0]])[1], 0x55);
+    assert_eq!((b.read(0x05, 1), b.read(0x01, 1)), (vec![0], vec![0]));
+    assert_eq!(b.chip.take_odd().len(), 1, "the test registers are not here, and it says so");
+    b.access(&[&[0xA0], &[1, 2, 3]]);
+    b.access(&[&[0xA8], &[0x12, 0xFC]]);
+    let pt = b.access(&[&[0xBF], &[0; 49]]);
+    assert_eq!((&pt[1..4], &pt[16..18]), (&[1, 2, 3][..], &[0x12, 0xFC][..]), "after one byte that is nothing");
+}
+
+#[test]
+fn the_irq_line_is_high_only_for_an_interrupt_that_is_not_masked() {
+    let mut b = Bus { chip: St25r3916::default(), ns: 0, seen: [0; 4] };
+    b.write(0x16, &[0xFF; 4]);
+    b.write(0x02, &[0x80]);
+    b.wait(1_000);
+    assert!(!b.chip.irq_line(), "OSC pending, but masked");
+    b.write(0x16, &[0x7F]);
+    assert!(b.chip.irq_line());
+    b.irqs();
+    assert!(!b.chip.irq_line());
+}
+
+#[test]
+fn a_question_with_no_answer_takes_the_time_its_timer_says() {
+    let mut b = Bus::reader(vec![]);
+    // 10 * 64/fc: some 47 us; and the general timer from the end of what is sent.
+    b.write(0x10, &[0, 10]);
+    b.command(0xC6);
+    assert!((80..90).contains(&b.until_irq()), "a REQA is nine bits' time");
+    assert_eq!(b.irqs(), [0x08, 0, 0, 0], "TXE");
+    assert_eq!(b.until_irq(), 47);
+    assert_eq!(b.irqs(), [0, 0x40, 0, 0], "NRE");
+    b.write(0x13, &[0x06, 0x9F]);
+    b.command(0xE0);
+    assert_eq!(b.read(0x24, 1)[0] & 0x0F, 0x04, "it runs");
+    assert_eq!(b.until_irq(), 1_000);
+    assert_eq!(b.irqs(), [0, 0x20, 0, 0], "GPE");
+}
+
+#[test]
+fn a_seven_byte_uid_is_read_through_two_cascade_levels() {
+    let mut b = Bus::reader(vec![Tag::new(UID7.to_vec(), None).unwrap()]);
+    b.command(0xC6);
+    b.until_irq();
+    b.irqs();
+    assert_eq!(b.until_irq(), 86, "its answer begins 1172/fc after");
+    assert_eq!(b.irqs()[0], 0x20, "RXS");
+    b.wait(1_000);
+    assert_eq!((b.irqs()[0], b.fifo()), (0x10, vec![0x44, 0x00]), "RXE, and the ATQA");
+    let cl1 = b.send(&[0x93, 0x20], false);
+    assert_eq!(cl1, [0x88, 0x04, 0xA1, 0xB2, 0x88 ^ 0x04 ^ 0xA1 ^ 0xB2]);
+    b.command(0xC7);
+    b.wait(1_000);
+    assert!(b.fifo().is_empty(), "called in the middle of it, it starts over and says nothing");
+    // HLTA, then only WUPA wakes it.
+    assert_eq!(b.select(), (UID7.to_vec(), 0));
+    assert!(b.send(&[0x50, 0x00], true).is_empty());
+    b.command(0xC6);
+    b.wait(21_000);
+    assert_eq!(b.irqs()[1] & 0x40, 0x40, "a halted tag ignores REQA");
+    assert_eq!(b.select(), (UID7.to_vec(), 0));
+}
+
+#[test]
+fn two_tags_at_once_collide_and_each_is_picked_by_its_bits() {
+    let (one, two) = ([0x11, 0x22, 0x33, 0x44], [0x11, 0x2A, 0x33, 0x44]);
+    let mut b = Bus::reader(vec![tag("ntag213", &one, "one"), tag("classic1k", &two, "two")]);
+    b.write(0x05, &[0x01]); // antcl
+    b.write(0x0A, &[0x80]); // no CRC in these answers
+    b.command(0xC7);
+    b.wait(1_000);
+    b.fifo();
+    let cl = b.send(&[0x93, 0x20], false);
+    assert_eq!((b.seen[0] & 0x14, cl[0]), (0x14, 0x11), "COL and RXE");
+    assert_eq!(b.read(0x20, 1)[0], 3 << 4 | 3 << 1, "in the frame's fourth byte, its bit 3");
+    // The bits known, and a one: 0x2A's.
+    let rest = b.send_bits(&[0x93, 0x34, 0x11, 0x0A], 28, false);
+    assert_eq!(b.seen[0] & 0x04, 0, "alone now");
+    assert_eq!(rest.len(), 4);
+    assert_eq!((rest[0] & 0xF0, rest[1], rest[2]), (0x20, 0x33, 0x44), "the rest, in its place");
+    let bcc = two.iter().fold(0, |a, b| a ^ b);
+    let sak = b.send(&[&[0x93, 0x70], &two[..], &[bcc]].concat(), true);
+    assert_eq!(sak, [0x08, crc_a(&[8]) as u8, (crc_a(&[8]) >> 8) as u8]);
+}
+
+#[test]
+fn an_ntag_is_read_written_locked_and_kept_behind_a_password() {
+    let mut b = Bus::reader(vec![tag("ntag213", &UID7, "hola")]);
+    b.select();
+    let four = b.ask(&[0x30, 3]);
+    assert_eq!(&four[..10], &[0xE1, 0x10, 0x12, 0x00, 0x03, 11, 0xD1, 0x01, 7, b'T']);
+    assert_eq!(b.ask(&[0x60]), [0, 4, 4, 2, 1, 0, 0x0F, 3], "an NTAG213");
+    assert_eq!(b.ask(&[0x3A, 4, 6]).len(), 12);
+    // It says yes with four bits, which are no whole byte: the CRC's error too.
+    let m = [3, 9, 0xD1, 1, 5, b'T', 2, b'e', b'n', b'k', b'd', 0xFE];
+    for (i, p) in m.chunks(4).enumerate() {
+        assert_eq!(b.send(&[&[0xA2, 4 + i as u8], p].concat(), true), [0x0A]);
+        assert_eq!((b.seen[2], b.read(0x1F, 1)[0] & 0x0E), (0x80, 4 << 1));
+    }
+    assert_eq!(b.chip.tags()[0].says().as_deref(), Some("kd"));
+    // Page 10 behind a password, to be read too.
+    b.send(&[0xA2, 43, 1, 2, 3, 4], true);
+    b.send(&[0xA2, 42, 0x80, 0, 0, 0], true);
+    b.send(&[0xA2, 41, 4, 0, 0, 10], true);
+    assert_eq!(b.send(&[0x30, 10], true), [0x04], "no");
+    b.select();
+    assert_eq!(b.ask(&[0x1B, 1, 2, 3, 4]), [0, 0], "PACK");
+    assert_eq!(b.ask(&[0x30, 10]).len(), 16);
+    // Static lock of page 4, for good.
+    b.send(&[0xA2, 2, 0, 0, 0x10, 0], true);
+    assert_eq!(b.send(&[0xA2, 4, 0, 0, 0, 0], true), [0x00]);
+}
+
+#[test]
+fn a_long_frame_fills_the_fifo_and_the_water_level_says_so() {
+    let mut b = Bus::reader(vec![tag("ntag216", &UID7, &"k".repeat(700))]);
+    b.select();
+    b.write(0x22, &24u16.to_be_bytes());
+    b.command(0xDB);
+    b.access(&[&[0x80], &[0x3A, 4, 200]]);
+    b.irqs();
+    b.command(0xC4);
+    let mut all = vec![];
+    for _ in 0..20 {
+        b.until_irq();
+        let i = b.irqs();
+        if i[0] & 0x40 != 0 {
+            all.extend(b.access(&[&[0x9F], &[0; 256]]));
+        }
+        if i[0] & 0x10 != 0 {
+            break;
+        }
+    }
+    all.extend(b.fifo());
+    assert_eq!(all.len(), 197 * 4 + 2);
+    assert!(Tech::A.checked(&all).is_some());
+    // Nobody empties it: it overflows, and says so.
+    b.command(0xDB);
+    b.access(&[&[0x80], &[0x3A, 4, 200]]);
+    b.command(0xC4);
+    b.wait(100_000);
+    assert_eq!(b.read(0x1E, 2), [0x00, 0x90], "512, and lost");
+}
+
+#[test]
+fn a_raw_frame_has_its_parity_in_the_fifo_both_ways() {
+    let mut b = Bus::reader(vec![tag("classic1k", &[1, 2, 3, 4], "")]);
+    b.select();
+    b.write(0x05, &[0xC0]);
+    b.write(0x0A, &[0x80]);
+    let bits = tag::to_air(&Frame::crc(Tech::A, &[0x60, 4]));
+    let bytes: Vec<u8> =
+        bits.chunks(8).map(|e| e.iter().enumerate().fold(0, |v, (i, x)| v | u8::from(*x) << i)).collect();
+    let nonce = b.send_bits(&bytes, bits.len(), false);
+    assert_eq!((nonce.len(), b.seen[2], b.read(0x1F, 1)[0] & 0x0E), (5, 0, 4 << 1), "36 bits: four bytes and their parity");
+}
+
+/// A reader of MIFARE Classic, over the air.
+struct Keyed(Tag, Crypto1);
+
+impl Keyed {
+    fn open(mut t: Tag, uid: [u8; 4], key: [u8; 6], what: [u8; 2]) -> Result<Keyed, Tag> {
+        for d in [&[0x93, 0x20][..], &[0x93, 0x70]] {
+            if d[1] == 0x20 {
+                t.hear(&Frame::short(7, 0x52)).unwrap();
+            } else {
+                let bcc = uid.iter().fold(0, |a, b| a ^ b);
+                t.hear(&Frame::crc(Tech::A, &[d, &uid, &[bcc]].concat())).unwrap();
+            }
+        }
+        let nonce: [u8; 4] = t.hear(&Frame::crc(Tech::A, &what)).unwrap().frame.bytes.try_into().unwrap();
+        let mut c = Crypto1::new(key);
+        for i in 0..4 {
+            c.byte(uid[i] ^ nonce[i]);
+        }
+        let mut f = Frame::new(Tech::A, vec![]);
+        for b in [9, 8, 7, 6] {
+            f.bytes.push(b ^ c.byte(b));
+            f.parity.push(air::odd(b) ^ c.peek());
+        }
+        for b in successor(nonce, 64) {
+            f.bytes.push(b ^ c.byte(0));
+            f.parity.push(air::odd(b) ^ c.peek());
+        }
+        match t.hear(&f) {
+            Some(a) if a.frame.bytes.len() == 4 => {
+                assert_eq!(c.over(&a.frame.bytes).0, successor(nonce, 96));
+                Ok(Keyed(t, c))
+            }
+            _ => Err(t),
+        }
+    }
+
+    fn ask(&mut self, d: &[u8]) -> Vec<u8> {
+        let mut f = Frame::crc(Tech::A, d);
+        for (b, p) in f.bytes.iter_mut().zip(&mut f.parity) {
+            *b ^= self.1.byte(0);
+            *p ^= self.1.peek();
+        }
+        match self.0.hear(&f) {
+            Some(a) if a.frame.last == 4 => {
+                vec![(0..4).fold(0, |v, i| v | u8::from((a.frame.bytes[0] >> i & 1 == 1) ^ self.1.bit(false)) << i)]
+            }
+            Some(a) => self.1.over(&a.frame.bytes).0,
+            None => vec![],
+        }
+    }
+}
+
+#[test]
+fn a_classic_opens_with_its_key_and_is_written_and_counts() {
+    let uid = [1, 2, 3, 4];
+    let ndef = [0xD3, 0xF7, 0xD3, 0xF7, 0xD3, 0xF7];
+    let t = tag("classic1k", &uid, "hola");
+    let t = Keyed::open(t, uid, [0xFF; 6], [0x60, 4]).err().expect("another key");
+    let mut k = Keyed::open(t, uid, ndef, [0x60, 4]).ok().expect("its key");
+    assert_eq!(&k.ask(&[0x30, 4])[..4], &[3, 11, 0xD1, 1]);
+    let mut value = [0u8; 16];
+    value[..12].copy_from_slice(&[5, 0, 0, 0, 0xFA, 0xFF, 0xFF, 0xFF, 5, 0, 0, 0]);
+    value[12..].copy_from_slice(&[5, 0xFA, 5, 0xFA]);
+    assert_eq!((k.ask(&[0xA0, 5]), k.ask(&value)), (vec![0xA], vec![0xA]));
+    assert_eq!((k.ask(&[0xC1, 5]), k.ask(&[3, 0, 0, 0]), k.ask(&[0xB0, 5])), (vec![0xA], vec![], vec![0xA]));
+    assert_eq!(k.ask(&[0x30, 5])[..5], [8, 0, 0, 0, 0xF7]);
+    assert_eq!(k.ask(&[0x30, 8]), [0x4], "another sector is another key");
+}
+
+#[test]
+fn a_type_4_over_a_and_b_goes_by_blocks() {
+    let mut b = Bus::reader(vec![tag("type4a", &UID7, "hola")]);
+    assert_eq!(b.select().1, 0x20);
+    assert_eq!(b.ask(&[0xE0, 0x80])[0], 5, "the ATS");
+    let aid = [2, 0x00, 0xA4, 0x04, 0x00, 0x07, 0xD2, 0x76, 0x00, 0x00, 0x85, 0x01, 0x01, 0x00];
+    assert_eq!(b.ask(&aid), [2, 0x90, 0]);
+    assert_eq!(b.ask(&[3, 0, 0xA4, 0, 0x0C, 2, 0xE1, 4]), [3, 0x90, 0]);
+    assert_eq!(b.ask(&[2, 0, 0xB0, 0, 0, 4]), [2, 0, 11, 0xD1, 1, 0x90, 0]);
+    assert_eq!(b.ask(&[0xB3]), [0xA2], "it is there");
+    assert_eq!(b.ask(&[0xB2]), [2, 0, 11, 0xD1, 1, 0x90, 0], "once more");
+    assert_eq!(b.ask(&[0xC2]), [0xC2]);
+
+    let mut b = Bus::reader(vec![tag("type4b", &[9, 8, 7, 6], "hola")]);
+    b.write(0x03, &[0x10]);
+    let atqb = b.ask(&[5, 0, 0]);
+    assert_eq!((atqb.len(), &atqb[..5]), (12, &[0x50, 9, 8, 7, 6][..]));
+    assert_eq!(b.ask(&[0x1D, 9, 8, 7, 6, 0, 8, 1, 0]), [0]);
+    assert_eq!(b.ask(&aid), [2, 0x90, 0]);
+}
+
+#[test]
+fn a_felica_is_polled_read_and_written() {
+    let id = [2, 0xFE, 1, 2, 3, 4, 5, 6];
+    let mut b = Bus::reader(vec![tag("felica", &id, "hola")]);
+    b.write(0x03, &[0x18, 0x11]);
+    assert_eq!(b.ask(&[6, 0, 0xFF, 0xFF, 1, 0])[2..10], id);
+    let read = [&[16, 6], &id[..], &[1, 0x0B, 0, 1, 0x80, 1]].concat();
+    assert_eq!(b.ask(&read)[10..15], [0, 0, 1, 0xD1, 1]);
+    let write = [&[32, 8], &id[..], &[1, 0x09, 0, 1, 0x80, 2], &[7; 16]].concat();
+    assert_eq!(b.ask(&write)[10..], [0, 0]);
+    b.write(0x04, &[0x22]);
+    assert!(b.send(&[6, 0, 0xFF, 0xFF, 1, 0], true).len() > 2, "at 424 kbit/s too");
+}
+
+/// ISO 15693 in pulses, one of four, as drivers code it.
+fn pulses(d: &[u8]) -> Vec<u8> {
+    let mut s = vec![0x21];
+    for b in Tech::V.with_crc(d) {
+        s.extend((0..4).map(|i| [0x02, 0x08, 0x20, 0x80][usize::from(b >> (2 * i) & 3)]));
+    }
+    s.push(0x04);
+    s
+}
+
+fn manchester(s: &[u8]) -> Vec<u8> {
+    assert_eq!(s[0] & 0x1F, 0x17, "its start");
+    let bit = |i: usize| s.get(i / 8).map_or(0, |b| b >> (i % 8) & 1);
+    let mut out = vec![];
+    let mut i = 5;
+    loop {
+        let eight: Vec<u8> = (0..8).map(|k| bit(i + 2 * k) | bit(i + 2 * k + 1) << 1).collect();
+        if eight.iter().any(|m| *m == 3) {
+            return Tech::V.checked(&out).expect("its CRC").to_vec();
+        }
+        out.push(eight.iter().enumerate().fold(0, |v, (k, m)| v | (m >> 1) << k));
+        i += 16;
+    }
+}
+
+#[test]
+fn an_iso_15693_tag_answers_in_the_stream_mode() {
+    let id = [0xE0, 0x04, 1, 2, 3, 4, 5, 6];
+    let mut b = Bus::reader(vec![tag("iso15693", &id, "hola")]);
+    b.write(0x03, &[0x70]);
+    b.write(0x09, &[0x38]); // 424 kHz, eight pulses a bit
+    let found = b.send(&pulses(&[0x26, 1, 0]), false);
+    assert_eq!(manchester(&found), [0, 0, 6, 5, 4, 3, 2, 1, 4, 0xE0]);
+    let read = b.send(&pulses(&[0x02, 0x20, 1]), false);
+    assert_eq!(manchester(&read), [0, 3, 11, 0xD1, 1]);
+    let wrote = b.send(&pulses(&[0x02, 0x21, 27, 1, 2, 3, 4]), false);
+    assert_eq!(manchester(&wrote), [0]);
+    // Sixteen slots: it is in the one of its lowest digit, the seventh.
+    assert!(b.send(&pulses(&[0x06, 1, 0]), false).is_empty());
+    let turns = (1..16).filter(|_| !b.send(&[0x04], false).is_empty()).count();
+    assert_eq!(turns, 1);
+}
+
+#[test]
+fn a_topaz_answers_in_its_own_mode() {
+    let mut b = Bus::reader(vec![tag("topaz", &[1, 2, 3, 4], "hola")]);
+    b.command(0xC6);
+    b.wait(1_000);
+    assert_eq!(b.fifo(), [0x00, 0x0C]);
+    b.write(0x03, &[0x20]);
+    assert_eq!(b.ask(&[0x78, 0, 0, 0, 0, 0, 0]), [0x11, 0x48, 1, 2, 3, 4]);
+    assert_eq!(b.ask(&[0x53, 0x50, 0xAB, 1, 2, 3, 4]), [0x50, 0xAB]);
+    assert_eq!(b.ask(&[0x01, 0x50, 0, 1, 2, 3, 4]), [0x50, 0xAB]);
+}
+
+#[test]
+fn asleep_it_wakes_when_something_comes_near() {
+    let mut b = Bus { chip: St25r3916::default(), ns: 0, seen: [0; 4] };
+    // Every 100 ms, by amplitude; against its own average, from 8 steps on.
+    b.write(0x33, &[0x81]);
+    b.write(0x32, &[0x04]);
+    b.write(0x02, &[0x04]);
+    b.wait(1_000_000);
+    assert_eq!((b.irqs(), b.read(0x36, 1)), ([0; 4], vec![140]), "it only measures");
+    b.chip.set_tag(Tag::new(UID7.to_vec(), None));
+    assert!(b.until_irq() <= 100_000);
+    assert_eq!(b.irqs(), [0, 0, 0x04, 0], "WAM");
+}
+
+/// The Kode Dot set as a card, as ST's driver does it, that answers a Type 2's reads.
+fn card(phone: bool) -> Bus {
+    let mut b = Bus { chip: St25r3916::default(), ns: 0, seen: [0; 4] };
+    b.write(0x02, &[0x83]);
+    b.wait(1_000);
+    b.write(0x0A, &[0x10]); // a double size number
+    b.access(&[&[0xA0], &[&UID7[..], &[0, 0, 0, 0x44, 0x00, 0x04, 0x00, 0x00]].concat()]);
+    b.write(0x08, &[0x5C]); // answers ISO 14443-A by itself, not the others
+    b.write(0x03, &[0xC8]);
+    b.write(0x02, &[0xC3]);
+    b.irqs();
+    b.chip.set_phone(phone);
+    b
+}
+
+#[test]
+fn as_a_card_it_is_found_and_the_app_answers_for_it() {
+    let mut b = card(true);
+    let mut t = Tag::new(UID7.to_vec(), Some("I am a Kode Dot")).unwrap();
+    // The app's own Type 2: only what comes once it was chosen.
+    t.hear(&Frame::short(7, 0x26));
+    let cl = |a: [u8; 4]| [a[0], a[1], a[2], a[3], a[0] ^ a[1] ^ a[2] ^ a[3]];
+    t.hear(&Frame::crc(Tech::A, &[&[0x93, 0x70], &cl([0x88, 4, 0xA1, 0xB2])[..]].concat()));
+    t.hear(&Frame::crc(Tech::A, &[&[0x95, 0x70], &cl([0xC3, 0xD4, 0xE5, 0xF6])[..]].concat()));
+    let mut seen = [0; 4];
+    for _ in 0..200 {
+        if b.chip.next_irq(200_000_000).is_none() {
+            break;
+        }
+        b.until_irq();
+        let i = b.irqs();
+        (0..4).for_each(|k| seen[k] |= i[k]);
+        if i[1] & 0x10 != 0 {
+            b.command(0xCD);
+        }
+        if i[3] & 0x01 != 0 {
+            assert_eq!(b.read(0x21, 1), [5], "active");
+            b.write(0x08, &[0x5D]);
+        }
+        if i[0] & 0x10 != 0 {
+            let asked = b.fifo();
+            if let Some(a) = t.hear(&Frame::new(Tech::A, asked)) {
+                b.command(0xDB);
+                let n = a.frame.bytes.len() - 2;
+                b.write(0x22, &(n as u16 * 8).to_be_bytes());
+                b.access(&[&[0x80], &a.frame.bytes[..n]]);
+                b.command(0xC4);
+            }
+        }
+    }
+    assert_eq!(seen[1] & 0x11, 0x11, "EON and NFCT");
+    assert_eq!(seen[3], 0x11, "RXE_PTA, and WU_A");
+    let r = b.chip.take_readings();
+    assert_eq!(r, [Reading { uid: UID7.to_vec(), sak: Some(0), says: Some("I am a Kode Dot".into()) }]);
+    b.chip.set_phone(false);
+    assert_eq!(b.irqs()[1] & 0x08, 0x08, "EOF");
+}
+
+#[test]
+fn as_a_card_with_no_app_behind_its_number_is_read() {
+    let mut b = card(true);
+    b.wait(300_000);
+    let r = b.chip.take_readings();
+    assert_eq!((r[0].uid.clone(), r[0].says.clone()), (UID7.to_vec(), None));
+    assert!(card(false).chip.next_irq(1_000_000_000).is_none(), "nobody there");
+}
+
+#[test]
+fn a_tag_s_number_has_the_size_of_its_kind() {
+    assert!(Tag::new(vec![1, 2, 3], None).is_none());
+    assert!(Tag::of("felica", vec![1; 7], None).unwrap_err().contains("8 bytes"));
+    assert!(Tag::of("emv", vec![1; 7], None).unwrap_err().contains("ntag213"));
+    assert!(Tag::of("ntag213", vec![1; 7], Some(&"k".repeat(200))).unwrap_err().contains("more than"));
+}

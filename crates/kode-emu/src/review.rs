@@ -251,7 +251,7 @@ enum Thing {
     Servo,
     Motor,
     Part,
-    /// Something of the Kode Dot itself: its LED.
+    /// Something of the Kode Dot itself: its LED, what is at its antennas.
     Dot,
     /// Two bodies, and how far they are from each other.
     Pair,
@@ -272,6 +272,9 @@ const OF_MOTOR: [&str; 4] = ["rpm", "current_mA", "torque_mNm", "stalled_ms"];
 
 /// …and of the Kode Dot's LED: see [`Bridge::led`].
 const OF_LED: [&str; 5] = ["on", "red_mA", "green_mA", "blue_mA", "most_mA"];
+
+/// …and of what is at its antennas: see [`Bridge::held`].
+const OF_HELD: [&str; 2] = ["says", "uid"];
 
 const OF_PAIR: [&str; 2] = ["mm", "closest_mm"];
 /// Between the two names of a pair, in one.
@@ -300,8 +303,8 @@ impl Expect {
                     .into(),
             );
         };
-        if kind == Thing::Dot && name != "led" {
-            return Err(format!("of the \"dot\" itself, \"led\" can be asked for, not {name:?}"));
+        if kind == Thing::Dot && !["led", "nfc", "rfid"].contains(&name) {
+            return Err(format!("of the \"dot\" itself, \"led\", \"nfc\" and \"rfid\" can be asked for, not {name:?}"));
         }
         let mut wants = vec![];
         for (k, v) in o.iter().filter(|(k, _)| *k != key) {
@@ -310,7 +313,8 @@ impl Expect {
                 Thing::Servo => &OF_SERVO,
                 Thing::Motor => &OF_MOTOR,
                 Thing::Part => &[],
-                Thing::Dot => &OF_LED,
+                Thing::Dot if name == "led" => &OF_LED,
+                Thing::Dot => &OF_HELD,
                 Thing::Pair => &OF_PAIR,
             };
             if !known.is_empty() && !known.contains(&k.as_str()) {
@@ -327,7 +331,7 @@ impl Expect {
                 Value::Object(_) | Value::Array(_) | Value::Null => {
                     return Err(format!("{k:?} is a value, or {{\"above\": .., \"below\": ..}} with numbers ({v})"))
                 }
-                v if kind != Thing::Part && k != "touches" && k != "on" => {
+                v if kind != Thing::Part && !["touches", "on", "says", "uid"].contains(&k.as_str()) => {
                     return Err(format!("{k:?} is a measure: {{\"above\": .., \"below\": ..}}, not {v}"))
                 }
                 v => Want::Is(text(v)),
@@ -1026,7 +1030,9 @@ impl Run {
                 });
                 json!({"parts": parts.collect::<serde_json::Map<_, _>>()})
             }
-            (Thing::Dot, _) => json!({"dot": {"led": self.bridge.led()}}),
+            (Thing::Dot, _) => {
+                json!({"dot": {"led": self.bridge.led(), "nfc": self.bridge.held("nfc"), "rfid": self.bridge.held("rfid")}})
+            },
             (_, Some(t)) => json!({"table": t.state(false).await}),
             (_, None) => {
                 return Err("there is nothing on the table: the project has no scene, or it does not load".into())

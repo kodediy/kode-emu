@@ -13,7 +13,6 @@ use cosim::{Client, Payload};
 use kodedot_board::Dot;
 use kodedot_chips::{Battery, Event, Motion};
 
-use crate::nfc;
 use crate::parts::Sensed;
 
 use crate::panel::Shown;
@@ -44,6 +43,8 @@ pub enum Out {
     Pwm { pin: u8, at_ns: u64, period_ns: u64, high_ns: u64 },
     /// J3 has its 5 V, or no longer has them.
     FiveVolts(bool),
+    /// The app read or wrote with one of the antennas: for [`kodedot_board::near::Held::heard`].
+    Near(kodedot_board::Out),
     /// The emulated time went on to this many ns, said every [`CLOCK_NS`]
     /// after everything that happened before it: what a physics engine
     /// outside may run up to.
@@ -63,6 +64,7 @@ impl From<kodedot_board::Out> for Out {
             B::Pin { pin, level } => Out::Pin { pin, level },
             B::FiveVolts(on) => Out::FiveVolts(on),
             B::Pwm { pin, at_ns, period_ns, high_ns } => Out::Pwm { pin, at_ns, period_ns, high_ns },
+            o @ (B::NfcWritten { .. } | B::NfcRead(_) | B::RfidWritten(_) | B::RfidRead(_)) => Out::Near(o),
         }
     }
 }
@@ -212,14 +214,14 @@ impl Handle {
         })
     }
 
-    /// An NFC tag held to the antenna, or taken away.
-    pub fn set_nfc_tag(&self, tag: Option<nfc::Tag>) {
-        self.shared.dot().set_nfc_tag(tag);
+    /// What is held to the NFC antenna.
+    pub fn set_nfc(&self, near: kodedot_board::Near) {
+        self.shared.dot().set_nfc(near);
     }
 
-    /// A 125 kHz card held to the antenna (its EM4100 ID), or taken away.
-    pub fn set_rfid_card(&self, card: Option<[u8; 5]>) {
-        self.shared.dot().set_rfid_card(card);
+    /// What is held to the 125 kHz antenna.
+    pub fn set_rfid(&self, front: kodedot_board::rfid::Front) {
+        self.shared.dot().set_rfid(front);
     }
 
     /// What the motion sensors measure.

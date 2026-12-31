@@ -11,7 +11,8 @@
 //! (`again`: the last app put in starts over, and the table with it), `{"sd": bool}`,
 //! `{"mic": bool}` (the Mac's microphone on or off, for every page),
 //! `{"ir": {"nec": {"addr": n, "cmd": n}}}` (a remote pointed at the Kode Dot),
-//! `{"rfid": {"em4100": "0102030405" | null}}` (a 125 kHz card held to it, or taken away),
+//! `{"rfid": {"em4100": "0102030405" | null}}` (a 125 kHz card held to it, or taken away;
+//! the other kinds of both antennas are in [`kodedot_board::near`]),
 //! `{"nfc": {"uid": "04A1B2C3D4E5F6", "text": "..."} | null}` (an NFC tag held to it, or taken away),
 //! `{"ble": {"cmd": "scan" | "connect" | ...}}` (the Bluetooth phone, [`crate::ble`]),
 //! `{"j3": [{"name", "kind", "pins": {PIN: position}}]}` (what is plugged into
@@ -42,7 +43,8 @@ use bytes::Bytes;
 use kodedot_chips::{Battery, Event, Motion};
 
 use crate::chips::Out;
-use kodedot_board::page::{em4100_id, from_page_len, hex_bytes, picture_of};
+use kodedot_board::near::Held;
+use kodedot_board::page::{from_page_len, picture_of};
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -270,10 +272,6 @@ const PART_POLL: Duration = Duration::from_millis(200);
 const PART_WAIT: Duration = Duration::from_secs(2);
 
 /// A 125 kHz card's ID, as people write it.
-fn card_hex(id: [u8; 5]) -> String {
-    id.iter().map(|b| format!("{b:02X}")).collect()
-}
-
 fn j3_json(parts: &[crate::parts::Plugged]) -> Value {
     Value::Array(parts.iter().map(crate::parts::Plugged::json).collect())
 }
@@ -352,10 +350,8 @@ struct State {
     battery: Battery,
     /// What the page last said the motion sensors measure: a new board is told it at boot.
     motion: Motion,
-    /// The 125 kHz card held to the antenna: a new board is told it at boot.
-    rfid: Option<[u8; 5]>,
-    /// The NFC tag held to the antenna, and what the page said it is.
-    nfc: Option<(crate::nfc::Tag, Value)>,
+    /// What is held to the two antennas: a new board is told it at boot.
+    held: Held,
     pages: HashMap<u64, Page>,
     recent: VecDeque<String>,
     join: AutoJoin,
@@ -497,8 +493,8 @@ impl State {
         if let Some(emu) = &self.emu {
             emu.input(Input::Battery(self.battery));
             emu.input(Input::Motion(self.motion));
-            emu.input(Input::Rfid(self.rfid));
-            emu.input(Input::Nfc(self.nfc.as_ref().map(|(t, _)| t.clone())));
+            emu.input(Input::Rfid(self.held.rfid.0.clone()));
+            emu.input(Input::Nfc(self.held.nfc.0.clone()));
         }
     }
 
@@ -747,8 +743,7 @@ impl Bridge {
                 mic_rate: 48000,
                 battery: Battery { percent: 80, usb: true },
                 motion: Motion::default(),
-                rfid: None,
-                nfc: None,
+                held: Held::default(),
                 pages: HashMap::new(),
                 recent: VecDeque::new(),
                 join: AutoJoin::default(),
@@ -806,6 +801,11 @@ impl Bridge {
     /// The Kode Dot's LED, in figures.
     pub fn led(&self) -> Value {
         self.lock().light.figures()
+    }
+
+    /// What the thing at an antenna says, `nfc` or `rfid`, or has read.
+    pub fn held(&self, what: &str) -> Value {
+        self.lock().held.figures(what)
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
@@ -1418,6 +1418,16 @@ impl Bridge {
                         me.motor_input(pin, Some(at_ns));
                         continue;
                     }
+                    Out::Near(o) => {
+                        let mut st = me.lock();
+                        let Some((what, line)) = st.held.heard(&o) else { continue };
+                        let said = st.held.said(what);
+                        st.broadcast_json(said.clone());
+                        drop(st);
+                        me.line(&format!("[kode-emu] {line}"));
+                        me.note(what, said);
+                        continue;
+                    }
                     Out::FiveVolts(on) => {
                         if let Some(t) = me.table() {
                             t.power(on);
@@ -1573,8 +1583,8 @@ impl Bridge {
         page.put(Msg::Text(json!({"sd": st.sd_in}).to_string()));
         page.put(Msg::Text(json!({"j3_catalogue": crate::parts::catalogue()}).to_string()));
         page.put(Msg::Text(json!({"j3": j3_json(&st.j3)}).to_string()));
-        page.put(Msg::Text(json!({"nfc": st.nfc.as_ref().map(|(_, said)| said)}).to_string()));
-        page.put(Msg::Text(json!({"rfid": {"em4100": st.rfid.map(card_hex)}}).to_string()));
+        page.put(Msg::Text(st.held.said("nfc").to_string()));
+        page.put(Msg::Text(st.held.said("rfid").to_string()));
         if !st.part_state.is_empty() {
             page.put(Msg::Text(json!({"part_state": st.part_state}).to_string()));
         }
@@ -1921,25 +1931,22 @@ impl Bridge {
         }
     }
 
-    /// A 125 kHz card held to the antenna, or taken away: every page is told.
-    fn set_rfid_card(&self, card: Option<[u8; 5]>) {
+    /// Something held to one of the antennas, `nfc` or `rfid`, or taken away:
+    /// every page is told.
+    fn hold(&self, what: &str, j: &Value) {
         let mut st = self.lock();
-        st.rfid = card;
-        if let Some(emu) = &st.emu {
-            emu.input(Input::Rfid(card));
+        if let Err(e) = st.held.hold(what, j) {
+            drop(st);
+            return self.line(&format!("[kode-emu] {}: {e}", what.to_uppercase()));
         }
-        st.broadcast_json(json!({"rfid": {"em4100": card.map(card_hex)}}));
-    }
-
-    /// An NFC tag held to the antenna, or taken away: every page is told.
-    fn set_nfc_tag(&self, tag: Option<(crate::nfc::Tag, Value)>) {
-        let mut st = self.lock();
         if let Some(emu) = &st.emu {
-            emu.input(Input::Nfc(tag.as_ref().map(|(t, _)| t.clone())));
+            emu.input(match what {
+                "nfc" => Input::Nfc(st.held.nfc.0.clone()),
+                _ => Input::Rfid(st.held.rfid.0.clone()),
+            });
         }
-        let said = tag.as_ref().map_or(Value::Null, |(_, j)| j.clone());
-        st.nfc = tag;
-        st.broadcast_json(json!({"nfc": said}));
+        let said = st.held.said(what);
+        st.broadcast_json(said);
     }
 
     /// What is plugged into J3 now. On a Kode Dot that is on, esp-emu takes
@@ -2348,26 +2355,9 @@ impl Bridge {
                 self.line(&format!("[kode-emu] BLE: {e}"));
             }
         }
-        if let Some(n) = j.get("nfc") {
-            if n.is_null() {
-                self.set_nfc_tag(None);
-            } else {
-                let uid = n.get("uid").and_then(Value::as_str).and_then(hex_bytes);
-                let text = n.get("text").and_then(Value::as_str).filter(|t| !t.is_empty());
-                match uid.and_then(|u| crate::nfc::Tag::new(u, text)) {
-                    Some(tag) => self.set_nfc_tag(Some((tag, n.clone()))),
-                    None => self.line("[kode-emu] NFC: a tag's UID is 4 or 7 bytes, in hex"),
-                }
-            }
-        }
-        if let Some(card) = j.get("rfid").and_then(|r| r.get("em4100")) {
-            match card {
-                Value::Null => self.set_rfid_card(None),
-                Value::String(hex) => match em4100_id(hex) {
-                    Some(id) => self.set_rfid_card(Some(id)),
-                    None => self.line(&format!("[kode-emu] RFID: {hex:?} is not an EM4100 ID (10 hex digits)")),
-                },
-                _ => {}
+        for what in ["nfc", "rfid"] {
+            if let Some(held) = j.get(what) {
+                self.hold(what, held);
             }
         }
         if let Some(nec) = j.get("ir").and_then(|i| i.get("nec")) {
@@ -2696,15 +2686,6 @@ mod tests {
         led.settled(310);
         let how = led.figures();
         assert_eq!((how["on"].as_bool(), how["most_mA"].as_f64()), (Some(false), Some(5.0)));
-    }
-
-    #[test]
-    fn an_em4100_id_is_ten_hex_digits_as_a_person_types_them() {
-        assert_eq!(em4100_id("0102030405"), Some([1, 2, 3, 4, 5]));
-        assert_eq!(em4100_id("ab:cd:ef 01-23"), Some([0xAB, 0xCD, 0xEF, 0x01, 0x23]));
-        assert_eq!(em4100_id("01020304"), None, "too short");
-        assert_eq!(em4100_id("010203040G"), None, "not hex");
-        assert_eq!(em4100_id("01020304050"), None, "too long");
     }
 
     #[test]

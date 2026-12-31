@@ -33,7 +33,7 @@ mod library;
 mod mcp;
 mod open;
 mod panel;
-use kodedot_board::{nfc, proto};
+use kodedot_board::proto;
 use kodedot_usb::{usbhost, usblink};
 mod parts;
 mod pcb;

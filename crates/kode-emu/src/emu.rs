@@ -236,7 +236,7 @@ pub struct Launch {
 }
 
 /// What the page changes on the board itself, for its chips.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub enum Input {
     /// BTN_* bits.
     Buttons(u8),
@@ -250,10 +250,10 @@ pub enum Input {
     Mic(Vec<u8>),
     /// What the IMU and the magnetometer measure.
     Motion(Motion),
-    /// The 125 kHz card held to the antenna: its EM4100 ID, or none.
-    Rfid(Option<[u8; 5]>),
-    /// The NFC tag held to the antenna, or none.
-    Nfc(Option<crate::nfc::Tag>),
+    /// What is held to the 125 kHz antenna.
+    Rfid(kodedot_board::rfid::Front),
+    /// What is held to the NFC antenna.
+    Nfc(kodedot_board::Near),
 }
 
 /// One running esp-emu: its process, its console, its control port and the
@@ -485,11 +485,11 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
                 }
                 Input::Motion(m) => board.set_motion(m),
                 Input::Rfid(card) => {
-                    board.set_rfid_card(card);
+                    board.set_rfid(card);
                     Ok(())
                 }
                 Input::Nfc(tag) => {
-                    board.set_nfc_tag(tag);
+                    board.set_nfc(tag);
                     Ok(())
                 }
             };

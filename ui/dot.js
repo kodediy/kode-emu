@@ -61,7 +61,6 @@ const HEIGHT = 19.5;
 const TRAVEL = 0.0006, ROCK = THREE.MathUtils.degToRad(3);
 /** The light's window while it is off: frosted, over the dark inside. */
 export const UNLIT = "#3d3e3f";
-const RB = Uint8Array.from({ length: 32 }, (_, i) => (i * 527 + 23) >> 6), G = Uint8Array.from({ length: 64 }, (_, i) => (i * 259 + 33) >> 6);
 
 /** The Kode Dot's glass: its edge and its print black, its surface clear and shiny over the panel. */
 export function glaze(model) {
@@ -94,10 +93,9 @@ export class Dot {
     this.glassMap = new THREE.DataTexture(d, W, H);
     Object.assign(this.glassMap, { colorSpace: THREE.SRGBColorSpace, magFilter: THREE.LinearFilter, minFilter: THREE.LinearFilter, generateMipmaps: false, needsUpdate: true });
     link.on("screen", ({ x, y, w, h, px }) => {
-      if (!w || !h || x + w > W || y + h > H || px.length < w * h * 2) return;
-      for (let j = 0, i = 0; j < h; j++) for (let k = 0, o = ((H - 1 - y - j) * W + x) * 4; k < w; k++, i += 2, o += 4) {
-        const v = px[i] | px[i + 1] << 8;   // two bytes a pixel, the low one first
-        d[o] = RB[v >> 11]; d[o + 1] = G[(v >> 5) & 63]; d[o + 2] = RB[v & 31];
+      if (!w || !h || x + w > W || y + h > H || px.length < w * h * 3) return;
+      for (let j = 0, i = 0; j < h; j++) for (let k = 0, o = ((H - 1 - y - j) * W + x) * 4; k < w; k++, i += 3, o += 4) {
+        d[o] = px[i]; d[o + 1] = px[i + 1]; d[o + 2] = px[i + 2];
       }
       this.glassMap.needsUpdate = true;
     });

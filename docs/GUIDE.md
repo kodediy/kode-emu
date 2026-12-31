@@ -951,7 +951,7 @@ app without kode-sdk has to do, here as there:
 - Give the screen its supply: P7 of the expander (0x20) driven high. Without it
   the glass is dark.
 - Let go of GPIO7, the reset of the screen and of its touch. The touch answers
-  100 ms after.
+  26 ms after, and has its registers at 100.
 - Put the window on the glass: columns 22 to 431, rows 0 to 501 (`2Ah`, `2Bh`).
   The panel's memory is wider than the glass, and video goes through the window
   too: left as it comes up, the picture is folded.
@@ -968,6 +968,13 @@ it to stay still; kode-sdk does. Each release rings as the next of eight recorde
 so a test is the same in every run. The left one was not
 measured. The expander's INT tells of the ringing up to 1 ms late, and of fewer changes than a real one.
 
+The touch is as measured too (`tools/touch_bench`), for its data sheet gives no
+registers. It reports each 15 ms, slower with a wider pulse of its INT. A slide is told
+once, 31 pixels from where it began. A click is told by the report after the finger goes, and
+after 330 ms if double clicks are on. A long press is told as a click. With two fingers there is
+no gesture, and the second is at `09h` to `0Ch`. The one measured also stopped answering
+twice in four minutes and lost its settings, for no reason found; this one never does.
+
 The pins that the Kode Dot leaves unconnected are in the models too, for another board: the
 expander's RESET and ADDR, the screen's tearing effect line and its QSPI interface.
 
@@ -980,9 +987,6 @@ have every choice made where a data sheet does not say. Not modelled, or a guess
 - The maker's own registers (pages of `FEh` other than 0), its current limit and
   its sunlight mode, which change how the picture looks and not what it is.
 - Dimming, which is a jump here.
-- The CST820's data sheet gives no registers. They are its family's, and how far a
-  slide or how long a long press is are guesses. So is where the second finger is told
-  (`09h` to `0Ch`): it is where the drivers that read it look for it.
 
 ## The sound
 

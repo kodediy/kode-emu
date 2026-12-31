@@ -518,21 +518,18 @@ $("usbput").onchange = async () => {
 
 // ---- The glass -----------------------------------------------------------
 
-const R5 = new Uint8Array(32).map((_, i) => (i * 527 + 23) >> 6);
-const G6 = new Uint8Array(64).map((_, i) => (i * 259 + 33) >> 6);
 
 function drawRect(buf, off, len) {
   kd.drawn++;
   const dv = new DataView(buf, off, 8);
   const x = dv.getUint16(0, true), y = dv.getUint16(2, true), w = dv.getUint16(4, true), h = dv.getUint16(6, true);
-  if (!w || !h || x + w > W || y + h > H || len < 8 + w * h * 2) return;
-  const px = new Uint16Array(buf.slice(off + 8, off + 8 + w * h * 2));
+  if (!w || !h || x + w > W || y + h > H || len < 8 + w * h * 3) return;
+  const px = new Uint8Array(buf, off + 8, w * h * 3);
   const d = image.data;
   for (let r = 0; r < h; r++) {
-    let o = ((y + r) * W + x) * 4, s = r * w;
-    for (let c = 0; c < w; c++, s++, o += 4) {
-      const v = px[s];
-      d[o] = R5[v >> 11]; d[o + 1] = G6[(v >> 5) & 63]; d[o + 2] = R5[v & 31]; d[o + 3] = 255;
+    let o = ((y + r) * W + x) * 4, s = r * w * 3;
+    for (let c = 0; c < w; c++, s += 3, o += 4) {
+      d[o] = px[s]; d[o + 1] = px[s + 1]; d[o + 2] = px[s + 2]; d[o + 3] = 255;
     }
   }
   ctx2d.putImageData(image, 0, 0, x, y, w, h);

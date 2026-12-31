@@ -141,13 +141,14 @@ change how kode-emu is used, and says so here.
 - **The screen, the touch and the buttons are their data sheets too** (CO5300,
   CST820 and TCA6408A). The screen has its own memory and window, so writing
   into it without video works, and one set up wrong looks as wrong as on the
-  Kode Dot; it is dark until the expander's P7 gives it its supply, and GPIO7
+  Kode Dot; its 16.7 million colours reach the window, the screenshots and the web; it is dark until the expander's P7 gives it its supply, and GPIO7
   resets it, and the touch. The touch tells gestures, sleeps and answers after
   its reset as the real one. What an app asks that the real chip would not do is
   said in `look` and in a review. Back and Left held for a second restart the
   Kode Dot, whatever it runs.
   The bottom button rings when it is let go after a hold, as a real one
-  measured with `tools/button_bench`. The touch takes two fingers, and a test can
+  measured with `tools/button_bench`. The touch does what one was
+  seen to do with `tools/touch_bench`, two fingers included, and a test can
   slide them (`slide`) or hold one (`tap` with `hold_ms`).
 - **The Kode Dot's sound is its codec's data sheet, its speaker and its
   microphone.** Any library, or code that writes the ES8311's registers, gets

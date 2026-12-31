@@ -8,7 +8,7 @@
 
 pub const MAGIC: &[u8; 2] = b"KD";
 pub const HEADER: usize = 7;
-pub const MAX_LEN: usize = 600_000;
+pub const MAX_LEN: usize = 700_000;
 
 // 0x01, 0x12, 0x84 and 0x88 were kemu's (HELLO, FB_PACKED, CONSOLE_IN,
 // TIME), which is gone: the numbers stay taken.

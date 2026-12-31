@@ -76,7 +76,7 @@ const RESET_COMBO: u8 = kodedot_chips::BTN_BOT | kodedot_chips::BTN_LEFT;
 const CONSOLE_KEPT: usize = 500;
 /// Screen and sound waiting for one page before it skips them: some 20
 /// whole screens.
-const MEDIA_BYTES: usize = 8 << 20;
+const MEDIA_BYTES: usize = 12 << 20;
 /// Everything else waiting for one page - the console, mostly - before
 /// it is let go: tens of thousands of lines, far more than a page that is
 /// only slow ever has waiting.
@@ -677,13 +677,13 @@ impl State {
         }
         let v = |i: usize| u16::from_le_bytes([p[i], p[i + 1]]) as usize;
         let (x, y, w, h) = (v(0), v(2), v(4), v(6));
-        if x + w > W || y + h > H || p.len() < 8 + w * h * 2 {
+        if x + w > W || y + h > H || p.len() < 8 + w * h * 3 {
             return;
         }
         let body = &p[8..];
         for row in 0..h {
-            let dst = ((y + row) * W + x) * 2;
-            self.fb[dst..dst + w * 2].copy_from_slice(&body[row * w * 2..(row + 1) * w * 2]);
+            let dst = ((y + row) * W + x) * 3;
+            self.fb[dst..dst + w * 3].copy_from_slice(&body[row * w * 3..(row + 1) * w * 3]);
         }
     }
 }
@@ -913,7 +913,7 @@ impl Bridge {
                 detail: String::new(),
                 crash: None,
                 straight: false,
-                fb: vec![0; W * H * 2],
+                fb: vec![0; W * H * 3],
                 panel: None,
                 led: None,
                 light: Light::default(),
@@ -3015,7 +3015,7 @@ impl Bridge {
         self.lock().running_emu().map(|e| e.now_ns())
     }
 
-    /// The screen as it is now: RGB565, little-endian, W x H.
+    /// The screen as it is now: a byte of red, green and blue a pixel, W x H.
     pub fn framebuffer(&self) -> Vec<u8> {
         self.lock().fb.clone()
     }
@@ -3345,9 +3345,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_page_that_falls_behind_loses_only_screen_and_sound_and_is_owed_the_picture() {
-        // Bounded in bytes: whole screens, 411 KB each, as many as fit.
-        let screen = screen_of(proto::HEADER + 8 + W * H * 2);
-        let fit = MEDIA_BYTES / (proto::HEADER + 8 + W * H * 2);
+        // Bounded in bytes: whole screens, 617 KB each, as many as fit.
+        let screen = screen_of(proto::HEADER + 8 + W * H * 3);
+        let fit = MEDIA_BYTES / (proto::HEADER + 8 + W * H * 3);
         let (page, mut q) = Page::new();
         for _ in 0..fit + 10 {
             page.put(screen.clone());

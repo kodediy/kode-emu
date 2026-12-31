@@ -34,7 +34,10 @@
 //! - Deep standby loses the memory.
 //! - A command sent too soon after a reset or a change of sleep is obeyed, and
 //!   told: the real one may miss it.
-//! - The pictures are kept at 16 bits a pixel, which is what the page draws.
+//! - The memory is a third of what its pixels take, and the chip compresses them
+//!   into it. Nothing is published of how, nor of what is lost: here they are
+//!   kept whole, 24 bits a pixel.
+//! - A colour of 16 bits is made one of 24 with its top bits again below.
 //!
 //! - The porches are its maker's to set: a picture is 516 lines here, as the
 //!   Kode Dot's video, and the end of each line, a tenth of it.
@@ -147,7 +150,7 @@ const FOLDED: &str = "the video is not as wide as the window (2Ah), so the pictu
 /// What the panel shows the page: a frame for the bridge.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Shown {
-    /// An FB_RECT payload: x, y, w, h (u16 LE), then RGB565 LE pixels.
+    /// An FB_RECT payload: x, y, w, h (u16 LE), then a byte of red, green and blue a pixel.
     Rect(Vec<u8>),
     /// A PANEL payload: lit (0/1), brightness in percent.
     Panel([u8; 2]),
@@ -204,7 +207,10 @@ enum Format {
     Rgb332,
     /// Two to a byte, each a colour of 70h to 7Fh.
     Few,
+    /// High byte first.
     Rgb565,
+    /// As the video packs it, red in the low bits.
+    Packed,
     /// A byte a colour, 666 or 888.
     Bytes,
 }
@@ -249,7 +255,7 @@ struct Video {
     width: usize,
     height: usize,
     format: DpiPixels,
-    pixels: Vec<u16>,
+    pixels: Vec<Rgb>,
     /// Rows of it that have come.
     came: bool,
 }
@@ -257,7 +263,7 @@ struct Video {
 #[derive(Debug)]
 pub struct Panel {
     r: Regs,
-    memory: Vec<u16>,
+    memory: Vec<Rgb>,
     video: Option<Video>,
     /// Where the next pixel of a memory write goes in the window, and the
     /// bytes of one cut between two packets.
@@ -317,20 +323,28 @@ impl Default for Panel {
 }
 
 /// What the memory holds once it has power: anything.
-fn noise() -> Vec<u16> {
+fn noise() -> Vec<Rgb> {
     let mut x = 0x2545_F491u32;
     (0..COLUMNS * H)
         .map(|_| {
             x ^= x << 13;
             x ^= x >> 17;
             x ^= x << 5;
-            x as u16
+            [x as u8, (x >> 8) as u8, (x >> 16) as u8]
         })
         .collect()
 }
 
-fn rgb565(r: u8, g: u8, b: u8) -> u16 {
+/// Red, green and blue.
+type Rgb = [u8; 3];
+
+fn to_565([r, g, b]: Rgb) -> u16 {
     (r as u16 >> 3) << 11 | (g as u16 >> 2) << 5 | b as u16 >> 3
+}
+
+fn of_565(v: u16) -> Rgb {
+    let (r, g, b) = ((v >> 11) as u8, (v >> 5) as u8 & 63, v as u8 & 31);
+    [r << 3 | r >> 2, g << 2 | g >> 4, b << 3 | b >> 2]
 }
 
 fn inside((from, to): (u16, u16), i: usize) -> bool {
@@ -479,7 +493,7 @@ impl Panel {
                     width: width as usize,
                     height: height as usize,
                     format: pixels,
-                    pixels: vec![0; width as usize * height as usize],
+                    pixels: vec![[0; 3]; width as usize * height as usize],
                     came: false,
                 });
             }
@@ -736,7 +750,8 @@ impl Panel {
             1 if qspi => Format::Grey,
             2 if qspi => Format::Rgb332,
             3 if qspi => Format::Few,
-            5 => Format::Rgb565,
+            5 if qspi => Format::Rgb565,
+            5 => Format::Packed,
             6 | 7 => Format::Bytes,
             _ => return None,
         })
@@ -752,11 +767,11 @@ impl Panel {
             let i = self.read_at % area;
             self.read_at = i + 1;
             let at = self.cell(columns.0 as usize + i % width, rows.0 as usize + i / width);
-            let v = at.map_or(0, |(c, r)| self.memory[r * COLUMNS + c]);
+            let v = at.map_or([0; 3], |(c, r)| self.memory[r * COLUMNS + c]);
             if short {
-                out.extend(v.to_be_bytes());
+                out.extend(to_565(v).to_be_bytes());
             } else {
-                out.extend([(v >> 8 & 0xF8) as u8, (v >> 3 & 0xFC) as u8, (v << 3) as u8]);
+                out.extend(v);
             }
         }
         out
@@ -772,7 +787,7 @@ impl Panel {
     }
 
     /// The pixel of this place in the window's order.
-    fn put(&mut self, i: usize, v: u16) {
+    fn put(&mut self, i: usize, v: Rgb) {
         let [columns, rows] = self.r.window;
         let width = span(columns);
         match self.cell(columns.0 as usize + i % width, rows.0 as usize + i / width) {
@@ -787,14 +802,15 @@ impl Panel {
         }
     }
 
-    /// A memory write's pixels, high byte first.
+    /// A memory write's pixels: those of 16 bits high byte first over QSPI, and over DSI as its video packs them,
+    /// low byte first, but with red in the low bits (kode-sdk's gram_pixels, seen on the glass).
     fn write(&mut self, v: &[u8], format: Option<Format>) {
         let area = span(self.r.window[0]) * span(self.r.window[1]);
         let Some(format) = format.filter(|_| area != 0) else { return };
         let mut bytes = std::mem::take(&mut self.cut);
         bytes.extend_from_slice(v);
         let pixels = bytes.chunks_exact(match format {
-            Format::Rgb565 => 2,
+            Format::Rgb565 | Format::Packed => 2,
             Format::Bytes => 3,
             _ => 1,
         });
@@ -806,16 +822,19 @@ impl Panel {
         };
         for px in pixels {
             match *px {
-                [r, g, b] => put(rgb565(r, g, b)),
-                [high, low] => put(u16::from_be_bytes([high, low])),
+                [r, g, b] => put([r, g, b]),
+                [low, high] if format == Format::Packed => {
+                    let [b, g, r] = of_565(u16::from_be_bytes([high, low]));
+                    put([r, g, b]);
+                }
+                [high, low] => put(of_565(u16::from_be_bytes([high, low]))),
                 [b] if format == Format::Rgb332 => {
                     let full = |v: u8, most: u16| (v as u16 * 255 / most) as u8;
-                    put(rgb565(full(b >> 5, 7), full(b >> 2 & 7, 7), full(b & 3, 3)));
+                    put([full(b >> 5, 7), full(b >> 2 & 7, 7), full(b & 3, 3)]);
                 }
                 // 80h says which of red, green and blue a grey lights.
                 [b] if format == Format::Grey => {
-                    let [r, g, b] = [4, 2, 1].map(|bit| if options & bit != 0 { b } else { 0 });
-                    put(rgb565(r, g, b));
+                    put([4, 2, 1].map(|bit| if options & bit != 0 { b } else { 0 }));
                 }
                 [b] => {
                     // 00RGBRGB, 0RGB0RGB, or four bits a pixel.
@@ -825,8 +844,7 @@ impl Panel {
                         _ => [b >> 3 & 7, b & 7],
                     };
                     for i in two {
-                        let [r, g, b] = colours[i as usize];
-                        put(rgb565(r, g, b));
+                        put(colours[i as usize]);
                     }
                 }
                 _ => {}
@@ -848,12 +866,12 @@ impl Panel {
         match v.format {
             DpiPixels::Rgb565 if bytes.len() >= into.len() * 2 => {
                 for (p, b) in into.iter_mut().zip(bytes.as_chunks::<2>().0) {
-                    *p = u16::from_le_bytes(*b);
+                    *p = of_565(u16::from_le_bytes(*b));
                 }
             }
             DpiPixels::Bgr888 if bytes.len() >= into.len() * 3 => {
                 for (p, b) in into.iter_mut().zip(bytes.as_chunks::<3>().0) {
-                    *p = rgb565(b[2], b[1], b[0]);
+                    *p = [b[2], b[1], b[0]];
                 }
             }
             _ => return,
@@ -937,29 +955,25 @@ impl Panel {
     }
 
     /// A pixel of the glass, from the memory to the eye.
-    fn seen(&self, c: usize, r: usize) -> u16 {
+    fn seen(&self, c: usize, r: usize) -> Rgb {
         let regs = &self.r;
         match regs.mode {
-            Mode::AllOff => return 0,
-            Mode::AllOn => return 0xFFFF,
-            Mode::Partial if !inside(regs.partial[0], r) || !inside(regs.partial[1], c) => return 0,
+            Mode::AllOff => return [0; 3],
+            Mode::AllOn => return [0xFF; 3],
+            Mode::Partial if !inside(regs.partial[0], r) || !inside(regs.partial[1], c) => {
+                return [0; 3];
+            }
             _ => {}
         }
         let mut v = self.memory[r * COLUMNS + c];
         if regs.direction & BGR != 0 {
-            v = v << 11 | v & 0x07E0 | v >> 11;
+            v.reverse();
         }
         if regs.idle {
-            v = [(0x8000, 0xF800), (0x0400, 0x07E0), (0x0010, 0x001F)].into_iter().fold(0, |all, (top, full)| {
-                if v & top != 0 {
-                    all | full
-                } else {
-                    all
-                }
-            });
+            v = v.map(|c| if c & 0x80 != 0 { 0xFF } else { 0 });
         }
         if regs.inverted {
-            v = !v;
+            v = v.map(|c| !c);
         }
         v
     }
@@ -972,7 +986,7 @@ impl Panel {
         }
         let Some((from, to)) = self.dirty.take() else { return };
         self.next = self.now + FRAME_US;
-        let mut p = Vec::with_capacity(8 + W * (to - from) * 2);
+        let mut p = Vec::with_capacity(8 + W * (to - from) * 3);
         for v in [0, from, W, to - from] {
             p.extend_from_slice(&(v as u16).to_le_bytes());
         }
@@ -981,9 +995,9 @@ impl Panel {
         for r in from..to {
             if plain {
                 let row = &self.memory[r * COLUMNS + LEFT..][..W];
-                p.extend(row.iter().flat_map(|v| v.to_le_bytes()));
+                p.extend_from_slice(row.as_flattened());
             } else {
-                p.extend((LEFT..LEFT + W).flat_map(|c| self.seen(c, r).to_le_bytes()));
+                p.extend((LEFT..LEFT + W).flat_map(|c| self.seen(c, r)));
             }
         }
         self.out.push(Shown::Rect(p));
@@ -1059,7 +1073,7 @@ mod tests {
         }
 
         fn at(&self, x: usize, y: usize) -> u16 {
-            self.p.seen(LEFT + x, y)
+            to_565(self.p.seen(LEFT + x, y))
         }
 
         fn odd(&mut self) -> usize {
@@ -1099,12 +1113,12 @@ mod tests {
         let shown = b.p.take_shown();
         let [Shown::Rect(r)] = &shown[..] else { panic!("{} frames", shown.len()) };
         assert_eq!(&r[..8], &[0, 0, 0xF4, 1, 0x9A, 1, 2, 0]);
-        assert_eq!(r[8..], vec![0xAB; W * 2 * 2]);
+        assert_eq!(r[8..], [0xAD, 0x75, 0x5A].repeat(W * 2));
         b.rows(501, 2, vec![0; W * 2 * 2]);
         assert!(b.p.take_shown().is_empty(), "past the last row");
         // Red, as three bytes: blue, green, red.
-        b.stream(W as u32, H as u32, DpiPixels::Bgr888).rows(0, 1, [0, 0, 0xFF].repeat(W));
-        assert_eq!(b.at(0, 0), 0xF800);
+        b.stream(W as u32, H as u32, DpiPixels::Bgr888).rows(0, 1, [1, 2, 0xFF].repeat(W));
+        assert_eq!(b.p.seen(LEFT, 0), [0xFF, 2, 1], "all of its bits");
         assert_eq!(b.odd(), 0);
     }
 
@@ -1124,8 +1138,8 @@ mod tests {
     #[test]
     fn memory_writes_fill_the_window_and_stay() {
         let mut b = Bench::up();
-        b.window([22 + 10, 22 + 13], [100, 101]).send(&[0x2C, 0xF8, 0x00, 0x07, 0xE0, 0x00]);
-        b.send(&[0x3C, 0x1F, 0x12, 0x34, 0x56, 0x78]);
+        b.window([22 + 10, 22 + 13], [100, 101]).send(&[0x2C, 0x1F, 0x00, 0xE0, 0x07, 0x00]);
+        b.send(&[0x3C, 0xF8, 0x22, 0xA2, 0x6A, 0xC6]);
         assert_eq!([0, 1, 2, 3].map(|x| b.at(10 + x, 100)), [0xF800, 0x07E0, 0x001F, 0x1234]);
         assert_eq!(b.at(10, 101), 0x5678);
         b.p.take_shown();
@@ -1146,12 +1160,12 @@ mod tests {
     fn the_video_goes_over_a_memory_write_and_leaves_its_last_frame() {
         let mut b = Bench::up();
         b.stream(W as u32, H as u32, DpiPixels::Rgb565).frame(W as u32, H as u32, |_, _| 7);
-        b.send(&[0x2C, 0, 9]);
+        b.send(&[0x2C, 0, 9 << 3]);
         assert_eq!(b.at(0, 0), 9);
         b.wait(20);
         assert_eq!(b.at(0, 0), 7);
         b.p.event(Dsi::Format { streaming: false, width: 0, height: 0, pixels: DpiPixels::Rgb565 }, b.now);
-        b.send(&[0x2C, 0, 9]).wait(20);
+        b.send(&[0x2C, 0, 9 << 3]).wait(20);
         assert_eq!([b.at(0, 0), b.at(1, 0)], [9, 7]);
     }
 
@@ -1159,14 +1173,14 @@ mod tests {
     fn the_directions_are_for_what_is_written_next_and_the_colours_for_all() {
         let mut b = Bench::up();
         let put = |b: &mut Bench, d: u8, v: u8| {
-            b.send(&[0x36, d]).window([22, 23], [0, 1]).send(&[0x2C, 0, v]);
+            b.send(&[0x36, d]).window([22, 23], [0, 1]).send(&[0x2C, 0, v << 3]);
         };
         for (d, v, at) in [(0x00, 1, (0, 0)), (0x40, 2, (409, 0)), (0x80, 3, (0, 501)), (0xC0, 4, (409, 501))] {
             put(&mut b, d, v);
             assert_eq!(b.at(at.0, at.1), v as u16);
         }
         assert_eq!(b.at(0, 0), 1, "what was there does not move");
-        b.send(&[0x36, 0x20]).window([4, 5], [30, 31]).send(&[0x2C, 0, 5, 0, 6]);
+        b.send(&[0x36, 0x20]).window([4, 5], [30, 31]).send(&[0x2C, 0, 5 << 3, 0, 6 << 3]);
         assert_eq!([b.at(8, 4), b.at(8, 5)], [5, 6], "columns are rows");
         b.send(&[0x36, 0x08]);
         assert_eq!(b.at(0, 0), 1 << 11);
@@ -1196,7 +1210,7 @@ mod tests {
     #[test]
     fn its_reset_puts_back_the_registers_and_not_the_memory() {
         let mut b = Bench::up();
-        b.send(&[0x2C, 0, 9]);
+        b.send(&[0x2C, 0, 9 << 3]);
         b.p.set_reset(true, b.now);
         b.p.set_reset(false, b.now + 2);
         assert_eq!(b.state(), [1, 100], "too short to be one");

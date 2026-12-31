@@ -83,18 +83,13 @@ const STEP_KEYS: [(&str, &[&str]); 21] = [
     ("memory", &["most_bytes", "timeout_s"]),
 ];
 
-/// The screen - RGB565, little-endian, as the firmware sends it - as a PNG.
+/// The screen, a byte of red, green and blue a pixel, as a PNG.
 pub fn png(fb: &[u8], w: usize, h: usize) -> Vec<u8> {
     use std::io::Write;
     let mut rows = Vec::with_capacity(h * (1 + w * 3));
-    for y in 0..h {
+    for row in fb.chunks_exact(w * 3) {
         rows.push(0); // no filter
-        for x in 0..w {
-            let at = (y * w + x) * 2;
-            let v = u16::from_le_bytes([fb[at], fb[at + 1]]);
-            let (r, g, b) = ((v >> 11) as u8, ((v >> 5) & 63) as u8, (v & 31) as u8);
-            rows.extend_from_slice(&[(r << 3) | (r >> 2), (g << 2) | (g >> 4), (b << 3) | (b >> 2)]);
-        }
+        rows.extend_from_slice(row);
     }
     let mut z = flate2::write::ZlibEncoder::new(vec![], flate2::Compression::new(6));
     z.write_all(&rows).expect("compressing into memory");
@@ -1914,10 +1909,10 @@ mod tests {
     #[test]
     fn a_screenshot_is_a_png_of_the_screen() {
         let (w, h) = (3, 2);
-        let mut fb = vec![0u8; w * h * 2];
-        fb[0..2].copy_from_slice(&0xF800u16.to_le_bytes()); // red
-        fb[2..4].copy_from_slice(&0x07E0u16.to_le_bytes()); // green
-        fb[8..10].copy_from_slice(&0xFFFFu16.to_le_bytes()); // white, second row
+        let mut fb = vec![0u8; w * h * 3];
+        fb[0..3].copy_from_slice(&[255, 0, 0]);
+        fb[3..6].copy_from_slice(&[0, 255, 0]);
+        fb[12..15].copy_from_slice(&[255; 3]); // white, second row
         let png = png(&fb, w, h);
         assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
         let ihdr = &png[16..29];

@@ -410,20 +410,26 @@ fn frame(c: &mut Cst820, ctx: &mut Ctx) -> [u8; 6] {
     f
 }
 
+/// The next reports, of 15.3 ms as it comes up.
+const REPORT: u64 = 16;
+
 #[test]
-fn cst820_a_finger_is_reported_down_then_there_then_up() {
+fn cst820_a_finger_is_reported_down_then_there_then_up_and_then_its_click() {
     let (mut c, mut ctx) = touch_up();
-    let mut id = [0; 3];
+    let mut id = [0; 4];
     assert!(c.read(&mut ctx, 0xA7, &mut id));
-    assert_eq!(id, [0xB7, 0x28, 0xC3]);
+    assert_eq!(id, [0xB7, 0x28, 0xC3, 0xFF]);
     c.set_touch(&mut ctx, true, 300, 401);
-    pass(&mut c, &mut ctx, 10);
+    pass(&mut c, &mut ctx, REPORT);
     assert_eq!(frame(&mut c, &mut ctx), [0, 1, 1, 0x2C, 1, 0x91]);
-    pass(&mut c, &mut ctx, 10);
+    pass(&mut c, &mut ctx, REPORT);
     assert_eq!(frame(&mut c, &mut ctx)[2], 0x81);
+    pass(&mut c, &mut ctx, 2300);
     c.set_touch(&mut ctx, false, 0, 0);
-    pass(&mut c, &mut ctx, 10);
-    assert_eq!(frame(&mut c, &mut ctx), [5, 0, 0x41, 0x2C, 1, 0x91], "a click, up, where it was");
+    pass(&mut c, &mut ctx, REPORT);
+    assert_eq!(frame(&mut c, &mut ctx), [0, 0, 0x41, 0x2C, 1, 0x91], "up, where it was");
+    pass(&mut c, &mut ctx, REPORT);
+    assert_eq!(frame(&mut c, &mut ctx), [5, 0, 0x41, 0x2C, 1, 0x91], "a click, however long");
 }
 
 #[test]
@@ -432,7 +438,7 @@ fn cst820_a_tap_shorter_than_a_scan_is_still_a_tap() {
     pass(&mut c, &mut ctx, 1);
     c.set_touch(&mut ctx, true, 10, 20);
     c.set_touch(&mut ctx, false, 10, 20);
-    assert_eq!(pass(&mut c, &mut ctx, 40), 2, "it came, it went");
+    assert_eq!(pass(&mut c, &mut ctx, 60), 2, "it came, it went");
     assert_eq!(frame(&mut c, &mut ctx)[0], 5);
 }
 
@@ -442,13 +448,14 @@ fn cst820_int_pulses_for_what_irq_ctl_asks() {
         let (mut c, mut ctx) = touch_up();
         assert_eq!(r1(&mut c, &mut ctx, 0xFA), 0x60, "each report and change, as it comes up");
         w1(&mut c, &mut ctx, 0xFA, irq_ctl);
-        pass(&mut c, &mut ctx, 15);
+        w1(&mut c, &mut ctx, 0xEE, 2); // a scan every 20 ms, and its pulse
+        pass(&mut c, &mut ctx, 20);
         if with_finger {
             c.set_touch(&mut ctx, true, 5, 5);
         }
-        let while_down = pass(&mut c, &mut ctx, 100);
+        let while_down = pass(&mut c, &mut ctx, 210);
         c.set_touch(&mut ctx, false, 5, 5);
-        (while_down, pass(&mut c, &mut ctx, 100))
+        (while_down, pass(&mut c, &mut ctx, 210))
     };
     assert_eq!(pulses(0x40, true), (10, 0));
     assert_eq!(pulses(0x20, true), (1, 1));
@@ -459,55 +466,70 @@ fn cst820_int_pulses_for_what_irq_ctl_asks() {
 }
 
 #[test]
-fn cst820_int_is_low_as_long_as_its_register_says() {
-    let (mut c, mut ctx) = touch_up();
-    w1(&mut c, &mut ctx, 0xEE, 10); // a scan every 100 ms
-    w1(&mut c, &mut ctx, 0xED, 50); // 5 ms
-    c.set_touch(&mut ctx, true, 5, 5);
-    while !c.irq(&ctx) {
-        pass(&mut c, &mut ctx, 1);
+fn cst820_a_wider_pulse_of_int_makes_its_reports_slower() {
+    // As the bench had it, and as it comes up.
+    for (width, reports, low) in [(20, 36, 13), (1, 65, 1)] {
+        let (mut c, mut ctx) = touch_up();
+        w1(&mut c, &mut ctx, 0xED, width);
+        c.set_touch(&mut ctx, true, 5, 5);
+        pass(&mut c, &mut ctx, 20);
+        let seen = pass(&mut c, &mut ctx, 1000);
+        assert!(seen.abs_diff(reports) <= 3, "{seen} a second with {width}");
+        while !c.irq(&ctx) {
+            pass(&mut c, &mut ctx, 1);
+        }
+        let from = ctx.now_us;
+        while c.irq(&ctx) {
+            pass(&mut c, &mut ctx, 1);
+        }
+        assert_eq!((ctx.now_us - from) / 1000, low);
     }
-    pass(&mut c, &mut ctx, 4);
-    assert!(c.irq(&ctx));
-    pass(&mut c, &mut ctx, 1);
-    assert!(!c.irq(&ctx));
 }
 
 #[test]
-fn cst820_tells_the_gestures_of_its_map() {
-    let slide = |to: (u16, u16)| {
+fn cst820_tells_a_slide_once_as_it_gets_there() {
+    // MotionMask's bits to repeat it do nothing.
+    for (to, code, mask) in [((200, 100), 1, 0), ((200, 300), 2, 2), ((100, 200), 3, 4), ((300, 200), 4, 0)] {
         let (mut c, mut ctx) = touch_up();
+        w1(&mut c, &mut ctx, 0xEC, mask);
+        w1(&mut c, &mut ctx, 0xFA, 0x10);
         c.set_touch(&mut ctx, true, 200, 200);
         pass(&mut c, &mut ctx, 20);
-        c.set_touch(&mut ctx, true, to.0, to.1);
-        pass(&mut c, &mut ctx, 20);
-        let seen = frame(&mut c, &mut ctx)[0];
+        let part = |n: i32| {
+            let at = |to: i32| (200 + (to - 200) * n / 100) as u16;
+            (at(to.0), at(to.1))
+        };
+        c.set_touch(&mut ctx, true, part(30).0, part(30).1);
+        assert_eq!(pass(&mut c, &mut ctx, REPORT), 0, "30 pixels are not enough");
+        let mut seen = vec![];
+        for n in [31, 60, 100] {
+            c.set_touch(&mut ctx, true, part(n).0, part(n).1);
+            assert_eq!(pass(&mut c, &mut ctx, REPORT), (n == 31) as usize);
+            seen.push(frame(&mut c, &mut ctx)[0]);
+        }
+        assert_eq!(seen, [code, 0, 0]);
         c.set_touch(&mut ctx, false, 0, 0);
-        pass(&mut c, &mut ctx, 20);
-        assert_eq!(frame(&mut c, &mut ctx)[0], seen, "kept once the finger is gone, and no click");
-        seen
-    };
-    assert_eq!([slide((200, 100)), slide((200, 300)), slide((100, 200)), slide((300, 200))], [1, 2, 3, 4]);
+        assert_eq!(pass(&mut c, &mut ctx, 50), 0);
+        assert_eq!(frame(&mut c, &mut ctx)[0], 0, "no click");
+    }
+}
 
+#[test]
+fn cst820_waits_for_a_second_click_only_if_asked() {
     let (mut c, mut ctx) = touch_up();
-    c.set_touch(&mut ctx, true, 200, 200);
-    pass(&mut c, &mut ctx, 1100);
-    assert_eq!(frame(&mut c, &mut ctx)[0], 0x0C);
-
-    let (mut c, mut ctx) = touch_up();
-    w1(&mut c, &mut ctx, 0xEC, 1); // double clicks too
-    let tap = |c: &mut Cst820, ctx: &mut Ctx| {
+    w1(&mut c, &mut ctx, 0xEC, 1);
+    let tap = |c: &mut Cst820, ctx: &mut Ctx, after: u64| {
         c.set_touch(ctx, true, 200, 200);
         pass(c, ctx, 50);
         c.set_touch(ctx, false, 200, 200);
-        pass(c, ctx, 100);
+        pass(c, ctx, after);
         frame(c, ctx)[0]
     };
-    assert_eq!(tap(&mut c, &mut ctx), 0, "it waits for a second one");
-    assert_eq!(tap(&mut c, &mut ctx), 0x0B);
-    tap(&mut c, &mut ctx);
-    pass(&mut c, &mut ctx, 300);
-    assert_eq!(frame(&mut c, &mut ctx)[0], 5);
+    assert_eq!(tap(&mut c, &mut ctx, 200), 0);
+    assert_eq!(tap(&mut c, &mut ctx, 300), 0);
+    pass(&mut c, &mut ctx, 70);
+    assert_eq!(frame(&mut c, &mut ctx)[0], 0x0B);
+    assert_eq!(tap(&mut c, &mut ctx, 370), 5, "nobody came");
 }
 
 #[test]
@@ -516,16 +538,26 @@ fn cst820_tells_two_fingers_and_makes_no_gesture_of_them() {
     w1(&mut c, &mut ctx, 0xFA, 0x20); // changes alone
     let mut told = |first, second| {
         c.set_fingers(&mut ctx, first, second);
-        let pulses = pass(&mut c, &mut ctx, 20);
+        let pulses = pass(&mut c, &mut ctx, REPORT);
         let mut f = [0; 12];
         assert!(c.read(&mut ctx, 0x01, &mut f));
         (pulses, f)
     };
-    assert_eq!(told(Some((10, 20)), None), (1, [0, 1, 0x80, 10, 0, 20, 0, 0, 0, 0, 0, 0]));
-    assert_eq!(told(Some((10, 20)), Some((300, 257))), (1, [0, 2, 0x80, 10, 0, 20, 0, 0, 0x81, 44, 1, 1]));
-    assert_eq!(told(Some((200, 20)), Some((100, 257))).1[0], 0, "no slide");
-    assert_eq!(told(Some((200, 20)), None), (1, [0, 1, 0x80, 200, 0, 20, 0, 0, 0x40, 100, 1, 1]));
-    assert_eq!(told(None, None).1[..3], [0, 0, 0x40], "nor a click");
+    let none = [0xFF; 4];
+    let is = |fingers: u8, first: [u8; 4], second: [u8; 4]| {
+        let mut f = [0; 12];
+        f[1] = fingers;
+        f[2..6].copy_from_slice(&first);
+        f[8..].copy_from_slice(&second);
+        f
+    };
+    assert_eq!(told(Some((10, 20)), None), (1, is(1, [0, 10, 0, 20], none)));
+    assert_eq!(told(Some((10, 20)), Some((300, 257))), (1, is(2, [0x80, 10, 0, 20], [1, 44, 0x11, 1])));
+    assert_eq!(told(Some((200, 20)), Some((100, 257))), (0, is(2, [0x80, 200, 0, 20], [0x80, 100, 0x11, 1])));
+    assert_eq!(told(Some((200, 20)), None), (1, is(1, [0x80, 200, 0, 20], [0x40, 100, 0x11, 1])), "it goes");
+    assert_eq!(told(Some((200, 20)), None), (0, is(1, [0x80, 200, 0, 20], none)));
+    assert_eq!(told(None, None), (1, is(0, [0x40, 200, 0, 20], none)));
+    assert_eq!(told(None, None).1[0], 0, "nor a click");
 }
 
 #[test]
@@ -538,23 +570,8 @@ fn cst820_wakes_the_host_with_a_gesture_while_it_sleeps() {
     c.set_touch(&mut ctx, true, 100, 400);
     assert_eq!(pass(&mut c, &mut ctx, 50), 0, "a finger is no gesture");
     c.set_touch(&mut ctx, true, 100, 300);
-    assert_eq!(pass(&mut c, &mut ctx, 50), 1);
-    assert_eq!(frame(&mut c, &mut ctx)[0], 1);
-}
-
-#[test]
-fn cst820_slides_on_only_with_its_bit() {
-    for (mask, pulses) in [(0, 1), (0x04, 3)] {
-        let (mut c, mut ctx) = touch_up();
-        w1(&mut c, &mut ctx, 0xEC, mask);
-        w1(&mut c, &mut ctx, 0xFA, 0x10);
-        let mut seen = 0;
-        for x in [100, 150, 200, 250] {
-            c.set_touch(&mut ctx, true, x, 200);
-            seen += pass(&mut c, &mut ctx, 20);
-        }
-        assert_eq!(seen, pulses);
-    }
+    assert_eq!(pass(&mut c, &mut ctx, REPORT), 1);
+    assert_eq!(frame(&mut c, &mut ctx), [1, 0, 0, 0, 0, 0], "and not where it is");
 }
 
 #[test]
@@ -562,7 +579,7 @@ fn cst820_sleeps_alone_and_a_finger_or_a_reset_wakes_it() {
     let (mut c, mut ctx) = touch_up();
     pass(&mut c, &mut ctx, 5000);
     assert!(c.answers(&mut ctx), "auto-sleep comes up off");
-    w1(&mut c, &mut ctx, 0xF9, 3);
+    w1(&mut c, &mut ctx, 0xF9, 2);
     w1(&mut c, &mut ctx, 0xFE, 0);
     pass(&mut c, &mut ctx, 2900);
     assert!(c.answers(&mut ctx));
@@ -578,10 +595,13 @@ fn cst820_sleeps_alone_and_a_finger_or_a_reset_wakes_it() {
     c.set_reset(&mut ctx, true);
     pass(&mut c, &mut ctx, 1);
     c.set_reset(&mut ctx, false);
-    pass(&mut c, &mut ctx, 99);
+    pass(&mut c, &mut ctx, 25);
     assert!(!c.answers(&mut ctx), "still starting");
     pass(&mut c, &mut ctx, 1);
-    assert_eq!(r1(&mut c, &mut ctx, 0xFE), 1);
+    assert!(c.answers(&mut ctx));
+    assert_eq!(r1(&mut c, &mut ctx, 0xA7), 0, "with nothing to say yet");
+    pass(&mut c, &mut ctx, 74);
+    assert_eq!([r1(&mut c, &mut ctx, 0xA7), r1(&mut c, &mut ctx, 0xFE)], [0xB7, 1]);
 }
 
 #[test]
@@ -609,7 +629,7 @@ fn cst820_resets_itself_under_a_finger_if_it_is_asked_to() {
     w1(&mut c, &mut ctx, 0xFC, 2);
     c.set_touch(&mut ctx, true, 7, 7);
     pass(&mut c, &mut ctx, 2050);
-    assert!(!c.answers(&mut ctx));
+    assert_eq!(r1(&mut c, &mut ctx, 0xA7), 0, "it starts again");
     pass(&mut c, &mut ctx, 100);
     assert_eq!(r1(&mut c, &mut ctx, 0xFC), 0);
 }
@@ -1179,7 +1199,7 @@ fn the_board_takes_the_page_s_buttons_touch_and_battery() {
     assert_eq!(board.i2c(0x15, &[], 0, false), None, "it has just started");
     board.set_now_us(100_000);
     board.set_touch(true, 10, 20);
-    board.set_now_us(110_000);
+    board.set_now_us(116_000);
     assert_eq!(board.i2c(0x15, &[0x02], 1, false), Some(vec![1]));
     assert_eq!(board.i2c(0x20, &[0x00], 1, false).unwrap()[0] & 0x40, 0); // INT on P6
     board.set_battery(Battery { percent: 42, usb: false, ..Battery::default() });
@@ -1187,7 +1207,7 @@ fn the_board_takes_the_page_s_buttons_touch_and_battery() {
                                                                       // The P4 restarts, and the touch goes on.
     board.set_touch(false, 10, 20);
     board.set_now_us(5_000);
-    board.set_now_us(20_000);
+    board.set_now_us(30_000);
     assert_eq!(board.i2c(0x15, &[0x02], 1, false), Some(vec![0]));
     board.set_screen_reset(true);
     assert_eq!(board.i2c(0x15, &[], 0, false), None);

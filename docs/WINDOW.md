@@ -17,7 +17,7 @@ it belongs:
 | something done once: sound, language, connecting an AI, where to compile and where the views are | in the settings of the account's menu (`ui/settings.js`) |
 
 What needs more room than a menu, and is looked at and left, is a window over all
-of it (`ui/sheet.js`): the person's projects, where to compile.
+of it (`ui/sheet.js`): the person's projects, their plan, where to compile.
 
 An app's view (`ui/view.js`) is a small window that floats over the table, as it
 is used while the Kode Dot is looked at. Its button is there only when the

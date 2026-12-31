@@ -517,6 +517,23 @@ impl Cloud {
         Ok(all.json()["projects"].as_array().into_iter().flatten().map(of).collect())
     }
 
+    /// The month of the person's plan, in shares of it, for the window; or nothing if the account does not say it.
+    /// Today it says it only to a browser: a key gets a 401 there, which does not mean that it was ended.
+    pub fn plan(&self) -> Result<Option<Value>, Failed> {
+        let a = self.ask(Some(&self.key()?), ("GET", "/usage/month", None))?;
+        let mut m = a.json()["month"].take();
+        let whole = m["usedPct"].is_number()
+            && ["tier", "now", "from"].iter().all(|k| m[k].as_str().is_some_and(|s| !s.is_empty()))
+            && m["parts"].as_object().is_some_and(|p| p.values().all(Value::is_number))
+            && m["builds"]["count"].is_number()
+            && m["builds"]["pct"].is_number();
+        // What is not shown stays out: the titles of their chats, and which projects run.
+        if let Some(m) = m.as_object_mut() {
+            m.retain(|k, _| !["kody", "running", "days", "resets"].contains(&k.as_str()));
+        }
+        Ok((a.0 == 200 && whole).then_some(m))
+    }
+
     /// The project's own in the account, and whether it was made now.
     fn project(&self, root: &Path) -> Result<(String, bool), Failed> {
         let mine = self.get("/projects/mine")?;

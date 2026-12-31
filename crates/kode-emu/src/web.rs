@@ -611,12 +611,13 @@ async fn cloud(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Respons
     Json(bridge.cloud.json()).into_response()
 }
 
-/// POST `{"do": "enter" | "cancel" | "leave" | "build" | "copy" | "heard" | "kodes" | "send" | "where" | "publish" | "weigh" | "upload" | "projects"}`, as a person presses.
+/// POST `{"do": "enter" | "cancel" | "leave" | "build" | "copy" | "heard" | "kodes" | "send" | "where" | "publish" | "weigh" | "upload" | "projects" | "plan"}`, as a person presses.
 /// `kodes` says which the account has. `send` puts the open app in the one of that `serial`.
 /// `copy` leaves the open project's folder in the one it is told, `to`: to open there.
 /// `where` is the person's choice of where to compile, `at`, or where their apps' views and data are, `of` "views".
 /// `publish` puts those of the open project in the account. `weigh` says how much of the project in `path` would go
 /// up whole, and `upload` does it, once it can be used. `projects`, theirs here and in the account.
+/// `plan`, the `month` of theirs, or null if the account does not say it.
 /// `build` compiles the open project's app and opens it again with it.
 async fn clouded(
     State(bridge): State<Arc<Bridge>>,
@@ -713,6 +714,13 @@ async fn clouded(
                     None => {}
                 }
                 Ok(said)
+            })
+            .await
+        }
+        "plan" => {
+            connecting(|| {
+                let month = crate::cloud::Cloud::new().plan().map_err(|e| e.why)?;
+                Ok(json!({"ok": true, "month": month}))
             })
             .await
         }

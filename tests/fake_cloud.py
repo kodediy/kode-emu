@@ -24,6 +24,7 @@ class Cloud:
         self.refuse = {}                 # "METHOD /path/end" -> (status, body)
         self.fails = None                # how the next builds end, if not well
         self.steps = ["queued", "compiling"]
+        self.month = None                # of the plan, once the cloud says it to a key: today, never
         self.kodes = []                  # the account's, as GET /kodes has them
         self.apps = []                   # what was uploaded: its fields, and its `file`
         self.installs = []               # (serial, what)
@@ -120,6 +121,8 @@ class Cloud:
                 del self.keys[key]
                 return 204, None
             return 200, {"key": {}, "user": {"id": "u", "username": "ada", "displayName": "Ada Lovelace"}}
+        if path == "/usage/month":
+            return (200, {"month": self.month}) if self.month else (401, {"error": "Invalid or expired token"})
         if (method, path) == ("GET", "/projects/mine"):
             return 200, {"projects": self.projects}
         if (method, path) == ("POST", "/projects"):

@@ -1,7 +1,7 @@
 // The Kode Dot's sound three ways, to be heard: as it is, evened by the codec's
 // own equalizer and evened by software, each as loud as the others (sounds.py).
-// With MOST_LOUD, each as loud as it can be: as it is, by software, and by
-// software with a limiter.
+// With MOST_LOUD, each as loud as it can be: by software, and by software with a
+// limiter.
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -26,10 +26,12 @@
 #ifdef MOST_LOUD
 enum { AS_IT_IS, SOFT_EQ, SOFT_LIMITED, WAYS, CHIP_EQ };
 #define GAINS MOST
+#define FIRST SOFT_EQ
 #define DOWN_DB 18
 #else
 enum { AS_IT_IS, CHIP_EQ, SOFT_EQ, WAYS, SOFT_LIMITED };
 #define GAINS GAIN
+#define FIRST AS_IT_IS
 #define DOWN_DB 0
 #endif
 
@@ -37,7 +39,7 @@ static i2c_master_dev_handle_t s_codec, s_exp;
 static i2s_chan_handle_t s_tx, s_rx;
 static const int16_t *s_sounds;
 static volatile bool s_again; // from its beginning
-static volatile int s_way, s_piece, s_down_db = DOWN_DB;
+static volatile int s_way = FIRST, s_piece, s_down_db = DOWN_DB;
 
 static void w(uint8_t reg, uint8_t val)
 {
@@ -187,7 +189,7 @@ static void measure(void)
 {
     static float re[N], im[N];
     static int16_t in[960];
-    for (int piece = 0; piece < PIECES; piece++) for (int way = 0; way < WAYS; way++) {
+    for (int piece = 0; piece < PIECES; piece++) for (int way = FIRST; way < WAYS; way++) {
         s_piece = piece; s_way = way; s_again = true;
         glass_show(way, piece, s_down_db);
         while (s_again) vTaskDelay(1);
@@ -275,7 +277,7 @@ void app_main(void)
     int e = esp_hosted_cp_gpio_config(&g), on = esp_hosted_cp_gpio_set_level(AMP, 1);
     printf("LISTEN amplifier %d %d %d %d, heap %d\n", a, c, e, on, (int)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     vTaskDelay(200);
-    glass_show(0, 0, s_down_db);
+    glass_show(s_way, 0, s_down_db);
     xTaskCreatePinnedToCore(play, "play", 4096, NULL, 20, NULL, 1);
 
     // The top button and, of the pad, the right, the up and the down. Not the left.
@@ -291,7 +293,7 @@ void app_main(void)
         }
         uint8_t now = (expander(0) & 0x7F) | gpio_get_level(TOP) << 7, went = was & ~now;
         was = now;
-        if (went & 0x80) s_way = (s_way + 1) % WAYS;
+        if (went & 0x80) s_way = s_way + 1 < WAYS ? s_way + 1 : FIRST;
         if (went & 1 << 4) s_piece = (s_piece + 1) % PIECES;
         if (went & 1 << 1 && s_down_db > 0) s_down_db -= 3;
         if (went & 1 << 3 && s_down_db < 18) s_down_db += 3;

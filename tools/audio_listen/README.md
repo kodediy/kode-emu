@@ -24,8 +24,7 @@ python run.py /dev/cu.usbmodemXXXX build/ram/audio_listen.bin
 ```
 
 With `MOST_LOUD=1` in the environment as it is built, it is another test: each as loud
-as it can be, as it is, by software, and by software with a limiter, starting 18 dB
-down.
+as it can be, by software and by software with a limiter, starting 18 dB down.
 
 The top button changes the equalizer; on the pad, the right changes the piece, and
 up and down the volume. The screen says, in Spanish, which one plays.

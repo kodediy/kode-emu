@@ -8,8 +8,10 @@
 
 #ifdef MOST_LOUD
 #define WAYS LOUD_WAY
+#define FIRST 1
 #else
 #define WAYS WAY
+#define FIRST 0
 #endif
 enum { W = 410, H = 502 };
 // Red, green and blue as this link takes them: red in the low five bits.
@@ -92,7 +94,7 @@ void glass_show(int way, int piece, int down_db)
     static int s_way = -1, s_piece, s_down;
     s_items = 0;
     add(TITLE, 40, GREY);
-    for (int i = 0; i < 3; i++) add(WAYS + i, 88 + 62 * i, i == way ? YELLOW : DIM);
+    for (int i = FIRST; i < 3; i++) add(WAYS + i, 88 + 62 * i, i == way ? YELLOW : DIM);
     add(PIECE + piece, 286, WHITE);
     add(VOLUME + down_db / 3, 336, YELLOW);
     for (int i = 0; i < 3; i++) add(HINT + i, 388 + 28 * i, GREY);

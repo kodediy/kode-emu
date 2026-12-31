@@ -37,10 +37,6 @@ const BIT_DSP_PWR: u8 = 7;
 const AT_REST: u8 = !(1 << BIT_DSP_PWR);
 
 const COMMAND: &str = "its command byte has bits 7 to 2 set, which the data sheet keeps at 0";
-const BUTTON_OUT: &str =
-    "a button's pin (P0 to P4) is an output: driven high, a press shorts it to ground. Make it an input (register 3)";
-const FIGHT: &str =
-    "P5 or P6 is an output, and the motion sensor or the touch controller drives it: make it an input (register 3)";
 
 pub struct Tca6408a {
     out: u8,
@@ -149,12 +145,6 @@ impl Chip for Tca6408a {
                 REG_POLARITY => self.pol = b,
                 _ => self.cfg = b,
             }
-        }
-        if !self.cfg & BUTTONS != 0 {
-            self.odd(ctx, BUTTON_OUT);
-        }
-        if !self.cfg & 0x60 != 0 {
-            self.odd(ctx, FIGHT);
         }
         self.update_int(ctx);
         true

@@ -314,11 +314,10 @@ fn tca_an_output_raises_nothing_until_it_is_an_input_again() {
 }
 
 #[test]
-fn tca_tells_of_outputs_against_the_board() {
+fn tca_a_pressed_button_wins_over_an_output() {
     let (mut c, mut ctx) = fresh::<Tca6408a>();
     w1(&mut c, &mut ctx, 0x03, 0x00);
-    let odd = ctx.events.iter().filter(|e| matches!(e, Event::Odd { chip: "TCA6408A", .. })).count();
-    assert_eq!(odd, 2, "a button's pin, and one that a chip drives");
+    assert_eq!(r1(&mut c, &mut ctx, 0x00) & 2, 2);
     c.set_buttons(&mut ctx, BTN_UP);
     assert_eq!(r1(&mut c, &mut ctx, 0x00) & 2, 0, "shorted by the button");
 }

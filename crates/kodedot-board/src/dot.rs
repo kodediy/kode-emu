@@ -250,7 +250,7 @@ impl Dot {
                 self.sends.push(i2c_reply(t.id, read.as_deref()));
             }
             Payload::I2c(t) => {
-                let answer = self.board.i2c(t.addr, &t.write, t.read_len, t.continues);
+                let answer = self.i2c(t.addr, &t.write, t.read_len, t.continues);
                 self.sends.push(i2c_reply(t.id, answer.as_deref()));
             }
             // The board did not reset, nor do its chips; the codec's
@@ -336,6 +336,12 @@ impl Dot {
     /// The speaker's amplifier, which the C5 turns on and off.
     pub fn set_amp(&mut self, on: bool) {
         self.codec.set_amp(on, self.now_ns);
+    }
+
+    /// A transfer with one of the board's chips, by whoever has its bus: what
+    /// was read, or None when nobody answers.
+    pub fn i2c(&mut self, addr: u8, write: &[u8], read: usize, more: bool) -> Option<Vec<u8>> {
+        self.board.i2c(addr, write, read, more)
     }
 
     /// The C5's line to wake the P4.

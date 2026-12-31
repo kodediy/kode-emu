@@ -889,6 +889,7 @@ dependencies = [
  "kodedot-chips",
  "kodedot-usb",
  "libc",
+ "p4-lp",
  "parry3d-f64",
  "regex",
  "rmcp",
@@ -1062,6 +1063,10 @@ checksum = "7f59006ce1e204c30956638535b74d317bca99477b9356dfaec54c37f6f600ab"
 dependencies = [
  "num-traits",
 ]
+
+[[package]]
+name = "p4-lp"
+version = "1.0.0-alpha.50"
 
 [[package]]
 name = "parry3d-f64"

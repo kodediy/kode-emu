@@ -8,6 +8,9 @@ change how kode-emu is used, and says so here.
 
 ### Added
 
+- **The ESP32-P4's LP core runs.** esp-emu has none, so Kode Emu does it: its program
+  runs with the main cores awake or asleep, wakes them, reads and moves the LP pads and
+  talks to the board's chips by its own I2C. What it prints is on the console.
 - **The ESP32-P4 sleeps and wakes as the board's.** Five seconds asleep last five
   seconds, and it wakes by its pads (EXT1, a GPIO, an LP pad) and serial ports, no
   longer by its timer alone, light or deep. So kodeOS that was switched off comes back

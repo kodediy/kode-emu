@@ -17,7 +17,7 @@ use std::time::Duration;
 
 const PATIENCE: Duration = Duration::from_millis(500);
 /// esp-emu may not hear a stop that is right after the chip went on.
-const AGAIN: Duration = Duration::from_millis(10);
+const AGAIN: Duration = Duration::from_millis(2);
 /// How long a crash has to tell why, before the chip is reached again.
 const AFTER_A_CRASH: Duration = Duration::from_secs(1);
 /// The signals that it stops with: asked to, and at a breakpoint. With any
@@ -124,6 +124,29 @@ impl Stopped {
             .iter()
             .map(|hex| word(hex).ok_or_else(|| odd(hex)))
             .collect()
+    }
+
+    /// The memory in each (address, how many bytes), all at one instant.
+    pub fn blocks(&mut self, all: &[(u32, usize)]) -> io::Result<Vec<Vec<u8>>> {
+        self.ask(all.iter().map(|(at, len)| format!("m{at:x},{len:x}")))?
+            .iter()
+            .map(|hex| {
+                let bytes = hex
+                    .as_bytes()
+                    .chunks(2)
+                    .map(|b| std::str::from_utf8(b).ok().and_then(|b| u8::from_str_radix(b, 16).ok()));
+                bytes.collect::<Option<_>>().ok_or_else(|| odd(hex))
+            })
+            .collect()
+    }
+
+    /// Each address and the bytes to put there.
+    pub fn put(&mut self, all: &[(u32, Vec<u8>)]) -> io::Result<()> {
+        let said = self.ask(all.iter().map(|(at, bytes)| {
+            let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+            format!("M{at:x},{:x}:{hex}", bytes.len())
+        }))?;
+        said.iter().find(|s| *s != "OK").map_or(Ok(()), |s| Err(odd(s)))
     }
 
     /// One byte at @at, @times times: from a FIFO, each its next one. Its four

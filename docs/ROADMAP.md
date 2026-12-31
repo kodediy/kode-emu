@@ -26,6 +26,7 @@ gone.
 | The C5's infrared | the C5's RMT, in esp-emu; kode-emu reads IO24's edges over the C5's `--cosim-tcp`, and the carrier from its registers, and plays any signal into IO23 as a TSOP75338 gives it (`kodedot-board`'s `ir.rs`) | - |
 | The C5's 32 kHz crystal and its sleep | missing in esp-emu | - |
 | The P4's light and deep sleep | esp-emu (1.6.0) sleeps and has the timer and a GPIO; kode-emu holds its clock to true time (`pace.rs`) and wakes it by EXT1, the LP pads and the UARTs, over `--gdb` (`sleep.rs`); tried with `tools/sleep_bench` | - |
+| The P4's LP core | missing in esp-emu; kode-emu runs it (`crates/p4-lp`) and reaches the chip over `--gdb` (`lp_core.rs`); tried with `tools/lp_bench`. No LP SPI, ADC, I2S or mailbox, and no interrupt to the main cores awake | - |
 | The P4's 32 kHz crystal | esp-emu (1.6.0) | - |
 | esp-emu's source and terms | - | [esp-emulator#10](https://github.com/espressif/esp-emulator/issues/10) |
 | IMU, magnetometer | `kodedot-chips` (QMI8658A, QMC5883P), whole by their data sheets, posed from the page (`MOTION`, `MOVE`) | - |

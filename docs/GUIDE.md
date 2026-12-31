@@ -750,7 +750,8 @@ motors are often started; how long one stands it is not in its specification.
 
 How fast the motor starts and stops, its pitch (240 Hz) and the chip's brake are
 measured on a real Kode Dot with its accelerometer (`tools/haptic_bench`). A short
-pulse here follows the real one within some 6 % of its peak, braked or not, so
+pulse here follows the real one within some 6 % of its peak, braked or not, and so do
+kode-sdk's six whole; the real one takes some 10 ms more to be quite still. So
 a vibration can be drawn here and then felt once on the real one.
 
 What is not in the data sheets, and so is a guess or is not modelled:

@@ -746,15 +746,20 @@ the timers, the thermistor, the 5 V made for J3 with their limit, the measures,
 the switch that turns the board off, by itself too over 9 A, and the bottom button held 16 s.
 
 The slider says where the battery starts from. From there it charges and empties
-by itself, in the emulated time: the cell is one of 1000 mAh, on the curve that
-kode-sdk has of it. `wrong` says so when an app charges it over 4.2 V, at over 1 A,
-or outside 10 to 45 °C, or takes over 2 A from it: its maker's limits. The current,
+by itself, in the emulated time. The cell is its data sheet's: 1000 mAh down to 3.0 V,
+170 mΩ, and a protection of its own that takes no more at 4.28 V (until it is back at
+4.08) and gives no more at 2.5 V (until it is charged to 3.0). `wrong` says so when an
+app charges it over 4.2 V, at over 1 A, or outside 10 to 45 °C, or takes from it over 2 A,
+over the 3 A that it stands in peaks, or outside −10 to 55 °C. The current,
 the voltage and the rest are in `look`, in a review's verdict and in
 `kode-emu log --is battery`, and a test can set the battery and ask for them
 ([MAKING.md](MAKING.md#a-test)).
 
 What is not in it, or is a guess:
 
+- **The voltage against the charge.** The data sheet has no curve, so it is kode-sdk's.
+  `tools/battery_bench` measures it on a real Kode Dot. And 170 mΩ is the most that a
+  battery may have: yours may have less.
 - **What the board takes.** 75 mA, measured with an app that does nothing and the screen
   off, plus what the motors and servos on the table take from J3's 5 V. The screen,
   the sound, the LED, the radio at work and other parts on J3 are not counted: how long a
@@ -771,9 +776,10 @@ What is not in it, or is a guess:
   charger's is wired, and a test can set the temperature.
 - The charger's own heat, so it neither charges slower at 120 °C nor stops at 160 °C: how
   hot it gets depends on the board and its case, and would have to be measured on one.
-- A cell that ages or is weaker in the cold.
+- A cell that ages (80 % is left after 300 cycles) or is weaker in the cold.
 - Nothing on the table takes the 9 A that make the charger cut the battery off: J3's 5 V
-  have their own limit long before. `wrong` speaks from 2 A on.
+  have their own limit long before. `wrong` speaks from 2 A on. The battery's own
+  protection, which cuts somewhere from 5 to 10 A, is not apart from that one.
 - With the Kode Dot off, the chips forget their registers and the battery stays as it was.
 
 ## Adding a chip

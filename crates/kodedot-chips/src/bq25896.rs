@@ -31,7 +31,7 @@
 //! shutdown (160 C). How hot it gets is up to the board, its copper and its
 //! case, and the data sheet only has it for Texas's own test board.
 
-use crate::cell::{ts_percent, BOARD_MA, CHARGES_C, CUT_MV, MOST_IN_MA, MOST_OUT_MA, R_CELL};
+use crate::cell::{ts_percent, BOARD_MA, CHARGES_C, GIVES_C, MOST_IN_MA, MOST_OUT_MA, PEAK_OUT_MA, R_CHARGER};
 use crate::{Chip, Ctx, Event};
 
 const COUNT: usize = 0x15;
@@ -93,8 +93,12 @@ const CABLE: &str = "it is asked for 5 V from the battery (OTG_CONFIG) with the 
 const FAST: &str = "it charges the cell at over 1 A, which is the most that its maker gives for it";
 const HARD: &str =
     "it takes over 2 A from the cell, which is the most that its maker gives for it to give all the time";
+const PEAK: &str = "it takes over 3 A from the cell, which is more than its maker gives for it even in peaks";
+const OVERFULL: &str =
+    "it charged the cell to 4.28 V, and the battery's own protection stopped it: the Kode Dot's cell is one of 4.2 V";
 const SHORTED: &str = "over 9 A were taken from the cell, and it cut the battery off: it stays so until the USB cable goes in or the bottom button is pressed";
 const WEATHER: &str = "it charges the cell under 10 C or over 45 C: its maker has it charged between them";
+const EXTREME: &str = "it takes current from the cell under -10 C or over 55 C: its maker has it used between them";
 const BURST: &str = "register 0x0C is read together with others, and its data sheet does not allow it: read it alone";
 const RESERVED: &str = "BOOST_LIM (register 0x0A) is 7, which its data sheet reserves";
 
@@ -284,7 +288,7 @@ impl Bq25896 {
     }
 
     fn timer_most_us(&self, ctx: &Ctx) -> f64 {
-        let hours = if ctx.cell.mv() < self.batlow_mv() {
+        let hours = if ctx.cell.charger_mv() < self.batlow_mv() {
             4.0
         } else {
             [5.0, 8.0, 12.0, 20.0][(self.reg[0x07] >> 1) as usize & 3]
@@ -311,7 +315,10 @@ impl Bq25896 {
         // At constant voltage, with what it adds for the resistance on the way (BAT_COMP, VCLAMP).
         let (r, clamp) = (self.value(0x08, 5, 3, 0.0, 0.02), self.value(0x08, 2, 3, 0.0, 32.0));
         let left = self.vreg_mv() - ocv;
-        let taper = (left / (R_CELL - r)).min((left + clamp) / R_CELL);
+        let taper = (left / (R_CHARGER - r)).min((left + clamp) / R_CHARGER);
+        if ctx.cell.overfull {
+            return 0.0;
+        }
         most.min(taper).max(0.0)
     }
 
@@ -321,11 +328,11 @@ impl Bq25896 {
         if !self.fed() {
             let boost = if self.boosting {
                 let ma = ctx.five_volts_ma;
-                ma * self.boost_mv() / ctx.cell.mv() / efficiency(&BOOST, ma)
+                ma * self.boost_mv() / ctx.cell.charger_mv() / efficiency(&BOOST, ma)
             } else {
                 0.0
             };
-            if !self.open(ctx) {
+            if !self.open(ctx) && !ctx.cell.empty {
                 f.cell_ma = -(BOARD_MA + ctx.system_ma + boost + test);
             }
             return f;
@@ -353,7 +360,7 @@ impl Bq25896 {
     }
 
     fn sys_mv(&self, ctx: &Ctx) -> f64 {
-        let cell = ctx.cell.mv();
+        let cell = ctx.cell.charger_mv();
         if !self.fed() {
             cell
         } else if cell < self.sys_min_mv() {
@@ -464,7 +471,7 @@ impl Bq25896 {
         self.ntc = if fed || asked { self.thermistor(ctx, asked) } else { 0 };
 
         let vreg = self.vreg_mv();
-        self.over = fed && ctx.cell.mv() > vreg * if self.over { 1.02 } else { 1.04 };
+        self.over = fed && ctx.cell.charger_mv() > vreg * if self.over { 1.02 } else { 1.04 };
         if !self.may_charge(ctx) {
             self.charge = Charge::Idle;
             self.timer_us = 0.0;
@@ -495,7 +502,7 @@ impl Bq25896 {
         }
 
         // 5 V from the cell. It starts over BATLOWV and goes on down to MIN_VBAT_SEL's.
-        let mv = ctx.cell.mv();
+        let mv = ctx.cell.charger_mv();
         if self.boosting && mv < if self.on(0x03, 0) { 2500.0 } else { 2900.0 } {
             self.low = true;
         } else if !asked || mv > self.batlow_mv() {
@@ -531,8 +538,17 @@ impl Bq25896 {
         if ma < -MOST_OUT_MA {
             self.odd(ctx, HARD);
         }
+        if ma < -PEAK_OUT_MA {
+            self.odd(ctx, PEAK);
+        }
+        if ctx.cell.overfull {
+            self.odd(ctx, OVERFULL);
+        }
         if ma > 0.0 && !CHARGES_C.contains(&ctx.battery.temp_c) {
             self.odd(ctx, WEATHER);
+        }
+        if ma < 0.0 && !GIVES_C.contains(&ctx.battery.temp_c) {
+            self.odd(ctx, EXTREME);
         }
         if ma < -BATFET_MOST_MA {
             // At once, whatever BATFET_DLY says.
@@ -542,8 +558,7 @@ impl Bq25896 {
             self.odd(ctx, SHORTED);
         }
         self.latched |= self.faults(ctx) & !7;
-        let flat = ctx.cell.ocv_mv() <= CUT_MV;
-        if self.good_at.is_none() && (self.open(ctx) || flat) && !self.off {
+        if self.good_at.is_none() && (self.open(ctx) || ctx.cell.empty) && !self.off {
             self.off = true;
             ctx.events.push(Event::PowerOff);
         }
@@ -551,7 +566,7 @@ impl Bq25896 {
 
     /// REG0E to REG12, as a conversion leaves them.
     fn measure(&mut self, ctx: &Ctx) {
-        let cell = ctx.cell.mv();
+        let cell = ctx.cell.charger_mv();
         // On the battery alone it measures only over SYS_MIN.
         if !self.fed() && !self.boosting && cell <= self.sys_min_mv() {
             return;
@@ -582,7 +597,7 @@ impl Bq25896 {
                     _ if ctx.cell.ocv_mv() < self.batlow_mv() => 1,
                     _ => 2,
                 };
-                let short = self.fed() && ctx.cell.mv() < self.sys_min_mv();
+                let short = self.fed() && ctx.cell.charger_mv() < self.sys_min_mv();
                 vbus << 5 | charge << 3 | (self.good as u8) << 2 | 0x02 | short as u8
             }
             FAULTS => self.latched | self.faults(ctx),

@@ -202,7 +202,7 @@ fn at_the_end_it_holds_the_voltage_and_the_current_falls() {
     b.put(BQ, 0x04, 0x08); // 512 mA
     b.wait(0.1);
     let (mv, ma) = (b.mv(), b.ma());
-    assert!((mv - 4192.0).abs() < 1.0, "{mv}");
+    assert!((mv + ma * 0.01 - 4192.0).abs() < 1.0, "{mv}: at the charger, past the gauge's 10 mohm");
     assert!((60.0..512.0).contains(&ma), "{ma}");
     b.wait(120.0);
     assert!(b.ma() < ma);
@@ -445,6 +445,49 @@ fn the_battery_runs_flat_and_the_board_goes_off() {
 }
 
 #[test]
+fn from_full_to_3_volts_it_gives_its_1000_mah() {
+    let mut b = Bench::new(100, false).ready();
+    let mut mah = 0.0;
+    while b.mv() - b.ma() * 0.17 > 3000.0 {
+        mah -= b.ma() * 0.01;
+        b.wait(0.01 * HOUR);
+    }
+    assert!((995.0..1005.0).contains(&mah), "{mah}");
+}
+
+#[test]
+fn an_empty_cell_gives_nothing_until_it_is_charged_to_3_volts() {
+    let mut b = Bench::new(1, false).ready();
+    b.wait(1.0 * HOUR);
+    assert!(b.board.take_events().contains(&Event::PowerOff));
+    for (mah, goes) in [(5.0, false), (15.0, true)] {
+        b.board.set_battery(Battery { percent: b.board.power().battery.percent, usb: true, temp_c: 25 });
+        b.wait(0.5);
+        b.bits(0x07, 0x30, 0);
+        b.put(BQ, 0x00, 0x3F);
+        let mut given = 0.0;
+        while given < mah {
+            given += b.ma() / 360.0;
+            b.wait(10.0);
+        }
+        b.board.set_battery(Battery { percent: b.board.power().battery.percent, usb: false, temp_c: 25 });
+        b.wait(1.0);
+        assert_eq!(b.ma() < 0.0, goes, "after {mah} mAh, at {} mV", b.mv());
+    }
+}
+
+#[test]
+fn its_protection_stops_a_charge_over_4_28_volts() {
+    let mut b = Bench::new(99, true).ready();
+    b.bits(0x06, 0xFC, 47 << 2); // 4.592 V
+    b.wait(1.0 * HOUR);
+    let odd = b.odd();
+    assert!(odd.iter().any(|o| o.contains("4.28 V")), "{odd:?}");
+    assert_eq!(b.ma(), 0.0);
+    assert!((4275.0..4285.0).contains(&b.mv()), "{}", b.mv());
+}
+
+#[test]
 fn a_reset_of_the_p4_does_not_take_the_battery_back() {
     let mut b = Bench::new(50, false).ready();
     b.wait(0.4 * HOUR);
@@ -472,6 +515,13 @@ fn an_app_that_goes_over_what_the_cell_takes_is_told() {
     b.board.set_five_volts_ma(2000.0);
     b.wait(0.02);
     assert!(b.odd()[0].contains("2 A"));
+
+    let mut b = Bench::new(50, false).ready();
+    for (temp, told) in [(-10, false), (55, false), (56, true)] {
+        b.set(50, false, temp);
+        b.wait(0.1);
+        assert_eq!(b.odd().iter().any(|o| o.contains("55 C")), told, "at {temp} C");
+    }
 
     let mut b = Bench::new(50, true).ready();
     b.set(50, true, 5);

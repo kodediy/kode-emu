@@ -15,6 +15,11 @@
   "pins.json": "115e50683b5732c8",
   "shade": "c92fc64d1eb73c3d"
  },
+ "ir-remote": {
+  "glb": "50c9881ac9737cb3",
+  "pins.json": "459ddf2bef805c24",
+  "shade": "50c9881ac9737cb3"
+ },
  "kode-dc-motor": {
   "glb": "01dd5c9f27749941",
   "pins.json": "b14b46fa5ac5718d",
@@ -50,6 +55,16 @@
   "glb": "8cfabda0cae16228",
   "pins.json": "55c251fbfb6dd003",
   "shade": "8cfabda0cae16228"
+ },
+ "nfc-tag": {
+  "glb": "a2444ff7da24d4f9",
+  "pins.json": "afc73344d5132a88",
+  "shade": "a2444ff7da24d4f9"
+ },
+ "rfid-card": {
+  "glb": "a4ba5ea2545865e9",
+  "pins.json": "32b877116f2d5996",
+  "shade": "a4ba5ea2545865e9"
  },
  "robotics-module": {
   "astc": "4f0dc56c1e373d58",

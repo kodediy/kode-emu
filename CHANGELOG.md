@@ -8,9 +8,9 @@ change how kode-emu is used, and says so here.
 
 ### Added
 
-- **What is put in front of the Kode Dot is on the table**: NFC tags, a 125 kHz card,
-  a pet's microchip, a phone, a 125 kHz reader and a remote are in the library, under
-  "Objects". The Kode Dot goes on top of what it reads, or has it at its back when it
+- **What is put in front of the Kode Dot is on the table**: NFC tags, a 125 kHz card
+  and an infrared remote are in the library, with Kode's parts and with Kode's own
+  models of them. The Kode Dot goes on top of what it reads, or has it at its back when it
   is part of something. The remote's keys are pressed on it, and it is heard only
   from the side of the infrared window. The Kode Dot's own card keeps only what is
   its own: "Shake it" and "Knock on it" are gone from it; a test still knocks on it.

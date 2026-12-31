@@ -19,8 +19,7 @@ import { SERVO_OUTSIDE } from "./world.js";
 const V = (...a) => new THREE.Vector3(...a);
 /** The trays, and the kinds of part that go in each. One with nothing in it is not there. */
 const TRAYS = [
-  { name: "Kode", kinds: ["board", "module", "accessory"] },
-  { name: "Objects", kinds: ["object"] },
+  { name: "Kode", kinds: ["board", "module", "accessory", "object"] },
   { name: "Motors", kinds: ["motor", "mechanical"] },
   { name: "Sensors", kinds: ["sensor"] },
   { name: "Electronics", kinds: ["input", "light", "passive"] },
@@ -371,7 +370,7 @@ export class Library {
   // ---- What is said of it ----
 
   card(p) {
-    const a = p.about, size = p.size.toArray().sort((x, y) => y - x).map((v) => num(v)).join(" × ");
+    const a = p.about, size = p.size.toArray().sort((x, y) => y - x).map((v) => num(v, v < 1 ? 1 : 0)).join(" × ");
     const groups = new Map();
     for (const pin of a.pins) { const g = pin.group ?? ""; groups.set(g, [...(groups.get(g) ?? []), pin]); }
     const pin = (x) => {

@@ -302,7 +302,7 @@ from a real one or made up.
   and on the card of the window's **Remote**: `[kode-emu] IR out: NEC
   addr=0x0004 cmd=0x0008`, or how many marks, in how long. NEC is only the one
   that gets a name.
-- **A remote pointed at the Kode Dot**: "Remote", in the library's Objects, goes
+- **A remote pointed at the Kode Dot**: "Remote", in the library, goes
   on the table, and its keys are pressed there. It is heard from the side of the
   Kode Dot's infrared window, its right one, up to 50 degrees to each side; with
   its card open the mat shows where. A test's `ir` step is always in front of
@@ -428,8 +428,8 @@ kode-sdk's `nfc_read` reads the UID with TOP and the text with BOT.
 
 ## What is put in front of it, on the table
 
-The library's **Objects** are what the Kode Dot reads, and what reads it: NFC
-tags, a 125 kHz card, a pet's microchip, a phone, a 125 kHz reader and a remote.
+The library has, beside Kode's hardware, what the Kode Dot reads and hears: NFC
+tags, a 125 kHz card and a remote.
 "Put it on the table" takes one there; what it says is written in its card. Both
 antennas are behind the upper half of the Kode Dot's back, so **the Kode Dot goes
 on top**: drag it by its case onto the thing, or press "Put the Kode Dot on it".
@@ -438,7 +438,8 @@ the one that goes to its back. Where a robot has its own body there, it is
 drawn beside the Kode Dot, and goes with it all the same.
 
 What an AI or a test holds to the Kode Dot (`nfc`, `rfid`) is seen there too, for
-as long as it is held. `kode-emu look` says what is on the table (`objects`). A
+as long as it is held: also what the library does not have, a pet's microchip, a
+phone or a 125 kHz reader. `kode-emu look` says what is on the table (`objects`). A
 tag that is taken away and comes back has all that the app wrote on it: whoever
 asks for that adds `"again": true` to its UID.
 

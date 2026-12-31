@@ -148,6 +148,7 @@ $("irsend").onclick = () => {
   }
   sendJson({ ir: { nec: { addr, cmd } } });
 };
+$("iranysend").onclick = () => { const signal = $("irany").value.trim(); if (signal) sendJson({ ir: { signal } }); };
 
 // ---- The expansion header J3: Espressif's virtual parts (parts.rs) ----------
 // The bridge keeps what is plugged in; the page sends the whole list anew.

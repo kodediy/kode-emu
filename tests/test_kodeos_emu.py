@@ -462,15 +462,20 @@ async def test_kodeos_finds_the_c5_running_kode_c5_s_pinned_release(exe, kodeos,
         await k.stop()
 
 
-async def test_what_kodeos_sends_through_the_infrared_comes_back_decoded(exe, kodeos, tmp_path):
+async def test_kodeos_s_infrared_goes_out_comes_back_and_is_deaf_from_afar(exe, kodeos, tmp_path):
     """The emitters are on the C5 (its own firmware's RMT, a 38 kHz carrier
-    on IO24): kode-emu reads them as a remote's receiver would, and says the
-    NEC frame kodeOS sent."""
+    on IO24): kode-emu says the NEC frame kodeOS sent, with its carrier.
+    kodeOS's own test, which listens to its own light, passes. And what
+    somebody sends at another carrier is not heard from far."""
     k = await boot(exe, tmp_path, kodeos)
     try:
         await joined_and_ready(k)
         await k.console_in("ir_send addr=4 cmd=8")
-        await console_line(k, r"\[kode-emu\] IR out: NEC addr=0x0004 cmd=0x0008", 30)
+        await console_line(k, r"\[kode-emu\] IR out: NEC addr=0x0004 cmd=0x0008$", 30)
+        await k.console_in("test component=ir")
+        await console_line(k, r"came back exactly", 60)
+        await k.send_json({"ir": {"signal": "raw 56000 2400 600 1200", "metres": 15}})
+        await console_line(k, r"IR in: .* at 56\.0 kHz, which its receiver does not hear from 15 m", 30)
         no_panic(k)
     finally:
         await k.stop()

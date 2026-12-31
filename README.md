@@ -58,7 +58,7 @@ kode-emu runs on esp-emu 1.7.0, which models the Kode Dot's screen (MIPI-DSI), i
 | Bluetooth (ESP32-C5) | ✅ a phone in the window: it scans, connects, pairs with the code on the screen, and reads, writes and subscribes (Google Bumble's virtual link, installed the first time) | |
 | JPEG and PPA | 🟡 esp-emu has them; kode-emu's tests do not try them yet | |
 | USB port | ✅ esp-emu's USB-OTG, the firmware's own TinyUSB, in every binary (SD Reader and BadUSB from the store); kode-emu is the computer on the cable: disks, keyboards and mice | |
-| Infrared (on the ESP32-C5) | ✅ what an app sends is decoded in the window (NEC), and a remote's keys are played into its receiver | |
+| Infrared (on the ESP32-C5) | ✅ as its circuit: any signal, of any remote, in and out | |
 | Light sleep, the 32 kHz crystal | 🟡 the P4's are in esp-emu, not yet tried by kode-emu's tests; the C5 has neither | esp-emu, for the C5 |
 | 125 kHz RFID | ✅ an EM4100 card held to the antenna from the window, read by the front end's own ADC | |
 | NFC | ✅ the ST25R3916B reader answered as ST's RFAL drives it; a Type 2 tag (a 4- or 7-byte UID and an NDEF text) held to it from the window | |

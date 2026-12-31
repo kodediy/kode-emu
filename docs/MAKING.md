@@ -556,7 +556,8 @@ What is done to it:
 | `{"put": "post", "to_mm": [90, -172], "turn_deg": 0}` | a loose thing of the table there at once, still, and as it stood at the start; a third number is its height |
 | `{"nfc": {"uid": "04a1b2c3", "text": "hello"}}` | an NFC tag on the Kode Dot; `null` takes it away |
 | `{"rfid": {"em4100": "0123456789"}}` | a 125 kHz card on it; `null` takes it away |
-| `{"ir": {"nec": {"addr": 4, "cmd": 8}}}` | a remote control pointed at it |
+| `{"ir": {"nec": {"addr": 4, "cmd": 8}}}` | a remote control pointed at it, from 1 m or its `"metres"` |
+| `{"ir": {"signal": "raw 40000 2400 600 1200", "metres": 3}}` | any other infrared signal: the carrier in Hz and the microseconds on, off, on..., `nec 4 8`, or a Pronto code |
 | `{"console": "text"}` | a line typed at its console |
 | `{"wait": 2}` | seconds go by |
 
@@ -604,6 +605,9 @@ What is checked. The test ends at the first check that fails:
   `{"expect": {"dot": "speaker", "on": true}, "timeout_s": 2}` says that it beeps.
 - `"dot": "microphone"`: whether it is `on`, that is, the codec listens, and
   the `level_dB` that the app reads.
+- `"dot": "ir"`: what the app sent through the infrared: `sent`, how many
+  signals, and of the last one `said` (`"NEC addr=0x0004 cmd=0x0008"`, or its marks),
+  `carrier_kHz`, `marks` and `lasts_ms`.
 
 A measure is `{"above": a, "below": b}`, either or both. Pictures:
 
@@ -671,6 +675,7 @@ the computer's clock.
 | `hand`, `put` | a hand takes a thing or lets it go; a thing was put there |
 | `buttons`, `finger`, `part` | what was done to the Kode Dot and to its parts |
 | `console` | a line that it said |
+| `infrared` | the app sent something through the infrared: `sent` says it, and `signal` is it whole, as the `ir` step takes it |
 | `state` | the Kode Dot runs, is off, or crashed |
 | `step` | a test's step began or ended |
 | `chip` | the app uses a `chip` of the Kode Dot in a way that its data sheet warns of: `text`. It is in `wrong` too, of `look` |

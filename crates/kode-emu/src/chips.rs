@@ -36,8 +36,8 @@ pub enum Out {
     Reset,
     /// The USB host's port: a UsbLink or a UsbResult, for [`crate::usblink`].
     Usb(cosim::Payload),
-    /// A frame the app sent through the infrared (the C5's, [`crate::ir`]).
-    Ir(Vec<crate::ir::Symbol>),
+    /// What the app sent through the infrared (the C5's, [`crate::ir`]).
+    Ir(crate::ir::Sent),
     /// Something the Bluetooth phone did or heard ([`crate::ble`]).
     Ble(serde_json::Value),
     /// One of the pins kode-emu reads for its own parts (a LED's): its level.

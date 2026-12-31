@@ -60,8 +60,9 @@ joined to the P4 by esp-emu's `sdio-bridge.js` (`--c5` to assemble.sh).
   takes the MTU; but the central answers Pairing Not Supported, and kodeOS
   asks for an encrypted link as soon as a phone connects, so the board drops
   it: nothing past the connection works until esp-emu's central pairs.
-- **The infrared** (`parts/ir`, plugged into the C5's pump): an app's NEC
-  frames are read back from IO24, and a remote's go into IO23. The SDK's
+- **The infrared** (`parts/ir`, plugged into the C5's pump): what an
+  app sends is read back from IO24, and any signal goes into IO23. The carrier
+  that an app chooses is not seen here: it is taken as 38 kHz. The SDK's
   ir_remote example learned a key from the page and sent it back.
 
 Not in the tab yet:

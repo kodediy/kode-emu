@@ -55,6 +55,12 @@ change how kode-emu is used, and says so here.
   heard. Tests, a review's verdict and `look` have the level and the power of
   the speaker and the level of the microphone, `kode-emu log --is sound` too;
   and `wrong` says it when an app sends sound to a codec that is not set for it.
+- **The infrared is its circuit**, and not a list of protocols: any signal goes in and
+  out. What an app sends is seen with its carrier, and what is in front of the
+  Kode Dot (a NEC key, one learned from a real remote, a Pronto code or something
+  made up) goes through a receiver that works as the TSOP75338's data sheet
+  says. The Kode Dot hears its own light too, so kodeOS's own test of it passes. In a test,
+  `{"ir": {"signal": "...", "metres": 3}}` and `{"expect": {"dot": "ir", ...}}`.
 - **The bar at the bottom has only the places**: the table, the board, the code and the
   library. The rest is where it belongs: the project's name, at the top left
   beside Kode's logo, opens another one or a recent one; your Kode Dot and the account are at the

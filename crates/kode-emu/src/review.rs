@@ -258,7 +258,7 @@ enum Thing {
     Servo,
     Motor,
     Part,
-    /// Something of the Kode Dot itself: its LED, or its vibration motor.
+    /// Something of the Kode Dot itself: its LED, its infrared...
     Dot,
     /// Two bodies, and how far they are from each other.
     Pair,
@@ -278,15 +278,16 @@ const OF_SERVO: [&str; 5] = ["angle_deg", "sent_deg", "off_deg", "torque_mNm", "
 const OF_MOTOR: [&str; 4] = ["rpm", "current_mA", "torque_mNm", "stalled_ms"];
 
 /// …and of what the Kode Dot itself has: see [`Bridge::dot_figures`].
-const OF_DOT: [(&str, &[&str]); 5] = [
+const OF_DOT: [(&str, &[&str]); 6] = [
     ("led", &["on", "red_mA", "green_mA", "blue_mA", "most_mA"]),
     ("battery", &["percent", "usb", "temp_c", "mV", "mA", "charging", "five_volts"]),
     ("haptic", &["on", "V", "mA", "vibration_g", "most_V", "most_g", "buzzes"]),
     ("speaker", &["on", "amplifier", "level_dB", "mW", "most_mW"]),
     ("microphone", &["on", "level_dB"]),
+    ("ir", &["sent", "said", "carrier_kHz", "marks", "lasts_ms"]),
 ];
-/// What is so or not, and no measure.
-const YES_OR_NO: [&str; 6] = ["touches", "on", "amplifier", "usb", "charging", "five_volts"];
+/// What is no measure: so or not, or a text.
+const SAYS: [&str; 7] = ["touches", "on", "amplifier", "usb", "charging", "five_volts", "said"];
 
 const OF_PAIR: [&str; 2] = ["mm", "closest_mm"];
 /// Between the two names of a pair, in one.
@@ -344,7 +345,7 @@ impl Expect {
                 Value::Object(_) | Value::Array(_) | Value::Null => {
                     return Err(format!("{k:?} is a value, or {{\"above\": .., \"below\": ..}} with numbers ({v})"))
                 }
-                v if kind != Thing::Part && !YES_OR_NO.contains(&k.as_str()) => {
+                v if kind != Thing::Part && !SAYS.contains(&k.as_str()) => {
                     return Err(format!("{k:?} is a measure: {{\"above\": .., \"below\": ..}}, not {v}"))
                 }
                 v => Want::Is(text(v)),
@@ -615,6 +616,10 @@ pub fn check_scenario(s: &Value) -> Result<Scenario, ReviewError> {
                 Some(steps @ 1..=200) => Step::Move([1, 0, steps as u8]),
                 _ => return err(format!("step {n}: a walk is how many steps, 1 to 200")),
             },
+            "ir" => {
+                crate::ir::asked(v).map_err(|e| ReviewError(format!("step {n}: {e}")))?;
+                Step::Near(json!({ "ir": v }))
+            }
             near => Step::Near(json!({ near: v })),
         });
     }
@@ -1651,6 +1656,10 @@ mod tests {
         assert!(read(json!({"dot": "speaker", "on": true, "most_mW": {"below": 100}})).is_ok());
         assert!(read(json!({"dot": "speaker", "amplifier": false})).is_ok());
         assert!(read(json!({"dot": "microphone", "most_mA": {"below": 100}})).is_err());
+        let how = json!({"dot": {"ir": {"sent": 2, "said": "NEC addr=0x0004 cmd=0x0008", "carrier_kHz": 38.0}}});
+        let e = read(json!({"dot": "ir", "said": "NEC addr=0x0004 cmd=0x0008", "sent": {"above": 1}})).unwrap();
+        assert!(e.met(&e.among(&how).unwrap()).0);
+        assert!(read(json!({"dot": "ir", "on": true})).is_err());
         assert!(read(json!({"dot": "led", "volts": {"below": 3}})).is_err());
         assert!(read(json!({"dot": "haptic", "most_V": {"below": 1.9}, "buzzes": {"above": 0}})).is_ok());
         assert!(read(json!({"dot": "haptic", "red_mA": {"below": 3}})).is_err());

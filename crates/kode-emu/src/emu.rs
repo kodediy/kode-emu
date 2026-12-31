@@ -287,6 +287,8 @@ struct C5 {
     exit: watch::Receiver<Option<i32>>,
     /// Its `--cosim-tcp`: the infrared's pins.
     cosim: String,
+    /// Its `--gdb`, where its registers are read.
+    registers: std::net::SocketAddr,
     /// The socket and the run's flash.
     scratch: Vec<PathBuf>,
 }
@@ -328,7 +330,7 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
     // The C5 turns the speaker's amplifier on; with no C5, it is on.
     let amp = Arc::new(Mutex::new(c5.is_none()));
     if let Some(c5) = &c5 {
-        let (cosim, ir, tx) = (c5.cosim.clone(), ir.clone(), ev_tx.clone());
+        let (cosim, registers, ir, tx) = (c5.cosim.clone(), c5.registers, ir.clone(), ev_tx.clone());
         let (amp, board) = (amp.clone(), clock.clone());
         tokio::task::spawn_blocking(move || {
             let sink: crate::ir::Sink = Arc::new(move |frame| {
@@ -342,7 +344,7 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
                 }
             });
             let turned = turn.clone();
-            match crate::ir::Ir::attach(&cosim, sink, Box::new(move |on| turned(on))) {
+            match crate::ir::Ir::attach(&cosim, registers, sink, Box::new(move |on| turned(on))) {
                 Ok(i) => drop(ir.set(i)),
                 Err(_) => turn(true), // nobody to say how the amplifier is
             }
@@ -612,9 +614,14 @@ async fn start_c5(exe: &std::path::Path, cfg: &Launch, ble_port: Option<u16>) ->
     let log2 = log.try_clone().map_err(|e| e.to_string())?;
     let cosim_socket = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
     let cosim = cosim_socket.local_addr().map_err(|e| e.to_string())?.to_string();
+    let registers_socket = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+    let registers = registers_socket.local_addr().map_err(|e| e.to_string())?;
     let mut cmd = Command::new(exe);
     cmd.args(["--chip", "esp32c5"]).arg("--firmware").arg(&flash).arg("--elf").arg(&img.elf);
     cmd.args(["--cosim-tcp", &cosim]);
+    // esp-emu takes no address for it, and it is open to the network. It serves
+    // one at a time, though: kode-emu is on it at once, and stays.
+    cmd.args(["--gdb", &registers.port().to_string()]);
     cmd.arg("--hosted").arg(format!("bridge:slave:{}", sock.display()));
     cmd.args(["--net", &net_arg(&cfg.forwards, cfg.restrict)]);
     cmd.args(["--wifi-ssid", crate::c5::SSID, "--wifi-password", ""]);
@@ -626,7 +633,7 @@ async fn start_c5(exe: &std::path::Path, cfg: &Launch, ble_port: Option<u16>) ->
         cmd.arg("--save-state");
     }
     cmd.stdin(Stdio::null()).stdout(log).stderr(log2).kill_on_drop(true);
-    drop(cosim_socket);
+    drop((cosim_socket, registers_socket));
     let mut child = cmd.spawn().map_err(|e| format!("could not start the C5's {}: {e}", exe.display()))?;
     let pid = child.id().unwrap_or(0) as i32;
     LIVE.lock().unwrap_or_else(PoisonError::into_inner).push(pid);
@@ -643,7 +650,7 @@ async fn start_c5(exe: &std::path::Path, cfg: &Launch, ble_port: Option<u16>) ->
     if kept.is_none() {
         scratch.push(run);
     }
-    let c5 = C5 { pid, exit, cosim, scratch };
+    let c5 = C5 { pid, exit, cosim, registers, scratch };
     let deadline = tokio::time::Instant::now() + C5_WAIT;
     while !sock.exists() {
         let exited = *c5.exit.borrow();
@@ -718,8 +725,6 @@ impl Emu {
 
     /// The emulated time, in ns since the chip's last reset, as the board's
     /// chips last heard it; 0 before they are attached.
-    /// A remote's NEC frame into the infrared receiver, as one pointed at
-    /// the Kode Dot gives it.
     /// One of the page's commands to the Bluetooth phone.
     pub fn ble_command(&self, c: &serde_json::Value) -> Result<(), String> {
         match &self.phone {
@@ -731,9 +736,13 @@ impl Emu {
         }
     }
 
-    pub fn ir_send_nec(&self, addr: u16, cmd: u16) -> Result<(), String> {
+    /// Somebody so many metres in front of the Kode Dot sends these signals.
+    pub fn ir_play(&self, signals: Vec<crate::ir::Signal>, metres: f64) -> Result<(), String> {
         match self.ir.get() {
-            Some(ir) => ir.send_nec(addr, cmd).map_err(|e| e.to_string()),
+            Some(ir) => {
+                ir.play(signals, metres);
+                Ok(())
+            }
             None => Err("the infrared is on the C5, and there is no C5 (--no-wifi), or it is not up yet".into()),
         }
     }

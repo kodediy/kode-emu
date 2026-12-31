@@ -257,23 +257,42 @@ controller: it advertises, and nothing connects.
 
 ## The infrared
 
-The Kode Dot's infrared is its C5's: the C5's own firmware drives the
-emitters on its IO24 with RMT (a 38 kHz carrier) and reads a TSOP75338 on
-its IO23. kode-emu is what is in front of it, over the C5's own
-`--cosim-tcp`:
+The Kode Dot's infrared is its C5's: IO24 lights two emitters (SFH 4045N)
+through a transistor, and IO23 reads a TSOP75338. kode-emu emulates that
+circuit and no protocol: light that is on and off in time, over the C5's own
+`--cosim-tcp`. Any signal goes in and out, of a remote that anyone knows, copied
+from a real one or made up.
 
-- **What an app sends** (`ir_send addr=4 cmd=8` at kodeOS's console, or
-  an app's `kode_ir_send`) comes back as IO24's edges. kode-emu turns the
-  carrier back into marks and spaces, reads a NEC frame out of them as
-  kode-sdk's `knec.c` writes one, and says it on the console
-  (`[kode-emu] IR out: NEC addr=0x0004 cmd=0x0008`) and in the window's
-  **Infrared** card. A frame that is not NEC is said as its marks.
-- **A remote pointed at the Kode Dot**: the card's **Send** plays a NEC
-  frame into IO23, as the TSOP gives it (low through each mark). An app
-  that listens (`kode_ir_receive()`, the IR remote app) hears it: kode-sdk's
-  `ir_remote` example learns the key with TOP and sends it back with BOT.
-  The console's `ir_rx` only reports what the receiver hears while it is
-  armed, and it does not arm it itself: an app's listen does.
+- **What an app sends** (`ir_send addr=4 cmd=8` at kodeOS's console, or an
+  app's `kode_ir_send`) is said on the console, with its carrier when it is not 38 kHz,
+  and in the window's **Infrared** card: `[kode-emu] IR out: NEC
+  addr=0x0004 cmd=0x0008`, or how many marks, in how long. NEC is only the one
+  that gets a name.
+- **A remote pointed at the Kode Dot**: the card sends a NEC key, or **any
+  signal**, written in one of these ways:
+  - what the Kode Dot learned from a real remote, as it saves it: `nec 0x00FF 0x45`,
+    or `raw 40000 2400 600 1200 600`, the carrier in Hz and then the
+    microseconds on, off, on...
+  - a learned Pronto code: `0000 006D 0022 0002 ...`
+  - only the microseconds, with a 38 kHz carrier.
+- **The receiver is the TSOP75338's data sheet**, which hears what is near
+  38 kHz and not the carrier itself. So a 40 kHz remote is heard from near, as
+  it is by a real one, and one at 56 kHz only from very near. It misses
+  bursts of under 6 cycles, gives each mark a little longer or shorter than it
+  was sent, goes deaf to a light that does not stop, and hears less from further
+  away: a test says how far with `"metres"`.
+- **The Kode Dot hears itself**, as its emitters are beside its receiver:
+  kodeOS's own `test component=ir` passes.
+
+The console's `ir_rx` only reports what the receiver hears while it is
+armed, and it does not arm it itself: an app's listen does.
+
+What is a guess: how strongly the Kode Dot's light comes back to its own receiver, and
+how strong a remote is (as one that a TSOP75338 hears from 24 m, the distance its data sheet
+gives). The receiver's curves are not copied point by point: a filter of the width that the data sheet gives
+makes them. Sunlight and lamps are not emulated. esp-emu does not blink IO24 at the carrier, so
+kode-emu reads the carrier out of the C5's registers as each signal starts:
+an app that makes its own with something other than the RMT is seen without one.
 
 The clock is set as on a board: from the network, once kodeOS is on one.
 With no network (`--no-internet`, a review's), the clock stays unset and
@@ -707,7 +726,7 @@ stop talking, not the cable go.
 | microSD | ✓ esp-emu's SDMMC, a card image on the Mac kept across runs; "SD card in" on the page takes it out and in while it runs |
 | ESP32-C5: WiFi, scans and joins, the vault | ✓ Kode's C5 firmware in a second esp-emu, over ESP-Hosted; one open network, `kode-emu`, joined for you the first time; `--forward` for inbound ports |
 | ESP32-C5: BLE | ✓ a phone in the window (below) |
-| The C5's infrared | ✓ what an app sends is decoded, and a remote's keys reach the receiver (below) |
+| The C5's infrared | ✓ as its circuit: any signal in and out, with its carrier, through the receiver of its data sheet (above) |
 | The C5's 32 kHz crystal | ✗ |
 | JPEG and PPA | ~ esp-emu's (not decoding to YUV); not yet tried by kode-emu's tests |
 | Light sleep | ~ the P4's is in esp-emu (woken by the timer or a GPIO), not yet tried by kode-emu's tests; ✗ the C5's |

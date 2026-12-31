@@ -28,14 +28,18 @@ const ICON = {
 
 export class Near {
   constructor(link) {
-    Object.assign(this, { link, open: null, nfc: null, rfid: null, heard: null });
+    Object.assign(this, { link, open: null, nfc: null, rfid: null, note: "", any: "" });
     this.tag = { uid: "04A1B2C3D4E5F6", text: "Hello from Kode Emu" };
     this.card = "0102030405";
     this.addr = hex(both(0)); this.cmd = hex(both(0x18));
     // As kode-emu has them: an AI may have held them, too.
     link.on("nfc", (n) => { this.nfc = n; if (n) this.tag = { uid: n.uid, text: n.text ?? "" }; this.draw(); });
     link.on("rfid", ({ em4100 }) => { this.rfid = em4100; if (em4100) this.card = em4100; this.draw(); });
-    link.on("ir", ({ sent }) => { if (sent) { this.heard = sent.said; this.draw(); } });
+    link.on("ir", ({ sent, came }) => {
+      if (sent) this.note = t("It sent {x}", sent.said);
+      else if (came) this.note = came.wrong ? t("That is not a signal") : came.heard ? "" : t("Its receiver does not hear that");
+      this.draw();
+    });
   }
 
   /** For the Kode Dot's card. */
@@ -58,7 +62,7 @@ export class Near {
     // What is being written in stays as it is.
     const is = JSON.stringify([this.open, this.nfc, this.rfid]);
     if (is !== this.shown) { this.shown = is; this.inside = el("div", {}, ...(this.open ? this[`of_${this.open}`]() : [])); }
-    if (this.said) this.said.textContent = this.heard ? t("It sent {x}", this.heard) : "";
+    if (this.said) this.said.textContent = this.note;
     this.at.replaceChildren(tiles, this.inside);
   }
 
@@ -97,7 +101,12 @@ export class Near {
     const show = (label, v) => { const i = label.querySelector("input"); i.value = v; i.classList.remove("bad"); };
     // A key says its own, which can be read and changed below.
     const key = ([face, code, name]) => el("button.soft", { "aria-label": name ? t(name) : face, onclick: () => { show(addr, this.addr = hex(both(0))); show(cmd, this.cmd = hex(both(code))); send(); } }, face);
+    const any = this.line(t("Any signal"), this.any, (v) => { this.any = v; return true; });
+    any.querySelector("input").placeholder = "raw 38000 9000 4500 560";
+    any.title = t("What the Kode Dot learned from a remote, a Pronto code, or how long its light is on and off, in microseconds");
+    const sendAny = () => { if (this.any.trim()) this.link.ask({ ir: { signal: this.any } }); };
+    any.querySelector("input").onkeydown = (e) => { if (e.key === "Enter") sendAny(); };
     this.said = el("p.note");
-    return [el("div.keys", {}, ...KEYS.map(key)), el("div.two", {}, addr, cmd, el("button.soft.go", { onclick: send }, t("Send"))), this.said];
+    return [el("div.keys", {}, ...KEYS.map(key)), el("div.two", {}, addr, cmd, el("button.soft.go", { onclick: send }, t("Send"))), el("div.any", {}, any, el("button.soft", { onclick: sendAny }, t("Send"))), this.said];
   }
 }

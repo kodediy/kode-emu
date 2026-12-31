@@ -7,8 +7,15 @@
 //! that chip left off, as a read the driver split in pieces does on the wire.
 
 use crate::{
-    Aw86233, Battery, Bq25896, Chip, Cst820, Ctx, Cw2217, Es8311, Event, Ktd2026, Motion, Qmc5883p, Qmi8658a, Tca6408a,
+    cell, Aw86233, Battery, Bq25896, Chip, Cst820, Ctx, Cw2217, Es8311, Event, Ktd2026, Motion, Power, Qmc5883p,
+    Qmi8658a, Tca6408a,
 };
+
+/// The power is worked out this often, and in no longer steps.
+const POWER_US: u64 = 10_000;
+const POWER_MOST_US: u64 = 100_000;
+/// The time going back by more than this is another boot.
+const OUT_OF_ORDER_US: u64 = 50_000;
 
 pub struct Board {
     ctx: Ctx,
@@ -25,6 +32,8 @@ pub struct Board {
     pointer: [u8; 128],
     /// The codec's gain as last raised.
     gain: i32,
+    /// Up to when the power has been worked out.
+    powered_us: u64,
 }
 
 impl Default for Board {
@@ -49,6 +58,7 @@ impl Board {
             qmc5883p: Qmc5883p::default(),
             pointer: [0; 128],
             gain: 0,
+            powered_us: 0,
         };
         b.reset();
         b
@@ -121,6 +131,7 @@ impl Board {
     /// comes out as an [`Event::Pin`] on 35 (active low).
     pub fn set_buttons(&mut self, mask: u8) {
         self.tca6408a.set_buttons(&mut self.ctx, mask);
+        self.bq25896.qon(&self.ctx, mask & crate::BTN_BOT != 0);
         self.ctx.events.push(Event::Pin { pin: crate::PIN_BUTTON_TOP, level: mask & crate::BTN_TOP == 0 });
     }
 
@@ -130,13 +141,62 @@ impl Board {
         self.tca6408a.set_touch_irq(&mut self.ctx, pressed);
     }
 
-    pub fn set_battery(&mut self, percent: u8, usb: bool) {
-        self.ctx.battery = Battery { percent: percent.min(100), usb };
+    pub fn set_battery(&mut self, battery: Battery) {
+        self.ctx.battery = Battery { percent: battery.percent.min(100), ..battery };
+        self.ctx.cell.set(self.ctx.battery.percent);
+        self.bq25896.cable(&mut self.ctx, battery.usb);
+        self.bq25896.step(&mut self.ctx, 0);
+    }
+
+    /// What J3 takes from its 5 V, in mA.
+    pub fn set_five_volts_ma(&mut self, ma: f64) {
+        self.ctx.five_volts_ma = ma;
+    }
+
+    pub fn power(&self) -> Power {
+        Power {
+            battery: self.ctx.battery,
+            cell_mv: self.ctx.cell.mv(),
+            cell_ma: self.ctx.cell.ma,
+            charging: self.bq25896.charges(&self.ctx),
+            five_volts: self.five_volts(),
+        }
+    }
+
+    /// The power goes on up to now, in steps: a clock that jumps is caught up with.
+    fn run_power(&mut self) {
+        let now = self.ctx.now_us;
+        if now + OUT_OF_ORDER_US < self.powered_us {
+            self.powered_us = 0;
+        }
+        while now >= self.powered_us + POWER_US {
+            let us = (now - self.powered_us).min(POWER_MOST_US);
+            self.powered_us += us;
+            let before = self.ctx.events.len();
+            cell::flow(&mut self.ctx, us);
+            self.bq25896.step(&mut self.ctx, us);
+            self.cw2217.step(&mut self.ctx, us);
+            if self.ctx.events[before..].contains(&Event::PowerCycle) {
+                self.power_cycle();
+            }
+        }
+    }
+
+    /// The board loses its power for a moment: every chip starts again but the
+    /// charger and the gauge, which hang from the cell itself.
+    fn power_cycle(&mut self) {
+        let mut ctx = std::mem::take(&mut self.ctx);
+        for c in self.chips().into_iter().filter(|c| !matches!(c.addr(), 0x6B | 0x64)) {
+            c.reset(&mut ctx);
+        }
+        ctx.events.push(Event::Led { ua: [0; 3], most_ua: 0 });
+        self.ctx = ctx;
+        self.gain = self.es8311.out_gain_q8();
     }
 
     /// Whether J3 has its 5 V: from the USB cable, or raised from the cell.
     pub fn five_volts(&self) -> bool {
-        self.ctx.battery.usb || self.bq25896.boosts(&self.ctx)
+        self.ctx.battery.usb || self.bq25896.boosts()
     }
 
     /// What the motion sensors measure, as the page sets it.
@@ -149,6 +209,7 @@ impl Board {
     pub fn set_now_us(&mut self, us: u64) {
         self.ctx.now_us = us;
         self.ktd2026.tick(&mut self.ctx);
+        self.run_power();
     }
 
     pub fn now_us(&self) -> u64 {

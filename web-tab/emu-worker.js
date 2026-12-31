@@ -110,7 +110,12 @@ function boardOut() {
     const p = kd.kd_json_ptr();
     const text = new TextDecoder().decode(mem().slice(p, p + n));
     kd.kd_json_clear();
-    for (const l of text.split('\n')) if (l) json(JSON.parse(l));
+    for (const l of text.split('\n')) {
+      if (!l) continue;
+      const said = JSON.parse(l);
+      if (said.battery) battery = said.battery; // it charges and empties by itself
+      json(said);
+    }
   }
   n = kd.kd_pins_len();
   if (n) {
@@ -121,6 +126,7 @@ function boardOut() {
   }
   // Not here: this runs inside the pump's drain, which still holds the emulator.
   if (kd.kd_power_off()) setTimeout(powerOff, 0);
+  if (kd.kd_power_cycle()) setTimeout(() => emu?.restart(), 0);
 }
 
 // ---- LEDs on J3: kode-emu reads their pins itself (bridge.rs Output) ---------

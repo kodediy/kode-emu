@@ -15,6 +15,15 @@ change how kode-emu is used, and says so here.
   {"below": 10}}}`), a review's verdict has it, and so have `look` and
   `kode-emu log --is led`. The LED also stays as it is when the Kode Dot
   restarts, since its driver has no reset line.
+- **The battery charges and empties, and its two chips are their data sheets**: the
+  charger (BQ25896) and the gauge (CW2217) do what theirs say for any library or
+  code of one's own, and not only what kode-sdk uses. The cell goes up and down with
+  the emulated time, too much from J3's 5 V turns them off, and an app that
+  goes over the battery's limits is told. A test can set it
+  (`{"battery": {"percent": 10, "usb": false}}`) and ask for it
+  (`{"expect": {"dot": "battery", "charging": true}}`). The gauge's own percentage now says
+  nothing until a profile is loaded, as on the Kode Dot: work it out of the
+  voltage, as kodeOS does.
 - **The bar at the bottom has only the places**: the table, the board, the code and the
   library. The rest is where it belongs: the project's name, at the top left
   beside Kode's logo, opens another one or a recent one; your Kode Dot and the account are at the

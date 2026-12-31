@@ -57,7 +57,7 @@ pub fn button_names(mask: u8) -> Vec<&'static str> {
 const SCENARIO_KEYS: [&str; 8] = ["timeout_s", "settle_s", "network", "wifi", "sd", "home_reset", "forbid", "steps"];
 /// Each step's kind, in the order a step is recognised by, and the other
 /// keys it may have. Any of them may also "say" what it is for, to a person.
-const STEP_KEYS: [(&str, &[&str]); 15] = [
+const STEP_KEYS: [(&str, &[&str]); 16] = [
     ("wait", &[]),
     ("button", &["hold_ms"]),
     ("tap", &[]),
@@ -71,6 +71,7 @@ const STEP_KEYS: [(&str, &[&str]); 15] = [
     ("hand", &["to_mm", "for_s"]),
     ("put", &["to_mm", "turn_deg"]),
     ("tilt", &[]),
+    ("battery", &[]),
     ("nfc", &[]),
     ("rfid", &[]),
     ("ir", &[]),
@@ -227,6 +228,8 @@ pub enum Step {
     },
     /// The Kode Dot held at this pitch and roll, in degrees.
     Tilt(f64, f64),
+    /// What is set of the battery: the rest stays.
+    Battery(Value),
     /// What a page would send as it is: a tag, a card or a remote near it.
     Near(Value),
 }
@@ -273,6 +276,11 @@ const OF_MOTOR: [&str; 4] = ["rpm", "current_mA", "torque_mNm", "stalled_ms"];
 /// …and of the Kode Dot's LED: see [`Bridge::led`].
 const OF_LED: [&str; 5] = ["on", "red_mA", "green_mA", "blue_mA", "most_mA"];
 
+/// …and of its battery: see [`Bridge::battery`].
+const OF_BATTERY: [&str; 7] = ["percent", "usb", "temp_c", "mV", "mA", "charging", "five_volts"];
+/// What is so or not, and no measure.
+const YES_OR_NO: [&str; 4] = ["on", "usb", "charging", "five_volts"];
+
 const OF_PAIR: [&str; 2] = ["mm", "closest_mm"];
 /// Between the two names of a pair, in one.
 const AND: &str = " and ";
@@ -300,8 +308,8 @@ impl Expect {
                     .into(),
             );
         };
-        if kind == Thing::Dot && name != "led" {
-            return Err(format!("of the \"dot\" itself, \"led\" can be asked for, not {name:?}"));
+        if kind == Thing::Dot && !["led", "battery"].contains(&name) {
+            return Err(format!("of the \"dot\" itself, \"led\" and \"battery\" can be asked for, not {name:?}"));
         }
         let mut wants = vec![];
         for (k, v) in o.iter().filter(|(k, _)| *k != key) {
@@ -310,6 +318,7 @@ impl Expect {
                 Thing::Servo => &OF_SERVO,
                 Thing::Motor => &OF_MOTOR,
                 Thing::Part => &[],
+                Thing::Dot if name == "battery" => &OF_BATTERY,
                 Thing::Dot => &OF_LED,
                 Thing::Pair => &OF_PAIR,
             };
@@ -327,7 +336,7 @@ impl Expect {
                 Value::Object(_) | Value::Array(_) | Value::Null => {
                     return Err(format!("{k:?} is a value, or {{\"above\": .., \"below\": ..}} with numbers ({v})"))
                 }
-                v if kind != Thing::Part && k != "touches" && k != "on" => {
+                v if kind != Thing::Part && k != "touches" && !YES_OR_NO.contains(&k.as_str()) => {
                     return Err(format!("{k:?} is a measure: {{\"above\": .., \"below\": ..}}, not {v}"))
                 }
                 v => Want::Is(text(v)),
@@ -564,6 +573,22 @@ pub fn check_scenario(s: &Value) -> Result<Scenario, ReviewError> {
                 match at[..] {
                     [pitch, roll] => Step::Tilt(pitch, roll),
                     _ => return err(format!("step {n}: a tilt is [pitch, roll], in degrees")),
+                }
+            }
+            "battery" => {
+                let known = |(k, v): (&String, &Value)| match k.as_str() {
+                    "percent" => v.as_u64().is_some_and(|p| p <= 100),
+                    "usb" => v.is_boolean(),
+                    "temp_c" => v.as_i64().is_some_and(|t| (-40..=85).contains(&t)),
+                    _ => false,
+                };
+                match v.as_object() {
+                    Some(b) if !b.is_empty() && b.iter().all(known) => Step::Battery(v.clone()),
+                    _ => {
+                        return err(format!(
+                            "step {n}: a battery has its \"percent\" (0 to 100), its \"usb\" cable (true or false) or its \"temp_c\" (-40 to 85)"
+                        ))
+                    }
                 }
             }
             near => Step::Near(json!({ near: v })),
@@ -951,6 +976,13 @@ impl Run {
                 }
             }
             Step::Tilt(pitch, roll) => b.from_page(proto::MOTION, &tilted(*pitch, *roll)).await,
+            Step::Battery(what) => {
+                let is = b.battery();
+                let now = |k: &str| if what[k].is_null() { &is[k] } else { &what[k] };
+                let temp = now("temp_c").as_i64().unwrap_or(25) as i8;
+                let set = [now("percent").as_u64().unwrap_or(0) as u8, (now("usb") == true) as u8, temp as u8];
+                b.from_page(proto::BATTERY, &set).await;
+            }
             Step::Near(what) => b.from_page_json(what).await,
         }
         true
@@ -1026,7 +1058,7 @@ impl Run {
                 });
                 json!({"parts": parts.collect::<serde_json::Map<_, _>>()})
             }
-            (Thing::Dot, _) => json!({"dot": {"led": self.bridge.led()}}),
+            (Thing::Dot, _) => json!({"dot": {"led": self.bridge.led(), "battery": self.bridge.battery()}}),
             (_, Some(t)) => json!({"table": t.state(false).await}),
             (_, None) => {
                 return Err("there is nothing on the table: the project has no scene, or it does not load".into())
@@ -1267,7 +1299,7 @@ async fn review_in(
         Some(t) => t.state(false).await,
         None => Value::Null,
     };
-    let led = bridge.led();
+    let (led, battery) = (bridge.led(), bridge.battery());
     bridge.close().await;
 
     let said: Vec<(f64, String)> = r.lines.lock().unwrap().clone();
@@ -1292,6 +1324,7 @@ async fn review_in(
         "checks": r.checks,
         "screenshots": r.shots,
         "led": led,
+        "battery": battery,
         "log": "console.log",
         "duration_s": (t0.elapsed().as_secs_f64() * 10.0).round() / 10.0,
     });
@@ -1579,6 +1612,22 @@ mod tests {
         assert_eq!(met(json!({"dot": "led", "most_mA": {"below": 10}})), Ok(false));
         assert!(read(json!({"dot": "screen", "on": true})).is_err());
         assert!(read(json!({"dot": "led", "volts": {"below": 3}})).is_err());
+    }
+
+    #[test]
+    fn the_battery_is_set_and_asked_for() {
+        let how = json!({"dot": {"battery": {"percent": 9, "usb": false, "temp_c": 25, "mV": 3570, "mA": -75, "charging": false}}});
+        let met =
+            |what: Value| Expect::read(&what).unwrap().among(&how).map(|it| Expect::read(&what).unwrap().met(&it).0);
+        assert_eq!(met(json!({"dot": "battery", "percent": {"below": 10}, "charging": false})), Ok(true));
+        assert_eq!(met(json!({"dot": "battery", "mA": {"above": 0}})), Ok(false));
+        assert!(Expect::read(&json!({"dot": "battery", "red_mA": {"below": 1}})).is_err());
+
+        let step = |b: Value| check_scenario(&json!({"steps": [{"battery": b}]}));
+        assert!(step(json!({"percent": 10, "usb": false, "temp_c": -5})).is_ok());
+        for wrong in [json!({}), json!(10), json!({"percent": 101}), json!({"usb": 1}), json!({"volts": 3})] {
+            assert!(step(wrong.clone()).is_err(), "{wrong}");
+        }
     }
 
     #[test]

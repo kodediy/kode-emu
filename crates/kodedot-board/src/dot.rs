@@ -12,7 +12,7 @@
 //! [`Dot::take_outs`]. Whoever carries the bus drains both after each call.
 
 use cosim::{gpio_drive, i2c_reply, i2s_in, register, Claim, Message, Payload};
-use kodedot_chips::{Board, Event, Motion, PIN_BUTTON_TOP, PIN_IOEXP_INT};
+use kodedot_chips::{Battery, Board, Event, Motion, Power, PIN_BUTTON_TOP, PIN_IOEXP_INT};
 
 use crate::audio::Codec;
 use crate::nfc::{self, St25r3916, Tag};
@@ -276,9 +276,18 @@ impl Dot {
         self.flush();
     }
 
-    pub fn set_battery(&mut self, percent: u8, usb: bool) {
-        self.board.set_battery(percent, usb);
+    pub fn set_battery(&mut self, battery: Battery) {
+        self.board.set_battery(battery);
         self.flush();
+    }
+
+    /// What J3 takes from its 5 V, in mA.
+    pub fn set_five_volts_ma(&mut self, ma: f64) {
+        self.board.set_five_volts_ma(ma);
+    }
+
+    pub fn power(&self) -> Power {
+        self.board.power()
     }
 
     /// What the motion sensors measure.
@@ -309,7 +318,7 @@ impl Dot {
         match input {
             Input::Buttons(m) => self.set_buttons(m),
             Input::Touch { pressed, x, y } => self.set_touch(pressed, x, y),
-            Input::Battery(b) => self.set_battery(b.percent, b.usb),
+            Input::Battery(b) => self.set_battery(b),
             Input::Motion(m) => self.set_motion(m),
             Input::Mic(pcm) => {
                 let s: Vec<i16> = pcm.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)).collect();

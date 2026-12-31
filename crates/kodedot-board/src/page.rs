@@ -14,7 +14,7 @@ pub fn from_page_len(t: u8) -> Option<(usize, usize)> {
     match t {
         proto::TOUCH => Some((5, 5)),
         proto::BUTTONS => Some((1, 1)),
-        proto::BATTERY => Some((2, 2)),
+        proto::BATTERY => Some((2, 3)),
         proto::MOTION => Some((40, 40)),
         proto::PCM_IN => Some((2, 8192 - 7)),
         proto::PICTURE => Some((3, proto::MAX_LEN)),
@@ -52,7 +52,11 @@ pub fn input_of(t: u8, p: &[u8]) -> Option<Input> {
             x: u16::from_le_bytes([p[1], p[2]]),
             y: u16::from_le_bytes([p[3], p[4]]),
         }),
-        proto::BATTERY => Some(Input::Battery(Battery { percent: p[0].min(100), usb: p[1] != 0 })),
+        proto::BATTERY => Some(Input::Battery(Battery {
+            percent: p[0].min(100),
+            usb: p[1] != 0,
+            temp_c: p.get(2).map_or(Battery::default().temp_c, |c| *c as i8),
+        })),
         proto::PCM_IN => Some(Input::Mic(p.to_vec())),
         proto::MOTION => Some(Input::Motion(motion_of(p))),
         _ => None,

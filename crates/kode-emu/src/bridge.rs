@@ -280,7 +280,7 @@ fn j3_json(parts: &[crate::parts::Plugged]) -> Value {
 
 /// The battery as the pages hear it.
 fn battery_json(b: &Battery) -> Value {
-    json!({"percent": b.percent, "usb": b.usb})
+    json!({"percent": b.percent, "usb": b.usb, "temp_c": b.temp_c})
 }
 
 /// The Kode Dot's LED: the current through each of its dies, in microamperes.
@@ -491,6 +491,17 @@ impl State {
         self.panel = Some(vec![0; 2]);
         self.broadcast(self.screen());
         self.broadcast(Msg::Bin(proto::encode(proto::PANEL, &[0; 2]).into()));
+    }
+
+    fn battery_figures(&self) -> Value {
+        let mut all = battery_json(&self.battery);
+        if let Some(p) = self.running_emu().and_then(|e| e.board()).map(|b| b.power()) {
+            all["mV"] = json!(p.cell_mv.round());
+            all["mA"] = json!(p.cell_ma.round());
+            all["charging"] = json!(p.charging);
+            all["five_volts"] = json!(p.five_volts);
+        }
+        all
     }
 
     fn send_battery(&self) {
@@ -745,7 +756,7 @@ impl Bridge {
                 odd: vec![],
                 mic: None,
                 mic_rate: 48000,
-                battery: Battery { percent: 80, usb: true },
+                battery: Battery::default(),
                 motion: Motion::default(),
                 rfid: None,
                 nfc: None,
@@ -806,6 +817,11 @@ impl Bridge {
     /// The Kode Dot's LED, in figures.
     pub fn led(&self) -> Value {
         self.lock().light.figures()
+    }
+
+    /// How the battery is; with the Kode Dot on, how its current goes too.
+    pub fn battery(&self) -> Value {
+        self.lock().battery_figures()
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
@@ -1361,6 +1377,21 @@ impl Bridge {
                         p.extend_from_slice(&ms.to_le_bytes());
                         (proto::HAPTIC, p)
                     }
+                    Out::Chip(Event::Battery(b)) => {
+                        let how = {
+                            let mut st = me.lock();
+                            st.battery.percent = b.percent;
+                            st.broadcast_json(json!({"battery": battery_json(&st.battery)}));
+                            st.battery_figures()
+                        };
+                        me.note("battery", how);
+                        continue;
+                    }
+                    Out::Chip(Event::PowerCycle) => {
+                        let me = me.clone();
+                        tokio::spawn(async move { me.reset().await });
+                        continue;
+                    }
                     Out::Chip(Event::PowerOff) => (proto::POWER_OFF, vec![]),
                     Out::Chip(_) => continue,
                     Out::Sound(p) => (proto::PCM_OUT, p),
@@ -1634,8 +1665,9 @@ impl Bridge {
             kodedot_board::page::Input::Mic(pcm) => Input::Mic(pcm),
             kodedot_board::page::Input::Motion(m) => Input::Motion(m),
         });
-        let running = {
+        let (running, plugged) = {
             let mut st = self.lock();
+            let had = st.battery.usb;
             if let Some(Input::Battery(b)) = input {
                 st.battery = b;
                 st.broadcast_json(json!({"battery": battery_json(&b)}));
@@ -1643,11 +1675,11 @@ impl Bridge {
             if let Some(Input::Motion(m)) = input {
                 st.motion = m;
             }
-            st.state == "running"
+            (st.state == "running", st.battery.usb && !had)
         };
         if !running {
-            // The bottom button is the charger's QON: pressing it powers the board on.
-            if matches!(input, Some(Input::Buttons(m)) if m & kodedot_chips::BTN_BOT != 0) {
+            // The bottom button is the charger's QON: pressing it powers the board on, and so does the cable.
+            if plugged || matches!(input, Some(Input::Buttons(m)) if m & kodedot_chips::BTN_BOT != 0) {
                 self.power_on_from_page().await;
             }
             return;
@@ -1870,7 +1902,7 @@ impl Bridge {
             "version": env!("CARGO_PKG_VERSION"),
             "dot": st.state, "app": st.app, "sim_ms": sim_ms,
             "project": self.cfg.about.as_ref().map(|about| about["title"].clone()),
-            "led": st.light.figures(), "parts": parts, "table": table, "wrong": wrong,
+            "led": st.light.figures(), "battery": st.battery_figures(), "parts": parts, "table": table, "wrong": wrong,
             "console": st.recent.iter().skip(tail).collect::<Vec<_>>(),
         })
     }

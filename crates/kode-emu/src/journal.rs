@@ -25,7 +25,7 @@ const MOST: usize = 100 << 20;
 const ANSWER: usize = 200;
 
 /// What says how things are and not that something happens: only given when it is asked for.
-const FIGURES: [&str; 3] = ["table", "pictures", "led"];
+const FIGURES: [&str; 4] = ["table", "pictures", "led", "battery"];
 /// What a page may say of itself.
 const FROM_PAGE: [&str; 4] = ["pictures", "slow", "hidden", "page_error"];
 

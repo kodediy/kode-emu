@@ -10,7 +10,7 @@ import { createRequire } from "node:module";
 import { writeFileSync } from "node:fs";
 
 const { chromium } = createRequire(import.meta.url)("playwright");
-const ALL = ["kode-dot", "maker-module", "robotics-module", "camera-module", "mesh-module", "fck-module", "charging-base", "kode-dc-motor", "tt-wheel"];
+const ALL = ["kode-dot", "maker-module", "robotics-module", "camera-module", "mesh-module", "fck-module", "charging-base", "kode-dc-motor", "kode-smart-servo", "tt-wheel"];
 const [url, ...names] = process.argv.slice(2);
 if (!url) { console.error("node tools/shade_models.mjs URL [NAME...]"); process.exit(2); }
 

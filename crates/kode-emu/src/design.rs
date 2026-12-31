@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use kode_physics::smart;
 use roxmltree::{Document, Node};
 use serde_json::{json, Value};
 use sha1::{Digest, Sha1};
@@ -315,6 +316,8 @@ pub fn close() {
 #[derive(Default)]
 pub struct Turns {
     pub servos: Vec<String>,
+    /// The servos on a serial bus.
+    pub smart: Vec<String>,
     pub motors: Vec<String>,
     /// The printed ones, and the file of each for the slicer, from hardware/.
     pub prints: Vec<(String, String)>,
@@ -339,8 +342,10 @@ pub fn refresh(root: &Path, turns: &Turns, notes: &mut Vec<Said>) {
         }
     };
     let elsewhere = by_hand.as_deref().map(actuated).unwrap_or_default();
+    // Only where there are some: what was made before there were any stays as it is.
+    let smart = if turns.smart.is_empty() { String::new() } else { format!("{:?} ", turns.smart) };
     let print = hex(format!(
-        "{MAKER} {} {:?} {:?} {:?} {elsewhere:?}",
+        "{MAKER} {} {:?} {smart}{:?} {:?} {elsewhere:?}",
         print_of(&file),
         turns.servos,
         turns.motors,
@@ -778,7 +783,10 @@ impl<'a> Made<'a> {
                     r#"    <position name="{0}" joint="{called}" kp="1.2" ctrlrange="{range}" forcerange="{force}"/>"#,
                     escaped(&p)
                 );
-            } else if let Some(p) = is(&self.turns.motors, written).filter(|p| !self.elsewhere.contains(p)) {
+            } else if let Some(p) = is(&self.turns.motors, written)
+                .or_else(|| is(&self.turns.smart, written))
+                .filter(|p| !self.elsewhere.contains(p))
+            {
                 let _ = writeln!(moved, r#"    <motor name="{}" joint="{called}"/>"#, escaped(&p));
             }
         }
@@ -868,8 +876,11 @@ impl<'a> Made<'a> {
                     let called = n.attribute("name").unwrap_or("").to_string();
                     let has = |all: &[String]| all.iter().any(|p| same(p, &called));
                     // What each turns inside, as MAKING.md says it.
+                    let smart = [smart::ARMATURE, smart::RUBS, smart::DAMPS].map(|v| v.to_string());
                     let usual: &[(&str, &str)] = if has(&self.turns.servos) {
                         &[("damping", "0.01686"), ("armature", "5e-5")]
+                    } else if has(&self.turns.smart) {
+                        &[("armature", &smart[0]), ("frictionloss", &smart[1]), ("damping", &smart[2])]
                     } else if has(&self.turns.motors) {
                         &[("armature", "1.7e-4"), ("frictionloss", ".0094"), ("damping", "1e-5")]
                     } else {
@@ -1016,7 +1027,7 @@ mod tests {
             one(4, "leg", json!(["Leg"]), json!([{"id": 14, "name": "leg:1"}, {"id": 15, "name": "leg:2"}])),
         ]});
         let joints = json!({"fixed": [0, 11], "origins": [{"name": "kode:tt-wheel/left"}]});
-        let turns = Turns { servos: names(&["lift-arm"]), motors: names(&["left"]), prints: vec![] };
+        let turns = Turns { servos: names(&["lift-arm"]), smart: vec![], motors: names(&["left"]), prints: vec![] };
         let elsewhere = names(elsewhere).into_iter().collect();
         let mut made = Made::new(&components, &joints, &turns, &elsewhere);
         let doc = Document::parse(CAR).unwrap();

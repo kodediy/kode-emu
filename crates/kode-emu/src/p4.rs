@@ -22,7 +22,7 @@ const CARD: u8 = 16;
 /// some 4 ms of the chip's each time.
 const PLAYS: Duration = Duration::from_millis(100);
 /// The code of an app that starts is looked for before it reads the panel: with
-/// its flash out of reach, this soon again.
+/// its flash out of reach, this soon again, and then less and less often.
 const SOON: Duration = Duration::from_micros(200);
 /// A chip that crashed cannot be reached for a while.
 const AGAIN: Duration = Duration::from_millis(20);
@@ -57,6 +57,7 @@ impl P4 {
                     }
                     Err(mpsc::RecvTimeoutError::Disconnected) => return,
                 }
+                let mut soon = SOON;
                 while wanted.load(Ordering::SeqCst) != 0 {
                     let (all, reads, board) = (wanted.clone(), reads.clone(), board.clone());
                     let job = move |s: &mut Stopped| Ok(does(s, all.swap(0, Ordering::SeqCst), &reads, &board));
@@ -67,7 +68,8 @@ impl P4 {
                             // One that restarted meanwhile runs another code.
                             let again = |now| (now & RESTARTED == 0).then_some(now | later);
                             let _ = wanted.try_update(Ordering::SeqCst, Ordering::SeqCst, again);
-                            std::thread::sleep(SOON);
+                            std::thread::sleep(soon);
+                            soon = (soon * 5 / 4).min(AGAIN);
                         }
                         Err(e) if matches!(e.kind(), ErrorKind::BrokenPipe | ErrorKind::UnexpectedEof) => return,
                         Err(_) => std::thread::sleep(AGAIN),

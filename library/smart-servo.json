@@ -1,0 +1,26 @@
+{
+  "part": "kode:smart-servo",
+  "name": "Smart servo",
+  "summary": "Serial bus servo, Feetech STS3215-C001. Several share one wire, each with its number. It turns all the way round, and says where it is, how fast it goes and how hard it works.",
+  "kind": "motor",
+  "provisional": false,
+  "model": "kode-smart-servo.glb",
+  "acts_as": "sts3215",
+  "pins": [
+    {"name": "GND", "type": "ground", "in_model": "CABLE_1"},
+    {"name": "5V", "type": "supply", "in_model": "CABLE_1"},
+    {"name": "DATA", "type": "serial", "in_model": "CABLE_1"}
+  ],
+  "options": {"id": {"values": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], "default": 1}},
+  "figures": {
+    "weight": {"value": 55, "unit": "g", "origin": "datasheet", "source": "Feetech STS3215-C001 data sheet"},
+    "torque": {"value": 1.27, "unit": "N m", "origin": "estimate", "source": "At 5 V, from what its data sheet says at 6 and 7.4 V"},
+    "speed": {"value": 34, "unit": "rpm", "origin": "estimate", "source": "At 5 V, from what its data sheet says at 6 and 7.4 V"},
+    "stall_current": {"value": 1.7, "unit": "A", "origin": "estimate", "source": "At 5 V, from what its data sheet says at 6 and 7.4 V"},
+    "voltage": {"value": 5, "unit": "V", "origin": "datasheet", "source": "Feetech STS3215-C001 data sheet: from 4 to 7.4 V"}
+  },
+  "shapes": [
+    {"type": "box", "pos": [0, 0.0125, 0.0175], "size": [0.01236, 0.02261, 0.0173]}
+  ],
+  "note": "At J3's 5 V. Held still by force it takes 1.7 A, more than the 1 A of the Kode Dot: lower its torque limit in the app. Every one comes with number 1: give each its own, one at a time, before you join them. Measure the voltage of its data wire before you connect a real one: the Kode Dot takes 3.3 V, not 5."
+}

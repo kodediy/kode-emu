@@ -8,6 +8,9 @@ change how kode-emu is used, and says so here.
 
 ### Added
 
+- **A smart servo** (`kode:smart-servo`, Feetech STS3215-C001). Several share one GPIO,
+  each with its number; they answer the app over the serial bus with where they are,
+  their speed and their current, and push, sag and stall as their data sheet says.
 - **What is put in front of the Kode Dot is on the table**: NFC tags, a 125 kHz card,
   a pet's microchip, a phone, a 125 kHz reader and a remote are in the library, under
   "Objects". The Kode Dot goes on top of what it reads, or has it at its back when it

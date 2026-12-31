@@ -172,7 +172,9 @@ impl Table {
         };
         if let Some(s) = list("servos").iter().find(|s| s["part"] == part) {
             let on = &list("bodies")[s["moves"].as_u64().unwrap_or(0) as usize]["parent"];
-            return site("kode:servo") || list("geoms").iter().any(|g| &g["body"] == on && g["mesh"].is_u64());
+            return site("kode:servo")
+                || site("kode:smart-servo")
+                || list("geoms").iter().any(|g| &g["body"] == on && g["mesh"].is_u64());
         }
         list("motors").iter().all(|m| m["part"] != part) || site("kode:tt-motor") || site("kode:dc-motor")
     }

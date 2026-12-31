@@ -211,6 +211,8 @@ pub fn net_arg(forwards: &[(u16, u16)], restrict: bool) -> String {
 /// What to run, and how.
 #[derive(Clone, Debug)]
 pub struct Launch {
+    /// The parts that talk through a serial port ([`crate::parts::serial`]).
+    pub serial: Vec<(u8, u8)>,
     pub firmware: PathBuf,
     /// The app's ELF, for esp-emu's symbols; an image from elsewhere (a
     /// factory flash) may come without one.
@@ -294,6 +296,7 @@ pub struct Emu {
     ir: Arc<OnceLock<crate::ir::Ir>>,
     /// The P4's registers and memory: held, so that nobody else has them.
     chip: Option<crate::registers::Chip>,
+    uarts: Mutex<Option<crate::uarts::Uarts>>,
     /// The phone on the C5's Bluetooth, if Bumble is there.
     phone: Option<crate::ble::Phone>,
 }
@@ -482,6 +485,7 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
         c5,
         ir,
         chip: None,
+        uarts: Mutex::new(None),
         phone: phone.map(|(_, p)| p),
     };
     let fail = |emu: Emu, e: String| async move {
@@ -556,6 +560,9 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
         }
     });
     emu_stub.chip = chip;
+    if let Err(e) = emu_stub.set_serial(&cfg.serial) {
+        eprintln!("kode-emu: what talks through a serial port reaches UART0 and UART1 only: {e}");
+    }
     *emu_stub.inputs.lock().unwrap_or_else(PoisonError::into_inner) = Some(in_tx);
     unlaunched.pid = 0;
     Ok((Arc::new(emu_stub), Wiring { chips: ev_rx }))
@@ -778,6 +785,17 @@ impl Emu {
 
     /// The emulated time, in ns since the chip's last reset, as the board's
     /// chips last heard it; 0 before they are attached.
+    /// The parts that talk through a serial port are these now
+    /// ([`crate::parts::serial`]).
+    pub fn set_serial(&self, parts: &[(u8, u8)]) -> io::Result<()> {
+        let mut uarts = self.uarts.lock().unwrap_or_else(PoisonError::into_inner);
+        *uarts = None;
+        if let Some(chip) = self.chip.as_ref().filter(|_| !parts.is_empty()) {
+            *uarts = Some(crate::uarts::Uarts::serve(&self.cosim, chip.clone(), parts)?);
+        }
+        Ok(())
+    }
+
     /// One of the page's commands to the Bluetooth phone.
     pub fn ble_command(&self, c: &serde_json::Value) -> Result<(), String> {
         match &self.phone {
@@ -877,6 +895,7 @@ mod tests {
             c5: None,
             ir: Arc::new(OnceLock::new()),
             chip: None,
+            uarts: Mutex::new(None),
             phone: None,
         }
     }

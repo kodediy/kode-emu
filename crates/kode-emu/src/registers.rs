@@ -26,6 +26,15 @@ const ASKED: &str = "T02";
 const BROKE: &str = "T05";
 /// A core's program counter, as its debugger numbers its registers.
 pub const PC: u32 = 0x20;
+/// a0, and mstatus, a CSR, with its bit for the interrupts.
+pub const A0: u32 = 10;
+const MSTATUS: u32 = 0x300 + 65;
+const MIE: u32 = 1 << 3;
+
+/// The end of the P4's SPM: memory that code runs from, and ESP-IDF gives an
+/// app only what it asks for by name.
+const SPM_FREE: usize = 256;
+const SPM: u32 = 0x3010_2000 - SPM_FREE as u32;
 
 /// A chip whose registers can be reached, from any thread.
 #[derive(Clone)]
@@ -51,7 +60,7 @@ impl Chip {
     pub fn connect(at: SocketAddr) -> io::Result<Chip> {
         let (tx, rx) = mpsc::channel();
         let stream = reach(at, &tx)?;
-        let mut chip = Stopped { stream, events: rx, later: VecDeque::new() };
+        let mut chip = Stopped { stream, events: rx, later: VecDeque::new(), breaks: HashMap::new() };
         chip.greet()?;
         // Not a sender of its own to hold: when nobody has the chip any more, it is let go.
         let again = Box::new(move |to: &Sender<Event>| reach(at, to));
@@ -108,6 +117,8 @@ pub struct Stopped {
     events: Receiver<Event>,
     /// What came while it was waited for something else.
     later: VecDeque<Event>,
+    /// What to do at each breakpoint, by its address.
+    breaks: HashMap<u32, AtBreak>,
 }
 
 impl Stopped {
@@ -135,10 +146,53 @@ impl Stopped {
             .collect()
     }
 
+    /// All of @bytes, one by one, at @at: into a FIFO. The chip writes them
+    /// itself, by a few instructions in its SPM which are gone after it: for
+    /// what a debugger writes, esp-emu reads first, which takes a byte out.
+    pub fn put(&mut self, at: u32, bytes: &[u8]) -> io::Result<()> {
+        // Each byte of a1 up to a3, as a word, at a0; and there it stays.
+        const CODE: [u32; 5] = [0x0005_C603, 0x00C5_2023, 0x0015_8593, 0xFED5_9AE3, 0x0000_006F];
+        const END: u32 = SPM + 16;
+        const FROM: u32 = SPM + 20;
+        if bytes.is_empty() {
+            return Ok(());
+        }
+        let used = 20 + bytes.len();
+        assert!(used <= SPM_FREE);
+        self.core(0)?;
+        let regs = [PC, A0, A0 + 1, A0 + 2, A0 + 3, MSTATUS];
+        let had = regs.iter().map(|r| self.register(*r)).collect::<io::Result<Vec<_>>>()?;
+        let there = self.ask([format!("m{SPM:x},{used:x}")])?.remove(0);
+        let mut ours: String = CODE.iter().map(|w| format!("{:08x}", w.swap_bytes())).collect();
+        ours.extend(bytes.iter().map(|b| format!("{b:02x}")));
+        // With no interrupts, or another of the app's tasks could be at it.
+        let set = [SPM, at, FROM, 0, FROM + bytes.len() as u32, had[5] & !MIE];
+        let mut all = vec![format!("M{SPM:x},{used:x}:{ours}"), format!("Z1,{END:x},4")];
+        all.extend(regs.iter().zip(set).map(|(r, v): (_, u32)| format!("P{r:x}={:08x}", v.swap_bytes())));
+        self.ok(all)?;
+        self.say(&["c"])?;
+        loop {
+            let said = self.next(PATIENCE)?.ok_or(io::ErrorKind::TimedOut)?;
+            self.core(0)?;
+            if self.register(PC)? == END {
+                break;
+            }
+            self.stopped(&said)?;
+        }
+        let mut back = vec![format!("z1,{END:x},4"), format!("M{SPM:x},{used:x}:{there}")];
+        back.extend(regs.iter().zip(had).map(|(r, v): (_, u32)| format!("P{r:x}={:08x}", v.swap_bytes())));
+        self.ok(back)
+    }
+
+    /// @packets, all of them answered with an OK.
+    fn ok(&mut self, packets: Vec<String>) -> io::Result<()> {
+        let said = self.ask(packets)?;
+        said.iter().find(|s| *s != "OK").map_or(Ok(()), |s| Err(odd(s)))
+    }
+
     /// Each address and the 32 bits to put there, in order.
     pub fn write(&mut self, all: &[(u32, u32)]) -> io::Result<()> {
-        let said = self.ask(all.iter().map(|(at, v)| format!("M{at:x},4:{:08x}", v.swap_bytes())))?;
-        said.iter().find(|s| *s != "OK").map_or(Ok(()), |s| Err(odd(s)))
+        self.ok(all.iter().map(|(at, v)| format!("M{at:x},4:{:08x}", v.swap_bytes())).collect())
     }
 
     /// The core that the next calls are about: 0 or 1.
@@ -153,13 +207,11 @@ impl Stopped {
         word(&hex[0]).ok_or_else(|| odd(&hex[0]))
     }
 
-    pub fn set_register(&mut self, number: u32, value: u32) -> io::Result<()> {
-        let said = self.ask([format!("P{number:x}={:08x}", value.swap_bytes())])?;
-        if said[0] == "OK" {
-            Ok(())
-        } else {
-            Err(odd(&said[0]))
-        }
+    /// Lets the chip go on for a moment, and stops it again.
+    pub fn go_on(&mut self, for_: Duration) -> io::Result<()> {
+        self.say(&["c"])?;
+        std::thread::sleep(for_);
+        self.settle()
     }
 
     /// @packets, and what is answered to each.
@@ -214,6 +266,45 @@ impl Stopped {
     }
 }
 
+impl Stopped {
+    /// Stops the chip, whatever it was at.
+    fn settle(&mut self) -> io::Result<()> {
+        loop {
+            let said = self.stop()?;
+            if said.starts_with(ASKED) {
+                return Ok(());
+            }
+            self.stopped(&said)?;
+        }
+    }
+
+    /// It stopped by itself, as @said says: at a breakpoint, whose turn it is,
+    /// and it goes on. A stop that was asked for twice comes twice.
+    fn stopped(&mut self, said: &str) -> io::Result<()> {
+        if said.starts_with(ASKED) {
+            return self.say(&["c"]);
+        }
+        if !said.starts_with(BROKE) {
+            return Err(odd(said));
+        }
+        let thread = said.split("thread:").nth(1).and_then(|t| t.split(';').next()).unwrap_or("1");
+        self.ask([format!("Hg{thread}"), format!("Hc{thread}")])?;
+        let pc = self.register(PC)?;
+        let mut what = self.breaks.remove(&pc).ok_or_else(|| odd(said))?;
+        let done = what(self);
+        self.breaks.insert(pc, what);
+        done?;
+        // Over it: what is there runs once with no breakpoint on it.
+        if self.register(PC)? == pc {
+            self.ask([format!("z1,{pc:x},2")])?;
+            self.say(&["s"])?;
+            self.next(PATIENCE)?.ok_or(io::ErrorKind::TimedOut)?;
+            self.ask([format!("Z1,{pc:x},2")])?;
+        }
+        self.say(&["c"])
+    }
+}
+
 /// A word as its debugger writes it, the low byte first.
 fn word(hex: &str) -> Option<u32> {
     u32::from_str_radix(hex, 16).ok().filter(|_| hex.len() == 8).map(u32::swap_bytes)
@@ -227,9 +318,8 @@ fn odd(said: &str) -> io::Error {
 /// that crashed stands still for the debugger, and tells why it crashed once
 /// there is none: it is left for a moment, and reached @again.
 fn own(mut chip: Stopped, again: Again, to: &Weak<Sender<Event>>) {
-    let mut breaks = HashMap::new();
     while let Ok(event) = chip.later.pop_front().map_or_else(|| chip.events.recv(), Ok) {
-        if turn(&mut chip, &mut breaks, event).is_ok() {
+        if turn(&mut chip, event).is_ok() {
             continue;
         }
         let _ = chip.say(&["D"]);
@@ -240,14 +330,14 @@ fn own(mut chip: Stopped, again: Again, to: &Weak<Sender<Event>>) {
         for event in left {
             match event {
                 Event::Job(j) => j(Err(io::Error::other("the firmware crashed"))),
-                Event::Break(pc, what) => drop(breaks.insert(pc, what)),
-                Event::Unbreak(pc) => drop(breaks.remove(&pc)),
+                Event::Break(pc, what) => drop(chip.breaks.insert(pc, what)),
+                Event::Unbreak(pc) => drop(chip.breaks.remove(&pc)),
                 Event::Said(_) | Event::Gone => {}
             }
         }
         let Some(Ok(stream)) = to.upgrade().map(|to| again(&to)) else { break };
         chip.stream = stream;
-        let all: Vec<String> = breaks.keys().map(|pc| format!("Z1,{pc:x},2")).collect();
+        let all: Vec<String> = chip.breaks.keys().map(|pc| format!("Z1,{pc:x},2")).collect();
         if chip.ask(all).is_err() || chip.greet().is_err() {
             break;
         }
@@ -256,62 +346,27 @@ fn own(mut chip: Stopped, again: Again, to: &Weak<Sender<Event>>) {
 
 type Again = Box<dyn Fn(&Sender<Event>) -> io::Result<TcpStream> + Send>;
 
-fn turn(chip: &mut Stopped, breaks: &mut HashMap<u32, AtBreak>, event: Event) -> io::Result<()> {
+fn turn(chip: &mut Stopped, event: Event) -> io::Result<()> {
     match event {
         Event::Gone => return Err(io::ErrorKind::UnexpectedEof.into()),
-        Event::Said(said) => return stopped(chip, breaks, &said),
+        Event::Said(said) => return chip.stopped(&said),
         Event::Break(pc, what) => {
-            settle(chip, breaks)?;
+            chip.settle()?;
             chip.ask([format!("Z1,{pc:x},2")])?;
-            breaks.insert(pc, what);
+            chip.breaks.insert(pc, what);
         }
         Event::Unbreak(pc) => {
-            settle(chip, breaks)?;
+            chip.settle()?;
             chip.ask([format!("z1,{pc:x},2")])?;
-            breaks.remove(&pc);
+            chip.breaks.remove(&pc);
         }
-        Event::Job(job) => match settle(chip, breaks) {
+        Event::Job(job) => match chip.settle() {
             Ok(()) => job(Ok(chip)),
             Err(e) => {
                 job(Err(io::Error::new(e.kind(), e.to_string())));
                 return Err(e);
             }
         },
-    }
-    chip.say(&["c"])
-}
-
-/// Stops the chip, whatever it was at.
-fn settle(chip: &mut Stopped, breaks: &mut HashMap<u32, AtBreak>) -> io::Result<()> {
-    loop {
-        let said = chip.stop()?;
-        if said.starts_with(ASKED) {
-            return Ok(());
-        }
-        stopped(chip, breaks, &said)?;
-    }
-}
-
-/// It stopped by itself, as @said says: at a breakpoint, whose turn it is, and
-/// it goes on. A stop that was asked for twice comes twice.
-fn stopped(chip: &mut Stopped, breaks: &mut HashMap<u32, AtBreak>, said: &str) -> io::Result<()> {
-    if said.starts_with(ASKED) {
-        return chip.say(&["c"]);
-    }
-    if !said.starts_with(BROKE) {
-        return Err(odd(said));
-    }
-    let thread = said.split("thread:").nth(1).and_then(|t| t.split(';').next()).unwrap_or("1");
-    chip.ask([format!("Hg{thread}"), format!("Hc{thread}")])?;
-    let pc = chip.register(PC)?;
-    let what = breaks.get_mut(&pc).ok_or_else(|| odd(said))?;
-    what(chip)?;
-    // Over it: what is there runs once with no breakpoint on it.
-    if chip.register(PC)? == pc {
-        chip.ask([format!("z1,{pc:x},2")])?;
-        chip.say(&["s"])?;
-        chip.next(PATIENCE)?.ok_or(io::ErrorKind::TimedOut)?;
-        chip.ask([format!("Z1,{pc:x},2")])?;
     }
     chip.say(&["c"])
 }

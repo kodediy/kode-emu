@@ -52,6 +52,7 @@ mod serial;
 mod table;
 mod touch;
 mod tree;
+mod uarts;
 mod uninstall;
 mod usbc;
 mod web;

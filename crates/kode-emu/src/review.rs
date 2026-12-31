@@ -1413,6 +1413,7 @@ async fn review_in(
             board: None,
             outputs: vec![],
             sensed: Default::default(),
+            serial: vec![],
             measured: crate::emu::Measured { memory: s.counts_memory(), processor: None },
             wifi: s.wifi,
             phone: true,

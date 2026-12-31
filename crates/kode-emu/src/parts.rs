@@ -329,6 +329,13 @@ pub fn heard(parts: &[Plugged]) -> Vec<u8> {
     all
 }
 
+/// The two GPIOs of each part that talks through a serial port: where it
+/// listens, and where it talks.
+pub fn serial(parts: &[Plugged]) -> Vec<(u8, u8)> {
+    let on = |p: &Plugged, pin: &str| p.pins.get(pin).and_then(|pos| gpio(*pos));
+    parts.iter().filter_map(|p| Some((on(p, "RX")?, on(p, "TX")?))).collect()
+}
+
 /// What kode-emu's own sensors put on J3.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Sensed {

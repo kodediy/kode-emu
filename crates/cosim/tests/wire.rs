@@ -249,3 +249,13 @@ fn an_spi_transfer_is_read_back_and_answered_with_what_it_reads() {
     );
     assert_eq!(hex(&spi_reply(42, &[0x00, 0x31])), "420a082a10011a0200312002");
 }
+
+// A serial device (UartClaim, UartRx, UartTx).
+
+#[test]
+fn a_serial_device_claims_its_pads_and_talks() {
+    assert_eq!(hex(&register("co2", &[Claim::Uart { tx: 8, rx: 9 }])), "220f08011203636f321a06220408081009");
+    assert_eq!(hex(&uart_rx(b"abc")), "5a050a03616263");
+    let m = decode(&[0x08, 5, 0x52, 5, 0x08, 1, 0x12, 1, b'a']).unwrap();
+    assert_eq!((m.sim_time_ns, m.payload), (5, Payload::UartTx(b"a".to_vec())));
+}

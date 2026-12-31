@@ -1,3 +1,5 @@
 # In RAM alone: a Kode Dot runs it with nothing written in its flash.
 CONFIG_APP_BUILD_TYPE_RAM=y
 CONFIG_COMPILER_OPTIMIZATION_SIZE=y
+# A start in RAM failed once with a store refused in the heap, before the bench began.
+CONFIG_ESP_SYSTEM_MEMPROT=n

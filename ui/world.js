@@ -19,7 +19,7 @@ const TRAIL = { most: 2400, ms: 14000, r: 0.0009, step: 0.0007 };
 export const SERVO_OUTSIDE = /^(CASE|LABEL|OUTPUT)/;
 
 /** Kode's models, by what a site called kode:… names. */
-const MODELS = { "tt-motor": "kode-dc-motor", "dc-motor": "kode-dc-motor", servo: "kode-servo", "tt-wheel": "tt-wheel" };
+const MODELS = { "tt-motor": "kode-dc-motor", "dc-motor": "kode-dc-motor", servo: "kode-servo", "smart-servo": "kode-smart-servo", "tt-wheel": "tt-wheel" };
 
 /** The plain shape of a Kode micro servo: its two corners, in metres. */
 const SERVO_SHAPE = [[-0.0061, -0.01085, 0], [0.0061, 0.02165, 0.0325]];

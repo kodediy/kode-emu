@@ -40,10 +40,9 @@ static int make(int8_t *wave, const hit_t *h)
     return n + h->tail * RATE / 1000;
 }
 
-static void hit(i2c_master_dev_handle_t aw, const hit_t *h)
+static void played(i2c_master_dev_handle_t aw, const hit_t *h, const int8_t *wave, int total)
 {
-    static int8_t wave[4096];
-    int total = make(wave, h), sent = 0;
+    int sent = 0;
     bool heard = false;
     int64_t t_ear = 0;
     printf("BENCH hit %s hz %.1f on %.2f stop %.2f gain %d tail %d from %d brk %d %d %d %d", h->what, h->hz, h->on, h->stop, h->gain,
@@ -90,6 +89,54 @@ static void hit(i2c_master_dev_handle_t aw, const hit_t *h)
     printf(" ear %lld states %lu busy %lld", t_ear - t0, (unsigned long)states, last);
     imu_tell();
     ms(250);
+}
+
+static void hit(i2c_master_dev_handle_t aw, const hit_t *h)
+{
+    static int8_t wave[4096];
+    played(aw, h, wave, make(wave, h));
+}
+
+/* ---- kode-sdk's built-in vibrations, sample by sample as its driver makes them (kdrv_aw86233_push_fill):
+ * each push in whole half cycles of 235 Hz, then 2/5 of it against, and the chip's brake at the end. */
+static int half_at(int half) { return (half * RATE + 469) / 470; }
+
+static int whole(int8_t *wave, const uint16_t *seg, int n, bool stops)
+{
+    int start = 0, end = 0;
+    for (int s = 0; s < n; start += seg[s++] * RATE / 1000) {
+        if (s & 1) continue;
+        int h = (seg[s] * RATE / 1000 * 470 + RATE / 2) / RATE, fifths = !stops ? 0 : h * 2 < 20 ? h * 2 : 20;
+        int len = half_at(h + (fifths + 4) / 5);
+        for (int i = 0; i < len; i++) {
+            int v = lroundf(127 * sinf(2 * (float)M_PI * (235 * i % RATE) / RATE));
+            if (i >= half_at(h)) {
+                int left = fifths - (i * 470 / RATE - h) * 5;
+                v = left < 5 ? -v * left / 5 : -v;
+            }
+            wave[start + i] = v;
+        }
+        end = start + len;
+    }
+    return end;
+}
+
+void six(i2c_master_dev_handle_t aw)
+{
+    static const struct { const char *name; int n; uint16_t seg[5]; } VIBE[] = {
+        {"click", 1, {12}}, {"tick", 1, {6}}, {"double", 3, {12, 73, 12}}, {"success", 3, {8, 87, 21}},
+        {"warning", 3, {21, 129, 21}}, {"error", 5, {21, 59, 21, 59, 21}},
+    };
+    static int8_t wave[RATE * 300 / 1000];
+    for (int again = 0; again < 6; again++)
+        for (int v = 0; v < 6; v++)
+            for (int brake = 1; brake >= 0; brake--) {
+                memset(wave, 0, sizeof wave);
+                int total = whole(wave, VIBE[v].seg, VIBE[v].n, brake);
+                /* What it hears is 128 ms long: again, from later on, for a longer one. */
+                for (int from = -8; from < total * 1000 / RATE + 60; from += 110)
+                    played(aw, &(hit_t){VIBE[v].name, 235, 0, 0, PCT, 0, from, brake ? 8 : 0, 6, 8, 0x5A}, wave, total);
+            }
 }
 
 void hits(i2c_master_dev_handle_t aw)

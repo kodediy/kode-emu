@@ -20,3 +20,5 @@ void imu_tell(void);
 
 /* Single hits with a stop, to see how short they get. */
 void hits(i2c_master_dev_handle_t aw);
+/* And kode-sdk's six built-in vibrations, whole, with the brake and without. */
+void six(i2c_master_dev_handle_t aw);

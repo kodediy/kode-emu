@@ -24,7 +24,8 @@ top one ends it. Give `run.py` 1900 seconds.
 
 With `HAPTIC_HITS=1` when it is built, it plays single hits instead, with no
 brake, with the chip's own and with one drawn in the wave, to see how short they
-get; `read_hits.py` reads those.
+get; `read_hits.py` reads those. `HAPTIC_SIX=1` plays kode-sdk's six built-in vibrations
+whole, with the brake and without, read the same way.
 
 Kode Emu runs it too, as any merged image, but its
 accelerometer does not feel the motor: there, `kode-emu log --is haptic` has

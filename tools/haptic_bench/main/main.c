@@ -183,6 +183,9 @@ void app_main(void)
 #ifdef HAPTIC_HITS
         steady(0);
         hits(s_aw);
+#elif defined HAPTIC_SIX
+        steady(0);
+        six(s_aw);
         steady(-1);
 #else
         play(&(burst_t){"still", 51, 0, 127, 3});

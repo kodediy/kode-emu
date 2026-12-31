@@ -256,8 +256,8 @@ mod tests {
         }
     }
 
-    /// The models are made in another repository, renders-3d, whose `./kode emu` copies them here
-    /// and leaves in from.json what it copied. Nothing of theirs is mended here.
+    /// The models are made in another repository, renders-3d, from which tools/models/take.py brings
+    /// them, leaving in from.json what each came from. Nothing of theirs is mended here.
     #[test]
     fn the_models_are_as_they_came_and_what_is_made_of_them_is_of_the_same() {
         use sha2::{Digest, Sha256};
@@ -277,7 +277,7 @@ mod tests {
                 assert_eq!(
                     came[what],
                     hash(&file),
-                    "{}: not as renders-3d left it: copy it with its ./kode emu {name}",
+                    "{}: not as renders-3d left it: run tools/models/take.py {name}",
                     file.display()
                 );
             }
@@ -287,23 +287,29 @@ mod tests {
                 assert_eq!(
                     sc,
                     hash(&file),
-                    "{}: not as renders-3d left it: copy it with its ./kode emu {name}",
+                    "{}: not as renders-3d left it: run tools/models/take.py {name}",
                     file.display()
                 );
             }
-            for (what, there, tool) in [
-                ("shade", files.contains(&format!("{name}.shade")), "shade_models.mjs"),
-                (
-                    "astc",
-                    files.iter().any(|f| f.starts_with(&format!("{name}.")) && f.ends_with(".astc.gz")),
-                    "pack_boards.py",
-                ),
-            ] {
+            let made_of_it = |end: &str| files.iter().any(|f| f.starts_with(&format!("{name}.")) && f.ends_with(end));
+            for (what, there) in [("shade", made_of_it(".shade")), ("astc", made_of_it(".astc.gz"))] {
                 assert!(
                     !there || came[what] == came["glb"],
-                    "{name}: its {what} is of an older model: run tools/{tool} {name}"
+                    "{name}: its {what} is of an older model: run tools/models/take.py {name}"
                 );
             }
+        }
+    }
+
+    /// This repository is public: what has a housing comes with its outside alone, filled with black.
+    #[test]
+    fn a_housing_shows_nothing_of_its_inside() {
+        for name in ["kode-dot", "fck-module", "mesh-module", "charging-base"] {
+            let glb = std::fs::read(crate::files::home().join(format!("web/models/{name}.glb"))).unwrap();
+            let size = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+            let about: Value = serde_json::from_slice(&glb[20..20 + size]).unwrap();
+            let has = |what: &str| about["nodes"].as_array().unwrap().iter().any(|n| n["name"] == what);
+            assert!(has("FILL"), "{name}.glb is not its skin alone");
         }
     }
 

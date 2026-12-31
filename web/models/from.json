@@ -16,10 +16,11 @@
   "shade": "c92fc64d1eb73c3d"
  },
  "kode-dc-motor": {
-  "glb": "143b424fff96a662",
-  "pins.json": "613ddc2835f60435",
-  "sc": "1b901492292f4106",
-  "shade": "143b424fff96a662"
+  "glb": "01dd5c9f27749941",
+  "pins.json": "b14b46fa5ac5718d",
+  "sc": "76bc8f1e9946f6cc",
+  "shade": "01dd5c9f27749941",
+  "step": "1d71cb1ff7ad3a1a"
  },
  "kode-dot": {
   "glb": "51fe3bf7361f784c",
@@ -27,9 +28,17 @@
   "shade": "51fe3bf7361f784c"
  },
  "kode-servo": {
-  "glb": "50ffc153c5616fa2",
-  "pins.json": "283762cf56448b27",
-  "sc": "07b3f6d896dc7905"
+  "glb": "1322a21430dd6fe8",
+  "pins.json": "51d597a21a835476",
+  "sc": "fac4dd7afe37f995",
+  "step": "30e680adff9b3ca4"
+ },
+ "kode-smart-servo": {
+  "glb": "82e535c6ef16e99e",
+  "pins.json": "8e22daf07b46f3d7",
+  "sc": "6c8dacc5d7b57f64",
+  "shade": "82e535c6ef16e99e",
+  "step": "767969a1a7b69333"
  },
  "maker-module": {
   "astc": "8cf7e9cda3f44ba5",
@@ -51,7 +60,8 @@
  "tt-wheel": {
   "glb": "a801d5a8cdfac578",
   "pins.json": "abd2d1f3ba5977ca",
-  "sc": "dcf9bada1b8e0111",
-  "shade": "a801d5a8cdfac578"
+  "sc": "555c82714f89e9ec",
+  "shade": "a801d5a8cdfac578",
+  "step": "425a3f0a9d920612"
  }
 }

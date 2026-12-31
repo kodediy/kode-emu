@@ -36,7 +36,7 @@ export const loader = {
     return this.packed && name.startsWith("BOARD_SUBSTRATE") ? packed(url.replace(".glb", `.${source}.astc.gz`)) : null;
   },
 };
-/** A board's picture as tools/pack_boards.py leaves it: a quarter of the memory, and nothing to unpack. */
+/** A board's picture as tools/models/pack_boards.py leaves it: a quarter of the memory, and nothing to unpack. */
 async function packed(url) {
   const r = await fetch(url);
   if (!r.ok) throw new Error(`${url}: ${r.status}`);

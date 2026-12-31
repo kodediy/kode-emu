@@ -256,12 +256,13 @@ What kode-emu goes by is names:
   detailed one makes each change slower to take.
 - To measure it alone, with the design as it is, any of the CAD's tools takes
   `"in": "kode:servo"`: `{"tool": "measure", "args": {"in": "kode:servo"}}`.
-- Drawn for both: `kode:servo`, `kode:tt-motor`, `kode:tt-wheel`, `kode:dot`,
+- Drawn for both: `kode:servo`, `kode:smart-servo`, `kode:tt-motor`, `kode:tt-wheel`, `kode:dot`,
   `kode:robotics`, `kode:maker`, `kode:line-sensor` and `kode:distance-sensor`,
   each from its point above (the line sensor's is its middle eye). `measure` gives
   each of their pieces by its name: the Dot's `Screen`, `Button A` or `Infrared
-  window`, not to be covered. The two sensors are stand-ins until the real ones
-  are chosen: a 34 by 18.5 board and a 20 by 10.4 one.
+  window`, not to be covered; the smart servo's `Smart servo disc`, that turns. The two
+  sensors are stand-ins until the real ones are chosen: a 34 by 18.5 board and a 20 by
+  10.4 one.
 - **A piece touches as it is**, holes and inner corners too, to about 0.05 mm. If
   a simple shape will do, `body.collision` gives it one, or none. When what two
   pieces touch with goes further into each other than the pieces do, `open` says

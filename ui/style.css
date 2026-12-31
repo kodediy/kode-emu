@@ -58,6 +58,9 @@ body:has(#code:not([hidden])) #status { top: auto; bottom: 92px; }
 #status.asks { pointer-events: auto; }
 #status.bad::before { background: #DA7C7F; animation: none; flex: none; }
 #status button { background: var(--kode-bold-yellow); color: var(--kode-soft-black); font-weight: 700; padding: 5px 12px; border-radius: 99px; white-space: nowrap; }
+#status p { margin: 0; overflow-wrap: anywhere; }
+#status .at { padding: 0; background: none; color: inherit; font-weight: 600; }
+#status button.at { text-decoration: underline; text-underline-offset: 3px; }
 @keyframes beat { to { transform: scale(.45); opacity: .5; } }
 #name { padding: 4px 11px; font-size: 13px; font-weight: 600; transform: translate(-50%, calc(-100% - 14px)); white-space: nowrap; }
 

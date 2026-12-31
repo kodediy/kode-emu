@@ -54,10 +54,11 @@ pub fn button_names(mask: u8) -> Vec<&'static str> {
     BUTTONS.iter().filter(|(name, bit)| mask & bit != 0 && *name != "bot").map(|(name, _)| *name).collect()
 }
 
-const SCENARIO_KEYS: [&str; 8] = ["timeout_s", "settle_s", "network", "wifi", "sd", "home_reset", "forbid", "steps"];
+const SCENARIO_KEYS: [&str; 9] =
+    ["timeout_s", "settle_s", "network", "wifi", "sd", "home_reset", "forbid", "steps", "measure"];
 /// Each step's kind, in the order a step is recognised by, and the other
 /// keys it may have. Any of them may also "say" what it is for, to a person.
-const STEP_KEYS: [(&str, &[&str]); 15] = [
+const STEP_KEYS: [(&str, &[&str]); 16] = [
     ("wait", &[]),
     ("button", &["hold_ms"]),
     ("tap", &[]),
@@ -74,6 +75,7 @@ const STEP_KEYS: [(&str, &[&str]); 15] = [
     ("nfc", &[]),
     ("rfid", &[]),
     ("ir", &[]),
+    ("memory", &["most_bytes", "timeout_s"]),
 ];
 
 /// The screen - RGB565, little-endian, as the firmware sends it - as a PNG.
@@ -206,6 +208,13 @@ pub enum Step {
     },
     /// The 3D table, as it is drawn.
     Picture(String),
+    /// The memory the app asks for is counted from here.
+    MemoryMark,
+    /// Of what it has asked for since, no more than this is left within `timeout_s`.
+    MemoryLeft {
+        most: u64,
+        timeout_s: f64,
+    },
     /// A person's hand on one of J3's parts.
     Part {
         name: String,
@@ -439,8 +448,16 @@ pub struct Scenario {
     /// Each pattern, and what it says.
     pub forbid: Vec<(String, Pattern)>,
     pub steps: Vec<Step>,
+    /// Say what the processor's time goes in while they are played.
+    pub measure: bool,
     /// The same steps as they were written, for who watches.
     pub written: Vec<Value>,
+}
+
+impl Scenario {
+    fn counts_memory(&self) -> bool {
+        self.steps.contains(&Step::MemoryMark)
+    }
 }
 
 /// The scenario with its defaults, or what is wrong with it.
@@ -566,6 +583,24 @@ pub fn check_scenario(s: &Value) -> Result<Scenario, ReviewError> {
                     _ => return err(format!("step {n}: a tilt is [pitch, roll], in degrees")),
                 }
             }
+            "memory" => match v.as_str() {
+                Some("mark") if o.keys().all(|k| k == "memory" || k == "say") => Step::MemoryMark,
+                Some("left") if !steps.contains(&Step::MemoryMark) => {
+                    return err(format!(
+                        "step {n}: what is left is counted from a step {{\"memory\": \"mark\"}} before it"
+                    ))
+                }
+                Some("left") => Step::MemoryLeft {
+                    most: match o.get("most_bytes") {
+                        None => 0,
+                        Some(m) => {
+                            m.as_u64().ok_or_else(|| ReviewError(format!("step {n}: most_bytes is a number")))?
+                        }
+                    },
+                    timeout_s: o.get("timeout_s").map_or(Ok(5.0), number)?,
+                },
+                _ => return err(format!("step {n}: the memory's step is \"mark\" or \"left\" ({step})")),
+            },
             near => Step::Near(json!({ near: v })),
         });
     }
@@ -578,6 +613,7 @@ pub fn check_scenario(s: &Value) -> Result<Scenario, ReviewError> {
         sd: flag("sd"),
         home_reset: flag("home_reset"),
         forbid,
+        measure: s.get("measure").is_some_and(truthy),
         steps,
         written,
     })
@@ -599,7 +635,8 @@ pub fn project_in(line: &str) -> Option<String> {
 
 /// What a crash looks like on the console: a panic, a watchdog, an abort, a
 /// failed assert, QP's error handler.
-const CRASH: &str = r"task_wdt|Guru Meditation|abort\(\)|Firmware abort|assertion|Q_onError|failed assert";
+const CRASH: &str =
+    r"task_wdt|Guru Meditation|abort\(\)|Firmware abort|assertion|assert failed|Q_onError|failed assert";
 /// The firmware a boot runs, by its project name, in whichever line says it
 /// first: ESP-IDF's app_init (at info level, which KodeOS keeps quiet),
 /// kode-sdk's boot line ("kode kodeos 0.1.1 (...), the OS" / "kode audio 1
@@ -770,6 +807,8 @@ struct Run {
     project: Regex,
     /// How many steps were played to their end.
     played: usize,
+    /// From when to when they were, in the emulator's ns.
+    during: Option<(u64, u64)>,
 }
 
 impl Run {
@@ -783,6 +822,7 @@ impl Run {
             shots: vec![],
             project: Regex::new(PROJECT).unwrap(),
             played: 0,
+            during: None,
         }
     }
 
@@ -870,9 +910,44 @@ impl Run {
         self.bridge.from_page(proto::TOUCH, &touch(0)).await;
     }
 
+    /// The scenario's steps, and from when to when they were played.
+    async fn steps(&mut self, s: &Scenario) -> bool {
+        let from = sim_now(&self.bridge);
+        self.during = from.map(|f| (f, f));
+        let ok = self.each_step(s).await;
+        self.ended();
+        ok
+    }
+
+    /// The steps end here, if they were cut short.
+    fn ended(&mut self) {
+        if let (Some(d), Some(now)) = (&mut self.during, self.bridge.last_ns()) {
+            d.1 = d.1.max(now);
+        }
+    }
+
+    /// What the processor's time went in during the steps, out of @trace, that
+    /// ends at @stopped. Its functions, only if nothing ran before the app:
+    /// what did would be counted as the app's.
+    fn processor(&self, trace: &Path, stopped: Option<u64>, alone: bool) -> Value {
+        let read = || {
+            let (from, to) = self.during?;
+            let before_end = |t: u64| stopped.unwrap_or(to).saturating_sub(t) as f64 / 1000.0;
+            crate::measure::processor(&std::fs::read(trace).ok()?, before_end(from), before_end(to))
+        };
+        match read() {
+            Some(mut is) if !alone => {
+                is.as_object_mut().map(|is| is.remove("functions"));
+                is
+            }
+            Some(is) => is,
+            None => json!({"wrong": "the emulator did not leave its measures"}),
+        }
+    }
+
     /// The scenario's steps, one after another; false once one fails, or the
     /// Kode Dot stops. Whoever has the page open sees each as it goes.
-    async fn steps(&mut self, s: &Scenario) -> bool {
+    async fn each_step(&mut self, s: &Scenario) -> bool {
         for (i, step) in s.steps.iter().enumerate() {
             if !self.running() {
                 return false;
@@ -950,10 +1025,42 @@ impl Run {
                     return self.check(&format!("put: {body}"), false, "there is no such loose thing on the table");
                 }
             }
+            Step::MemoryMark => {
+                if let Err(e) = b.memory_mark().await {
+                    return self.check("memory: mark", false, &e);
+                }
+            }
+            Step::MemoryLeft { most, timeout_s } => {
+                let (ok, detail) = self.memory_left(*most, *timeout_s).await;
+                return self.check("memory: left", ok, &detail);
+            }
             Step::Tilt(pitch, roll) => b.from_page(proto::MOTION, &tilted(*pitch, *roll)).await,
             Step::Near(what) => b.from_page_json(what).await,
         }
         true
+    }
+
+    /// Has the app given back all but @most of the memory it has asked for
+    /// since the mark, within `timeout_s`? What is left, and who asked for it.
+    async fn memory_left(&self, most: u64, timeout_s: f64) -> (bool, String) {
+        let b = self.bridge.clone();
+        let clock = move || sim_now(&b);
+        let mut ran = Ran::new(&clock);
+        loop {
+            let over = ran.past(duration(timeout_s), slack(timeout_s));
+            let (bytes, blocks, places) = match self.bridge.memory_left().await {
+                Ok(left) => left,
+                Err(e) => return (false, e),
+            };
+            if bytes <= most || over {
+                let said = match blocks {
+                    0 => "all of it given back".into(),
+                    _ => format!("{bytes} bytes in {blocks} blocks not given back\n{}", places.join("\n")),
+                };
+                return (bytes <= most, said);
+            }
+            sleep(0.1).await;
+        }
     }
 
     /// The first line of the Kode Dot, of all said so far and within `timeout_s` more of the
@@ -1114,6 +1221,8 @@ pub struct Bench {
     pub table: Option<PathBuf>,
     /// What it says of itself.
     pub about: Option<Value>,
+    /// The app's own, for where a crash was.
+    pub elf: Option<PathBuf>,
 }
 
 /// How a review that gave no verdict ended.
@@ -1177,6 +1286,9 @@ async fn review_in(
     t0: Instant,
     running: &Mutex<Option<Arc<Bridge>>>,
 ) -> Result<Value, ReviewError> {
+    if s.counts_memory() && bench.elf.is_none() {
+        return Err(ReviewError(crate::bridge::NO_ELF.into()));
+    }
     let flash = tmp.join("flash.bin");
     std::fs::copy(&kodeos.merged_bin, &flash)
         .map_err(|e| ReviewError(format!("{}: {e}", kodeos.merged_bin.display())))?;
@@ -1197,7 +1309,7 @@ async fn review_in(
     let bridge = Bridge::new(Config {
         launch: Launch {
             firmware: flash,
-            elf: kodeos.elf.clone(),
+            elf: bench.elf.or(kodeos.elf.clone()),
             forwards: vec![],
             restrict: s.network == "none",
             save_state: false,
@@ -1205,6 +1317,7 @@ async fn review_in(
             board: None,
             outputs: vec![],
             sensed: Default::default(),
+            measured: crate::emu::Measured { memory: s.counts_memory(), processor: None },
             wifi: s.wifi,
             phone: true,
         },
@@ -1254,6 +1367,7 @@ async fn review_in(
         return Err(ReviewError(e));
     }
     if tokio::time::timeout(duration(s.timeout_s), play(&mut r, image, s)).await.is_err() {
+        r.ended();
         r.check("in_time", false, &format!("the scenario took more than {}s", secs(s.timeout_s)));
     }
     if r.running() {
@@ -1274,7 +1388,10 @@ async fn review_in(
     let crash = Regex::new(CRASH).unwrap();
     let mut crashes: Vec<String> = said.iter().filter(|(_, l)| crash.is_match(l)).map(|(_, l)| l.clone()).collect();
     let (state, detail) = bridge.state();
-    if state == "crashed" {
+    let why = bridge.crash();
+    if let Some(c) = &why {
+        crashes.insert(0, c.to_string());
+    } else if state == "crashed" {
         crashes.push(detail.lines().next().unwrap_or("").to_string());
     }
     let first: Vec<String> = crashes.iter().take(10).cloned().collect();
@@ -1297,6 +1414,14 @@ async fn review_in(
     });
     if !table.is_null() {
         verdict["table"] = table;
+    }
+    if let Some(c) = why {
+        verdict["crash"] = c.json();
+    }
+    if s.measure {
+        // esp-emu follows whatever runs first, and here that is kodeOS: it would name its tasks for the app's.
+        let why = "a review does not measure the processor: play this test with `kode-emu test`, or an AI's `test`";
+        verdict["measured"] = json!({"wrong": why});
     }
     let text = serde_json::to_string_pretty(&verdict).expect("a verdict is JSON") + "\n";
     std::fs::write(out.join("verdict.json"), text)
@@ -1324,7 +1449,8 @@ pub async fn try_on(bridge: &Arc<Bridge>, scenario: &Value, on: bool, out: &Path
     let s = check_scenario(scenario)?;
     std::fs::create_dir_all(out).map_err(|e| ReviewError(format!("cannot write {}: {e}", out.display())))?;
     if !bridge.is_running() {
-        return Err(ReviewError("the Kode Dot is off".into()));
+        let why = bridge.crash().map_or(String::new(), |c| format!(", as the app crashed: {c}"));
+        return Err(ReviewError(format!("the Kode Dot is off{why}")));
     }
     let t0 = Instant::now();
     let mut r = Run::new(bridge.clone(), out);
@@ -1342,8 +1468,23 @@ pub async fn try_on(bridge: &Arc<Bridge>, scenario: &Value, on: bool, out: &Path
     }
     r.tell(json!({"of": s.steps.len(), "begins": true}));
     let mut ready = true;
+    bridge.crash_is_past();
+    // Its file goes with it.
+    let measured = match s.measure || s.counts_memory() {
+        true if on => {
+            return Err(ReviewError("what is measured needs the app to start again: leave \"go_on\" out".into()))
+        }
+        true => Some(bridge.temp_dir("measured").map_err(ReviewError)?),
+        false => None,
+    };
+    let trace = measured.as_ref().filter(|_| s.measure).map(|dir| dir.0.join("trace.json"));
     if !on {
-        bridge.again().await;
+        if measured.is_some() {
+            let what = crate::emu::Measured { memory: s.counts_memory(), processor: trace.clone() };
+            bridge.measure(what).await.map_err(ReviewError)?;
+        } else {
+            bridge.again().await;
+        }
         let app = r.until(|l| r.app_named(l).filter(|n| n != KODEOS), AGAIN_S, 0).await;
         let detail = app.as_ref().map_or(format!("no app booted in {}s", secs(AGAIN_S)), |n| format!("booted {n}"));
         ready = r.check("app_starts", app.is_some(), &detail);
@@ -1363,6 +1504,7 @@ pub async fn try_on(bridge: &Arc<Bridge>, scenario: &Value, on: bool, out: &Path
             t.let_go(); // a hand that was cut short
         }
         let _ = bridge.from_page(proto::BUTTONS, &[0]).await;
+        r.ended();
         r.check("in_time", false, &format!("the scenario took more than {}s", secs(s.timeout_s)));
     }
     let (sim_s, wall_s) = (ran.so_far().as_secs_f64(), began.elapsed().as_secs_f64());
@@ -1371,7 +1513,9 @@ pub async fn try_on(bridge: &Arc<Bridge>, scenario: &Value, on: bool, out: &Path
     let crash = Regex::new(CRASH).unwrap();
     let mut crashes: Vec<String> = said.iter().filter(|l| crash.is_match(l)).take(10).cloned().collect();
     let (state, detail) = bridge.state();
-    if state != "running" {
+    if let Some(c) = bridge.crash() {
+        crashes.insert(0, c.to_string());
+    } else if state != "running" {
         crashes.push(format!("the Kode Dot is {state}: {}", detail.lines().next().unwrap_or("")));
     }
     r.check("no_crash", crashes.is_empty(), &crashes.join("\n"));
@@ -1388,11 +1532,17 @@ pub async fn try_on(bridge: &Arc<Bridge>, scenario: &Value, on: bool, out: &Path
     let is = ["touch", "apart", "closest", "goes", "stops", "tips", "upright", "slow", "state"].map(String::from);
     let wanted = crate::journal::Wanted { since: Some(from), is: is.to_vec(), last: Some(80) };
     let happened = bridge.cfg.journal.read(&wanted)["events"].take();
-    Ok(json!({
+    let mut verdict = json!({
         "ok": ok, "checks": r.checks, "steps_played": r.played, "steps": s.steps.len(),
         "happened": happened, "screenshots": r.shots, "out": out, "emulated_s": round(sim_s), "pace": round(sim_s / wall_s.max(0.001)),
         "how": how,
-    }))
+    });
+    if let Some(trace) = trace {
+        let (stopped, alone) = (bridge.last_ns(), bridge.straight());
+        bridge.measured().await;
+        verdict["measured"] = r.processor(&trace, stopped, alone);
+    }
+    Ok(verdict)
 }
 
 /// The official kodeOS, for who does not say which.
@@ -1470,13 +1620,18 @@ async fn one(app: &Path, scenario: Option<&Path>, out: &Path, kodeos_at: Option<
             for n in &o.notes {
                 eprintln!("kode-emu:   {n}");
             }
+            bench.elf = crate::crash::elf_of(&built);
             std::fs::read(&built).map_err(|e| io(&built, e))?
         } else if app.is_dir() {
             eprintln!("kode-emu: building {} ...", app.display());
             let fw = crate::build::build(app, None).map_err(|e| ReviewError(e.0))?;
             let bin = fw.app_bin.expect("a build leaves its app");
+            bench.elf = Some(fw.elf);
+            bench.about = crate::open::Opened::built(&bin);
             std::fs::read(&bin).map_err(|e| io(&bin, e))?
         } else {
+            bench.elf = crate::crash::elf_of(app);
+            bench.about = crate::open::Opened::built(app);
             std::fs::read(app).map_err(|e| io(app, e))?
         };
         // What is wrong with the app or the scenario is said before kodeOS is built.

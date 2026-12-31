@@ -233,6 +233,17 @@ pub struct Launch {
     pub outputs: Vec<u8>,
     /// What kode-emu's own sensors put on J3.
     pub sensed: crate::parts::Sensed,
+    /// What is measured of the app meanwhile; it needs its ELF.
+    pub measured: Measured,
+}
+
+/// What esp-emu follows of the app as it runs ([`crate::measure`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Measured {
+    /// Each block of memory, for [`Emu::control`]'s `heap mark` and `heap diff`.
+    pub memory: bool,
+    /// The processor's time, into this file as it stops.
+    pub processor: Option<PathBuf>,
 }
 
 /// What the page changes on the board itself, for its chips.
@@ -339,6 +350,12 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
     cmd.args(["--chip", "esp32p4"]).arg("--firmware").arg(&cfg.firmware);
     if let Some(elf) = &cfg.elf {
         cmd.arg("--elf").arg(elf);
+        if cfg.measured.memory {
+            cmd.arg("--heap-trace");
+        }
+        if let Some(file) = &cfg.measured.processor {
+            cmd.arg("--trace").arg(file);
+        }
     }
     cmd.args(["--psram-size", PSRAM])
         .args(["--control-tcp", &control])

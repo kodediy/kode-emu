@@ -23,7 +23,7 @@
 //! Bridge to page: the firmware's frames as they come - the chips' LED,
 //! HAPTIC and POWER_OFF, the speaker's PCM_OUT, MIC_START and MIC_STOP among
 //! them - and JSON `{"console": line}`,
-//! `{"state": ..., "detail": ...}`, `{"battery": {...}}`, `{"sd": bool}`,
+//! `{"state": ..., "detail": ..., "crash": ...}`, `{"crash": {...}}` (crash.rs), `{"battery": {...}}`, `{"sd": bool}`,
 //! `{"ir": {"sent": {...}}}` (what an app sent through the infrared),
 //! `{"j3_catalogue": {...}}`, `{"j3": [...]}`, `{"part_state": {NAME: {...}}}`
 //! and `{"part_render": {"name", "hex"}}` (what J3's parts show and draw).
@@ -47,7 +47,8 @@ use serde_json::{json, Value};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
-use crate::emu::{self, Emu, Input, Launch};
+use crate::crash::Crash;
+use crate::emu::{self, Emu, Input, Launch, Measured};
 use crate::install::{self, InstallError};
 use crate::installed::{self, Places, Request};
 use crate::proto;
@@ -262,6 +263,8 @@ pub struct Config {
 const NOT_IN: &str = "the app did not install: ";
 /// How [`Bridge::how`] says that a project has no app to put in.
 pub const NO_APP: &str = "the app is not compiled yet";
+/// Why nothing can be measured of an app.
+pub const NO_ELF: &str = "nothing can be measured of this app: its .elf, which is left beside its .bin as it is compiled with ESP-IDF, is not there or is of another build (Kode's cloud does not give it)";
 /// How often what the app saves is looked at: under 2 ms each time.
 const SAVED_EVERY: Duration = Duration::from_secs(2);
 /// How often J3's parts are asked what they show.
@@ -374,6 +377,10 @@ struct State {
     outputs: HashMap<u8, Output>,
     /// The app that is running, by its name; None, kodeOS or nothing yet.
     app: Option<String>,
+    /// Why the app crashed, until somebody starts it again.
+    crash: Option<Crash>,
+    /// It booted straight into the app, with no kodeOS before it.
+    straight: bool,
     /// Why what the servos move is not on the table, or the app not in it.
     wrong: Vec<String>,
 }
@@ -679,6 +686,10 @@ pub struct Bridge {
     /// One install at a time, held by the work itself (not by the request
     /// that asked for it, which may go before the work does).
     installing: Arc<tokio::sync::Mutex<()>>,
+    /// What the next boot measures of the app; None, what was asked for from the start.
+    measured: Mutex<Option<Measured>>,
+    /// esp-emu's last table of who has memory, as it comes.
+    heap: Mutex<Vec<String>>,
     /// What was kept last of what the app saves.
     saving: tokio::sync::Mutex<installed::Pieces>,
     /// The app has something saved, that could be forgotten.
@@ -738,6 +749,8 @@ impl Bridge {
             st: Mutex::new(State {
                 state: "off".into(),
                 detail: String::new(),
+                crash: None,
+                straight: false,
                 fb: vec![0; W * H * 2],
                 panel: None,
                 led: None,
@@ -772,6 +785,8 @@ impl Bridge {
             phone_link: Mutex::new((false, false)),
             closing: tokio::sync::watch::Sender::new(false),
             installing: Arc::new(tokio::sync::Mutex::new(())),
+            measured: Mutex::new(None),
+            heap: Mutex::new(vec![]),
             saving: Default::default(),
             has_saved: AtomicBool::new(false),
             serial: Mutex::new(None),
@@ -801,6 +816,11 @@ impl Bridge {
     /// The Kode Dot's time.
     fn sim_ms(&self) -> u64 {
         self.sim_time_ns().unwrap_or(0) / 1_000_000
+    }
+
+    /// The Kode Dot's time, or when it stopped, in ns.
+    pub fn last_ns(&self) -> Option<u64> {
+        self.lock().emu.as_ref().map(|e| e.now_ns())
     }
 
     /// The Kode Dot's LED, in figures.
@@ -917,6 +937,7 @@ impl Bridge {
             st.mic = None;
             st.powering_off = false;
             st.app = None;
+            st.crash = None;
             st.recent.clear();
             let app = self.app.lock().unwrap_or_else(PoisonError::into_inner).is_some();
             // A flash of its own (`--save-state`) is not kept as an install.
@@ -925,9 +946,14 @@ impl Bridge {
         // The card in the slot at power-on; later, set_card_in.
         let mut launch = self.cfg.launch.clone();
         (launch.firmware, launch.elf) = self.firmware.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        launch.elf = self.elf().await;
+        if let Some(m) = self.measured.lock().unwrap_or_else(PoisonError::into_inner).clone() {
+            launch.measured = m;
+        }
         launch.sd = self.cfg.sd.clone().filter(|_| self.lock().sd_in);
         let kept = self.kept_install(&launch).await;
         let installed = kept.is_some();
+        self.lock().straight = installed;
         // What the app saved the last time, back in its flash.
         let flash = self.with_saved(kept, &launch.firmware).await;
         if let Some(flash) = &flash {
@@ -961,9 +987,13 @@ impl Bridge {
         let (emu, wiring) = tokio::select! {
             launched = emu::launch(&launch, Arc::new(move |l| {
                 // esp-emu tells of each piece of flash it hands over: no news to anybody.
-                if !l.contains("cli::run] control: read ") {
-                    me.line(&l);
+                if l.contains("cli::run] control: read ") {
+                    return;
                 }
+                if crate::measure::of_heap(&l) {
+                    return me.heap.lock().unwrap_or_else(PoisonError::into_inner).push(l);
+                }
+                me.line(&l);
             })) => launched?,
             _ = closing.wait_for(|c| *c) => return Err("kode-emu is stopping".into()),
         };
@@ -982,6 +1012,80 @@ impl Bridge {
         self.keep_saving(emu.clone());
         self.install_project_app(emu, flash, installed);
         Ok(())
+    }
+
+    /// The ELF of what runs: given with it, or the app's own if it is where it was built.
+    async fn elf(&self) -> Option<PathBuf> {
+        let given = self.firmware.lock().unwrap_or_else(PoisonError::into_inner).1.clone();
+        if given.is_some() {
+            return given;
+        }
+        let app = self.app.lock().unwrap_or_else(PoisonError::into_inner).clone()?;
+        tokio::task::spawn_blocking(move || crate::crash::elf_of(&app)).await.ok()?
+    }
+
+    /// The Kode Dot turned off and on again, with @what measured of its app
+    /// from its first instruction on, and all on the table back in its place.
+    pub async fn measure(self: &Arc<Self>, what: Measured) -> Result<(), String> {
+        let _one = self.rebuilding.lock().await;
+        if self.app.lock().unwrap_or_else(PoisonError::into_inner).is_none() || self.elf().await.is_none() {
+            return Err(NO_ELF.into());
+        }
+        self.turned(what).await;
+        if let Some(t) = self.table() {
+            t.asked(&json!({"reset": true}));
+        }
+        Ok(())
+    }
+
+    /// Off and on again, measuring @what in that boot and in no other.
+    async fn turned(self: &Arc<Self>, what: Measured) {
+        *self.measured.lock().unwrap_or_else(PoisonError::into_inner) = Some(what);
+        let running = self.lock().running_emu().cloned();
+        match running {
+            Some(emu) => {
+                self.lock().powering_off = true;
+                self.restart(&emu).await;
+            }
+            None => self.power_on_from_page().await,
+        }
+        *self.measured.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
+    /// Whether the app has run alone since the Kode Dot was turned on, and not after kodeOS.
+    pub fn straight(&self) -> bool {
+        self.lock().straight
+    }
+
+    /// The measuring is over: turned off, which writes what was measured, and
+    /// on again as it was. One that crashed has written it, and stays so.
+    pub async fn measured(self: &Arc<Self>) {
+        let _one = self.rebuilding.lock().await;
+        if self.is_running() {
+            self.turned(Measured::default()).await;
+        }
+    }
+
+    /// The memory that is counted is what the app asks for from now on.
+    pub async fn memory_mark(&self) -> Result<(), String> {
+        let emu = self.lock().running_emu().cloned().ok_or("the Kode Dot is off")?;
+        emu.control("heap mark", PART_WAIT).await.map(drop).map_err(|e| e.to_string())
+    }
+
+    /// What it has not given back since: its bytes, its blocks, and who asked for them.
+    pub async fn memory_left(&self) -> Result<(u64, u64, Vec<String>), String> {
+        let emu = self.lock().running_emu().cloned().ok_or("the Kode Dot is off")?;
+        let table = || self.heap.lock().unwrap_or_else(PoisonError::into_inner);
+        table().clear();
+        let answer = emu.control("heap diff", PART_WAIT).await.map_err(|e| e.to_string())?;
+        let (bytes, blocks) = crate::measure::left(&answer).ok_or(answer)?;
+        // The table comes by the console, and the answer by the control port.
+        let until = std::time::Instant::now() + Duration::from_secs(1);
+        while !crate::measure::whole(&table(), blocks) && std::time::Instant::now() < until {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let places = crate::measure::places(&table());
+        Ok((bytes, blocks, places))
     }
 
     /// A project's app into the kodeOS just booted, through its mailbox, as
@@ -1286,7 +1390,7 @@ impl Bridge {
         self.lock().app.is_some()
     }
 
-    fn temp_dir(&self, what: &str) -> Result<TempDir, String> {
+    pub fn temp_dir(&self, what: &str) -> Result<TempDir, String> {
         let n = self.next_id.fetch_add(1, Ordering::SeqCst);
         TempDir::new(&format!("kode-emu-{what}-{}-{n}", std::process::id()))
     }
@@ -1449,6 +1553,36 @@ impl Bridge {
         }
     }
 
+    /// Why what was running crashed, by the console since it started; None, it does not say.
+    fn why_crashed(&self, recent: &VecDeque<String>) -> Option<Crash> {
+        let started = recent.iter().rposition(|l| crate::review::project_in(l).is_some()).unwrap_or(0);
+        let lines: Vec<&str> = recent.iter().skip(started).map(String::as_str).collect();
+        let own = || {
+            let about = self.cfg.about.as_ref();
+            let code = about.and_then(|a| a["code"].as_str()).map(PathBuf::from);
+            let code = code.or_else(|| self.cfg.project.as_ref().map(|p| p.app.clone()))?;
+            let of = |k: &str| {
+                about.filter(|a| a["kind"] == "project").and_then(|a| a[k].as_str()).map(std::path::Path::new)
+            };
+            let app = of("path").zip(of("app")).and_then(|(root, app)| crate::kode_project::app_of(root, app));
+            Some(crate::crash::Own::of(&code, app.as_deref()))
+        };
+        crate::crash::read(&lines, &own().unwrap_or_default())
+    }
+
+    /// Why the app crashed, if nobody has started it again since.
+    pub fn crash(&self) -> Option<Crash> {
+        self.lock().crash.clone()
+    }
+
+    /// From now on, only a new crash counts.
+    pub fn crash_is_past(&self) {
+        let mut st = self.lock();
+        if st.crash.take().is_some() {
+            st.broadcast_json(json!({"crash": null}));
+        }
+    }
+
     fn exited(&self, emu: &Arc<Emu>, rc: i32) {
         let (state, detail) = {
             let mut st = self.lock();
@@ -1464,7 +1598,10 @@ impl Bridge {
             } else {
                 let skip = st.recent.len().saturating_sub(CRASH_LINES);
                 let last: Vec<&str> = st.recent.iter().skip(skip).map(String::as_str).collect();
-                ("crashed", format!("esp-emu exited with {rc}\n{}", last.join("\n")))
+                let last = last.join("\n");
+                st.crash = self.why_crashed(&st.recent);
+                let why = st.crash.as_ref().map_or(String::new(), |c| format!("{c}\n"));
+                ("crashed", format!("{why}esp-emu exited with {rc}\n{last}"))
             }
         };
         self.set_state(state, &detail);
@@ -1512,15 +1649,26 @@ impl Bridge {
     /// serial port, to the terminal, to installs under way, to every page.
     pub fn line(&self, line: &str) {
         let join;
+        let mut crashed = None;
         {
             let mut st = self.lock();
             if line.contains("into the mailbox") {
                 st.app = None;
+                if st.crash.take().is_some() {
+                    st.broadcast_json(json!({"crash": null}));
+                }
                 st.wrong.retain(|w| !w.starts_with(NOT_IN));
             } else if let Some(name) = crate::review::project_in(line) {
                 st.app = (name != crate::review::KODEOS).then_some(name);
                 let app = st.app.is_some();
                 st.join.runs(app);
+            } else if line.trim() == "Rebooting..." && st.app.is_some() {
+                // With no ELF, a crash is as on the board: the chip starts again.
+                st.crash = self.why_crashed(&st.recent);
+                if let Some(c) = &st.crash {
+                    st.broadcast_json(json!({"crash": c.json()}));
+                    crashed = Some(c.to_string());
+                }
             }
             join = st.join.heard(line);
             st.recent.push_back(line.to_string());
@@ -1533,6 +1681,9 @@ impl Bridge {
             st.broadcast_json(json!({"console": line}));
         }
         self.note("console", json!({"text": line}));
+        if let Some(why) = crashed {
+            self.note("crash", json!({"why": why}));
+        }
         if let Some(f) = &*self.on_line.lock().unwrap_or_else(PoisonError::into_inner) {
             f(line);
         }
@@ -1552,7 +1703,7 @@ impl Bridge {
             let mut st = self.lock();
             st.state = state.into();
             st.detail = detail.into();
-            st.broadcast_json(json!({"state": state, "detail": detail}));
+            st.broadcast_json(json!({"state": state, "detail": detail, "crash": st.crash.as_ref().map(Crash::json)}));
         }
         self.note("state", json!({"state": state, "detail": detail.lines().next()}));
         if let Some(tx) = &*self.on_state.lock().unwrap_or_else(PoisonError::into_inner) {
@@ -1568,7 +1719,9 @@ impl Bridge {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         self.joined.fetch_add(1, Ordering::SeqCst);
         let mut st = self.lock();
-        page.put(Msg::Text(json!({"state": st.state, "detail": st.detail}).to_string()));
+        page.put(Msg::Text(
+            json!({"state": st.state, "detail": st.detail, "crash": st.crash.as_ref().map(Crash::json)}).to_string(),
+        ));
         page.put(Msg::Text(json!({"battery": battery_json(&st.battery)}).to_string()));
         page.put(Msg::Text(json!({"sd": st.sd_in}).to_string()));
         page.put(Msg::Text(json!({"j3_catalogue": crate::parts::catalogue()}).to_string()));
@@ -1701,6 +1854,7 @@ impl Bridge {
     }
 
     pub async fn reset(&self) {
+        self.crash_is_past();
         let emu = self.lock().running_emu().cloned();
         if let Some(emu) = emu {
             if let Err(e) = emu.reset().await {
@@ -1841,6 +1995,8 @@ impl Bridge {
         }
         if st.state == "crashed" {
             wrong.push(format!("the Kode Dot crashed: {}", st.detail.lines().next().unwrap_or("")));
+        } else if let Some(c) = &st.crash {
+            wrong.push(format!("the app crashed: {c}. The Kode Dot started again by itself, as a real one does"));
         }
         let parts: serde_json::Map<String, Value> = st
             .j3
@@ -1868,7 +2024,7 @@ impl Bridge {
         let tail = st.recent.len().saturating_sub(30);
         json!({
             "version": env!("CARGO_PKG_VERSION"),
-            "dot": st.state, "app": st.app, "sim_ms": sim_ms,
+            "dot": st.state, "app": st.app, "sim_ms": sim_ms, "crash": st.crash.as_ref().map(Crash::json),
             "project": self.cfg.about.as_ref().map(|about| about["title"].clone()),
             "led": st.light.figures(), "parts": parts, "table": table, "wrong": wrong,
             "console": st.recent.iter().skip(tail).collect::<Vec<_>>(),
@@ -1888,6 +2044,7 @@ impl Bridge {
     /// All as it started: the last app put in, again (a reset alone goes back
     /// to kodeOS), and what is on the table back in its place.
     pub async fn again(self: &Arc<Self>) {
+        self.crash_is_past();
         let image = self.put_in.lock().unwrap_or_else(PoisonError::into_inner).clone();
         match image {
             Some(image) if self.app_again(&image).await.unwrap_or(false) => {}
@@ -2646,7 +2803,7 @@ pub type Installing = tokio::sync::OwnedMutexGuard<()>;
 
 /// A folder of the system's temporary one, gone with whatever is in it once
 /// this is dropped.
-struct TempDir(PathBuf);
+pub struct TempDir(pub PathBuf);
 
 impl TempDir {
     fn new(name: &str) -> Result<TempDir, String> {

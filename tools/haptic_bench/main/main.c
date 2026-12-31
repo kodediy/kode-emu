@@ -9,6 +9,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include "bench.h"
 #include "driver/i2c_master.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -22,20 +23,20 @@
 static i2c_master_dev_handle_t s_aw, s_imu;
 static int s_failed;
 
-static void put(i2c_master_dev_handle_t d, uint8_t r, const uint8_t *v, size_t n)
+void put(i2c_master_dev_handle_t d, uint8_t r, const uint8_t *v, size_t n)
 {
     uint8_t b[65] = {r};
     memcpy(b + 1, v, n);
     if (i2c_master_transmit(d, b, n + 1, 100) != ESP_OK) s_failed++;
 }
-static void w(i2c_master_dev_handle_t d, uint8_t r, uint8_t v) { put(d, r, &v, 1); }
+void w(i2c_master_dev_handle_t d, uint8_t r, uint8_t v) { put(d, r, &v, 1); }
 static void rd(i2c_master_dev_handle_t d, uint8_t r, uint8_t *v, size_t n)
 {
     memset(v, 0, n);
     if (i2c_master_transmit_receive(d, &r, 1, v, n, 100) != ESP_OK) s_failed++;
 }
-static uint8_t r1(i2c_master_dev_handle_t d, uint8_t r) { uint8_t v; rd(d, r, &v, 1); return v; }
-static void ms(int n) { vTaskDelay(pdMS_TO_TICKS(n) + 1); }
+uint8_t r1(i2c_master_dev_handle_t d, uint8_t r) { uint8_t v; rd(d, r, &v, 1); return v; }
+void ms(int n) { vTaskDelay(pdMS_TO_TICKS(n) + 1); }
 
 /* ---- What the driver measures: its supply and the coil. */
 static int detect(uint8_t cfg2)
@@ -166,6 +167,9 @@ void app_main(void)
     ms(5);
     int id = r1(s_aw, 0x57) << 8 | r1(s_aw, 0x69), who = r1(s_imu, 0x00);
     printf("BENCH driver 0x%04x  accelerometer 0x%02x\n", id, who);
+#ifdef HAPTIC_FEEL
+    if (id >> 8 == 0x23) feel(bus, s_aw);
+#else
     if (id >> 8 == 0x23 && who == 0x05) {
         w(s_imu, 0x08, 0x00);
         w(s_imu, 0x02, 0x58);
@@ -208,5 +212,6 @@ void app_main(void)
         w(s_aw, 0x46, 0x42);
         w(s_imu, 0x08, 0x00);
     }
+#endif
     printf("BENCH failed reads and writes: %d\nBENCH done\n", s_failed);
 }

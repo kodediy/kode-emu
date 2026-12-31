@@ -17,6 +17,11 @@ python run.py /dev/cu.usbmodemXXXX build/ram/haptic_bench.bin | tee bench.log
 python read.py bench.log
 ```
 
+With `HAPTIC_FEEL=1` when it is built, it plays each built-in vibration for a
+hand instead, as kode-sdk v0.1.6 has it (blue light) and within the motor's
+rated voltage (green). A button of the cross begins, pauses and goes on; the
+top one ends it. Give `run.py` 1900 seconds.
+
 Kode Emu runs it too, as any merged image, but its
 accelerometer does not feel the motor: there, `kode-emu log --is haptic` has
 the volts.

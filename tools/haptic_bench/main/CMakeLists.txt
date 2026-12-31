@@ -1,1 +1,5 @@
-idf_component_register(SRCS "main.c" REQUIRES esp_driver_i2c esp_timer)
+idf_component_register(SRCS "main.c" "feel.c" REQUIRES esp_driver_i2c esp_driver_gpio esp_timer)
+if(DEFINED ENV{HAPTIC_FEEL})
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE HAPTIC_FEEL)
+    target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-unused-function)
+endif()

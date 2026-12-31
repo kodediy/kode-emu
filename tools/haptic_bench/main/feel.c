@@ -13,7 +13,7 @@
 #include "freertos/task.h"
 
 #define TOP 35
-#define PADS 0x1E /* of the expander, low when pressed */
+#define PADS 0x1A /* of the expander, low when pressed; the left one is left out, it is loose on the Kode Dot at hand */
 #define LIMIT_US (30 * 60 * 1000000LL)
 enum { OFF, GREEN, BLUE = 4, WHITE = 21 };
 

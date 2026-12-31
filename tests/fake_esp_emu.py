@@ -298,12 +298,48 @@ async def main() -> int:
             if held >= 0.6 and mode[0] != "kodeos":
                 await go("kodeos")
 
+    async def message(creader):
+        head = await creader.readexactly(4)
+        return fields(await creader.readexactly(struct.unpack("<I", head)[0]))
+
+    async def on_usb_device(creader, cwriter):
+        """Something plugged into the USB-C (esp-emu 1.7.0): the firmware's
+        host asks what it is, gives it an address and sets it up."""
+        def send(msg):
+            frame = struct.pack("<H", 6) + b"@tcp:2" + msg
+            cwriter.write(struct.pack("<I", len(frame)) + frame)
+
+        async def ask(token, address, endpoint, setup=b""):
+            t = vf(1, token) + vf(2, address) + vf(3, endpoint) + vf(6, 64)
+            send(vf(1, sim_ns()) + ld(55, t + (ld(4, setup) if setup else b"")))
+            while 56 not in (m := await message(creader)):
+                pass
+            r = fields(m[56])
+            assert r[1] == token
+            return r
+
+        send(ld(5, vf(1, 1) + ld(2, b"esp32p4") + vf(3, 55) + vf(5, 1)))
+        send(ld(54, vf(1, 1) + vf(2, 1)))                 # UsbPort: on, one reset
+        await ask(1, 0, 0x00, bytes([0x80, 6, 0, 1, 0, 0, 18, 0]))
+        d = bytes((await ask(2, 0, 0x80))[3])
+        await ask(3, 0, 0x00, bytes([0, 5, 1, 0, 0, 0, 0, 0]))
+        await ask(4, 0, 0x80)
+        await ask(5, 1, 0x00, bytes([0, 9, 1, 0, 0, 0, 0, 0]))
+        await ask(6, 1, 0x80)
+        print(f"fake: found {d[8] | d[9] << 8:04x}:{d[10] | d[11] << 8:04x}", flush=True)
+        try:
+            while True:
+                await message(creader)
+        finally:
+            print("fake: unplugged", flush=True)
+
     async def on_chips(creader, cwriter):
-        chips["writer"] = cwriter
         while True:
-            head = await creader.readexactly(4) if True else b""
-            msg = await creader.readexactly(struct.unpack("<I", head)[0])
-            m = fields(msg)
+            m = await message(creader)
+            if 4 in m and any(29 in fields(c) for c in repeated(m[4], 3)):
+                await on_usb_device(creader, cwriter)
+            if 4 in m:
+                chips["writer"] = cwriter
             if 4 in m:                                    # Register
                 print("fake: chips registered", flush=True)
                 for c in repeated(m[4], 3):               # Register.claims
@@ -351,6 +387,8 @@ async def main() -> int:
         try:
             await on_chips(creader, cwriter)
         except (asyncio.IncompleteReadError, ConnectionError):
+            if chips["writer"] not in (None, cwriter):    # what was in the USB-C
+                return
             chips["writer"] = None
         if not gone.done():
             gone.set_result(None)

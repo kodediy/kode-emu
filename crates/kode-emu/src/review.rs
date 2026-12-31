@@ -57,7 +57,7 @@ pub fn button_names(mask: u8) -> Vec<&'static str> {
 const SCENARIO_KEYS: [&str; 8] = ["timeout_s", "settle_s", "network", "wifi", "sd", "home_reset", "forbid", "steps"];
 /// Each step's kind, in the order a step is recognised by, and the other
 /// keys it may have. Any of them may also "say" what it is for, to a person.
-const STEP_KEYS: [(&str, &[&str]); 18] = [
+const STEP_KEYS: [(&str, &[&str]); 19] = [
     ("wait", &[]),
     ("button", &["hold_ms"]),
     ("tap", &[]),
@@ -77,6 +77,7 @@ const STEP_KEYS: [(&str, &[&str]); 18] = [
     ("nfc", &[]),
     ("rfid", &[]),
     ("ir", &[]),
+    ("usb_c", &[]),
 ];
 
 /// The screen - RGB565, little-endian, as the firmware sends it - as a PNG.

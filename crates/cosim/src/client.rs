@@ -62,4 +62,11 @@ impl Sender {
         let mut s = self.0.lock().unwrap_or_else(|e| e.into_inner());
         write_frame(&mut *s, msg)
     }
+
+    /// Leave: the emulator lets go of what was claimed, and whoever reads
+    /// the other half finds its end.
+    pub fn close(&self) {
+        let s = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = s.shutdown(std::net::Shutdown::Both);
+    }
 }

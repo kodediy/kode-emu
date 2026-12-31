@@ -2154,6 +2154,13 @@ fn key_char(layout: &str, mods: u8, k: u8) -> Key {
     }
 }
 
+/// The key that types a character on a US keyboard, and its modifiers.
+pub(crate) fn usage_of(c: char) -> Option<(u8, u8)> {
+    (4..=56u8)
+        .flat_map(|k| [(0, k), (0x02, k)])
+        .find(|(mods, k)| matches!(key_char("us", *mods, *k), Key::Char(k) if k == c))
+}
+
 fn punct(layout: &str, shift: bool, altgr: bool, k: u8) -> Key {
     let us = |p: char, s: char| Key::Char(if shift { s } else { p });
     if layout == "us" {

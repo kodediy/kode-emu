@@ -51,6 +51,7 @@ mod table;
 mod touch;
 mod tree;
 mod uninstall;
+mod usbc;
 mod web;
 mod window;
 

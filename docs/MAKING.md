@@ -548,6 +548,7 @@ What is done to it:
 | `{"button": "top", "hold_ms": 150}` | a button: top, bottom, left, right, up, down |
 | `{"tap": [205, 251]}` | a finger on the 410 × 502 screen |
 | `{"tilt": [30, 0]}` | the Kode Dot held at a pitch and a roll, in degrees, as its motion sensor feels it |
+| `{"battery": {"percent": 10, "usb": false, "temp_c": 40}}` | the battery so, with the USB cable in or out; what is not said stays. From there it charges and empties by itself |
 | `{"part": "knob", "input": "set:position=80"}` | a hand on a part: see the table of parts |
 | `{"hand": "cube1", "to_mm": [0, 50, 80], "for_s": 1}` | a hand takes a thing of the table there, and lets it go |
 | `{"put": "post", "to_mm": [90, -172], "turn_deg": 0}` | a loose thing of the table there at once, still, and as it stood at the start; a third number is its height |
@@ -585,6 +586,9 @@ What is checked. The test ends at the first check that fails:
   has taken for 5 ms or more since the Kode Dot was turned on. So
   `{"expect": {"dot": "led", "most_mA": {"below": 10}}}` at the end says that
   the app never went over 10 mA, whatever library it uses.
+- `"dot": "battery"`: `percent`, `usb`, `temp_c`, `mV`, `mA` (into the battery; out of
+  it, below 0), `charging` and `five_volts` (whether J3 has them). `mA` counts a board
+  that does nothing, and the motors and servos: not the screen, the sound nor the radio.
 
 A measure is `{"above": a, "below": b}`, either or both. Pictures:
 
@@ -660,12 +664,13 @@ the computer's clock.
 | `view_error` | something failed in the app's view |
 | `page_error`, `hidden` | something failed in the window; it was covered (it draws nothing then), or seen again |
 
-Three more are figures, and are only given when they are asked for:
+Four more are figures, and are only given when they are asked for:
 
 | `is` | what it says |
 |---|---|
 | `table` | ten times a second, what has changed. `bodies`: x, y, z in mm, where it faces and how far it leans in degrees. `servos`: sent and angle. `motors`: rpm. `sensors`: a distance sensor's mm (-1, nothing in reach), an eye's mV. `near`: mm between two things |
 | `led` | how the Kode Dot's LED is from `ms` on, each time it settles: `red_mA`, `green_mA` and `blue_mA` |
+| `battery` | each time its percentage changes by itself: the same as `"dot": "battery"` of a test |
 | `pictures` | each second, `per_second`, the longest one was waited for (`worst_ms`) and the most the window worked in one (`ours_ms`) |
 
 ```sh

@@ -11,20 +11,24 @@
 
 mod aw86233;
 mod board;
+mod bq25896;
+mod cell;
 mod cst820;
+mod cw2217;
 mod es8311;
 mod ktd2026;
-mod power;
 mod qmc5883p;
 mod qmi8658a;
 mod tca6408a;
 
 pub use aw86233::Aw86233;
 pub use board::Board;
+pub use bq25896::Bq25896;
+pub use cell::{Cell, CELL_OCV_MV, CELL_OCV_PCT};
 pub use cst820::Cst820;
+pub use cw2217::Cw2217;
 pub use es8311::Es8311;
 pub use ktd2026::Ktd2026;
-pub use power::{Bq25896, Cw2217};
 pub use qmc5883p::Qmc5883p;
 pub use qmi8658a::Qmi8658a;
 pub use tca6408a::Tca6408a;
@@ -42,10 +46,6 @@ pub const BTN_RIGHT: u8 = 1 << 3;
 pub const BTN_UP: u8 = 1 << 4;
 pub const BTN_DOWN: u8 = 1 << 5;
 
-/// The cell's open-circuit voltage against its charge (kbsp_cell.h).
-pub const CELL_OCV_MV: [u16; 13] = [3300, 3500, 3600, 3680, 3740, 3800, 3850, 3920, 3980, 4040, 4100, 4150, 4200];
-pub const CELL_OCV_PCT: [u8; 13] = [0, 5, 11, 19, 30, 42, 53, 65, 75, 84, 90, 96, 100];
-
 /// What a chip makes happen outside the bus.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
@@ -59,44 +59,44 @@ pub enum Event {
     Haptic { strength: u8, ms: u16 },
     /// A pin a chip drives on the P4, such as the expander's INT.
     Pin { pin: u8, level: bool },
-    /// The BATFET opened on battery: the board is off.
+    /// The BATFET opened on battery, or the cell ran flat: the board is off.
     PowerOff,
+    /// The bottom button, held 16 s with no cable, took the power away for a
+    /// moment: the board starts again.
+    PowerCycle,
+    /// The battery's percentage has changed by itself.
+    Battery(Battery),
     /// The codec's DAC volume and mute as a gain, 256 = 0 dB, 0 = muted,
     /// whenever it changes.
     Gain(i32),
 }
 
-/// The battery the charger and the gauge share, as the page sets it.
+/// The battery the charger and the gauge share, as a person sets it. The
+/// percentage goes on from there by itself: see [`cell`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Battery {
     pub percent: u8,
     pub usb: bool,
+    /// The cell's temperature.
+    pub temp_c: i8,
 }
 
 impl Default for Battery {
     fn default() -> Self {
-        Battery { percent: 80, usb: true }
+        Battery { percent: 80, usb: true, temp_c: 25 }
     }
 }
 
-impl Battery {
-    /// The cell's voltage for this percentage, on the board's own curve, at
-    /// the middle of the voltages that read as it: kodeOS shows what the
-    /// slider says once its smoothing has caught up.
-    pub fn mv(&self) -> u32 {
-        let pct = self.percent.min(100) as u32;
-        if pct <= CELL_OCV_PCT[0] as u32 {
-            return CELL_OCV_MV[0] as u32;
-        }
-        for i in 1..CELL_OCV_PCT.len() {
-            if pct <= CELL_OCV_PCT[i] as u32 {
-                let span = (CELL_OCV_MV[i] - CELL_OCV_MV[i - 1]) as u32;
-                let rise = (CELL_OCV_PCT[i] - CELL_OCV_PCT[i - 1]) as u32;
-                return CELL_OCV_MV[i - 1] as u32 + ((pct - CELL_OCV_PCT[i - 1] as u32) * span + rise / 2) / rise;
-            }
-        }
-        CELL_OCV_MV[CELL_OCV_MV.len() - 1] as u32
-    }
+/// How the power goes, for whoever shows it or tests it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Power {
+    pub battery: Battery,
+    /// The cell's voltage, and the current into it; out of it, negative.
+    pub cell_mv: f64,
+    pub cell_ma: f64,
+    pub charging: bool,
+    /// J3's 5 V are there: from the cable, or made from the cell.
+    pub five_volts: bool,
 }
 
 /// What the motion sensors measure, in the board's own axes (x right, y toward the
@@ -128,6 +128,9 @@ pub struct Ctx {
     /// The emulated time, in microseconds.
     pub now_us: u64,
     pub battery: Battery,
+    pub cell: Cell,
+    /// What J3 takes from its 5 V, in mA.
+    pub five_volts_ma: f64,
     pub motion: Motion,
     /// What the chips raised, oldest first, for whoever drains it.
     pub events: Vec<Event>,

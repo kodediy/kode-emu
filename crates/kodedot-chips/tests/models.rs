@@ -330,111 +330,6 @@ fn aw86233_fifo_fills_and_drains() {
 }
 
 #[test]
-fn bq_identity() {
-    let (mut c, mut ctx) = fresh::<Bq25896>();
-    assert_eq!((r1(&mut c, &mut ctx, 0x14) >> 3) & 7, 0); // PN: bq25896
-}
-
-#[test]
-fn bq_status_follows_usb() {
-    let (mut c, mut ctx) = fresh::<Bq25896>();
-    ctx.battery = Battery { percent: 80, usb: true };
-    let st = r1(&mut c, &mut ctx, 0x0B);
-    assert!(st >> 5 != 0 && st & 0x04 != 0); // VBUS, power good
-    assert_ne!(r1(&mut c, &mut ctx, 0x11) & 0x80, 0); // VBUS_GD
-    ctx.battery = Battery { percent: 80, usb: false };
-    let st = r1(&mut c, &mut ctx, 0x0B);
-    assert!(st >> 5 == 0 && st & 0x04 == 0);
-    let batv = (r1(&mut c, &mut ctx, 0x0E) & 0x7F) as u32;
-    assert!((3701..4200).contains(&(2304 + 20 * batv)));
-}
-
-#[test]
-fn bq_makes_5v_from_the_cell_when_asked_and_not_with_usb_in() {
-    let (mut c, mut ctx) = fresh::<Bq25896>();
-    for usb in [false, true] {
-        ctx.battery = Battery { percent: 80, usb };
-        let v = r1(&mut c, &mut ctx, 0x03);
-        w1(&mut c, &mut ctx, 0x03, v & !0x20);
-        assert_ne!(r1(&mut c, &mut ctx, 0x0B) >> 5, 7);
-        w1(&mut c, &mut ctx, 0x03, v | 0x20);
-        let st = r1(&mut c, &mut ctx, 0x0B);
-        assert_eq!((st >> 5 == 7, st & 0x04 != 0), (!usb, usb)); // VBUS_STAT's OTG, or a good input
-        let mv = 2600 + 100 * u32::from(r1(&mut c, &mut ctx, 0x11) & 0x7F);
-        assert!((4900..5300).contains(&mv), "{mv}");
-    }
-}
-
-#[test]
-fn bq_batfet_off_on_battery_powers_off() {
-    let (mut c, mut ctx) = fresh::<Bq25896>();
-    ctx.battery = Battery { percent: 50, usb: false };
-    let v = r1(&mut c, &mut ctx, 0x09) | 0x20;
-    w1(&mut c, &mut ctx, 0x09, v);
-    assert!(ctx.events.contains(&Event::PowerOff));
-}
-
-#[test]
-fn bq_batfet_with_usb_does_nothing() {
-    let (mut c, mut ctx) = fresh::<Bq25896>();
-    ctx.battery = Battery { percent: 50, usb: true };
-    let v = r1(&mut c, &mut ctx, 0x09) | 0x20;
-    w1(&mut c, &mut ctx, 0x09, v);
-    assert!(!ctx.events.contains(&Event::PowerOff));
-}
-
-#[test]
-fn cw2217_reports_percent() {
-    let (mut c, mut ctx) = fresh::<Cw2217>();
-    let mut w = [0u8; 2];
-    assert_eq!(r1(&mut c, &mut ctx, 0x00), 0xA0);
-    assert_eq!(r1(&mut c, &mut ctx, 0xA7) & 0x0C, 0x0C);
-    ctx.battery = Battery { percent: 15, usb: false };
-    assert!(c.read(&mut ctx, 0x04, &mut w));
-    assert_eq!(w[0], 15);
-    assert!(c.read(&mut ctx, 0x02, &mut w));
-    let mv = (((u16::from_be_bytes(w) & 0x3FFF) as u32) * 5 + 8) / 16;
-    assert!((3301..4250).contains(&mv));
-    w1(&mut c, &mut ctx, 0x0B, 0x80 | 5); // UPDATE_FLAG + alert, kept
-    assert_eq!(r1(&mut c, &mut ctx, 0x0B), 0x80 | 5);
-}
-
-/// kodeOS's power_ao turns the cell's voltage into the percentage it shows,
-/// through the board's curve (kbsp_cell.h); this is that function.
-fn kodeos_soc_from_ocv(mv: i32) -> u32 {
-    if mv <= CELL_OCV_MV[0] as i32 {
-        return 0;
-    }
-    for i in 1..CELL_OCV_MV.len() {
-        if mv < CELL_OCV_MV[i] as i32 {
-            let span = CELL_OCV_MV[i] as i32 - CELL_OCV_MV[i - 1] as i32;
-            let rise = CELL_OCV_PCT[i] as i32 - CELL_OCV_PCT[i - 1] as i32;
-            let into = mv - CELL_OCV_MV[i - 1] as i32;
-            return (CELL_OCV_PCT[i - 1] as i32 + (into * rise + span / 2) / span) as u32;
-        }
-    }
-    100
-}
-
-/// The slider's percentage is the one kodeOS shows once it has settled: the
-/// cell's voltage (the gauge's VCELL, 312.5 uV a step) is on kodeOS's curve.
-#[test]
-fn the_cell_voltage_reads_as_the_slider_on_kodeos_curve() {
-    let (mut c, mut ctx) = fresh::<Cw2217>();
-    let mut bad = vec![];
-    for pct in 0..=100u8 {
-        ctx.battery = Battery { percent: pct, usb: false };
-        let mut w = [0u8; 2];
-        assert!(c.read(&mut ctx, 0x02, &mut w));
-        let mv = (u16::from_be_bytes(w) as u32 * 5 / 16) as i32;
-        if kodeos_soc_from_ocv(mv) != pct as u32 {
-            bad.push((pct, mv, kodeos_soc_from_ocv(mv)));
-        }
-    }
-    assert!(bad.is_empty(), "slider %, mV, kodeOS shows: {bad:?}");
-}
-
-#[test]
 fn es8311_ids() {
     let (mut c, mut ctx) = fresh::<Es8311>();
     assert_eq!(r1(&mut c, &mut ctx, 0xFD), 0x83);
@@ -487,8 +382,8 @@ fn the_board_takes_the_page_s_buttons_touch_and_battery() {
     board.set_touch(true, 10, 20);
     assert_eq!(board.i2c(0x15, &[0x02], 1, false), Some(vec![1]));
     assert_eq!(board.i2c(0x20, &[0x00], 1, false).unwrap()[0] & 0x40, 0); // INT on P6
-    board.set_battery(42, false);
-    assert_eq!(board.i2c(0x64, &[0x04], 1, false), Some(vec![42]));
+    board.set_battery(Battery { percent: 42, usb: false, ..Battery::default() });
+    assert_eq!(board.i2c(0x6B, &[0x0B], 1, false), Some(vec![0x02])); // no cable
 }
 
 #[test]

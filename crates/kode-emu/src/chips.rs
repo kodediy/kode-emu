@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use cosim::{Client, Payload};
 use kodedot_board::Dot;
-use kodedot_chips::{Battery, Event, Motion};
+use kodedot_chips::{Battery, Event, Motion, Power};
 
 use crate::nfc;
 use crate::parts::Sensed;
@@ -201,7 +201,7 @@ impl Handle {
     }
 
     pub fn set_battery(&self, battery: Battery) -> io::Result<()> {
-        self.shared.with(|d| d.set_battery(battery.percent, battery.usb))
+        self.shared.with(|d| d.set_battery(battery))
     }
 
     /// What kode-emu's own sensors on J3 see now.
@@ -209,7 +209,13 @@ impl Handle {
         self.shared.with(|d| {
             s.eyes.iter().for_each(|(pin, mv)| d.set_analog(*pin, *mv));
             d.set_range(s.ranges.first().copied().flatten());
+            d.set_five_volts_ma(s.five_volts_ma as f64);
         })
+    }
+
+    /// How the power goes, now.
+    pub fn power(&self) -> Power {
+        self.shared.dot().power()
     }
 
     /// An NFC tag held to the antenna, or taken away.

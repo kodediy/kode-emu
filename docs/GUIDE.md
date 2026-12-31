@@ -22,10 +22,10 @@ Everything the [README](../README.md) leaves out: how the emulator is put togeth
 
 The board's chips are esp-emu's virtual parts: kode-emu answers the P4's
 I2C and drives its GPIOs over esp-emu's `--cosim-tcp`, in-process, as the
-real chips do - the KTD2026 LED, whole, by its data sheet, and as far as the
+real chips do - the KTD2026 LED, and the BQ25896 charger and the CW2217 gauge
+sharing one battery, whole, by their data sheets, and as far as the
 kode-sdk drivers use them the TCA6408A with
-five buttons and the touch IRQ, the CST820 touch, the AW86233 haptic, the
-BQ25896 charger and the CW2217 gauge sharing one battery, and the ES8311
+five buttons and the touch IRQ, the CST820 touch, the AW86233 haptic, and the ES8311
 codec, and the QMI8658A IMU and the QMC5883P magnetometer, which measure
 what the page's "Motion" card poses. The codec's sound is esp-emu's I2S
 too: kode-emu is the codec's end of the data pads, so what the firmware plays
@@ -682,7 +682,7 @@ stop talking, not the cable go.
 | RGB LED (KTD2026) | ✓ all of its registers, by its data sheet: currents, flashes, fades, sleep (below) |
 | Haptic (AW86233, RTP) | ✓ shake on the page |
 | Speaker / microphone (ES8311) | ✓ through the Mac, on esp-emu's I2S; your computer's microphone with "Computer's microphone" |
-| Charger + gauge, ship mode | ✓ slider and USB switch |
+| Charger (BQ25896), gauge (CW2217) and battery | ✓ all of their registers, by their data sheets, on a cell that charges and empties with the emulated time (below); slider and USB switch |
 | Storage (FAT on flash) | ✓ within one run |
 | microSD | ✓ esp-emu's SDMMC, a card image on the Mac kept across runs; "SD card in" on the page takes it out and in while it runs |
 | ESP32-C5: WiFi, scans and joins, the vault | ✓ Kode's C5 firmware in a second esp-emu, over ESP-Hosted; one open network, `kode-emu`, joined for you the first time; `--forward` for inbound ports |
@@ -735,6 +735,38 @@ What is not in the data sheets, and so is not modelled or is a guess:
 - With its enable control at 00 or 10 (register 0) the chip may go dark with the
   bus's traffic. Here it stays lit, and `wrong` says so: write `0x18`, always on.
 - How long a "one shot" flash lasts. It is said too when an app uses it.
+
+## The battery and its charge
+
+The charger (BQ25896, revision C of its data sheet) and the gauge (CW2217,
+V1.0) are modelled whole, so they do the same for kode-sdk, for another library
+and for an app that writes their registers: the charge in its phases, the
+cable's limit shared with the board, the watchdog that puts it all back after 40 s,
+the timers, the thermistor, the 5 V made for J3 with their limit, the measures,
+the switch that turns the board off, and the bottom button held 16 s.
+
+The slider says where the battery starts from. From there it charges and empties
+by itself, in the emulated time: the cell is one of 1000 mAh, on the curve that
+kode-sdk has of it. `wrong` says so when an app charges it over 4.2 V, at over 1 A,
+or outside 10 to 45 °C, or takes over 2 A from it: its maker's limits. The current,
+the voltage and the rest are in `look`, in a review's verdict and in
+`kode-emu log --is battery`, and a test can set the battery and ask for them
+([MAKING.md](MAKING.md#a-test)).
+
+What is not in it, or is a guess:
+
+- **What the board takes.** 75 mA, measured with an app that does nothing and the screen
+  off, plus what the motors and servos on the table take from J3's 5 V. The screen,
+  the sound, the LED, the radio at work and other parts on J3 are not counted: how long a
+  battery lasts here is not a measure of an app.
+- The cable is a computer's port: 5 V and 500 mA.
+- The gauge has no profile of the cell on the Kode Dot, nor here, so its percentage says
+  nothing (`0xFEB3`), and kodeOS works it out of the voltage. An app that loads one is
+  given the cell's own percentage, and told.
+- The gauge's thermistor pin is in the air on the Kode Dot: it reads −40 °C. The
+  charger's is wired, and a test can set the temperature.
+- The charger's own heat, and a cell that ages or is weaker in the cold.
+- With the Kode Dot off, the chips forget their registers and the battery stays as it was.
 
 ## Adding a chip
 

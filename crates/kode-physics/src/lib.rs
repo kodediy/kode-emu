@@ -158,6 +158,8 @@ pub struct Senses {
     pub eyes: Vec<(u8, u32)>,
     /// What each distance sensor is from what it looks at, in mm; None, nothing in reach.
     pub ranges: Vec<Option<u16>>,
+    /// What the motors and the servos take from J3's 5 V, in mA, to the nearest 20.
+    pub five_volts_ma: u32,
 }
 
 #[derive(Debug)]
@@ -525,7 +527,11 @@ impl World {
     /// What the sensors see now.
     pub fn senses(&self) -> Senses {
         let eyes = self.eyes.iter().map(|(e, site)| (e.gpio, self.eye(*site))).collect();
-        Senses { eyes, ranges: self.rangers.iter().map(|(_, site)| self.range(*site)).collect() }
+        Senses {
+            eyes,
+            ranges: self.rangers.iter().map(|(_, site)| self.range(*site)).collect(),
+            five_volts_ma: (self.taken.now * 50.0).round() as u32 * 20,
+        }
     }
 
     /// From @site, off its axis by @x and @y: how far what is there is, how

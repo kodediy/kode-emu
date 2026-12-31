@@ -63,7 +63,7 @@ async def test_new_client_gets_battery_state_and_the_slot(sim):
     a = await ws(sim)
     seen = {}
     await next_json(a, lambda j: seen.update(j) or {"battery", "state", "sd"} <= seen.keys())
-    assert seen["battery"] == {"percent": 80, "usb": True}
+    assert seen["battery"] == {"percent": 80, "usb": True, "temp_c": 25}
     assert seen["state"] == "running"
     assert seen["sd"] is True
     await close(a)
@@ -357,13 +357,13 @@ async def test_the_microphone_switch_is_every_page_s_and_survives_a_reset(sim):
         await close(w)
 
 
-async def test_the_battery_from_the_page_reaches_the_gauge_and_every_page(sim):
+async def test_the_battery_from_the_page_reaches_the_chips_and_every_page(sim):
     a = await ws(sim)
     b = await ws(sim)
     await a.send_bytes(kd.encode(kd.BATTERY, bytes([42, 0])))
-    await next_json(b, lambda j: j.get("battery") == {"percent": 42, "usb": False})
-    await a.send_str(json.dumps({"console_in": "i2c 64 04 1"}))      # the CW2217's SOC
-    await next_json(a, lambda j: j.get("console") == "i2c 64 04: 2a")         # 42 %
+    await next_json(b, lambda j: j.get("battery") == {"percent": 42, "usb": False, "temp_c": 25})
+    await a.send_str(json.dumps({"console_in": "i2c 6b 0b 1"}))      # the charger's status
+    await next_json(a, lambda j: j.get("console") == "i2c 6b 0b: 02")         # no cable
     await close(a)
     await close(b)
 

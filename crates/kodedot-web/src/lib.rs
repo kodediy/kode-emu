@@ -19,6 +19,7 @@ use kodedot_board::nfc::Tag;
 use kodedot_board::page::{self, em4100_id, hex_bytes};
 use kodedot_board::panel::{H, W};
 use kodedot_board::{proto, Dot, Out};
+use kodedot_chips::Event;
 use kodedot_usb::usbhost::{self, Cmd as UsbCmd, Machine, UsbHost};
 use kodedot_usb::usblink::{Do, Link};
 
@@ -70,6 +71,7 @@ struct State {
     mic_rate: u32,
     resets: u32,
     power_off: bool,
+    power_cycle: bool,
 }
 
 thread_local! {
@@ -155,8 +157,8 @@ impl State {
                         self.set_mic(true);
                     }
                 }
-                // As kode-emu's bridge: the glass dark, the LED off, until
-                // the firmware draws again.
+                // As kode-emu's bridge: the glass dark until the firmware
+                // draws again. The LED's driver does not hear of it.
                 Out::Reset => {
                     self.resets += 1;
                     self.usb.host.rebooted();
@@ -167,7 +169,6 @@ impl State {
                     p.resize(8 + W * H * 2, 0);
                     self.send_page(proto::FB_RECT, &p);
                     self.send_page(proto::PANEL, &[0, 0]);
-                    self.send_page(proto::LED, &[0, 0, 0]);
                 }
                 Out::Usb(p) => {
                     let todo = self.usb.link.emu_said(&p);
@@ -175,6 +176,11 @@ impl State {
                 }
                 Out::Pin { pin, level } => self.pin(pin, Some(level), None),
                 Out::FiveVolts(_) => {}
+                Out::Chip(Event::Battery(b)) => {
+                    let line = serde_json::json!({"battery": {"percent": b.percent, "usb": b.usb}});
+                    self.json.extend_from_slice(format!("{line}\n").as_bytes());
+                }
+                Out::Chip(Event::PowerCycle) => self.power_cycle = true,
                 Out::Pwm { pin, period_ns, high_ns, .. } => self.pin(pin, None, Some((period_ns, high_ns))),
                 _ => {}
             }
@@ -220,6 +226,7 @@ pub extern "C" fn kd_new(outputs_lo: u32, outputs_hi: u32) {
         mic_rate: 16000,
         resets: 0,
         power_off: false,
+        power_cycle: false,
     };
     st.drain();
     ST.with(|s| *s.borrow_mut() = Some(st));
@@ -332,6 +339,12 @@ pub extern "C" fn kd_resets() -> u32 {
 #[no_mangle]
 pub extern "C" fn kd_power_off() -> u32 {
     with(|s| std::mem::replace(&mut s.power_off, false) as u32)
+}
+
+/// Whether the board lost its power for a moment (the bottom button, 16 s), once.
+#[no_mangle]
+pub extern "C" fn kd_power_cycle() -> u32 {
+    with(|s| std::mem::replace(&mut s.power_cycle, false) as u32)
 }
 
 /// The computer's microphone on or off.

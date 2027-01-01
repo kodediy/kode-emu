@@ -47,6 +47,9 @@ pub fn pack(
         "version": FORMAT,
         "printer_model": printer.name,
         "printer_settings_id": format!("{} 0.4 nozzle", printer.name),
+        // Without this list Bambu Connect's window goes blank (TypeError, "reading 'map'").
+        "print_compatible_printers": [format!("{} 0.4 nozzle", printer.name)],
+        "upward_compatible_machine": [],
         "printer_technology": "FFF",
         "printer_structure": "corexy",
         "printer_variant": "0.4",

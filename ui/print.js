@@ -332,7 +332,7 @@ export class Print {
     };
     const sum = el("div.sums", {}, el("div.sum", {}, el("div", {}, el("b.num", {}, head ? grams(head.grams) : "…"), el("small", {}, t("of PLA"))), el("div", {}, el("b.num", {}, head ? time(head.seconds) : "…"), el("small", {}, t("more or less")))),
       head?.waste > 1 ? el("p.note", {}, t("The white is support, {x} that you pull off afterwards.", grams(head.waste))) : "");
-    const go = el("button.go", { "data-is": "go", disabled: !head || !this.chosen || this.sending, onclick: () => this.send() }, this.sending ? t("Sending…") : this.printer.connect || !this.chosen ? t("Print") : t("Save the file"));
+    const go = el("button.go", { "data-is": "go", disabled: !head || !this.chosen || this.sending, onclick: () => this.send() }, this.sending ? this.printer.connect ? t("Opening Bambu Connect…") : t("Saving…") : this.printer.connect || !this.chosen ? t("Print") : t("Save the file"));
     panel.replaceChildren(...[el("h2", {}, one ? t("What is it for?") : t("What are they for?")), uses, one ? null : el("h3", {}, t("Parts on the bed")), one ? null : pieces,
       el("h3", {}, t("Printer")), which, sum, this.wrong ? el("p.wrong", { role: "alert" }, this.wrong) : null, go,
       el("p.note", {}, t("Being tested: nothing has been printed with this yet. Stay by the printer."))].filter(Boolean));
@@ -352,13 +352,13 @@ export class Print {
   after() {
     const { to, name } = this.sent, back = el("button.soft", { onclick: () => this.back() }, t("Back"));
     const steps = (...all) => el("ol", {}, ...all.map((s) => el("li", {}, s)));
-    if (to === "connect") return [el("h2", {}, t("It's in Bambu Connect")), el("p", {}, t("Finish it there:")),
+    if (to === "connect") return [el("h2", {}, t("Finish it in Bambu Connect")), el("p", {}, t("A window to bring the file in should have appeared there:")),
       steps(t("Press “Import Gcode 3MF”."), t("Choose your printer and the plastic."), t("Check that the bed is empty and press “Print”.")),
-      el("p.note", {}, t("If Bambu Connect has just been installed, set it up first and then open it from here again.")),
-      el("button.go", { onclick: () => this.send() }, t("Open it again")), back];
+      el("p.note", {}, t("Hasn't it appeared? Leave Bambu Connect open and set up, and send the file again.")),
+      el("button.go", { disabled: this.sending, onclick: () => this.send() }, this.sending ? t("Opening Bambu Connect…") : t("Send it again")), back];
     if (to === "file") return [el("h2", {}, t("The file is saved")), el("p.path", {}, name), el("p", {}, this.printer.connect ? t("It's in your downloads. Open it in Bambu Connect when you have it.") : t("It's in your downloads. Upload it on your printer's page and start it there.")), back];
     return [el("h2", {}, t("You need Bambu Connect")), el("p", {}, t("It's Bambu Lab's free program to print from others. Install it, open it once to set it up, and come back.")),
-      el("a.go", { href: CONNECT, target: "_blank", rel: "noopener" }, t("Get Bambu Connect")), el("button.soft", { onclick: () => this.send() }, t("I have it now")), el("button.soft", { onclick: () => this.send(true) }, t("Save the file")), back];
+      el("a.go", { href: CONNECT, target: "_blank", rel: "noopener" }, t("Get Bambu Connect")), el("button.soft", { disabled: this.sending, onclick: () => this.send() }, this.sending ? t("Opening Bambu Connect…") : t("I have it now")), el("button.soft", { onclick: () => this.send(true) }, t("Save the file")), back];
   }
 }
 

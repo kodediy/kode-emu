@@ -59,6 +59,7 @@ struct Geom {
 }
 
 extern "C" {
+    fn kp_quiet();
     fn kp_load(path: *const c_char, at: *mut f64, err: *mut c_char, len: c_int) -> *mut Model;
     fn kp_count(m: *const Model, what: c_int) -> c_int;
     fn kp_name(m: *const Model, what: c_int, i: c_int) -> *const c_char;
@@ -68,8 +69,7 @@ extern "C" {
     fn kp_geom(m: *const Model, i: c_int, g: *mut Geom);
     fn kp_site(m: *const Model, i: c_int, body: *mut c_int, pos: *mut f64, quat: *mut f64);
     fn kp_speed(m: *const Model, d: *const Data, i: c_int) -> f64;
-    fn kp_look(m: *const Model, d: *const Data, site: c_int, way: *const f64, light: *mut f64, facing: *mut f64)
-        -> f64;
+    fn kp_look(m: *const Model, d: *mut Data, site: c_int, n: c_int, ways: *const f64, seen: *mut f64);
     #[allow(clippy::too_many_arguments)]
     fn kp_mesh(
         m: *const Model,
@@ -96,7 +96,7 @@ extern "C" {
     fn kp_knock(m: *const Model, d: *const Data, i: c_int, at: *mut f64) -> f64;
     fn kp_root(m: *const Model, i: c_int) -> c_int;
     fn kp_moves(m: *const Model, i: c_int) -> c_int;
-    fn kp_apart(m: *const Model, d: *const Data, a: c_int, b: c_int, most: f64) -> f64;
+    fn kp_apart(m: *const Model, d: *mut Data, a: c_int, b: c_int, most: f64) -> f64;
     fn kp_going(m: *const Model, d: *const Data, i: c_int, speed: *mut f64, spin: *mut f64);
     fn kp_put(m: *const Model, d: *mut Data, i: c_int, pos: *const f64, quat: *const f64) -> c_int;
 
@@ -318,6 +318,8 @@ impl World {
     pub fn open(xml: &Path, wired: &Wired) -> Result<World, String> {
         let path = CString::new(xml.to_string_lossy().as_bytes()).map_err(|e| e.to_string())?;
         let (mut err, mut dot) = ([0 as c_char; 1000], [0.0; 2]);
+        static QUIET: std::sync::Once = std::sync::Once::new();
+        QUIET.call_once(|| unsafe { kp_quiet() });
         // SAFETY: a NUL-terminated path, and a buffer of the length said.
         let model = unsafe { kp_load(path.as_ptr(), dot.as_mut_ptr(), err.as_mut_ptr(), err.len() as c_int) };
         if model.is_null() {
@@ -571,26 +573,26 @@ impl World {
         }
     }
 
-    /// From @site, off its axis by @x and @y: how far what is there is, how
-    /// light it is, and how squarely it is seen.
-    fn look(&self, site: c_int, x: f64, y: f64) -> Option<(f64, f64, f64)> {
-        let (mut light, mut facing) = (0.0, 0.0);
-        // SAFETY: a site of this model, three numbers, and room for one of each.
-        let far = unsafe { kp_look(self.model, self.data, site, [x, y, 1.0].as_ptr(), &mut light, &mut facing) };
-        (far >= 0.0).then_some((far, light, facing))
+    /// From @site, along each of @ways off its axis, by x and y: how far what
+    /// is there is, how light it is, and how squarely it is seen.
+    fn look(&self, site: c_int, ways: &[(f64, f64)]) -> Vec<Option<(f64, f64, f64)>> {
+        let to: Vec<[f64; 3]> = ways.iter().map(|(x, y)| [*x, *y, 1.0]).collect();
+        let mut seen = vec![[0.0; 3]; ways.len()];
+        // SAFETY: a site of this model, three numbers for each way, and room for as many.
+        unsafe {
+            kp_look(self.model, self.data, site, to.len() as c_int, to.as_ptr().cast(), seen.as_mut_ptr().cast())
+        };
+        seen.into_iter().map(|[far, light, facing]| (far >= 0.0).then_some((far, light, facing))).collect()
     }
 
     /// A reflectance eye: black under it, or nothing, is a high voltage.
     fn eye(&self, site: c_int) -> u32 {
         let spot = [-1.0, -0.5, 0.0, 0.5, 1.0].map(|k| k * EYE_SPOT);
-        let (mut back, mut n) = (0.0, 0.0);
-        for (x, y) in spot.iter().flat_map(|x| spot.map(|y| (*x, y))).filter(|(x, y)| x.hypot(*y) <= EYE_SPOT) {
-            n += 1.0;
-            if let Some((far, light, _)) = self.look(site, x, y) {
-                back += light * (EYE_NEAR / far.max(EYE_NEAR)).powi(2);
-            }
-        }
-        (EYE_MV * (1.0 - EYE_WHITE * back / n)).round() as u32
+        let ways: Vec<_> =
+            spot.iter().flat_map(|x| spot.map(|y| (*x, y))).filter(|(x, y)| x.hypot(*y) <= EYE_SPOT).collect();
+        let seen = self.look(site, &ways).into_iter().flatten();
+        let back: f64 = seen.map(|(far, light, _)| light * (EYE_NEAR / far.max(EYE_NEAR)).powi(2)).sum();
+        (EYE_MV * (1.0 - EYE_WHITE * back / ways.len() as f64)).round() as u32
     }
 
     /// A time of flight sensor: what sends most light back, of all in its cone.
@@ -601,12 +603,15 @@ impl World {
                 (r * a.cos(), r * a.sin())
             })
         };
-        let rays = ring(0.0, 1)
+        let ways: Vec<_> = ring(0.0, 1)
             .chain(ring(RANGE_CONE * 0.35, 6))
             .chain(ring(RANGE_CONE * 0.7, 10))
-            .chain(ring(RANGE_CONE, 14));
-        let hits: Vec<(f64, f64)> = rays
-            .filter_map(|(x, y)| self.look(site, x, y))
+            .chain(ring(RANGE_CONE, 14))
+            .collect();
+        let hits: Vec<(f64, f64)> = self
+            .look(site, &ways)
+            .into_iter()
+            .flatten()
             .map(|(far, light, facing)| (far, light * facing / far.max(0.01).powi(2)))
             .collect();
         // All at about one distance add up: 1.5 cm to each side of it.
@@ -1575,5 +1580,66 @@ mod tests {
         let j = s.joint.as_ref().unwrap();
         assert!(j.joint == "lift" && j.slides && (j.at - 0.01).abs() < 0.002, "{s:?}");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod bench {
+    //! Where the table's time goes: `cargo test --release -p kode-physics bench -- --ignored --nocapture`.
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    #[ignore]
+    fn robot() {
+        let n: u64 = std::env::var("MS").ok().and_then(|s| s.parse().ok()).unwrap_or(4000);
+        let xml = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/line-follower/hardware/physics/scene.xml");
+        let motor = |part: &str, a| OnBridge { part: part.into(), inputs: [a, a + 1], awake: 19 };
+        let eye = |i: u8| Eye { part: "line-sensor".into(), pin: format!("OUT{i}"), gpio: 15 + i };
+        let wired = Wired {
+            servos: vec!["servo".into()],
+            motors: vec![motor("tt-motor-left", 1), motor("tt-motor-right", 3)],
+            eyes: vec![eye(1), eye(2), eye(3)],
+            rangers: vec!["distance-sensor".into()],
+            ..Wired::default()
+        };
+        let mut w = World::open(&xml, &wired).unwrap();
+        w.power(true);
+        w.run_to(0);
+        for drive in [false, true] {
+            if drive {
+                for (pin, high) in [(19, 1.0), (1, 0.8), (3, 0.8)] {
+                    w.input(pin, None, high, 50_000);
+                }
+            }
+            let from = w.at_ns() / 1_000_000;
+            let mut spent = [Duration::ZERO; 4];
+            let mut same = 0;
+            let mut last = None;
+            for ms in from + 1..=from + n {
+                let t = Instant::now();
+                w.run_to(ms * 1_000_000);
+                spent[0] += t.elapsed();
+                let t = Instant::now();
+                w.news();
+                spent[1] += t.elapsed();
+                let t = Instant::now();
+                let s = w.senses();
+                spent[2] += t.elapsed();
+                same += u32::from(last.as_ref() == Some(&s));
+                last = Some(s);
+                if ms % 15 == 0 {
+                    let t = Instant::now();
+                    w.poses();
+                    w.knocks();
+                    spent[3] += t.elapsed();
+                }
+            }
+            println!(
+                "drive {drive}: step, news, senses, poses, % of real time: {:?} same {same}",
+                spent.map(|s| (s.as_secs_f64() * 1e5 / n as f64).round() / 1.0)
+            );
+            println!("{:?} {:?}", last, w.pose(1));
+        }
     }
 }

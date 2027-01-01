@@ -1,0 +1,10 @@
+solidcraft==0.77.0
+trimesh
+DracoPy
+scipy
+rtree
+embreex
+numpy
+pillow
+astc-encoder-py
+manifold3d

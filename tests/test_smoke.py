@@ -1,3 +1,5 @@
+import struct
+
 import pytest
 
 import kd
@@ -11,6 +13,6 @@ async def test_smoke_boots_and_lights_the_led(exe, kode_sdk, tmp_path):
     k = await boot(exe, tmp_path, fw)
     try:
         _, p = await frame_where(k, lambda t, p: t == kd.LED and any(p), 60)
-        assert len(p) == 3
+        assert max(struct.unpack("<3H", p)) <= 24_000       # microamperes of each die, what its driver gives at most
     finally:
         await k.stop()

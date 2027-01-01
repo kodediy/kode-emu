@@ -37,6 +37,8 @@ pub enum Out {
     Screen(Shown),
     /// The chip reset: the firmware boots again.
     Reset,
+    /// The P4 holds the C5 in reset, if there is one, or lets it start.
+    C5Held(bool),
     /// The USB host's port: a UsbLink or a UsbResult, for [`crate::usblink`].
     Usb(cosim::Payload),
     /// What the app sent through the infrared (the C5's, [`crate::ir`]).
@@ -72,6 +74,7 @@ impl From<kodedot_board::Out> for Out {
             B::MicRate(r) => Out::MicRate(r),
             B::Screen(s) => Out::Screen(s),
             B::Reset => Out::Reset,
+            B::C5Held(held) => Out::C5Held(held),
             B::Usb(p) => Out::Usb(p),
             B::Pin { pin, level } => Out::Pin { pin, level },
             B::FiveVolts(on) => Out::FiveVolts(on),
@@ -281,6 +284,13 @@ impl Handle {
     /// From now on @p4 does what the board needs of the P4.
     pub fn set_p4(&self, p4: P4) {
         let _ = self.shared.p4.set(p4);
+    }
+
+    /// Its esp-emu has gone: nothing more is done of the P4.
+    pub fn over(&self) {
+        if let Some(p4) = self.shared.p4.get() {
+            p4.over();
+        }
     }
 
     /// Whether the app that runs can be given them.

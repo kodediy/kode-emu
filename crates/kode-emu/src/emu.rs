@@ -9,7 +9,7 @@
 //! console is the USB-Serial/JTAG's, esp-emu's stdin and stdout, and the
 //! computer on the USB port is kode-emu's ([`crate::usblink`]).
 
-use std::io::{self, BufRead, BufReader};
+use std::io::{self, BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
@@ -39,9 +39,14 @@ const INSTALLER: &str = "https://raw.githubusercontent.com/espressif/esp-emulato
 const PSRAM: &str = "32M";
 const CHIPS_WAIT: Duration = Duration::from_secs(15);
 const STOP_WAIT: Duration = Duration::from_secs(5);
+/// How long an esp-emu that is going takes to be gone.
+const GOES: Duration = Duration::from_millis(300);
 const C5_WAIT: Duration = Duration::from_secs(10);
 /// The P4's pin on the C5's EN (CONFIG_ESP_HOSTED_SDIO_GPIO_RESET_SLAVE).
 const PIN_C5_RESET: &str = "23";
+/// What the C5's esp-emu says as it throws away what was on its way to a P4
+/// that starts again.
+const P4_IS_BACK: &str = "host re-enumerated";
 
 /// kode-emu's cache: what it can build or fetch again, and the notes of the
 /// ones running. What cannot be had again is in [`kept`].
@@ -159,7 +164,37 @@ pub fn ensure_esp_emu() -> Result<PathBuf, String> {
             return Err(format!("could not install esp-emu {ESP_EMU_VERSION} into {}", dir.display()));
         }
     }
+    for what in ["esp-emu-", "esp-emu-parts-"] {
+        forget_older(&tools_dir(), what, ESP_EMU_VERSION, &dir);
+    }
     Ok(exe)
+}
+
+/// A version's numbers, to tell the older one.
+pub fn version(v: &str) -> Vec<u32> {
+    v.trim_start_matches('v').split('.').map_while(|p| p.parse().ok()).collect()
+}
+
+/// What is in @dir of versions before @now of what is called @what and its
+/// version, gone: once @came, the folder that came with @now, has been there for
+/// a day, as another kode-emu that is open may still be on the one before.
+pub fn forget_older(dir: &std::path::Path, what: &str, now: &str, came: &std::path::Path) {
+    const A_DAY: Duration = Duration::from_secs(24 * 3600);
+    let old = |p: PathBuf| p.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|e| e > A_DAY));
+    if !old(came.to_path_buf()) {
+        return;
+    }
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let Some(v) =
+            name.strip_prefix(what).filter(|v| v.trim_start_matches('v').starts_with(|c: char| c.is_ascii_digit()))
+        else {
+            continue;
+        };
+        if version(v) < version(now) {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
 }
 
 /// Every esp-emu this process started that has not gone yet: what
@@ -214,8 +249,8 @@ pub fn net_arg(forwards: &[(u16, u16)], restrict: bool) -> String {
 /// What to run, and how.
 #[derive(Clone, Debug)]
 pub struct Launch {
-    /// Whether there is anything on J3.
-    pub j3: bool,
+    /// Whether a part on J3 talks I2C.
+    pub i2c: bool,
     /// The parts that talk through a serial port ([`crate::parts::serial`]).
     pub serial: Vec<crate::uarts::Talks>,
     pub firmware: PathBuf,
@@ -301,6 +336,7 @@ pub struct Emu {
     c5: Option<C5>,
     /// The infrared in front of the C5, once attached to it.
     ir: Arc<OnceLock<crate::ir::Ir>>,
+    amp: Arc<Mutex<Amp>>,
     /// The P4's registers and memory: held, so that nobody else has them.
     chip: Option<crate::registers::Chip>,
     uarts: Mutex<Option<crate::uarts::Uarts>>,
@@ -312,6 +348,14 @@ pub struct Emu {
     freed_i2c: Mutex<Option<crate::freed_i2c::Freed>>,
     /// The phone on the C5's Bluetooth, if Bumble is there.
     phone: Option<crate::ble::Phone>,
+}
+
+/// The speaker's amplifier, as the C5 has it.
+#[derive(Default)]
+struct Amp {
+    on: bool,
+    /// The C5's firmware has turned it on: one that does, does so as it starts.
+    raised: bool,
 }
 
 /// The C5's esp-emu, and what it leaves behind.
@@ -333,10 +377,37 @@ pub struct Wiring {
     pub chips: mpsc::UnboundedReceiver<chips::Out>,
 }
 
+/// What esp-emu says as it goes because somebody has one of its ports.
+const TAKEN: &str = "ddress already in use";
+
 /// esp-emu on `cfg`, with the board's chips attached. Every console line
 /// (stdout and stderr, in the order esp-emu wrote them) goes to `on_line`
 /// from the moment it starts, from a thread of its own.
+///
+/// esp-emu opens its ports some time after it is given them, and any program may
+/// take one meanwhile: then it goes, and it is started again with others.
 pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) -> Result<(Arc<Emu>, Wiring), String> {
+    for _ in 0..2 {
+        let taken = Arc::new(Mutex::new(None::<String>));
+        let (says, on_line) = (taken.clone(), on_line.clone());
+        let heard = move |line: String| {
+            if line.contains(TAKEN) {
+                *says.lock().unwrap_or_else(PoisonError::into_inner) = Some(line.clone());
+            }
+            on_line(line);
+        };
+        let launched = launch_once(cfg, Arc::new(heard)).await;
+        let Err(e) = &launched else { return launched };
+        let taken = taken.lock().unwrap_or_else(PoisonError::into_inner).take();
+        if taken.is_none() && !e.contains(TAKEN) {
+            return launched;
+        }
+        eprintln!("kode-emu: {}; starting it again", taken.as_deref().unwrap_or(e));
+    }
+    launch_once(cfg, on_line).await
+}
+
+async fn launch_once(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) -> Result<(Arc<Emu>, Wiring), String> {
     let exe = ensure_esp_emu()?;
     // Keep both ports reserved until esp-emu is ready to spawn.
     let reserve = || TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string());
@@ -363,7 +434,7 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
     let ir: Arc<OnceLock<crate::ir::Ir>> = Arc::new(OnceLock::new());
     let clock: Arc<OnceLock<chips::Handle>> = Arc::new(OnceLock::new());
     // The C5 turns the speaker's amplifier on; with no C5, it is on.
-    let amp = Arc::new(Mutex::new(c5.is_none()));
+    let amp = Arc::new(Mutex::new(Amp { on: c5.is_none(), raised: false }));
     if let Some(c5) = &c5 {
         let (cosim, core, ir, tx) = (c5.cosim.clone(), c5.core.clone(), ir.clone(), ev_tx.clone());
         let (amp, board, awaken, header) = (amp.clone(), clock.clone(), clock.clone(), ev_tx.clone());
@@ -373,7 +444,7 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
             });
             let turn = Arc::new(move |on| {
                 let mut amp = amp.lock().unwrap_or_else(PoisonError::into_inner);
-                *amp = on;
+                *amp = Amp { on, raised: amp.raised || on };
                 if let Some(b) = board.get() {
                     b.set_amp(on);
                 }
@@ -479,6 +550,7 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
             }
             raw.clear();
         }
+        sleep_heard.gone();
         let _ = drained_tx.send(true);
     });
     let (exit_tx, exit_rx) = watch::channel(None::<i32>);
@@ -521,6 +593,7 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
         stdin: Mutex::new(stdin),
         c5,
         ir,
+        amp: amp.clone(),
         chip: None,
         uarts: Mutex::new(None),
         touch: None,
@@ -560,12 +633,15 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
     {
         // …and as the C5 has had it since before there was a board to tell.
         let amp = amp.lock().unwrap_or_else(PoisonError::into_inner);
-        attached.board().set_amp(*amp);
+        attached.board().set_amp(amp.on);
         let _ = emu_stub.clock.set(attached.board());
     }
     let board = attached.board();
     // The P4's registers, for whoever does what esp-emu does not.
     let chip = crate::registers::Chip::connect(registers).ok();
+    if chip.is_none() && tokio::time::timeout(GOES, exit_rx.clone().wait_for(|r| r.is_some())).await.is_ok() {
+        return fail(emu_stub, "esp-emu exited as it started".into()).await;
+    }
     if let Some(chip) = chip.clone() {
         let (flash, control) = (cfg.firmware.clone(), control.clone());
         let read = Box::new(move |len| read_flash(&control, len));
@@ -590,8 +666,10 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
     if let Some(p4) = chip.clone().and_then(|chip| P4::serve(chip, board.clone(), link).ok()) {
         board.set_p4(p4);
     }
+    let told = board.clone();
     std::thread::spawn(move || {
         let _ = attached.run(); // until esp-emu goes
+        told.over();
     });
     if let Some(sd) = &cfg.sd {
         // `--sd` takes one way to the card: the other goes in here.
@@ -633,7 +711,7 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
         }
     });
     (emu_stub.chip, emu_stub.touch) = (chip, touch);
-    if let Err(e) = emu_stub.set_j3(cfg.j3, &cfg.serial) {
+    if let Err(e) = emu_stub.set_j3(cfg.i2c, &cfg.serial) {
         eprintln!("kode-emu: what talks through a serial port reaches UART0 and UART1 only: {e}");
     }
     *emu_stub.inputs.lock().unwrap_or_else(PoisonError::into_inner) = Some(in_tx);
@@ -744,7 +822,8 @@ async fn start_c5(exe: &std::path::Path, cfg: &Launch, ble_port: Option<u16>) ->
     let log_path = crate::journal::folder().join("c5.log");
     let _ = std::fs::create_dir_all(crate::journal::folder());
     let log = std::fs::File::create(&log_path).map_err(|e| format!("{}: {e}", log_path.display()))?;
-    let log2 = log.try_clone().map_err(|e| e.to_string())?;
+    let mut log2 = log.try_clone().map_err(|e| e.to_string())?;
+    let (says, said) = io::pipe().map_err(|e| e.to_string())?;
     let cosim_socket = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
     let cosim = cosim_socket.local_addr().map_err(|e| e.to_string())?.to_string();
     let gdb_socket = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
@@ -766,7 +845,7 @@ async fn start_c5(exe: &std::path::Path, cfg: &Launch, ble_port: Option<u16>) ->
     if kept.is_some() {
         cmd.arg("--save-state");
     }
-    cmd.stdin(Stdio::null()).stdout(log).stderr(log2).kill_on_drop(true);
+    cmd.stdin(Stdio::null()).stdout(log).stderr(said).kill_on_drop(true);
     drop((cosim_socket, gdb_socket));
     let mut child = cmd.spawn().map_err(|e| format!("could not start the C5's {}: {e}", exe.display()))?;
     let pid = child.id().unwrap_or(0) as i32;
@@ -780,6 +859,19 @@ async fn start_c5(exe: &std::path::Path, cfg: &Launch, ble_port: Option<u16>) ->
         LIVE.lock().unwrap_or_else(PoisonError::into_inner).retain(|p| *p != pid);
         let _ = exit_tx.send(Some(rc));
     });
+    // What esp-emu itself says goes to the log too, and tells when the P4 has started again.
+    let core = Arc::new(OnceLock::<crate::c5core::Core>::new());
+    let told = core.clone();
+    std::thread::spawn(move || {
+        let (mut r, mut line) = (BufReader::new(says), Vec::new());
+        while matches!(r.read_until(b'\n', &mut line), Ok(n) if n > 0) {
+            if String::from_utf8_lossy(&line).contains(P4_IS_BACK) {
+                let _ = told.get().map(|core| core.p4_is_back());
+            }
+            let _ = log2.write_all(&line);
+            line.clear();
+        }
+    });
     let mut scratch = vec![sock.clone()];
     if kept.is_none() {
         scratch.push(run);
@@ -790,7 +882,13 @@ async fn start_c5(exe: &std::path::Path, cfg: &Launch, ble_port: Option<u16>) ->
         let exited = *c5.exit.borrow();
         if let Some(rc) = exited {
             c5.stop().await;
-            return Err(format!("the C5's esp-emu exited with {rc} as it started: see {}", log_path.display()));
+            let log = std::fs::read(&log_path).unwrap_or_default();
+            let log = String::from_utf8_lossy(&log);
+            let last = log.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("it says nothing");
+            return Err(format!(
+                "the C5's esp-emu exited with {rc} as it started ({last}): see {}",
+                log_path.display()
+            ));
         }
         if tokio::time::Instant::now() > deadline {
             c5.stop().await;
@@ -799,9 +897,12 @@ async fn start_c5(exe: &std::path::Path, cfg: &Launch, ble_port: Option<u16>) ->
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     let (at, elf) = (c5.cosim.clone(), img.elf);
-    let core = tokio::task::spawn_blocking(move || crate::c5core::Core::attach(gdb, &at, &elf)).await;
-    match core.map_err(|e| e.to_string())? {
-        Ok(core) => c5.core = Some(core),
+    let attached = tokio::task::spawn_blocking(move || crate::c5core::Core::attach(gdb, &at, &elf)).await;
+    match attached.map_err(|e| e.to_string())? {
+        Ok(it) => {
+            let _ = core.set(it.clone());
+            c5.core = Some(it);
+        }
         // It stands still, and nobody else can let it go.
         Err(e) => {
             c5.stop().await;
@@ -836,6 +937,21 @@ impl Emu {
     /// The board beside it, once it is attached.
     pub fn board(&self) -> Option<&chips::Handle> {
         self.clock.get()
+    }
+
+    /// Is there a C5 beside the P4?
+    pub fn has_c5(&self) -> bool {
+        self.c5.is_some()
+    }
+
+    /// The P4 holds the C5 in reset, which turns the amplifier off, or lets it
+    /// start. esp-emu's C5 goes on through it all and raises its pin no more, so
+    /// the amplifier is left here as its firmware leaves it on starting.
+    pub fn c5_held(&self, held: bool) {
+        let amp = self.amp.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(b) = self.board() {
+            b.set_amp(!held && amp.raised);
+        }
     }
 
     /// A change to the board's own inputs, for its chips.
@@ -903,7 +1019,7 @@ impl Emu {
         }
     }
 
-    /// On J3 there is something or nothing (@any) now, and the parts that talk
+    /// On J3 there is a part that talks I2C, or none (@any), now, and the parts that talk
     /// through a serial port are these ([`crate::parts::serial`]).
     pub fn set_j3(&self, any: bool, parts: &[crate::uarts::Talks]) -> io::Result<()> {
         let mut freed = self.freed_i2c.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1021,6 +1137,7 @@ mod tests {
             stdin: Mutex::new(None),
             c5: None,
             ir: Arc::new(OnceLock::new()),
+            amp: Arc::default(),
             chip: None,
             uarts: Mutex::new(None),
             touch: None,
@@ -1105,6 +1222,25 @@ mod tests {
         assert!(e.to_string().contains("not now"), "{e}");
         let emu = on_control(answering("ok").await);
         emu.reset().await.unwrap();
+    }
+
+    #[test]
+    fn older_versions_go_once_the_new_one_has_settled() {
+        let t = crate::build::tests::Tmp::new("older");
+        let all = ["esp-emu-1.6.0", "esp-emu-1.7.0", "esp-emu-1.10.0", "esp-emu-parts-1.6.0", "sd"];
+        all.iter().for_each(|d| std::fs::create_dir_all(t.0.join(d)).unwrap());
+        let came = t.0.join("esp-emu-1.7.0");
+        let there = || all.iter().filter(|d| t.0.join(d).is_dir()).copied().collect::<Vec<_>>();
+        forget_older(&t.0, "esp-emu-", "1.7.0", &came);
+        assert_eq!(there(), all, "the new one came just now");
+        let days_ago = std::time::SystemTime::now() - Duration::from_secs(3 * 24 * 3600);
+        std::fs::File::open(t.0.join("esp-emu-1.7.0")).unwrap().set_modified(days_ago).unwrap();
+        forget_older(&t.0, "esp-emu-", "1.7.0", &came);
+        assert_eq!(there(), &all[1..]);
+        // Its parts are written to at each start: their own age says nothing.
+        std::fs::create_dir_all(t.0.join("esp-emu-parts-1.7.0")).unwrap();
+        forget_older(&t.0, "esp-emu-parts-", "1.7.0", &came);
+        assert_eq!(there(), ["esp-emu-1.7.0", "esp-emu-1.10.0", "sd"]);
     }
 
     #[test]

@@ -14,6 +14,8 @@
 //! - **What wakes it**: the low-power timer, a pin (any in light sleep, the
 //!   low-power ones in deep sleep), EXT1, a UART that hears something, and in
 //!   light sleep the Wi-Fi and the Bluetooth.
+//! - **The P4 that starts again** while the radio is sending it something: that
+//!   is lost, and the firmware is told it went, or it would wait for ever.
 //! - **Not here**: the low-power core, which esp-emu does not have, so nothing
 //!   it does wakes the chip; and what the chip draws from the battery.
 
@@ -95,6 +97,22 @@ const UARTS: [u32; 2] = [0x6000_001C, 0x6000_101C];
 const SDIO_ASKED: u32 = 0x6001_7004;
 const PIN_SDIO_CMD: u32 = 10;
 
+/// The SDIO slave's registers, with its interrupts as they come; what is being
+/// sent to the P4 is in the first descriptor; it has all gone; and among
+/// those that the P4 sees, where the new packet's is cleared.
+const SLC: u32 = 0x6001_7000;
+const SLC_RAW: u32 = SLC + 0x04;
+const SLC_SENDS: u32 = SLC + 0x40;
+const SENT: u32 = 1 << 17;
+const HOST_CLEAR: u32 = 0xD4;
+const NEW_PACKET: u32 = 1 << 23;
+/// ESP-IDF's own notes of it (`sdio_slave_context_t` of its HAL), as words: the
+/// two groups of registers, how the sending goes, and what is on its way.
+const LINK_WORDS: usize = 17;
+const LINK_STATE: usize = 13;
+const LINK_SENDING: u32 = 3;
+const LINK_FIRST: usize = 15;
+
 /// Registers that esp-emu does not keep: here they are.
 const WAKE_CAUSE: u32 = 0x600B_0144;
 const SLOW_CLOCK: u32 = 0x600B_0400;
@@ -158,6 +176,8 @@ enum Why {
     Beacon {
         chm: u32,
     },
+    /// The link to the P4 opens, or closes.
+    Link,
 }
 
 /// Where a firmware is stopped, and why at each.
@@ -173,8 +193,12 @@ fn places(fw: &Firmware) -> HashMap<u32, Why> {
         at.insert(a.at, if a.write { Why::Writes } else { Why::Reads }(a.reg, a.len, a.address));
     }
     at.extend(fw.looks(CORE_IN).into_iter().map(|(pc, reg)| (pc, Why::ReadsPins(reg))));
-    let named =
-        [("pmu_sleep_start", Why::Sleeps), ("rtc_clk_cal", Why::Calibrates), ("rtc_clk_32k_enable", Why::CrystalOn)];
+    let named = [
+        ("pmu_sleep_start", Why::Sleeps),
+        ("rtc_clk_cal", Why::Calibrates),
+        ("rtc_clk_32k_enable", Why::CrystalOn),
+        ("sdio_slave_hal_set_ioready", Why::Link),
+    ];
     at.extend(named.into_iter().filter_map(|(name, why)| Some((fw.at(name)?, why))));
     if let (Some(pc), Some(chm)) = (fw.at("ieee80211_parse_beacon"), fw.at("g_chm")) {
         at.insert(pc, Why::Beacon { chm });
@@ -380,12 +404,23 @@ struct Chip {
     /// On its way into deep sleep.
     falling: Option<Asleep>,
     asleep: Option<Asleep>,
+    /// Where the firmware keeps its notes of the link to the P4.
+    link: Option<u32>,
     gone: bool,
 }
 
 /// The C5's core. Whoever has one may read the chip's registers as it runs.
 #[derive(Clone)]
 pub struct Core(Arc<Mutex<Chip>>);
+
+/// Was something on its way to the P4, by the firmware's notes of the @link and
+/// the descriptor that it @sends? Then, where the P4's interrupt is cleared.
+/// Notes of another shape are left alone.
+fn lost(link: &[u32], sends: u32) -> Option<u32> {
+    let [slc, host] = [link[0], link[1]];
+    let sending = link[LINK_STATE] == LINK_SENDING && link[LINK_FIRST] != 0 && link[LINK_FIRST] == sends;
+    (slc == SLC && sending).then_some(host + HOST_CLEAR)
+}
 
 impl Core {
     /// To a C5 whose esp-emu stands still from its start (`--gdb-halt`), to let
@@ -430,6 +465,7 @@ impl Core {
             reset: None,
             falling: None,
             asleep: None,
+            link: None,
             gone: false,
         })));
         let mut client = Client::connect(cosim, Duration::from_secs(10))?;
@@ -465,6 +501,23 @@ impl Core {
         let said = chip.debugger.read(&addresses.map(|at| (at, 1)));
         chip.stopped(why)?;
         said.map(|words| std::array::from_fn(|i| words[i][0]))
+    }
+
+    /// The P4 has started again, and esp-emu has thrown away what the firmware
+    /// was sending it, without a word: the firmware would wait for that to
+    /// end, and nothing would ever go to the P4 again. So it hears that it went.
+    pub fn p4_is_back(&self) -> io::Result<()> {
+        let mut chip = self.chip();
+        let Some(link) = chip.link.filter(|_| !chip.gone) else { return Ok(()) };
+        let why = chip.debugger.stop()?;
+        let read = chip.debugger.read(&[(link, LINK_WORDS), (SLC_RAW, 1), (SLC_SENDS, 1)])?;
+        if let Some(clear) = lost(&read[0], read[2][0]) {
+            let mut batch = Batch::default();
+            // Nor is there a new packet for the P4 to read.
+            batch.write(clear, &[NEW_PACKET]).write(SLC_RAW, &[read[1][0] | SENT]);
+            chip.debugger.run(&batch)?;
+        }
+        chip.stopped(why)
     }
 
     fn serve(&self, fd: i32) {
@@ -629,6 +682,10 @@ impl Chip {
                 }
                 batch.over(pc);
             }
+            Why::Link => {
+                self.link = Some(a0);
+                batch.over(pc);
+            }
         }
         Ok(())
     }
@@ -662,7 +719,7 @@ impl Chip {
         let hz = self.hz();
         let had = self.clock.restart();
         self.timer.turn(had, hz, 0);
-        (self.asleep, self.reset) = (None, None);
+        (self.asleep, self.reset, self.link) = (None, None, None);
         if self.debugger.read(&[(RESET_CAUSE, 1)])?[0][0] & 0x1F == POWERED_ON {
             self.timer = LpTimer::default();
             (self.crystal, self.slow_clock, self.ext1, self.cause) = (false, 0, 0, 0);
@@ -861,6 +918,18 @@ mod tests {
         let from = |pin: u32, round: u32| 1 << 8 | round << 7 | pin;
         assert_eq!(core_sees(0b1010, &[from(0, 0), from(1, 0), from(2, 1), from(3, 1)]), 0b0110);
         assert_eq!(core_sees(HIGH, &[3, from(0x40, 0), from(0x40, 1)]), 0b010, "the first is not from the matrix");
+    }
+
+    #[test]
+    fn what_was_on_its_way_to_the_p4_is_known() {
+        let mut link = [0u32; LINK_WORDS];
+        (link[0], link[1], link[LINK_STATE], link[LINK_FIRST]) = (SLC, 0x6001_5000, LINK_SENDING, 0x4085_D664);
+        assert_eq!(lost(&link, 0x4085_D664), Some(0x6001_50D4));
+        assert_eq!(lost(&link, 0x4085_D678), None, "not what the chip is sending");
+        link[LINK_STATE] = 2;
+        assert_eq!(lost(&link, 0x4085_D664), None, "nothing on its way");
+        (link[LINK_STATE], link[0]) = (LINK_SENDING, 0);
+        assert_eq!(lost(&link, 0x4085_D664), None, "notes of another shape");
     }
 
     #[test]

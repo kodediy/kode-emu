@@ -1,5 +1,6 @@
 import asyncio
 import re
+import shutil
 import struct
 
 import pytest
@@ -150,27 +151,39 @@ async def part_shows(k, name, key, value, timeout):
 async def test_espressif_s_parts_plugged_into_j3_are_what_kode_sdk_s_expansion_io_reads(exe, kode_sdk, tmp_path):
     """Espressif's own virtual parts on the expansion header, where kode-sdk's
     expansion_io expects them: a push button on EXP6 and a potentiometer on
-    EXP8 (GPIO21, an ADC pad). Plugging them in restarts the Kode Dot, which
+    EXP8 (GPIO21, an ADC pad). They go in with the Kode Dot on, which
     then reads the knob at mid travel and follows it, and hears the contact
-    close and open as the button is held and let go."""
-    fw = firmware(exe, kode_sdk / "examples" / "expansion_io", sdk=kode_sdk)
+    close and open as the button is held and let go.
+
+    The example asks for J3's positions 4, 5, 6 and 8, and kode-sdk 7d8abc8 takes
+    pins by their IO number and refuses them, on a board too. So it is built from
+    a copy that asks for the same four by number."""
+    app = tmp_path / "expansion_io"
+    shutil.copytree(kode_sdk / "examples" / "expansion_io", app)
+    src = app / "main" / "expansion_io_ao.c"
+    text = src.read_text()
+    for what, io in (("LED", 11), ("PWM", 12), ("BTN", 13), ("ADC", 21)):
+        text, n = re.subn(rf"(#define EXPIO_{what}_POS\s+\(\(uint8_t\))\d+U", rf"\g<1>{io}U", text)
+        assert n == 1, what
+    src.write_text(text)
+    fw = firmware(exe, app, sdk=kode_sdk)
     k = await boot(exe, tmp_path, fw, "--no-wifi")
     try:
-        await console_line(k, r"expansion_io up;", 60)
+        await console_line(k, r"took J3: EXP11 LED, EXP12 PWM, EXP13 contact, EXP21 knob", 60)
         await k.send_json({"j3": [
             {"name": "button", "kind": "pushbutton", "pins": {"A": 6}},
             {"name": "knob", "kind": "potentiometer", "pins": {"W": 8}},
         ]})
-        await console_line(k, r"\[kode-emu\] J3 changed: the Kode Dot restarts", 10)
-        await console_line(k, r"took J3: EXP4 LED, EXP5 PWM, EXP6 contact, EXP8 knob at \d+ \(16\d\d mV\)", 90)
+        await console_line(k, r"knob 16\d\d mV", 20)
         await part_shows(k, "knob", "millivolts", "1650", 10)
         await k.send_json({"part": {"name": "knob", "input": "set:position=20"}})
         await console_line(k, r"knob 6\d\d mV", 10)
         await k.send_json({"part": {"name": "button", "input": "press"}})
-        await console_line(k, r"EXP6 contact closed \(low\)", 10)
+        await console_line(k, r"EXP13 contact closed \(low\)", 10)
         await part_shows(k, "button", "pressed", "true", 5)
         await k.send_json({"part": {"name": "button", "input": "release"}})
-        await console_line(k, r"EXP6 contact opened \(high\)", 10)
+        await console_line(k, r"EXP13 contact opened \(high\)", 10)
+        assert sum("took J3" in l for l in k.console) == 1, "it restarted"
         no_panic(k)
     finally:
         await k.stop()

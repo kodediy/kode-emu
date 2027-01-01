@@ -40,6 +40,7 @@ mod lp_core;
 mod mcp;
 mod measure;
 mod memory;
+mod mine;
 mod missing;
 mod open;
 mod p4;

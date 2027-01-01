@@ -12,35 +12,64 @@ const MAC = /Mac/.test(navigator.platform);
 export class Projects {
   constructor(sheet, account, opener, now) { Object.assign(this, { sheet, account, opener, now }); }
 
+  /** What is known with nothing asked of the account: as the menu opens, for the window to have it from its first picture. */
+  async know() {
+    const who = this.account.is.account?.username;
+    if (this.last?.who !== who) this.last = { who, here: null, account: null };
+    const is = this.last;
+    if (is.here) return;
+    const k = await this.account.ask({ do: "projects", known: true }).catch(() => ({}));
+    is.here ??= k.here ?? null; is.account ??= k.account ?? null; is.uploads ??= k.uploads;
+  }
+
+  /** At its size from the start: what is known is there at once, and what the account says now takes its place. */
   async open() {
-    const title = t("My projects"), turn = this.turn = (this.turn ?? 0) + 1;
-    this.sheet.open(title, WIDE, el("p", { role: "status" }, t("Looking for them…")));
-    const waits = this.sheet.box.lastChild;
-    let is;
-    try { is = await this.account.ask({ do: "projects" }); } catch (e) { is = { here: [], account: [], wrong: { text: e.message, with: [] } }; }
+    const turn = this.turn = (this.turn ?? 0) + 1;
     // Closed meanwhile, or something else is there.
-    if (turn !== this.turn || !this.sheet.shown || !waits.isConnected) return;
-    const who = this.account.is.account;
-    const kept = new Map(is.account.map((p) => [p.id, p])), here = new Set(is.here.map((p) => p.project));
+    const gone = () => turn !== this.turn || !this.sheet.shown || !this.sheet.box.classList.contains("tall");
+    const known = this.know(), is = this.last;
+    is.wrong = null;
+    this.sheet.open(t("My projects"), WIDE);
+    this.sheet.box.classList.add("tall");
+    this.drawn = null;
+    this.draw(is);
+    known.then(() => { if (!gone()) this.draw(is); });
+    let now;
+    try { now = await this.account.ask({ do: "projects" }); } catch (e) { now = { here: is.here ?? [], account: [], uploads: is.uploads, wrong: { text: e.message, with: [] } }; }
+    // It could not be known now: what was known before is still the best there is.
+    if (now.wrong) await known;
+    Object.assign(is, { here: now.here, uploads: now.uploads, wrong: now.wrong }, now.wrong ? {} : { account: now.account });
+    if (!gone()) this.draw(is);
+  }
+
+  /** @is as it is known now; its `account`, null while nothing is known of it. */
+  draw(is) {
+    const says = JSON.stringify([is, this.account.is.uploading]);
+    if (says === this.drawn || !is.here) return;
+    this.drawn = says;
+    const all = is.account ?? [], kept = new Map(all.map((p) => [p.id, p])), here = new Set(is.here.map((p) => p.project));
     const mine = is.here.map((p) => {
-      const open = p.path === this.now.opened?.path, both = kept.has(p.project) ? t("Also in your account") : "";
+      const open = p.path === this.now.opened?.path, both = kept.has(p.project), unsure = !is.account && !!p.project;
       const it = tile(open ? "div" : "button", { title: p.path, onclick: open ? null : () => { this.sheet.close(); this.opener.open(p.path); } },
-        this.picture(p, kept.get(p.project)), p.title, open ? t("It's open") : both);
-      if (both || !who) return it;
+        this.picture(p, kept.get(p.project)), p.title, open ? t("It's open") : both ? t("Also in your account") : unsure ? "\u00a0" : "");
+      if (both || unsure || !is.who) return it;
       const going = this.account.is.uploading === p.path;
       // Off until Kode's web knows how a project here says its parts (cloud/upload.rs).
       return el("div.with", {}, it, el("button.up", { disabled: !is.uploads || !!this.account.is.uploading, title: is.uploads ? "" : t("Coming soon"), onclick: () => this.upload(p) },
         going ? t("Uploading…") : is.uploads ? t("Upload to Kode") : t("Upload to Kode, soon")));
     });
-    const web = is.account.filter((p) => !here.has(p.id)).map((p) => {
+    const web = all.filter((p) => !here.has(p.id)).map((p) => {
       const a = tile("a", { href: HOME + encodeURIComponent(p.id), target: "_blank", rel: "noopener", title: t("See it on the web") }, squares(p.thumbnail) ?? none(p.title), p.title);
       a.lastChild.insertAdjacentHTML("beforeend", OUT);
       return a;
     });
-    const part = (name, tiles) => (tiles.length ? [el("h3", {}, name), el("div.tiles", {}, ...tiles)] : []);
-    this.sheet.open(title, WIDE, is.wrong ? el("p.wrong", { role: "alert" }, said(is.wrong)) : "",
-      ...part(MAC ? t("On this Mac") : t("On this computer"), mine), ...part(t("In your account"), web),
-      mine.length + web.length ? "" : el("p", {}, t("You don't have any yet. The ones you open show up here.")));
+    const waits = is.who && !is.account && !is.wrong;
+    const part = (name, tiles, wrong) => (tiles.length || wrong ? [el("h3", {}, name, wrong ? el("span.wrong", { role: "alert" }, said(wrong)) : ""), el("div.tiles", {}, ...tiles)] : []);
+    const box = this.sheet.box.querySelector(".in"), held = box.contains(document.activeElement) && [...box.querySelectorAll("button, a")].indexOf(document.activeElement);
+    box.setAttribute("aria-busy", String(!!waits));
+    box.replaceChildren(...part(MAC ? t("On this Mac") : t("On this computer"), mine), ...part(t("In your account"), waits ? Array.from({ length: 8 }, soon) : web, is.wrong),
+      mine.length + web.length || waits || is.wrong ? "" : el("p.empty", {}, t("You don't have any yet. The ones you open show up here.")));
+    if (held !== false && held >= 0) box.querySelectorAll("button, a")[held]?.focus({ focusVisible: false });
   }
 
   /** What would go up, before it does. */
@@ -76,6 +105,9 @@ const size = (bytes) => (bytes < 1e6 ? `${num(Math.max(1, bytes / 1000))} KB` : 
 
 /** One project, all of it to be pressed: @what it is, its @picture, its @name and @words about it. */
 const tile = (what, does, picture, name, words = "") => el(`${what}.tile`, does, picture, el("div.is", {}, el("div", {}, el("b", {}, name), words && el("small", {}, words))));
+
+/** The place of one that is not known yet, as big as it will be. */
+const soon = () => el("div.tile.soon", { "aria-hidden": "true" }, el("div.none"), el("div.is", {}, el("b", {}, "\u00a0")));
 
 /** For one with no picture: its first letter, on one of three colours that is always the same for it. */
 const none = (name) => el(`div.none.t${[...name].reduce((n, c) => n + c.codePointAt(0), 0) % 3}`, { "aria-hidden": "true" }, [...name][0]?.toUpperCase() ?? "");

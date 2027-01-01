@@ -222,8 +222,9 @@ fn pick(w: &WebviewWindow) {
     eprintln!("no window to pick from but on a Mac, for {}", w.label());
 }
 
-/// Where the person wants their copy of an example: the page asks kode-emu for it.
-fn pick_place(w: &WebviewWindow) {
+/// A folder the person picks, to the page's @then: "copyTo", where they want their copy of
+/// an example, or "partsTo", where they have their own parts. It asks kode-emu for the rest.
+fn pick_folder(w: &WebviewWindow, then: &'static str) {
     #[cfg(target_os = "macos")]
     {
         let (w, app) = (w.clone(), w.app_handle().clone());
@@ -231,13 +232,13 @@ fn pick_place(w: &WebviewWindow) {
             let picked = rfd::AsyncFileDialog::new().set_can_create_directories(true).set_parent(&w).pick_folder();
             tauri::async_runtime::spawn(async move {
                 if let Some(p) = picked.await {
-                    tell(&w, "copyTo", p.path().to_string_lossy());
+                    tell(&w, then, p.path().to_string_lossy());
                 }
             });
         });
     }
     #[cfg(not(target_os = "macos"))]
-    eprintln!("no window to pick from but on a Mac, for {}", w.label());
+    eprintln!("no window to pick from but on a Mac, for {then} in {}", w.label());
 }
 
 fn stop(app: &AppHandle) {
@@ -357,7 +358,8 @@ fn main() {
                     }
                     match (url.host_str(), h.get_webview_window("table")) {
                         (Some("open"), Some(w)) => pick(&w),
-                        (Some("copy"), Some(w)) => pick_place(&w),
+                        (Some("copy"), Some(w)) => pick_folder(&w, "copyTo"),
+                        (Some("parts"), Some(w)) => pick_folder(&w, "partsTo"),
                         // A link to somewhere else (ui/main.js): the window itself never leaves the table.
                         (Some("browse"), _) => {
                             if let Some(to) = goes_out(url) {

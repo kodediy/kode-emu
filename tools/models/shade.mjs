@@ -2,24 +2,36 @@
 // one byte each, beside the model (web/models/NAME.shade). To be run again when
 // a model changes; the micro servo has its own way of it, in ui/smoke.js.
 //
-//   node tools/shade_models.mjs http://127.0.0.1:8765 [NAME...]
+//   node tools/models/shade.mjs NAME...
 //
-// with kode-emu running there, for its pages have three.js and the models.
+// take.py runs it. The pages of kode-emu are served from here, for they have three.js and the models.
 
+import { readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { createRequire } from "node:module";
-import { writeFileSync } from "node:fs";
+import { extname } from "node:path";
 
 const { chromium } = createRequire(import.meta.url)("playwright");
-const ALL = ["kode-dot", "maker-module", "robotics-module", "camera-module", "mesh-module", "fck-module", "charging-base", "kode-dc-motor", "kode-smart-servo", "tt-wheel"];
-const [url, ...names] = process.argv.slice(2);
-if (!url) { console.error("node tools/shade_models.mjs URL [NAME...]"); process.exit(2); }
+const names = process.argv.slice(2);
+if (!names.length) { console.error("node tools/models/shade.mjs NAME..."); process.exit(2); }
 
-const browser = await chromium.launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
+const root = new URL("../../", import.meta.url);
+const PAGE = `<!DOCTYPE html><script type="importmap">{ "imports": { "three": "../vendor/three/three.module.js", "three/addons/": "../vendor/three/addons/" } }</script>`;
+const TYPES = { ".js": "text/javascript", ".wasm": "application/wasm" };
+const server = createServer((ask, answer) => {
+  const path = new URL(ask.url, "http://here").pathname;
+  try {
+    const body = path === "/ui/" ? PAGE : readFileSync(new URL(path.startsWith("/ui/") ? `.${path}` : `web${path}`, root));
+    answer.writeHead(200, { "Content-Type": path === "/ui/" ? "text/html" : TYPES[extname(path)] ?? "application/octet-stream" });
+    answer.end(body);
+  } catch { answer.writeHead(404); answer.end(); }
+});
+await new Promise((done) => server.listen(0, "127.0.0.1", done));
+
+const browser = await chromium.launch();
 const page = await browser.newPage();
-await page.goto(`${url}/ui/`);
-await page.waitForFunction(() => window.kode?.stage);
-await page.evaluate(() => kode.stage.sleep(true));   // the table would take half the time
-for (const name of names.length ? names : ALL) {
+await page.goto(`http://127.0.0.1:${server.address().port}/ui/`);
+for (const name of names) {
   const bytes = await page.evaluate(async (name) => {
     const { Vector3 } = await import("three"), { loader } = await import("./dot.js");
     const REACH = 0.012, RAYS = 48;   // what is further than 12 mm takes no light away
@@ -87,10 +99,26 @@ for (const name of names.length ? names : ALL) {
     // its vertices at its edges alone, and one down in a corner would darken it all. What something lies
     // on, as a label, is seen by nobody, and says nothing of the face around it.
     const FROM = [[1, 1, 1], [4, 1, 1], [1, 4, 1], [1, 1, 4]], COVERED = 4e-4, at0 = new Vector3();
+    // A flat face of metal is one sheen: with its vertices at its edges alone, what each sees would
+    // run along its triangles and draw them. So the whole face takes what it sees on average.
+    const LEVEL = 0.9999, way = new Vector3();
+    const faces = (o, tris, sum, size) => {
+      const p = o.geometry.attributes.position, normal = o.geometry.attributes.normal, up = Array.from({ length: p.count }, (_, i) => i), first = new Map();
+      const root = (i) => { while (up[i] !== i) i = up[i] = up[up[i]]; return i; };
+      for (let i = 0; i < p.count; i++) {   // the same place facing the same way is one vertex, whatever its seams
+        way.fromBufferAttribute(normal, i);
+        const key = [p.getX(i), p.getY(i), p.getZ(i)].map((x) => Math.round(x * 1e6)) + "/" + [way.x, way.y, way.z].map((x) => Math.round(x * 50));
+        if (first.has(key)) up[i] = root(first.get(key)); else first.set(key, i);
+      }
+      const level = tris.filter(({ level }) => level), all = new Map();
+      for (const { at } of level) { up[root(at[1])] = root(at[0]); up[root(at[2])] = root(at[0]); }
+      for (const { at, sees, seen, area } of level) { const f = all.get(root(at[0])) ?? all.set(root(at[0]), [0, 0]).get(root(at[0])); f[0] += sees * area; f[1] += seen * area; }
+      for (const { at } of level) for (const a of at) { const f = all.get(root(a)); if (f[1]) [sum[a], size[a]] = f; }
+    };
     const out = [], P = [0, 1, 2].map(() => new Vector3()), N = [0, 1, 2].map(() => new Vector3()), side = new Vector3();
     for (const o of meshes) {
       const p = o.geometry.attributes.position, normal = o.geometry.attributes.normal, ix = o.geometry.index;
-      const sum = new Float64Array(p.count), size = new Float64Array(p.count);
+      const sum = new Float64Array(p.count), size = new Float64Array(p.count), tris = [];
       for (let i = 0; i < (ix ?? p).count; i += 3) {
         const at = [0, 1, 2].map((k) => (ix ? ix.getX(i + k) : i + k));
         at.forEach((a, k) => { P[k].fromBufferAttribute(p, a).applyMatrix4(o.matrixWorld); N[k].fromBufferAttribute(normal, a).transformDirection(o.matrixWorld); });
@@ -103,13 +131,16 @@ for (const name of names.length ? names : ALL) {
           sees += open(v, n); seen++;
         }
         if (!seen) continue;
+        if (o.material.metalness > 0.5) tris.push({ at, sees, seen, area, level: N[0].dot(N[1]) > LEVEL && N[0].dot(N[2]) > LEVEL && N[1].dot(N[2]) > LEVEL });
         for (const a of at) { sum[a] += sees * area; size[a] += area * seen; }
       }
+      faces(o, tris, sum, size);
       for (let i = 0; i < p.count; i++) out.push(Math.round(255 * (size[i] ? sum[i] / size[i] : 1)));
     }
     return out;
   }, name);
-  writeFileSync(new URL(`../web/models/${name}.shade`, import.meta.url), Uint8Array.from(bytes));
+  writeFileSync(new URL(`web/models/${name}.shade`, root), Uint8Array.from(bytes));
   console.log(name, bytes.length, "vertices, on average", Math.round(bytes.reduce((a, b) => a + b, 0) / bytes.length / 2.55), "%");
 }
 await browser.close();
+server.close();

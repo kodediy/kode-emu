@@ -1,10 +1,7 @@
 {
-  "part": "kode:distance-sensor",
   "name": "Distance sensor",
-  "summary": "A small laser that says how far what is in front is. A stand-in until the real one is chosen.",
+  "summary": "A small laser that says how far what is in front is.",
   "kind": "sensor",
-  "provisional": true,
-  "model": null,
   "acts_as": "vl53l1x",
   "pins": [
     {"name": "GND", "type": "ground", "at": [[-0.0029, -0.003, -0.00051]]},
@@ -12,7 +9,6 @@
     {"name": "SCL", "type": "i2c", "at": [[-0.0029, 0.001, -0.00051]]},
     {"name": "VCC", "type": "supply", "at": [[-0.0029, 0.003, -0.00051]]}
   ],
-  "options": {},
   "figures": {
     "voltage": {"value": 3.3, "unit": "V", "origin": "estimate", "source": "Not chosen yet"}
   }

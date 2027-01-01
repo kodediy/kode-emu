@@ -36,7 +36,7 @@ async def test_the_sdk_reads_the_pose_the_page_sets(exe, imu, tmp_path):
         await console_line(k, r"imu  a=\(", 60)                      # streaming, at the desk's rest
         since = len(k.console)
         await k.send(kd.MOTION, motion((100, -200, 980), (1500, 0, -750), (300, 0, -400)))
-        want_a, want_w, want_m = (-100, 200, 980), (-1500, 0, -750), (565, 300 - 614, 159 - 400)
+        want_a, want_w, want_m = (-100, 200, 980), (-1500, 0, -750), (385, 300 - 385, -400 - 224)
         a_ok = m_ok = None
         loop = asyncio.get_running_loop()
         end = loop.time() + 20

@@ -7,8 +7,13 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
+
+use crate::emu::version;
 
 const REPO: &str = "kodediy/KodeOS";
+/// A newer release may be this long without being seen.
+const AGAIN: Duration = Duration::from_secs(3600);
 /// The Kode Dot's flash.
 const FLASH: usize = 32 * 1024 * 1024;
 
@@ -30,9 +35,10 @@ fn dir() -> PathBuf {
 /// release page sends one on to, and not from GitHub's API: that one answers a
 /// person who is not signed in only 60 times an hour, all of an office's Macs
 /// together.
-fn latest() -> Option<String> {
+fn latest(wait_s: u32) -> Option<String> {
+    let wait = wait_s.to_string();
     let out = Command::new("curl")
-        .args(["-fsSI", "--connect-timeout", "5", "--max-time", "15", "-o", "/dev/null", "-w", "%{redirect_url}"])
+        .args(["-fsSI", "--connect-timeout", &wait, "--max-time", &wait, "-o", "/dev/null", "-w", "%{redirect_url}"])
         .arg(format!("https://github.com/{REPO}/releases/latest"))
         .output()
         .ok()?;
@@ -61,19 +67,27 @@ fn newest_kept() -> Option<(String, PathBuf)> {
     kept.pop()
 }
 
-fn version(tag: &str) -> Vec<u32> {
-    tag.trim_start_matches('v').split('.').filter_map(|p| p.parse().ok()).collect()
+/// Whether GitHub has been asked within [`AGAIN`], by @file's time: not at each
+/// app that is opened and at each test.
+fn just_asked(file: &Path) -> bool {
+    file.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|e| e < AGAIN))
 }
 
 /// The official kodeOS's flash, fetched and laid out the first time a
 /// release is asked for: (its tag, the flash).
 pub fn ensure() -> Result<(String, PathBuf), String> {
-    let Some(tag) = latest() else {
-        return newest_kept()
-            .ok_or_else(|| format!("could not ask GitHub for {REPO}'s newest release, and none is kept"));
+    let (kept, asked) = (newest_kept(), dir().join("asked"));
+    if let Some(kept) = kept.clone().filter(|_| just_asked(&asked)) {
+        return Ok(kept);
+    }
+    // With one to start with, nobody waits long for an answer.
+    let Some(tag) = latest(if kept.is_some() { 4 } else { 15 }) else {
+        return kept.ok_or_else(|| format!("could not ask GitHub for {REPO}'s newest release, and none is kept"));
     };
     let flash = dir().join(&tag).join("flash.bin");
     if flash.is_file() {
+        let _ = std::fs::write(&asked, b"");
+        crate::emu::forget_older(&dir(), "", &tag, &dir().join(&tag));
         return Ok((tag, flash));
     }
     match fetch(&tag) {

@@ -104,6 +104,11 @@ async def main() -> int:
     if os.environ.get("FAKE_LAUNCH_LOG"):
         with open(os.environ["FAKE_LAUNCH_LOG"] + (".c5" if c5_too else ""), "a") as f:
             f.write(" ".join(args) + "\n")
+    once = os.environ.get("FAKE_TAKEN_ONCE" + ("_C5" if c5_too else ""))
+    if once and not os.path.exists(once):
+        open(once, "w").close()
+        print("Error: cannot bind GDB stub on port 1: Address already in use (os error 48)", file=sys.stderr, flush=True)
+        return 1
     if c5_too:
         return await c5(args)
     await asyncio.sleep(float(os.environ.get("FAKE_SLOW_START", "0")))   # a slow boot

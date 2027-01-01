@@ -536,6 +536,21 @@ async def test_run_exits_nonzero_when_the_firmware_crashes(exe, fake_emu, tmp_pa
     assert not list((sim.cache / "running").glob("*.json")), "the note outlived the simulator"
 
 
+@pytest.mark.parametrize("chip", ["", "_C5"])
+async def test_an_esp_emu_whose_port_was_taken_is_started_again(exe, fake_emu, tmp_path, monkeypatch, chip):
+    """Any program may take the port that esp-emu was given before it opens it."""
+    once = tmp_path / "taken"
+    monkeypatch.setenv(f"FAKE_TAKEN_ONCE{chip}", str(once))
+    sim = await start(exe, tmp_path)
+    try:
+        await sim.said("fake: reset")
+        if chip and not once.exists():
+            pytest.skip("no C5 here")
+        assert "Address already in use" in sim.stderr() and "starting it again" in sim.stderr()
+    finally:
+        sim.stop()
+
+
 async def test_without_an_esp_emu_run_says_so(exe, tmp_path, monkeypatch):
     monkeypatch.setenv("KODE_EMU_ESP_EMU", str(tmp_path / "no-esp-emu"))
     sim = await start(exe, tmp_path, wait=False)

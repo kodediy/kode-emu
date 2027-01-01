@@ -1,0 +1,94 @@
+{
+ "camera-module": {
+  "astc": "4226ade6a32ed595",
+  "glb": "4226ade6a32ed595",
+  "pins.json": "2be860d326e6d332",
+  "shade": "4226ade6a32ed595"
+ },
+ "charging-base": {
+  "glb": "36c3c1de48ce31ba",
+  "pins.json": "07daf60ff5aa5734",
+  "sc": "07ed2ae8cee9a754",
+  "shade": "36c3c1de48ce31ba",
+  "step": "1c122850f61df91a"
+ },
+ "fck-module": {
+  "glb": "c92fc64d1eb73c3d",
+  "pins.json": "115e50683b5732c8",
+  "sc": "94d4637041ae6d87",
+  "shade": "c92fc64d1eb73c3d",
+  "step": "fc3e7d3c2ca382fe"
+ },
+ "ir-remote": {
+  "glb": "50c9881ac9737cb3",
+  "pins.json": "459ddf2bef805c24",
+  "shade": "50c9881ac9737cb3"
+ },
+ "kode-dc-motor": {
+  "glb": "01dd5c9f27749941",
+  "pins.json": "b14b46fa5ac5718d",
+  "sc": "76bc8f1e9946f6cc",
+  "shade": "01dd5c9f27749941",
+  "step": "1d71cb1ff7ad3a1a"
+ },
+ "kode-dot": {
+  "glb": "51fe3bf7361f784c",
+  "pins.json": "cb62fae8b39f14d7",
+  "sc": "5b8ae0f3513f0311",
+  "shade": "51fe3bf7361f784c",
+  "step": "8cc0c2539915ac8d"
+ },
+ "kode-servo": {
+  "glb": "fe85e2d3c4cfab88",
+  "pins.json": "af83567a2664958d",
+  "sc": "1687e8521a74306b",
+  "step": "30e680adff9b3ca4"
+ },
+ "kode-smart-servo": {
+  "glb": "058c54dd0cde69b6",
+  "pins.json": "a8164f19f4562532",
+  "sc": "4bbe077d661eb9c8",
+  "shade": "058c54dd0cde69b6",
+  "step": "2b590030d7959a76"
+ },
+ "maker-module": {
+  "astc": "8cf7e9cda3f44ba5",
+  "glb": "8cf7e9cda3f44ba5",
+  "pins.json": "100a54522312188f",
+  "sc": "be7aedc482c1cdde",
+  "shade": "8cf7e9cda3f44ba5",
+  "step": "3ceaa46b9533df31"
+ },
+ "mesh-module": {
+  "glb": "8cfabda0cae16228",
+  "pins.json": "55c251fbfb6dd003",
+  "sc": "d73e77cd5bcde2f7",
+  "shade": "8cfabda0cae16228",
+  "step": "5741b86a1b243299"
+ },
+ "nfc-tag": {
+  "glb": "a2444ff7da24d4f9",
+  "pins.json": "afc73344d5132a88",
+  "shade": "a2444ff7da24d4f9"
+ },
+ "rfid-card": {
+  "glb": "a4ba5ea2545865e9",
+  "pins.json": "32b877116f2d5996",
+  "shade": "a4ba5ea2545865e9"
+ },
+ "robotics-module": {
+  "astc": "4f0dc56c1e373d58",
+  "glb": "4f0dc56c1e373d58",
+  "pins.json": "3353ed5678e32a08",
+  "sc": "a7f96bd16d1e6413",
+  "shade": "4f0dc56c1e373d58",
+  "step": "3fee4dbb4e779833"
+ },
+ "tt-wheel": {
+  "glb": "a801d5a8cdfac578",
+  "pins.json": "abd2d1f3ba5977ca",
+  "sc": "555c82714f89e9ec",
+  "shade": "a801d5a8cdfac578",
+  "step": "425a3f0a9d920612"
+ }
+}

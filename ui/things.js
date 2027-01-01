@@ -1,17 +1,49 @@
-// What is put in front of the Kode Dot: each one's shape, in mm, y up, lying on
-// the table with its middle over the origin.
+// What is put in front of the Kode Dot, in mm, y up, lying on the table with its
+// middle over the origin; and what changes on it. What the library has is Kode's
+// own model of each; what only a test or an AI holds to it is drawn here.
 
 import * as THREE from "three";
+import { loader } from "./dot.js";
+import { GLASS, finish } from "./finish.js";
 import { t } from "./words.js";
 
 const plastic = (color, more) => new THREE.MeshPhysicalMaterial({ color, roughness: 0.55, ...more });
-const YELLOW = "#FFAC00", BLACK = "#191919", PAPER = "#F7F4EF", BLUE = "#028AC2";
+const BLACK = "#191919", PAPER = "#F7F4EF";
+/** What is inside the tag, in lines thinner than a pixel. The rest are sheets that almost touch: stage.js says how the
+ *  depth of each is taken. */
+const INSIDE = /^(BRIDGE|COIL|CHIP)/;
 
-/** A flat piece of @w × @d and @h high, its corners of radius @r and its edges eased; @hole, a slot in it. */
-function slab(w, d, h, r, ease = 0.4, hole = null) {
+/** The model of each, once load() is done. */
+const models = {};
+/** Reads them all. */
+export const load = () => Promise.all(Object.entries(THINGS).filter(([, { model }]) => model).map(async ([kind, { model }]) => {
+  const scene = await loader.one(`../models/${model}.glb`);
+  await finish(scene, model);
+  models[kind] = scene;
+}));
+/** Where @model says that something goes, in metres. */
+const place = async (model, pin) => (await (await fetch(`../models/${model}.pins.json`)).json()).pins[pin][0];
+const NUMBER = place("rfid-card", "NUMBER");
+
+/** One more of @kind: its shapes are everyone's and its materials its own, for it is lit when it is chosen. */
+function copy(kind) {
+  const model = models[kind].clone(true), own = new Map();
+  model.scale.setScalar(1000);
+  model.traverse((o) => {
+    if (!o.isMesh || o.material === GLASS) return;
+    const from = o.material;
+    if (!own.has(from)) own.set(from, Object.assign(from.clone(), { onBeforeCompile: from.onBeforeCompile, customProgramCacheKey: from.customProgramCacheKey, defines: { ...from.defines, INSIDE_DEPTH: INSIDE.test(o.name) && "" } }));
+    o.material = own.get(from);
+  });
+  // On the table is its lowest part.
+  model.position.y = -new THREE.Box3().setFromObject(model).min.y;
+  return new THREE.Group().add(model);
+}
+
+/** A flat piece of @w × @d and @h high, its corners of radius @r and its edges eased */
+function slab(w, d, h, r, ease = 0.4) {
   const round = (S, w, d, r, x = 0, y = 0) => { const a = w / 2, b = d / 2, s = new S(); s.moveTo(x - a + r, y - b).lineTo(x + a - r, y - b).absarc(x + a - r, y - b + r, r, -Math.PI / 2, 0).lineTo(x + a, y + b - r).absarc(x + a - r, y + b - r, r, 0, Math.PI / 2).lineTo(x - a + r, y + b).absarc(x - a + r, y + b - r, r, Math.PI / 2, Math.PI).lineTo(x - a, y - b + r).absarc(x - a + r, y - b + r, r, Math.PI, 1.5 * Math.PI); return s; };
   const s = round(THREE.Shape, w - 2 * ease, d - 2 * ease, Math.max(0.1, r - ease));
-  if (hole) s.holes.push(round(THREE.Path, hole.w, hole.d, hole.d / 2 - 0.01, 0, hole.y));
   return new THREE.ExtrudeGeometry(s, { depth: h - 2 * ease, bevelThickness: ease, bevelSize: ease, bevelSegments: 4, curveSegments: 24 }).rotateX(-Math.PI / 2).translate(0, ease, 0);
 }
 /** A picture of @w × @d mm at @y, drawn by @draw(g, k) in mm; it can be drawn again. */
@@ -29,23 +61,13 @@ const word = (g, text, x, y, size, color, weight = 700) => { g.fillStyle = color
 const group = (...all) => { const g = new THREE.Group(); g.add(...all); return g; };
 const mesh = (geometry, material) => new THREE.Mesh(geometry, material);
 
-function tag() {
-  const r = 15, g = group(mesh(new THREE.CylinderGeometry(r, r, 0.6, 96).translate(0, 0.3, 0), plastic("#fff", { roughness: 0.4 })));
-  g.add(print(2 * r, 2 * r, 0.6, (x) => {
-    x.strokeStyle = YELLOW; x.lineWidth = 1.7; x.beginPath(); x.arc(r, r, 12.6, 0, 7); x.stroke();
-    waves(x, r - 5.6, r - 2.6, 2.7, 3, BLACK, 1.35); word(x, "NFC", r, r + 6, 4.6, BLACK, 800);
-  }));
-  return g;
-}
-
 function card() {
-  // Lying on its side, as it is held to something.
-  const w = 54, d = 85.6, g = group(mesh(slab(w, d, 1.8, 3.4, 0.35, { w: 14, d: 3.4, y: 36 }), plastic("#fff", { roughness: 0.38 })));
-  const p = print(w, d, 1.8, (x, says = "0102030405") => {
-    waves(x, w / 2 - 9, d / 2 - 2, 5, 3, BLACK, 1.9); word(x, "125 kHz", w / 2, d / 2 + 19, 6, BLACK, 800);
-    if (says) word(x, says, w / 2, d - 8, 4.6, "#6b655e", 500);
-  });
-  g.add(p); g.say = (v) => p.again(v);
+  // Its number, where Kode's print has one.
+  const g = copy("card"), w = 44, d = 5;
+  const number = print(w, d, 0, (x, says = "0102030405") => { if (says) { x.textAlign = "left"; word(x, says, 0, 2.5, 3, BLACK, 500); } }, { roughness: 0.45 });
+  NUMBER.then(([x, y, z]) => number.position.set(x * 1000 + w / 2, y * 1000 + 0.04, z * 1000 - 1.05));
+  g.add(number);
+  g.say = (v) => number.again(v);
   return g;
 }
 
@@ -93,38 +115,24 @@ function phone() {
   return g;
 }
 
-/** The keys of the small remote of most kits, as they are on it, and the command of each. */
-export const KEYS = [["CH−", 0x45], ["CH", 0x46], ["CH+", 0x47], ["⏮", 0x44], ["⏭", 0x40], ["⏯", 0x43], ["−", 0x07], ["+", 0x15], ["EQ", 0x09], ["0", 0x16], ["100+", 0x19], ["200+", 0x0D],
-  ["1", 0x0C], ["2", 0x18], ["3", 0x5E], ["4", 0x08], ["5", 0x1C], ["6", 0x5A], ["7", 0x42], ["8", 0x52], ["9", 0x4A]];
+/** Its keys are named after the command that each sends: KEY_45. */
 function remote() {
-  const w = 40, d = 86, h = 6.5, g = group(mesh(slab(w, d, h, 5, 1.2), plastic(BLACK)));
-  const at = (i) => [(i % 3 - 1) * 11.6, -31 + Math.floor(i / 3) * 10.4], colour = [YELLOW, BLUE, "#d9d3ca", "#d9d3ca"];
-  KEYS.forEach(([face, code], i) => {
-    const k = mesh(slab(9.4, 7.4, 1.6, 3.1, 0.4), plastic(colour[Math.floor(i / 3)] ?? PAPER, { roughness: 0.6 })), [x, z] = at(i);
-    k.position.set(x, h - 0.4, z); k.key = { face, code };
-    k.add(print(9.4, 7.4, 1.6, (c) => {
-      const ink = i > 2 && i < 6 ? "#fff" : BLACK;
-      if (i < 3 || i > 5) return word(c, face, 4.7, 3.9, face.length > 2 ? 2.7 : 4.2, ink, 800);
-      // Its signs are drawn: a font may not have them.
-      c.fillStyle = ink; const tri = (x, s) => { c.beginPath(); c.moveTo(x, 2.2); c.lineTo(x + 2.4 * s, 3.7); c.lineTo(x, 5.2); c.fill(); }, bar = (x) => c.fillRect(x, 2.2, 0.7, 3);
-      if (i === 3) { bar(2.2); tri(5, -1); tri(7.3, -1); } else if (i === 4) { tri(2.1, 1); tri(4.4, 1); bar(6.8); } else { tri(2.3, 1); bar(5.3); bar(6.8); }
-    }));
-    k.children[0].key = k.key; k.children[0].cap = k;
-    g.add(k);
+  const g = copy("remote");
+  g.traverse((o) => {
+    const code = /^KEY_([0-9A-F]{2})$/.exec(o.name)?.[1];
+    if (code) o.traverse((part) => { part.key = { code: parseInt(code, 16) }; part.cap = o; });
   });
-  const led = mesh(new THREE.SphereGeometry(2.2, 24, 16).scale(1, 0.9, 0.9).translate(0, h / 2, -d / 2), plastic("#4a1420", { roughness: 0.1 }));
-  g.add(led);
   return g;
 }
 
-/** All there are: what the library says of each, and how it is made. */
+/** All there are: what is said of each, how it is made, and the model of what the library has. */
 export const THINGS = {
-  tag: { name: "NFC tag", summary: "A sticker with a chip. The Kode Dot reads it and writes on it.", make: tag, most: 8 },
-  card: { name: "125 kHz card", summary: "The kind that opens doors. The Kode Dot reads it, and writes on a blank one.", make: card },
+  tag: { name: "NFC tag", summary: "A sticker with a chip. The Kode Dot reads it and writes on it.", model: "nfc-tag", make: () => copy("tag"), most: 8 },
+  card: { name: "125 kHz card", summary: "The kind that opens doors. The Kode Dot reads it, and writes on a blank one.", model: "rfid-card", make: card },
   chip: { name: "Pet microchip", summary: "The one a dog or a cat has under its skin, with its number.", make: chip },
   phone: { name: "Phone", summary: "It reads the NFC tag that your app is being.", make: phone },
   reader: { name: "125 kHz reader", summary: "The one at a door. It reads the card that your app is being.", make: reader },
-  remote: { name: "Remote", summary: "The small one that comes in most kits. Its keys work on the table.", make: remote },
+  remote: { name: "Remote", summary: "The small one that comes in most kits. Its keys work on the table.", model: "ir-remote", make: remote },
 };
-/** The same, as the library's parts are. */
-export const PARTS = Object.entries(THINGS).map(([part, a]) => ({ ...a, part, kind: "object", provisional: false, model: part, pins: [], figures: {} }));
+/** Those that the library has, as its other parts are. */
+export const PARTS = Object.entries(THINGS).filter(([, a]) => a.model).map(([part, a]) => ({ ...a, part, kind: "object", provisional: false, pins: [], figures: {} }));

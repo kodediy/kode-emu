@@ -14,7 +14,9 @@
 //! ```
 //!
 //! parts.json says its `version`: each part is then one of Kode's library
-//! (`"part": "kode:servo"`) or a printed one ([`crate::format`]). With no
+//! (`"part": "kode:servo"`), one the project describes itself in
+//! `hardware/own-parts/` (`"part": "own:soil-sensor"`, [`library::Own`]) or a
+//! printed one ([`crate::format`]). With no
 //! version it is an earlier project, in Kode's contract with a part's
 //! `"emulate": "sg90"` besides; without that, a part is taken by its name or
 //! its `kind`, and one that is not recognised is said and left out.
@@ -41,6 +43,7 @@ pub struct KodeProject {
     pub j3: Vec<Plugged>,
     parts: Value,
     circuit: Value,
+    own: library::Own,
     /// The `pins.h` of its apps; None, a project of before.
     pins: Option<String>,
     /// What a person should know of the reading: a part left out, one guessed.
@@ -59,10 +62,12 @@ impl KodeProject {
         KodeProject::is(&root).then(|| {
             let parts = read(&root, PARTS)?;
             let circuit = if root.join(CIRCUIT).is_file() { read(&root, CIRCUIT)? } else { json!({}) };
-            let (parts, mut notes) = format::read(parts, &circuit)?;
-            let wired = wire(&parts, &circuit)?;
-            notes.extend(wired.notes);
-            Ok(KodeProject { root, j3: wired.j3, notes, pins: wired.pins, parts, circuit })
+            let mut notes = vec![];
+            let own = library::Own::read(&root, &parts, &crate::mine::folder(), &mut notes)?;
+            let (parts, more) = format::read(parts, &circuit, &own)?;
+            let wired = wire(&parts, &circuit, &own)?;
+            notes.extend(more.into_iter().chain(wired.notes));
+            Ok(KodeProject { root, j3: wired.j3, notes, pins: wired.pins, parts, circuit, own })
         })
     }
 
@@ -151,6 +156,8 @@ impl KodeProject {
             "title": self.title(),
             "summary": self.parts["summary"],
             "parts": parts,
+            // Those that Kode's library does not have, as it says its own.
+            "own": self.own.said(),
             "connections": self.circuit["connections"],
             // The cables to have: a leg in the breadboard takes none.
             "wires": self.wires(),
@@ -248,7 +255,7 @@ fn on_j3(id: &str) -> String {
     id.replace('-', "_")
 }
 
-fn read(root: &Path, file: &str) -> Result<Value, Said> {
+pub fn read(root: &Path, file: &str) -> Result<Value, Said> {
     let text = std::fs::read_to_string(root.join(file)).map_err(|e| said!("{0} cannot be read: {1}", file, e))?;
     serde_json::from_str(&text)
         .map_err(|e| said!("{0} is badly written: line {1}, column {2}", file, e.line(), e.column()))
@@ -416,7 +423,11 @@ fn kind_of(part: &Value) -> Result<Option<(&'static Kind, bool)>, Said> {
         })?;
         return Ok(Some((kind, false)));
     }
-    // One of Kode's own models is that part: nothing to guess.
+    // Its file says all it does: nothing to guess.
+    if part["part"].is_string() {
+        return Ok(None);
+    }
+    // And so with one of Kode's own models.
     if part["model"] == "kode:tt-motor" {
         return Ok(parts::kind("tt_motor").map(|k| (k, false)));
     }
@@ -466,7 +477,7 @@ struct Wired {
     pins: Option<String>,
 }
 
-fn wire(parts_json: &Value, circuit: &Value) -> Result<Wired, Said> {
+fn wire(parts_json: &Value, circuit: &Value, own: &library::Own) -> Result<Wired, Said> {
     let versioned = format::is(parts_json);
     let list = parts_json["parts"].as_array().ok_or_else(|| said!("hardware/parts.json has no list of parts"))?;
     let mut by_id: BTreeMap<&str, &Value> = BTreeMap::new();
@@ -513,7 +524,7 @@ fn wire(parts_json: &Value, circuit: &Value) -> Result<Wired, Said> {
                     said!("A wire goes to {0}, and there is no such part in hardware/parts.json", format!("{said:?}"))
                 })?;
             // The library knows the pins of its parts: a wrong one is a slip.
-            let known = by_id[id]["part"].as_str().and_then(library::part).map(library::Part::pins);
+            let known = by_id[id]["part"].as_str().and_then(|p| own.part(p)).map(library::Part::pins);
             if known.is_some_and(|k| !k.iter().any(|n| n.eq_ignore_ascii_case(pin)))
                 && !(holes(id) && strip(pin).is_some())
                 && !(board(id) && header(pin).is_some())
@@ -661,7 +672,7 @@ mod tests {
 
     fn wired(parts: Value, wires: &[(&str, &str)]) -> Result<(Vec<Plugged>, Vec<Said>), Said> {
         let c: Vec<Value> = wires.iter().map(|(a, b)| json!({"from": a, "to": b, "function": "digital"})).collect();
-        wire(&json!({"parts": parts}), &json!({"connections": c})).map(|w| (w.j3, w.notes))
+        wire(&json!({"parts": parts}), &json!({"connections": c}), &library::Own::default()).map(|w| (w.j3, w.notes))
     }
 
     fn dot_and(part: Value) -> Value {
@@ -691,9 +702,9 @@ mod tests {
         ] {
             let file = |f: &str| read(&was.join(project), f).unwrap();
             let circuit = file("circuit.json");
-            let (parts, notes) = format::read(file("parts.json"), &circuit).unwrap();
+            let (parts, notes) = format::read(file("parts.json"), &circuit, &library::Own::default()).unwrap();
             assert!(notes.is_empty() && parts == file("parts.json"), "{project}");
-            let w = wire(&parts, &circuit).unwrap();
+            let w = wire(&parts, &circuit, &library::Own::default()).unwrap();
             let is: Vec<String> = w.j3.iter().map(|p| format!("{} {}", p.name, p.kind.id)).collect();
             assert_eq!((is.join(", ").as_str(), w.pins, w.notes.len()), (j3, None, 0), "{project}");
         }
@@ -709,7 +720,7 @@ mod tests {
                 json!([{"from": "servo-door.5V", "to": "maker.5V"}, {"from": "servo-door.GND", "to": "maker.GND"}]);
             c.as_array_mut().unwrap().push(more);
             let c = json!({"connections": c});
-            wire(&format::read(parts.clone(), &c)?.0, &c)
+            wire(&format::read(parts.clone(), &c, &library::Own::default())?.0, &c, &library::Own::default())
         };
         let w = wire(json!({"from": "servo-door.SIG", "to": "maker.GPIO12"})).unwrap();
         assert!(w.pins.unwrap().contains("#define SERVO_DOOR_PIN  12\n"));
@@ -717,6 +728,65 @@ mod tests {
         assert!(w.notes[0].to_string().contains("only shows mesh"));
         let e = wire(json!({"from": "servo-door.PWM", "to": "maker.GPIO12"})).unwrap_err();
         assert_eq!(e.to_string(), "A wire goes to PWM on servo-door, which has no such pin");
+    }
+
+    #[test]
+    fn a_project_s_own_part_is_as_good_as_the_library_s() {
+        let t = crate::build::tests::Tmp::new("project-own");
+        std::fs::create_dir_all(t.0.join("hardware/own-parts")).unwrap();
+        let put = |f: &str, v: Value| std::fs::write(t.0.join(f), v.to_string()).unwrap();
+        put(
+            PARTS,
+            json!({"version": 1, "parts": [{"id": "dot", "part": "kode:dot"},
+            {"id": "tof-front", "part": "own:tof"}, {"id": "soil", "part": "own:soil"}]}),
+        );
+        put(
+            CIRCUIT,
+            json!({"connections": [
+            {"from": "tof-front.SCL", "to": "dot.IO8"}, {"from": "tof-front.SDA", "to": "dot.IO9"},
+            {"from": "tof-front.VCC", "to": "dot.3V3"}, {"from": "tof-front.GND", "to": "dot.GND"},
+            {"from": "soil.AOUT", "to": "dot.IO16"}]}),
+        );
+        let open = || KodeProject::open(&t.0).unwrap();
+        assert!(open().unwrap_err().to_string().ends_with("hardware/own-parts/tof.json"));
+        let tof = |more: Value| {
+            let pins: Vec<Value> =
+                ["SCL", "SDA", "VCC", "GND"].iter().map(|n| json!({"name": n, "at": [[0, 0, 0.002]]})).collect();
+            let mut it = json!({"name": "Laser", "kind": "sensor", "acts_as": "vl53l1x", "pins": pins});
+            it.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            put("hardware/own-parts/tof.json", it);
+        };
+        tof(json!({}));
+        // Called as one Kode Emu knows, but its file does not say it acts as it.
+        put("hardware/own-parts/soil.json", json!({"name": "SHT31", "pins": [{"name": "AOUT"}]}));
+        let k = open().unwrap();
+        assert_eq!((k.j3.len(), k.j3[0].name.as_str(), k.j3[0].kind.id), (1, "tof_front", "vl53l1x"));
+        let notes: Vec<String> = k.notes.iter().map(ToString::to_string).collect();
+        assert!(notes.len() == 1 && notes[0].starts_with("soil is wired, but"), "{notes:?}");
+        let about = k.about();
+        assert_eq!((&about["parts"][1]["name"], &about["own"][0]["part"]), (&json!("Laser"), &json!("own:tof")));
+        assert_eq!(
+            (&about["own"][0]["pins"][0]["at"], &about["own"][1]["pins"][0]["at"]),
+            (&json!([[0, 0, 0.002]]), &json!([]))
+        );
+        assert!(k.pins.as_ref().unwrap().contains("TOF_FRONT_SDA"));
+        // What does not fit is said, and the rest goes on.
+        tof(json!({"acts_as": "robotics", "kind": "board", "weight": 3}));
+        let k = open().unwrap();
+        let notes = k.notes.iter().map(ToString::to_string).collect::<Vec<_>>().join("; ");
+        for what in ["weight is not in the format", "cannot be board", "act as robotics", "tof-front is wired, but"] {
+            assert!(notes.contains(what), "{what}: {notes}");
+        }
+        assert!(k.j3.is_empty());
+        for (wrong, says) in [
+            (json!({"pins": [{"name": "SCL", "at": [[0, 0, 2]]}]}), "in metres"),
+            (json!({"pins": [{}]}), "has a name"),
+        ] {
+            tof(wrong);
+            assert!(open().unwrap_err().to_string().contains(says));
+        }
+        put(PARTS, json!({"version": 1, "parts": [{"id": "x", "part": "own:../parts"}]}));
+        assert!(open().unwrap_err().to_string().contains("is not described"));
     }
 
     #[test]
@@ -732,7 +802,8 @@ mod tests {
             {"from": "smart-servo-elbow.DATA", "to": "smart-servo-base.DATA"},
             {"from": "smart-servo-elbow.5V", "to": "smart-servo-base.5V"},
             {"from": "smart-servo-elbow.GND", "to": "smart-servo-base.GND"}]});
-        let w = wire(&format::read(parts, &c).unwrap().0, &c).unwrap();
+        let own = Default::default();
+        let w = wire(&format::read(parts, &c, &own).unwrap().0, &c, &own).unwrap();
         assert!(w.notes.is_empty(), "{:?}", w.notes);
         let pins = w.pins.unwrap();
         assert!(pins.contains("#define SMART_SERVO_BASE_PIN   12\n#define SMART_SERVO_ELBOW_PIN  12\n"), "{pins}");

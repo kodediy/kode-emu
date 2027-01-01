@@ -8,12 +8,14 @@ change how kode-emu is used, and says so here.
 
 ### Added
 
-- **A smart servo** (`kode:smart-servo`, Feetech STS3215-C001). Several share one GPIO,
-  each with its number; they answer the app over the serial bus with where they are,
-  their speed and their current, and push, sag and stall as their data sheet says.
-- **What is put in front of the Kode Dot is on the table**: NFC tags, a 125 kHz card,
-  a pet's microchip, a phone, a 125 kHz reader and a remote are in the library, under
-  "Objects". The Kode Dot goes on top of what it reads, or has it at its back when it
+- **A project brings parts of its own**, that Kode's library does not have, in
+  `hardware/own-parts/`; the line follower's two sensors are its own now.
+- **My parts**: a part that came out well is saved from the library, in "This
+  invention", and any other project can use it. They are in a folder of yours, that
+  you choose in the settings.
+- **What is put in front of the Kode Dot is on the table**: NFC tags, a 125 kHz card
+  and an infrared remote are in the library, with Kode's parts and with Kode's own
+  models of them. The Kode Dot goes on top of what it reads, or has it at its back when it
   is part of something. The remote's keys are pressed on it, and it is heard only
   from the side of the infrared window. The Kode Dot's own card keeps only what is
   its own: "Shake it" and "Knock on it" are gone from it; a test still knocks on it.
@@ -36,6 +38,9 @@ change how kode-emu is used, and says so here.
   firmware the C5 runs ([what is not there](docs/GUIDE.md#what-kode-emu-adds-to-the-c5)).
 - **The C5's pins reach the board**: it and the P4 wake each other, and it
   knows if there is a card in the slot.
+- **A smart servo** (`kode:smart-servo`, Feetech STS3215-C001). Several share one GPIO,
+  each with its number; they answer the app over the serial bus with where they are,
+  their speed and their current, and push, sag and stall as their data sheet says.
 - **Why an app crashed**, in the window and to an AI, and no longer only that it
   did: it used memory that is not there, a check of its own failed, it ran out of
   stack... With the app compiled on this computer, the line too, and a press on it
@@ -160,7 +165,8 @@ change how kode-emu is used, and says so here.
   opening a project leaves behind goes back to the system.
 - **"My projects" is wider than tall**: its title stays put, those on this computer
   and those only in the account are apart, and all of a project is what is pressed.
-  What scrolls in the window has a thin bar of its own.
+  What scrolls in the window has a thin bar of its own. It opens at its size, with what
+  was known the last time, and nothing jumps when the account answers.
 - **The microSD is a 32 GB card**, the size people buy, laid out as one comes
   from its shop, and it still takes only the room of what is in it. Whoever had the 1 GB one
   finds its files in the new one, and the old one kept beside it as `card-1gb.img`.
@@ -294,10 +300,16 @@ change how kode-emu is used, and says so here.
 
 ### Fixed
 
+- **A Kode Dot no longer fails to start, once in a long while, as a project is opened.**
+  Another program could take one of esp-emu's ports before esp-emu opened it. It is
+  started again with others.
 - **Moving or tilting the Kode Dot no longer puts its board through the wires.** They
   went round where it had been when they were laid. Now they go round it wherever it
   is, give more length if it is taken away, and are laid again where it is left if
   they do not lie well there.
+- **The Kode Dot keeps its Wi-Fi and Bluetooth however many times it is restarted.**
+  Restarted while the radio was sending it something, it could be left without them
+  until Kode Emu was opened again.
 - **A Kode Dot no longer crashes now and then as it starts** ("Cache error"): Kode Emu
   read the app's code while the app had its flash out of reach.
 - **The console of a plain ESP-IDF app is read once.** Espressif's own examples, with

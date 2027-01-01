@@ -4,11 +4,12 @@
 import { el, toggle } from "./make.js";
 import { language, languages, t } from "./words.js";
 
-/** @compiles says where that is, and @where opens the choice; @ai says which AI is connected, and @agents opens their window; @wrong is told what could not be changed. */
-export function settings(sound, ai, agents, compiles, where, wrong) {
+/** @mine is the person's own parts (own.js). @compiles says where that is, and @where opens the choice; @ai says which AI is connected, and @agents opens their window; @wrong is told what could not be changed. */
+export function settings(sound, ai, agents, compiles, where, mine, wrong) {
   return el("div.settings", {}, el("h3", {}, t("Settings")),
     el("button.agents", { onclick: agents }, t("AI"), el("span", {}, `${ai} ›`)),
     el("button.agents", { onclick: where }, t("Compile and cloud"), el("span", {}, `${compiles} ›`)),
+    el("button.agents", { onclick: mine.open }, t("My parts"), el("span", {}, `${mine.folder} ›`)),
     toggle(t("Sound"), sound.on, (on) => sound.choose(on)), speaks(wrong));
 }
 

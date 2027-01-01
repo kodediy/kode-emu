@@ -1,6 +1,6 @@
 [package]
 name = "kode-emu"
-version = "1.0.0-alpha.63"
+version = "1.0.0-alpha.64"
 description = "A Kode Dot on the desk: unchanged Kode Dot firmware on esp-emu, with the board's chips beside it"
 edition.workspace = true
 license.workspace = true
@@ -14,6 +14,7 @@ kodedot-chips = { path = "../kodedot-chips" }
 kodedot-board = { path = "../kodedot-board" }
 kodedot-usb = { path = "../kodedot-usb" }
 kode-physics = { path = "../kode-physics" }
+kode-slicer = { path = "../kode-slicer" }
 p4-lp = { path = "../p4-lp" }
 cosim = { path = "../cosim" }
 clap = { version = "4", features = ["derive", "env"] }

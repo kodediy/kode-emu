@@ -1,6 +1,6 @@
 [package]
 name = "kode-emu-app"
-version = "1.0.0-alpha.58"
+version = "1.0.0-alpha.59"
 description = "kode-emu as an app: a window on the Kode Dot's table"
 edition = "2021"
 license = "GPL-3.0-or-later"

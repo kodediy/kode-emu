@@ -31,6 +31,8 @@ pub struct Printer {
     /// `{nozzle}` and `{bed}` are the temperatures; the others are in `fill`.
     pub start: &'static str,
     pub end: &'static str,
+    /// Where its own things are, by the name that the start and the end give them.
+    pub spots: &'static [(&'static str, f64)],
 }
 
 /// Estimates for a stock one; the start and the end are the macros that nearly every Voron has.
@@ -48,6 +50,7 @@ pub const VORON_350: Printer = Printer {
     ready: 0.,
     start: "PRINT_START EXTRUDER={nozzle} BED={bed}",
     end: "PRINT_END",
+    spots: &[],
 };
 
 /// Figures from what Bambu Lab publishes, but the plastic it melts, which is kept low. Not tried on a real one.
@@ -65,7 +68,60 @@ pub const P1S: Printer = Printer {
     ready: 360.,
     start: include_str!("p1s-start.gcode"),
     end: include_str!("p1s-end.gcode"),
+    spots: &[],
 };
+
+/// Here it is the bed that moves, so it goes slower. Where its wiper and the line are, from Kiri:Moto. Not tried.
+pub const A1: Printer = Printer {
+    name: "Bambu Lab A1",
+    talk: Talk::Bambu("N2S"),
+    bed: [256., 256., 250.], // a little less than it has, to lift the nozzle at the end
+    corner_out: [0., 0.],
+    accel: 6000.,
+    start: include_str!("a1-start.gcode"),
+    end: include_str!("a1-end.gcode"),
+    spots: &[
+        ("{currentx}", 0.65),
+        ("{currenty}", 1.2),
+        ("{currentz}", 0.6),
+        ("{homex}", 128.),
+        ("{homey}", 254.),
+        ("{near}", -28.5),
+        ("{wiper}", -48.2),
+        ("{linex}", 108.),
+        ("{thick}", 128.),
+        ("{thin}", 153.),
+        ("{liney}", -0.5),
+        ("{mid}", 128.),
+        ("{show}", 180.),
+    ],
+    ..P1S
+};
+
+pub const A1_MINI: Printer = Printer {
+    name: "Bambu Lab A1 mini",
+    talk: Talk::Bambu("N1"),
+    bed: [180., 180., 176.],
+    spots: &[
+        ("{currentx}", 0.7),
+        ("{currenty}", 0.9),
+        ("{currentz}", 0.5),
+        ("{homex}", 50.),
+        ("{homey}", 175.),
+        ("{near}", 0.),
+        ("{wiper}", -13.5),
+        ("{linex}", 68.),
+        ("{thick}", 88.),
+        ("{thin}", 113.),
+        ("{liney}", -2.5),
+        ("{mid}", 90.),
+        ("{show}", 170.),
+    ],
+    ..A1
+};
+
+/// By the name they have in a command.
+pub const PRINTERS: [(&str, Printer); 4] = [("voron-350", VORON_350), ("p1s", P1S), ("a1", A1), ("a1-mini", A1_MINI)];
 
 pub struct Plastic {
     pub name: &'static str,
@@ -326,7 +382,9 @@ fn fill(text: &str, places: &[Coord], sizes: &[[f64; 3]], top: f64, printer: &Pr
         ("{low}", f64::max(clear, f64::min(top + 25., printer.bed[2]))),
     ];
     let round = |v: f64| (v * 100.).round() / 100.;
-    values.iter().fold(text.to_string(), |t, (k, v)| t.replace(k, &round(*v).to_string()))
+    let all = values.iter().chain(printer.spots);
+    let text = text.replace("{plastic}", plastic.name);
+    all.fold(text, |t, (k, v)| t.replace(k, &round(*v).to_string()))
 }
 
 /// The part of the bed that the pieces take.

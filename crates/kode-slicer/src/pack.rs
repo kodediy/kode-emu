@@ -51,7 +51,7 @@ pub fn pack(
         "print_compatible_printers": [format!("{} 0.4 nozzle", printer.name)],
         "upward_compatible_machine": [],
         "printer_technology": "FFF",
-        "printer_structure": "corexy",
+        "printer_structure": if printer.corner_out[0] > 0. { "corexy" } else { "i3" },
         "printer_variant": "0.4",
         "printer_notes": "",
         "printer_extruder_id": ["1"],
@@ -71,9 +71,9 @@ pub fn pack(
         "nozzle_type": ["stainless_steel"],
         "nozzle_volume_type": ["Standard"],
         "default_nozzle_volume_type": ["Standard"],
-        "printable_area": ["0x0", "256x0", "256x256", "0x256"],
+        "printable_area": square(printer.bed[0], printer.bed[1]),
         "printable_height": printer.bed[2].to_string(),
-        "bed_exclude_area": ["0x0", "18x0", "18x28", "0x28"],
+        "bed_exclude_area": square(printer.corner_out[0], printer.corner_out[1]),
         "curr_bed_type": "Textured PEI Plate",
         "gcode_flavor": "marlin",
         "layer_height": how.height.to_string(),
@@ -260,6 +260,12 @@ pub fn link(path: &str, name: &str) -> String {
         each.collect::<String>()
     };
     format!("bambu-connect://import-file?path={}&name={}&version=1.0.0", safe(path), safe(name))
+}
+
+/// Its corners, or none if it has no size.
+fn square(x: f64, y: f64) -> Vec<String> {
+    let corners = [(0., 0.), (x, 0.), (x, y), (0., y)];
+    corners.iter().filter(|_| x > 0.).map(|(x, y)| format!("{x}x{y}")).collect()
 }
 
 fn paper(inside: &str) -> String {

@@ -1,4 +1,4 @@
-//! `kode-slicer [--printer voron-350|p1s] [try|use|strong] [--as-is] [--no-supports] [--look LAYER] OUT.gcode PIECE.stl...`
+//! `kode-slicer [--printer voron-350|p1s|a1|a1-mini] [try|use|strong] [--as-is] [--no-supports] [--look LAYER] OUT.gcode PIECE.stl...`
 use kode_slicer::{check, gcode, mesh, pack, plan};
 use rayon::prelude::*;
 
@@ -19,11 +19,10 @@ fn run() -> Result<(), String> {
             "use" => what = plan::Use::Use,
             "strong" => what = plan::Use::Strong,
             "--printer" => {
-                printer = match args.next().as_deref() {
-                    Some("voron-350") => gcode::VORON_350,
-                    Some("p1s") => gcode::P1S,
-                    _ => return Err("--printer voron-350|p1s".into()),
-                }
+                let name = args.next().unwrap_or_default();
+                let known = || gcode::PRINTERS.map(|p| p.0).join("|");
+                let found = gcode::PRINTERS.into_iter().find(|p| p.0 == name);
+                printer = found.ok_or_else(|| format!("--printer {}", known()))?.1;
             }
             "--as-is" => as_is = true,
             "--no-supports" => supports = false,
@@ -33,7 +32,7 @@ fn run() -> Result<(), String> {
     }
     if files.len() < 2 {
         return Err(
-            "kode-slicer [--printer voron-350|p1s] [try|use|strong] [--as-is] [--no-supports] [--look LAYER] OUT PIECE.stl...\n\
+            "kode-slicer [--printer voron-350|p1s|a1|a1-mini] [try|use|strong] [--as-is] [--no-supports] [--look LAYER] OUT PIECE.stl...\n\
              OUT is a .gcode for a Voron, and a .gcode.3mf for a Bambu Lab"
                 .into(),
         );

@@ -32,6 +32,7 @@ A piece is not brought if
 import argparse
 import hashlib
 import json
+import math
 import os
 import pathlib
 import shutil
@@ -62,7 +63,7 @@ TREAD_MM = 0.05
 ROWS = 120
 POINTS = 1500
 WAYS = 400
-READ = ("round", "stub", "nut", "drawn", "blocks", "rolled")
+READ = ("round", "screw", "stub", "nut", "drawn", "blocks", "rolled", "mesh", "socket")
 
 
 def stop(why):
@@ -192,18 +193,124 @@ def widest(found):
     return max(found, key=lambda line: np.ptp(line, axis=0).prod())
 
 
-def read(how, mesh):
+def shut(mesh, axis, on=0.0):
+    """A @mesh with its openings shut, and no more points than its shape needs. An opening that is
+    flat has its lid there, and one that is not, or with @on, past its rim along @axis."""
+    import manifold3d
+    import numpy as np
+    import trimesh
+    points, faces, middle = mesh.vertices.copy(), mesh.faces.tolist(), mesh.centroid[axis]
+    edges = mesh.edges[trimesh.grouping.group_rows(mesh.edges_sorted, require_count=1)]
+    after = {int(b): int(a) for a, b in edges}
+    while after:
+        rim = [next(iter(after))]
+        while (to := after.pop(rim[-1], None)) is not None and to != rim[0]:
+            rim.append(to)
+        if on:
+            # clear of the skin that it is cut from: level with it, it leaves slivers
+            points[rim, axis] += math.copysign(2 * CHORD_MM, points[rim, axis].mean() - middle)
+        at = points[rim]
+        if on or np.ptp(at, axis=0).min() > SAME_MM:
+            past = at.copy()
+            past[:, axis] = at[:, axis].max() + on if at[:, axis].mean() > middle else at[:, axis].min() - on
+            # what is already in that plane goes no further
+            new = [old if abs(q[axis] - p[axis]) < 1e-9 else len(points) + i for i, (old, p, q) in enumerate(zip(rim, at, past))]
+            points = np.r_[points, past]
+            # and a rim that goes straight that way gets there at one point
+            first = {}
+            new = [first.setdefault(tuple(points[i].round(4)), i) for i in new]
+            for a, b, c, d in zip(rim, rim[1:] + rim[:1], new[1:] + new[:1], new):
+                faces += [f for f in ([a, b, c], [a, c, d]) if len(set(f)) == 3]
+            rim = [i for i, before in zip(new, new[-1:] + new[:-1]) if i != before]
+        across = int(np.ptp(points[rim], axis=0).argmin())
+        flat = points[rim][:, [(across + 1) % 3, (across + 2) % 3]]
+        x, y = flat.T
+        turn = 1 if x @ np.roll(y, -1) > y @ np.roll(x, -1) else -1
+        lid = manifold3d.triangulate([flat[::turn]])
+        faces += np.array(rim)[::turn][lid][:, ::turn].tolist()
+    closed = trimesh.Trimesh(points, faces, process=False)
+    if not closed.is_watertight:
+        stop("a part taken flat by flat could not be closed")
+    trimesh.repair.fix_normals(closed)
+    if len(edges):
+        skin = manifold3d.Mesh(closed.vertices.astype("f4"), closed.faces.astype("u4"))
+        few = manifold3d.Manifold(skin).simplify(CHORD_MM).to_mesh()
+        closed = trimesh.Trimesh(few.vert_properties.astype(float).round(5), few.tri_verts)
+    return [closed.vertices.tolist(), closed.faces.tolist()]
+
+
+def recess(mesh, axis):
+    """What a driver goes in, of a screw's head: closed, and out past the head."""
+    import numpy as np
+    import trimesh
+    deep = np.flatnonzero((far(mesh.convex_hull, mesh.vertices)[mesh.faces] > CHORD_MM).any(axis=1))
+    for part in mesh.submesh([deep], append=True, repair=False).split(only_watertight=False):
+        rim = part.vertices[np.unique(part.edges[trimesh.grouping.group_rows(part.edges_sorted, require_count=1)])]
+        if far(mesh.convex_hull, rim).max() < CHORD_MM:
+            return shut(part, axis, 1.0)
+    stop("a part taken as `screw` has no recess")
+
+
+def socket(mesh, at):
+    """A socket as what is seen in it, and the room that it needs: both closed."""
+    import manifold3d
+    import numpy as np
+    import trimesh
+    z = np.array(at["looks"]) / np.linalg.norm(at["looks"])
+    x = np.array([1.0, 0, 0])
+    turn = np.stack([x, np.cross(z, x), z])
+    mesh = trimesh.Trimesh((mesh.vertices @ turn.T).round(4), mesh.faces)
+
+    def drawn(height, low, high, grown=0.0, tongue=False):
+        found = lines(mesh, 2, height, [0, 1])
+        line = widest(found)
+        if tongue:
+            line = widest([one for one in found if one is not line])
+        a, b = line.T
+        line = line if a @ np.roll(b, -1) > b @ np.roll(a, -1) else line[::-1]
+        # without what is thinner than twice CORNER_MM: the seam of its sheet
+        outline = manifold3d.CrossSection(thinned(line)[:-1]).offset(-CORNER_MM).offset(CORNER_MM).simplify(CORNER_MM if tongue else CHORD_MM)
+        if grown:
+            outline = outline.offset(grown, manifold3d.JoinType.Round).simplify(CHORD_MM)
+        return outline.extrude(high - low).translate([0, 0, low])
+
+    # up to the wall that it looks through, with no gap to see inside by
+    front, floor = float(mesh.bounds[1, 2]) + at["gap"], at["floor"]
+    room = drawn(at["room"], floor, front + 1)
+    hole = drawn(at["room"], floor - 0.5, front + 3, at["wall"] - CORNER_MM)
+    body = drawn(at["room"], floor - 1, front, at["wall"]) - room
+    for cut, high in at["tongue"]:
+        body += drawn(cut, floor - 0.5, high, tongue=True)
+    out = []
+    for solid in (body, hole):
+        # to the last figure: turned, a wall of two triangles is flat only so
+        skin = solid.simplify(SAME_MM).to_mesh64()
+        out.append([(skin.vert_properties @ turn).tolist(), skin.tri_verts.tolist()])
+    return [{"mesh": out[0], "recess": out[1]}]
+
+
+def read(how, mesh, holes=None, at=None):
     """The shape of a part that is in no STEP, from what is seen of it: what close.py makes a solid of.
 
     round    turned: the outline that half a plane through its axis cuts
     stub     the same, of what it would be with its hollows filled
-    nut      the same, with its flats
+    screw    a stub, with the recess for its driver cut in it, flat by flat
+    nut      round through a corner, with its flats
     drawn    drawn out along its shortest side: the outline that it has halfway
     blocks   each loose piece, a block
+    mesh     itself, flat by flat, shut where it is open
+    socket   what a plug goes in: @at, where it looks, its floor, and up to where each outline
+             goes that a plane cuts of it, of its room first and then of its tongue
     rolled   round, and its outside what reaches furthest at each height: a tread, as the ring it rolls on
     """
     import numpy as np
     import trimesh
+    if how == "socket":
+        return socket(mesh, at)
+    if how == "mesh":
+        mesh = trimesh.Trimesh(mesh.vertices.round(3), mesh.faces)
+        mesh.update_faces(mesh.nondegenerate_faces())
+        return [{"mesh": shut(m, int(np.ptp(m.bounds, axis=0).argmin()))} for m in mesh.split(only_watertight=False)]
     mesh = trimesh.Trimesh(mesh.vertices.round(4), mesh.faces)
     lo, hi = mesh.bounds
     size, middle = hi - lo, (lo + hi) / 2
@@ -211,8 +318,17 @@ def read(how, mesh):
         return [{"box": np.c_[m.bounds[0], m.bounds[1]].ravel().round(4).tolist()} for m in mesh.split(only_watertight=False)]
     if how == "drawn":
         axis = int(size.argmin())
-        line = widest(lines(mesh, axis, middle[axis], [k for k in range(3) if k != axis]))
-        return [{"prism": [axis, float(lo[axis]), float(hi[axis]), thinned(line)[:-1].round(4).tolist()]}]
+        found = lines(mesh, axis, middle[axis], [k for k in range(3) if k != axis])
+        line = widest(found)
+        out = {"prism": [axis, float(lo[axis]), float(hi[axis]), thinned(line)[:-1].round(4).tolist()]}
+        if holes:
+            out["holes"] = []
+            for hole in (h for h in found if h is not line and np.ptp(h, axis=0).min() >= holes):
+                at = (hole.min(axis=0) + hole.max(axis=0)) / 2
+                r = np.linalg.norm(hole - at, axis=1)
+                # a round one, or its outline
+                out["holes"].append([*at.round(4).tolist(), round(float(r.max()), 4)] if np.ptp(r) < 0.03 else thinned(hole)[:-1].round(4).tolist())
+        return [out]
     # the axis is that round which the other two sides are most alike,
     # and in a hexagon one is 1.155 times the other
     sides = [sorted((size[(k + 1) % 3], size[(k + 2) % 3])) for k in range(3)]
@@ -231,6 +347,17 @@ def read(how, mesh):
     elif how == "round":
         line = widest(lines(mesh, other, middle[other] + 1e-3, [side, axis], middle[side]))
         line = thinned(np.c_[np.maximum(line[:, 0] - middle[side], 0), line[:, 1]])
+    elif how == "nut":
+        # through the corner that is furthest from its axis
+        full = mesh.convex_hull
+        r = mesh.vertices[:, [side, other]] - middle[[side, other]]
+        way = r[np.hypot(*r.T).argmax()]
+        turned = mesh.copy()
+        turned.vertices[:, [side, other]] = np.c_[r @ way, r @ [-way[1], way[0]]] / np.hypot(*way)
+        found = lines(turned, other, 1e-4, [side, axis], 0)
+        line = thinned(widest(found))
+        # and the collar that goes with it, which is another skin
+        more = [thinned(one) for one in found if np.ptp(one[:, 1]) > CORNER_MM and one[:, 0].max() < line[:, 0].max() - CORNER_MM]
     else:
         full = mesh.convex_hull
         r = np.hypot(full.vertices[:, side] - middle[side], full.vertices[:, other] - middle[other])
@@ -247,10 +374,24 @@ def read(how, mesh):
     out = [{"lathe": [axis, float(middle[side]), float(middle[other]), line.round(4).tolist()]}]
     if how == "rolled":
         out[0]["ring"] = True
+    if how == "screw":
+        out[0]["recess"] = recess(mesh, axis)
     if how == "nut":
         line = widest(lines(full, axis, middle[axis], [k for k in range(3) if k != axis]))
+        out += [{"lathe": [axis, float(middle[side]), float(middle[other]), one.round(4).tolist()]} for one in more]
         out[0]["flats"] = [axis, float(lo[axis]), float(hi[axis]), thinned(line)[:-1].round(4).tolist()]
     return out
+
+
+def drawing(data, about, texture):
+    """What most of a picture is: of a board, its mask."""
+    import io
+    import numpy as np
+    from PIL import Image
+    view = about["bufferViews"][about["images"][about["textures"][texture["index"]]["source"]]["bufferView"]]
+    begin = 28 + struct.unpack("<I", data[12:16])[0] + view.get("byteOffset", 0)
+    picture = Image.open(io.BytesIO(data[begin : begin + view["byteLength"]])).convert("RGB")
+    return (np.median(np.asarray(picture).reshape(-1, 3), axis=0) / 255).tolist()
 
 
 def colours(glb):
@@ -264,9 +405,10 @@ def colours(glb):
         # one of several materials is several parts, as trimesh reads it too
         names = {node["name"]: of[0]} | ({f"{node['name']}_{i}": look for i, look in enumerate(of, 1)} if of[1:] else {})
         for name, look in names.items():
-            light = [c * 12.92 if c <= 0.0031308 else 1.055 * c ** (1 / 2.4) - 0.055 for c in look.get("baseColorFactor", [1, 1, 1])[:3]]
+            light = drawing(data, about, look["baseColorTexture"]) if "baseColorTexture" in look else [c * 12.92 if c <= 0.0031308 else 1.055 * c ** (1 / 2.4) - 0.055 for c in look.get("baseColorFactor", [1, 1, 1])[:3]]
             out[name] = {"color": "#" + "".join(f"{round(c * 255):02x}" for c in light)}
-            if look.get("metallicFactor", 1) > 0.5:
+            # with a drawing of what is metal, as a board has, the part as a whole is not
+            if look.get("metallicFactor", 1) > 0.5 and "metallicRoughnessTexture" not in look:
                 out[name]["pbr"] = {"metallic": 1, "roughness": max(look.get("roughnessFactor", 1), 0.3), "dielectric_ior": 1.5}
     return out
 
@@ -407,10 +549,13 @@ def with_shapes(bodies, model, palette):
         out[name] = body = {**body, "add": list(body.get("add", []))}
         for i, spec in enumerate(body["add"]):
             if how := next((h for h in READ if h in spec), None):
-                shapes = read(how, model[spec[how]])
+                shapes = read(how, model[spec[how]], spec.get("holes"), spec.get("at"))
                 if into := spec.get("into"):
                     if how == "drawn":
                         shapes[0]["prism"][1] -= into
+                    elif how == "blocks":
+                        for shape in shapes:
+                            shape["box"][4] -= into
                     else:
                         shapes[0]["into"] = into
                 body["add"][i] = {"seen": shapes, "look": spec[how]}
@@ -431,8 +576,9 @@ def measured(piece, sheet, bodies, made):
     model, palette = seen(sheet.with_suffix(".glb")), colours(sheet.with_suffix(".glb"))
     bodies = with_shapes(bodies, model, palette)
     job = {"renders": str(RENDERS), "sheet": str(sheet), "bodies": bodies, "out": str(made), "seen": palette}
+    (made / "job.json").write_text(json.dumps(job))
     run = subprocess.run([FREECAD, str(HERE / "close.py")], capture_output=True, text=True,
-                         env={**os.environ, "KODE_CLOSE_JOB": json.dumps(job)})
+                         env={**os.environ, "KODE_CLOSE_JOB": str(made / "job.json")})
     print("\n".join(l[l.index("close:"):] for l in run.stdout.splitlines() if "close:" in l), flush=True)
     if missing := [b for b in bodies if not (made / f"{b}.step").is_file()]:
         stop(f"{piece}: FreeCAD left no {', '.join(missing)}\n{run.stderr[-600:]}")
@@ -462,7 +608,7 @@ def measured(piece, sheet, bodies, made):
         design.call("file.save", path=str(file), cache_level=9)
         if not PARTS[piece].get("whole"):
             solid(piece, meshes, bodies)
-        tried(piece, meshes, trimesh.util.concatenate(list(model.values())), bodies)
+        tried(piece, meshes, trimesh.util.concatenate([m for n, m in model.items() if n not in PARTS[piece].get("without", [])]), bodies)
         says_nothing(piece, file, sheet)
         cuts(piece, design, there)
     return file

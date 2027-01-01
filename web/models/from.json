@@ -8,12 +8,16 @@
  "charging-base": {
   "glb": "36c3c1de48ce31ba",
   "pins.json": "07daf60ff5aa5734",
-  "shade": "36c3c1de48ce31ba"
+  "sc": "07ed2ae8cee9a754",
+  "shade": "36c3c1de48ce31ba",
+  "step": "1c122850f61df91a"
  },
  "fck-module": {
   "glb": "c92fc64d1eb73c3d",
   "pins.json": "115e50683b5732c8",
-  "shade": "c92fc64d1eb73c3d"
+  "sc": "94d4637041ae6d87",
+  "shade": "c92fc64d1eb73c3d",
+  "step": "fc3e7d3c2ca382fe"
  },
  "ir-remote": {
   "glb": "50c9881ac9737cb3",
@@ -30,7 +34,9 @@
  "kode-dot": {
   "glb": "51fe3bf7361f784c",
   "pins.json": "cb62fae8b39f14d7",
-  "shade": "51fe3bf7361f784c"
+  "sc": "5b8ae0f3513f0311",
+  "shade": "51fe3bf7361f784c",
+  "step": "8cc0c2539915ac8d"
  },
  "kode-servo": {
   "glb": "1322a21430dd6fe8",
@@ -49,12 +55,16 @@
   "astc": "8cf7e9cda3f44ba5",
   "glb": "8cf7e9cda3f44ba5",
   "pins.json": "100a54522312188f",
-  "shade": "8cf7e9cda3f44ba5"
+  "sc": "be7aedc482c1cdde",
+  "shade": "8cf7e9cda3f44ba5",
+  "step": "3ceaa46b9533df31"
  },
  "mesh-module": {
   "glb": "8cfabda0cae16228",
   "pins.json": "55c251fbfb6dd003",
-  "shade": "8cfabda0cae16228"
+  "sc": "d73e77cd5bcde2f7",
+  "shade": "8cfabda0cae16228",
+  "step": "5741b86a1b243299"
  },
  "nfc-tag": {
   "glb": "a2444ff7da24d4f9",
@@ -70,7 +80,9 @@
   "astc": "4f0dc56c1e373d58",
   "glb": "4f0dc56c1e373d58",
   "pins.json": "3353ed5678e32a08",
-  "shade": "4f0dc56c1e373d58"
+  "sc": "a7f96bd16d1e6413",
+  "shade": "4f0dc56c1e373d58",
+  "step": "3fee4dbb4e779833"
  },
  "tt-wheel": {
   "glb": "a801d5a8cdfac578",

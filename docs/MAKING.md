@@ -310,7 +310,10 @@ What kode-emu goes by is names:
 - To measure it alone, with the design as it is, any of the CAD's tools takes
   `"in": "kode:servo"`: `{"tool": "measure", "args": {"in": "kode:servo"}}`.
 - Drawn for both: `kode:servo`, `kode:smart-servo`, `kode:tt-motor`, `kode:tt-wheel`, `kode:dot`,
-  `kode:robotics` and `kode:maker`, each from its point above. `measure` gives
+  `kode:robotics` and `kode:maker`, each from its point above. To measure only:
+  `kode:fck` and `kode:mesh`, from the Dot's point with the module plugged in, and
+  `kode:charging-base`, which stands on z = -48. A housing is one solid block, its
+  sockets a millimetre or two deep: only its outside is to be gone by. `measure` gives
   each of their pieces by its name: the Dot's `Screen`, `Button A` or `Infrared
   window`, not to be covered; the smart servo's `Smart servo disc`, that turns.
 - **A piece touches as it is**, holes and inner corners too, to about 0.05 mm. If

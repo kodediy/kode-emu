@@ -7,3 +7,4 @@ embreex
 numpy
 pillow
 astc-encoder-py
+manifold3d

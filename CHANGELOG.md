@@ -300,6 +300,8 @@ change how kode-emu is used, and says so here.
 
 ### Fixed
 
+- **An app's view no longer opens over the project that is being left.** It opens
+  once its own project is on the table.
 - **A Kode Dot no longer fails to start, once in a long while, as a project is opened.**
   Another program could take one of esp-emu's ports before esp-emu opened it. It is
   started again with others.

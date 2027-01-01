@@ -264,6 +264,9 @@ fn why(reason: &str) -> Said {
         said!("This app isn't made for your Kode Dot")
     } else if has(&["couldn't download", "could not fetch"]) {
         said!("Your Kode Dot couldn't download the app. Check its Wi-Fi")
+    } else if has(&["timeout waiting"]) {
+        // It took the app and said no more in time: it may well end by itself.
+        said!("Your Kode Dot is slow to answer, and may still be installing the app. Look at its screen")
     } else if has(&["out of reach"]) {
         lost()
     } else if has(&["broker_unreachable", "still in kodeos"]) {
@@ -324,6 +327,10 @@ mod tests {
             ("KD-1 couldn't download the app. Check its connection", "Check its Wi-Fi"),
             ("KD-1 is still in kodeOS after 2 min — the install did not go through", "didn't answer"),
             ("KD-1 went out of reach before the install ended — look at its screen", "was cut"),
+            (
+                "KD-1 refused the install (timeout waiting for the board to close the command)",
+                "may still be installing",
+            ),
             ("something new", "wasn't installed"),
         ] {
             assert!(why(reason).to_string().contains(is), "{reason}");

@@ -164,6 +164,13 @@ impl Stopped {
         }
     }
 
+    /// Is the instruction @word at @at? One at a time: it need not be on a word.
+    pub fn is_at(&mut self, at: u32, word: u32) -> io::Result<bool> {
+        let len = if word & 3 == 3 { 4 } else { 2 };
+        let there = self.blocks(&std::array::from_fn::<_, 4, _>(|i| (at + i as u32, 1))[..len])?.concat();
+        Ok(there == word.to_le_bytes()[..len])
+    }
+
     /// @first, a breakpoint more or less, and those that have been asked for
     /// since, at the same stop: a firmware that starts asks for a hundred.
     fn change(&mut self, first: Event) -> io::Result<()> {
@@ -268,10 +275,13 @@ impl Stopped {
         }
         let used = 20 + bytes.len();
         assert!(used <= SPM_FREE);
-        self.core(0)?;
+        // All that can be asked together is: each answer on its own takes a millisecond.
         let regs = [PC, A0, A0 + 1, A0 + 2, A0 + 3, MSTATUS];
-        let had = regs.iter().map(|r| self.register(*r)).collect::<io::Result<Vec<_>>>()?;
-        let there = self.ask([format!("m{SPM:x},{used:x}")])?.remove(0);
+        let core = || "Hg1".to_string();
+        let asked = regs.iter().map(|r| format!("p{r:x}"));
+        let mut said = self.ask([core()].into_iter().chain(asked).chain([format!("m{SPM:x},{used:x}")]))?;
+        let there = said.pop().unwrap_or_default();
+        let had = said[1..].iter().map(|hex| word(hex).ok_or_else(|| odd(hex))).collect::<io::Result<Vec<_>>>()?;
         let mut ours: String = CODE.iter().map(|w| format!("{:08x}", w.swap_bytes())).collect();
         ours.extend(bytes.iter().map(|b| format!("{b:02x}")));
         // With no interrupts, or another of the app's tasks could be at it.
@@ -282,8 +292,7 @@ impl Stopped {
         self.say(&["c"])?;
         loop {
             let said = self.next(PATIENCE)?.ok_or(io::ErrorKind::TimedOut)?;
-            self.core(0)?;
-            if self.register(PC)? == END {
+            if word(&self.ask([core(), format!("p{PC:x}")])?[1]) == Some(END) {
                 break;
             }
             self.stopped(&said)?;
@@ -687,6 +696,43 @@ pub mod tests {
             Ok([first, other, again, s.set_break(0x4000_0100, does())])
         });
         assert_eq!(two.unwrap(), [false, false, true, false]);
+    }
+
+    #[test]
+    fn a_stop_for_another_firmware_s_code_goes_until_the_chip_starts_again() {
+        const AT: u32 = 0x4011_C1A2;
+        let (at, told) = stub("T02thread:1;");
+        let chip = Chip::connect(at).unwrap();
+        let spots = crate::spots::Spots::default();
+        let done = Arc::new(Mutex::new(vec![]));
+        let does = |what: &'static str| -> AtBreak {
+            let done = done.clone();
+            Box::new(move |_| {
+                done.lock().unwrap().push(what);
+                Ok(())
+            })
+        };
+        let mut stops = spots.learn(vec![(AT, 0x0001, does("kodeOS")), (AT, 0x00F7_2023, does("app"))]);
+        let (_, mut stop) = stops.pop().unwrap();
+        assert!(stops.is_empty() && spots.all() == [AT]);
+        let puts = |s: &mut Stopped, code: [u8; 4]| {
+            s.write_blocks(&code.iter().enumerate().map(|(i, b)| (AT + i as u32, vec![*b])).collect::<Vec<_>>())
+        };
+        chip.at_once(move |s| {
+            puts(s, [0x23, 0x20, 0xF7, 0x00])?;
+            stop(s)?;
+            puts(s, [0x01, 0x00, 0xF7, 0x00])?;
+            stop(s)?;
+            puts(s, [0x33, 0x20, 0xF7, 0x00])?;
+            stop(s)?;
+            spots.starts(s)?;
+            spots.starts(s)
+        })
+        .unwrap();
+        assert_eq!(*done.lock().unwrap(), ["app", "kodeOS"]);
+        let told = told.lock().unwrap();
+        let moves: Vec<_> = told.iter().filter(|t| t[1..].starts_with("1,")).collect();
+        assert_eq!(moves, ["z1,4011c1a2,2", "Z1,4011c1a2,2"]);
     }
 
     #[test]

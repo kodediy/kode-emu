@@ -4,19 +4,20 @@ For whoever makes something with a Kode Dot, a person or an AI: how to put it
 on kode-emu's table, run it and check it, before buying or building anything.
 kode-emu runs the real app in an emulated Kode Dot, and what its servos move
 follows real physics (MuJoCo). The pieces are drawn in it too, in the CAD it
-carries ([how](#the-design)), and so are circuit boards
+carries ([how](#the-design), and [how to make them beautiful](#the-form)), and so are circuit boards
 ([how](#the-circuit-board)). The app is compiled with `idf.py build`, or in
 Kode's cloud where there is no ESP-IDF ([how](#compiling-the-app)).
 
 ## The loop
 
-1. Make the project's folder (below) and draw its pieces.
+1. Make the project's folder (below) and draw its pieces: first [that they fit, then
+   their form](#the-form).
 2. Open it. What is miswired or missing is said: put it right and open it again.
    With no app compiled yet the table opens too, to see the pieces and the
    wires; the Kode Dot has only its own system and moves nothing. Then write the
    app, compile it and open the project again.
 3. Look at it: a picture shows a piece that is upside down, inside another or
-   in the air better than any figure.
+   in the air better than any figure, and one that still looks like a box.
 4. Test it: do what a person would do to it, and check what must happen.
 5. When a check fails, look at what was measured, change the project, open it
    again and play the same test. Do not loosen a check to make it pass.
@@ -262,7 +263,7 @@ open the same file in SolidCraft. Millimetres, z up, the table at z = 0.
 ```
 
 `solidcraft-mechanisms` is its guide to joints. There is no need to open, save
-or export: `open` makes `models/`, `design.xml` and, if there is none,
+or export: `open`, or `kode-emu design PROJECT` with no tool, makes `models/`, `design.xml` and, if there is none,
 `scene.xml` again when the design has changed. Never write in those two folders
 by hand but in `scene.xml`. A project whose `scene.xml` does not include
 `design.xml` keeps the files it has.
@@ -292,8 +293,8 @@ What kode-emu goes by is names:
 
   | name | where, and which way |
   |---|---|
-  | `kode:servo/ID` | the middle of its bottom, z along the shaft, the cable towards -y. Case 12.2 by 22.8 (y from -6 to 16.8), ears 32.5 long at z 17.2 to 19.7, the shaft's end at z = 32.5 |
-  | `kode:smart-servo/ID` | the underside, on its shaft's axis, z along the shaft, its two sockets on the underside. Case 24.7 by 45.2 (y from -10.1 to 35.1); its metal disc turns, up to z = 37.1. The disc on the underside turns free: it holds, and does not push |
+  | `kode:servo/ID` | the middle of its bottom, z along the shaft, the cable towards -y. Case 12.2 by 22.8 (y from -6 to 16.8), ears 32.5 long at z 17.2 to 19.7, the top of its case at 28.5, the shaft's end at z = 32.5 |
+  | `kode:smart-servo/ID` | the underside, on its shaft's axis, z along the shaft, its two sockets on the underside. Case 24.7 by 45.2 (y from -10.1 to 35.1); its metal disc turns, up to z = 37.1, and its screw to 38.9; the underside has parts down to z = -2. The disc on the underside turns free: it holds, and does not push. Each disc has four holes 7 from the axis, M3; the case is held by M2 screws, at x ±10.25, y 8.3 and 32.75 from below, and y 29 from above |
   | `kode:tt-motor/ID` | the middle of the gearbox's shaft, whose outer end is at z = 9; the can towards -y |
   | `kode:tt-wheel/ID` | the wheel's outer face, the motor towards -z; radius 34.5. On the piece that turns, which may be an empty component |
   | `kode:dot` | the middle of its screen, x to its right, y up it, z out of it: 46.6 wide, y from -49.7 to 27.3, 19.5 thick behind the glass, and its buttons 2 in front. Only if it rides on what you make |
@@ -332,7 +333,7 @@ What kode-emu goes by is names:
   in its own case takes longer than the rest and says nothing.
 <!-- DESIGNS -->
 - **Weights** come from the volume and the material: assign `PLA`
-  (`material.assign`), or `body.mass` for something weighed. How a piece slides
+  (`material.assign`), or `body.mass`, in kilograms, for something weighed. How a piece slides
   is `material.contact`; with none it is rubber on rubber.
 - **Colours** are `appearance.assign`'s.
 
@@ -350,6 +351,229 @@ A `scene.xml` with a marble besides:
   </worldbody>
 </mujoco>
 ```
+
+## The form
+
+A piece that fits is half done. What is made here has to look designed the first
+time a person sees it, and a box with square corners is only where a piece
+begins. Every design goes through two passes:
+
+1. **The fit.** Where each part sits, what turns, the room between pieces, the
+   [cables and their plugs](#the-cables), the screws and the way in for the screwdriver. Blocks will do here. `open` it as
+   soon as it stands, so that the person sees it while you go on.
+2. **The form.** Draw each piece again around those same points, by the rules
+   below. Change no joint, no clearance and no hole. Then [look at it](#look-before-you-show-it).
+
+Say that it is done only after the second.
+
+### The rules for any style
+
+The figures are where to start, not laws: what the invention has to do comes first.
+
+- **The mechanism gives the form.** Find the line that the force or the movement
+  takes, and draw the piece along it: wide where it holds a part or a joint,
+  slimmer between. Broad and heavy below, light at the tip.
+- **One form leads**, about twice as big as the next. One goes with it, and the
+  rest keep quiet.
+- **One family.** Two kinds of shape and three outside radii at most, the same on
+  every piece. Joints that do the same are drawn the same, and pieces that turn
+  together share centre and radius.
+- **What holds the electronics is of that family too.** No tray with a box on it:
+  one body, with the Kode Dot sunk in it and its back, its buttons and its
+  plug reached.
+- **Only what moves looks like a joint.** A piece from one motor to the next is one
+  continuous body. No discs, steps or plates with round ends where nothing turns.
+- **No sharp edge in sight**: 1 mm of round at least, and more as the piece grows,
+  about a fifth of its thickness. Not so much that it looks like soap.
+- **A straight runs into a curve without a corner**: tangent lines and arcs, never
+  a wedge stuck on a cylinder. Few right angles between pieces.
+- **A seam is drawn.** Two fixed pieces overlap, with the same 0.4 mm
+  chamfer all along the line where they meet.
+- **Few colours**: two neutrals, and one accent only on what a person touches or what
+  does the work.
+- **Known at once, with one idea of its own.** A person sees what it is, and
+  finds one thing that no other has. One, not five.
+- **What a hand holds fits it**: a grip 30 to 50 mm thick and 100 long or more; 8 to
+  16 mm thick for two fingers. Nothing that pinches when it moves.
+- **Take away what does nothing.** Each wall holds, guides or covers.
+
+### Kode's style
+
+It is the one to use when the person names no other. Do not ask which they want: say
+in a line that it can be changed.
+
+- Clean capsules with soft edges, drawn in at the waist or towards the tip: flat
+  faces, full round ends, a long slant instead of a step.
+- The base is one smooth body, low and wider than what it carries.
+- Colours, unless the person gives others: light gray `#DED7CD` for the form that leads,
+  soft black `#191919` for what carries it or closes it, and yellow `#FFAC00` on one piece in
+  sight, the one that does the work or that a hand takes. Kody blue `#028AC2` for a small
+  detail, if there is one. One whole dark body hides its form, and the Kode Dot's screen in it.
+- Screws in sight, in even places, sunk in a shallow dial.
+
+If they ask for another, the rules above stay and only this changes:
+
+| style | what makes it |
+|---|---|
+| functional | thin boxes with small radii, a strict grid, rows of dots, white and gray, colour on the controls only |
+| Bauhaus | whole spheres, cubes and cylinders, one of each, in primary colours |
+| mid-century | slanted tapering legs, curved leaves, a wood tone with mustard or teal |
+| space age | spheres and mushrooms in one glossy colour, white or orange |
+| modular | flat plates with a grid of holes, wheels with notches, gray with an orange accent |
+| high-tech | thin metal rods, counterweights, everything in view, black |
+| Memphis | stacked shapes that do not match, dots and stripes, loud colours |
+| cassette | a thick beige case, grilles, a sunken panel, chunky keys |
+| soft | one pebble, one pale colour, no seam in sight |
+| art deco | steps, flutes, symmetry, dark with brass |
+| tool | big chamfers, screws in sight, ribbed grips, one safety colour |
+
+For a style that is not there, or "like such a thing", write its four or five signs
+first: shapes, edges, joints, colours, surface. Take the idea from what
+inspires you, and never copy a product, its name or its logo.
+
+Write the style in the project's `README.md`, in one line with its colours
+(`Style: Kode, #191919, #DED7CD, #FFAC00`), and read it there before drawing
+another piece: an invention has one style.
+
+### How a soft piece is drawn
+
+An outline of lines and tangent arcs, extruded, and then its edges. In `run_script`, whose
+argument is `{"source": "…", "steps": false}`:
+
+```ts
+// A belt around two circles [x, y, radius]: a capsule that tapers.
+const capsule = (body: string, from: number, height: number, a: number[], b: number[]) => {
+  const dx = b[0] - a[0], dy = b[1] - a[1], t = Math.atan2(dy, dx), k = Math.acos((a[2] - b[2]) / Math.sqrt(dx * dx + dy * dy));
+  const on = (c: number[], angle: number) => [c[0] + c[2] * Math.cos(angle), c[1] + c[2] * Math.sin(angle)];
+  sketch.create({ plane: "XY", offset: `${from} mm`, name: body + " outline" });
+  sketch.line({ points: [on(a, t + k), on(b, t + k)] });
+  sketch.arc.three_point({ start: on(b, t + k), end: on(b, t - k), through: on(b, t) });
+  sketch.line({ points: [on(b, t - k), on(a, t - k)] });
+  sketch.arc.three_point({ start: on(a, t - k), end: on(a, t + k), through: on(a, t + Math.PI) });
+  sketch.finish({});
+  solid.extrude({ distance: `${height} mm`, operation: "new", body_name: body, name: body });
+};
+capsule("lift-arm", 0, 16, [0, 0, 16], [90, 0, 10]);
+// One point on an edge is enough: the edges that meet it smoothly come with it.
+solid.fillet({ body: "lift-arm", radius: 4, edges: [[-16, 0, 16]], name: "top edge" });
+solid.chamfer({ body: "lift-arm", distance: 0.6, edges: [[-16, 0, 0]], name: "edge on the bed" });
+```
+
+- Draw it lying down, as it is printed, and put it in its place with `solid.move`
+  (`translate`, `axis`, `angle`, `origin`).
+- Round the outside **before** cutting pockets and forks, the big edges first and the seams' chamfers last. When a fillet is refused,
+  put its arc in the outline if you can: that always works. If not, the
+  edge is broken in short pieces or two curves cross: make the outline simpler
+  or round earlier, and do not leave it sharp.
+- A waist is an arc between the two ends, tangent to both.
+- A belt around three circles, or two capsules joined and filleted where they
+  meet, gives a body for what does not fit in one.
+- Hollow it from the side that is not seen, with walls that follow the outside.
+
+### So that it prints and holds
+
+- Lay the layers along the force: a part printed standing was 36 % weaker than lying.
+- Give each piece a flat face to lie on while its form is drawn: one that is round all over
+  needs supports everywhere. Write in its step which side goes down.
+- Overhangs up to 45 degrees and bridges under 5 mm. The edge that lies on the bed has a
+  chamfer and not a round, even in sight: here this rule wins.
+- Walls of 0.9, 1.35 or 1.8 mm for a 0.45 mm line. Four walls before more infill: in one
+  robot they took 67 % more load than two.
+- No thin flat brackets: one bent under a servo with about 200 g. Close the section
+  and round the inside corner.
+- A servo's spline cannot be printed: turn the piece by its horn or disc, with its
+  screws. `kode:servo` is drawn without its horn: make the pocket a size that can be changed,
+  and tell the person to measure theirs before printing. Its ears' screws are at y -8.5 and 19.3. For small screws, a nut or a metal insert, not a printed thread.
+- The base holds up the whole: with what moves stretched out and loaded, the weight falls inside
+  its foot, or it has holes to be screwed to the table. Say which. What goes about needs three
+  points on the ground with the weight well inside them, a third of the way or more from each: with two wheels, the
+  Kode Dot and its module go to one side of the axle and a smooth foot holds that end.
+
+### The cables
+
+They are drawn with the piece, from the first pass: where each plugs in, by where it goes,
+and what it does when a joint turns. `circuit.json` says which there are.
+
+- **Look at the plug first**: where its socket is, which way it goes in, and what
+  is in front. The plug has to fit whole and go straight in, pushed with tweezers if need be;
+  fingers need not fit. Leave its length and then 5 mm for the cable to bend.
+
+  | where | the plug |
+  |---|---|
+  | the Maker's sockets, the Robotics' I2C and sensor ones | a plug with pins, from above, 2.5 mm a wire and 14 long: its top is at z 24, 30 with the cable's bend |
+  | the Maker's breadboard | the same |
+  | the Robotics' servo and encoder pins | a plug with holes goes down over them: its top is at z 18, 24 with the bend |
+  | the Robotics' two motor terminals | bare wires from +y, the side away from the Kode Dot, and a screwdriver from above |
+  | `kode:servo` | no socket: its flat cable leaves at (0, -9, 6) towards -y, and ends in a plug 7.6 by 2.5 by 14 that has to pass by every hole on its way |
+  | `kode:smart-servo` | two sockets on its underside, in at x ±5, y 11.4 to 16.5, and straight in towards +z: one comes from the servo before, one goes to the next. Each plug is 9.9 wide. How thick it is and how far it stands out is not measured here: leave 6 mm or more in front, as a parameter, and tell the person to measure theirs. To go into the Maker, its other end needs pins |
+  | `kode:tt-motor` | no socket: two loose wires from the end of its can, at y -59 |
+  | the Maker's places | 5V at x -26, y -5 to -13; 3V3 at x 26, the same y; GND at x ±26, y 5 to 13; along y 20, from x -16.5 to 16.5 every 2.54: GPIO 8, 9, 10, 11, 12, 13, 14, 21, 20, 19, 18, 17, 16, 15 |
+  | the Kode Dot's USB-C | the middle of its lower edge, at (0, -49.7, -7.8), from -y. An opening of 13 by 7, and nothing in front for 35 |
+
+- **Nothing that turns passes in front of a socket**: a fork's plate that covers it, at any
+  angle, leaves the cable no way out. Let the plate touch the disc only in its own 9.6 mm
+  radius and stand back from there, or turn the servo so that its sockets look inwards.
+- **Inside, and led.** The cable goes in a channel or in the hollow of the piece, out of sight,
+  never over a joint through the air. A three-wire ribbon is about 4.5 by 1.5: a channel of 6 by
+  3, open on one side so that the cable is laid and not threaded, with a lip of 1 mm or a clip
+  every 40. A hole that it is threaded through lets its plug pass. Round the edges it lies on.
+- **At a joint it crosses near the axis**, where it moves least, and has a loop to spare. Where the servo
+  fills the axis, it goes beside it, along the axis, and through a curved slot as long as the joint's
+  travel. Measure the way with the joint at both ends and in the middle: the cable is as long as the
+  longest. In the middle it has the most to spare and the tightest bend, so look at the radius there:
+  a longer free stretch opens it. The rest folds where nothing pinches it. Hold it 15 mm before and after, so
+  that the plug is never what pulls.
+- **Bends**: a radius of 10 times its thickness where it moves, 15 mm for that ribbon; 3 times
+  where it stays still, 5 mm.
+- A joint that turns more than once round winds its cable up: limit it, or say so.
+- **Its turn in the assembly**: often into its socket before the servo goes into its place, and into its channel
+  before the next piece closes it. Write it as a step, with the length of each cable. Smart servos go
+  from one to the next with one cable each, and not each to the board; in `circuit.json`, where a chain
+  has no place, each still has its `DATA`, 5V and GND to the module.
+
+kode-emu draws the cables between a part and the module by itself ("The wires lay themselves", in [What moves](#what-moves)),
+without knowing your channels: lead them there with a `wire:` point. One from a part to another
+is neither drawn nor checked: check it yourself, with a box for its plug (`inspect.interference`) and a tube along its way
+(a `solid.cylinder` from each point to the next, as thick as the cable), in a copy of the `.sc` in a project apart, and say what was not checked.
+
+### How it goes together, from the first piece
+
+Decide it in the first pass, and write it in [`assembly.json`](#how-it-goes-together).
+
+- The fewest pieces that do it, each in from above or from one side in a straight line,
+  and each either symmetric or plainly different on one side.
+- A small invention is put together in one go. Split a bigger one into blocks, each put together
+  and tried apart (base, arm, gripper), then joined.
+- The screwdriver decides where: a screw that it cannot reach in the whole goes in
+  earlier, in its block, and those that join the blocks are reached from outside.
+- Screws, nuts and inserts go in the step that uses them, with their size and how many.
+- The Kode Dot and its module make one plate, 47 wide and 122 long with `kode:robotics`, 60 and 136
+  with `kode:maker`, and the Dot slides some 8 mm along its y to plug in: leave it the way.
+- Check each way in with `inspect.sweep_clearance` **before** you make that piece's joint, since one that is
+  joined does not sweep (or in a copy of the design with no joints), and every joint over its whole travel
+  with the same one and its `joint`, which also gives the distances. `joint.sweep` may stop before the end
+  for lack of time, and says so in `stopped_by`.
+- Kode's own parts warn that they need repair as they come in, and the module's connector is inside the Kode Dot
+  by 42 mm³: neither is a fault of yours. If two pieces meet before the end, shorten the joint's limits or the piece.
+
+### Look before you show it
+
+Take three pictures of the whole with `screenshot`, a three-quarter view from the
+front, one from behind and one from the side, with `"grid": false, "axes": false` and a
+`"camera": {"eye": [300, -400, 250], "target": [0, 0, 80]}` near enough to fill the picture. `"path"` keeps
+each in a file of its own. To see inside, `"hide": ["a-body"]`, or `"opacity": [{"percent": 25, "bodies": ["a-body"]}]`. Black
+pieces hide their edges: give them a light colour while you look. Look at them as
+someone who did not draw it, and answer each in a line:
+
+1. Is it clear what it is, and which form leads?
+2. Is any box, sharp edge, step or right angle there only because it was quick?
+3. Does anything look like a joint and not turn?
+4. Would the base, the moving pieces and the Kode Dot's place pass for one object?
+5. Is there a piece, a hole or a colour that could go?
+
+Put right what fails and look again, twice at the most, then check the fit again: a new form can
+bring back a collision. When you show it, say in a line or two what leads the form and what was not
+checked.
 
 ## The circuit board
 

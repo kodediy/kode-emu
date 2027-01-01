@@ -546,6 +546,10 @@ plug a sensor into a board that is on (esp-emu's `part NAME add` and
 - **Serial parts** are heard and answer on any of the P4's five UARTs. esp-emu
   joins its parts to UART0 and UART1; kode-emu does the other three itself
   (`uarts.rs`), a few milliseconds late: a reading of nine bytes takes some 20.
+  Smart servos on one wire go best on UART1, where the Kode Dot keeps its speed;
+  on the other three it slows down while they are talked to. An app that empties
+  its receiver to be rid of its own echo may find the echo there all the same:
+  look for the answer among what comes.
 - **Touch pads.** IO8 to IO15 are the P4's touch channels 6 to 13, for an app
   that uses its touch sensor (`touch_pads.rs`): `{"fingers": ["IO8", "IO12"]}`
   on `/ws`, or as a step of a test, are the pads with a finger on them, and `[]`

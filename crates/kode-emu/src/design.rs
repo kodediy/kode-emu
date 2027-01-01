@@ -342,8 +342,11 @@ pub fn command(project: &Path, tool: Option<&str>, args: &str, picture: &Path) -
                 .map_err(|e| e.to_string())?;
             let mut notes = vec![];
             refresh(kode.root(), &kode.turns(), &mut notes);
-            for n in notes {
+            for n in &notes {
                 eprintln!("kode-emu: {n}");
+            }
+            if notes.is_empty() {
+                eprintln!("kode-emu: the pieces are taken, and nothing is wrong in how the table takes them");
             }
             return Ok(());
         };

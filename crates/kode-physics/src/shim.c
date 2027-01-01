@@ -5,14 +5,20 @@
  */
 #include <mujoco/mujoco.h>
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 /* MuJoCo says what it has to say on the console alone: on its own it also
- * writes a file in whatever folder the program was started from. */
+ * writes a file in whatever folder the program was started from. And not that
+ * a robot put in its scene with the names it has could not be saved again:
+ * nothing here saves one, and it was said each time a scene was opened. */
+static void says(const mjLogMessage* m) {
+  if (m->level < mjLOG_WARNING || strstr(m->subject, "Attaching a spec with an empty prefix")) return;
+  fprintf(stderr, "%s: %s%s%s\n", m->level == mjLOG_ERROR ? "ERROR" : "WARNING", m->subject, m->body ? "\n" : "", m->body ? m->body : "");
+}
+
 void kp_quiet(void) {
-  mjLogConfig c = mju_getLogConfig();
-  c.logto_file = 0;
-  mju_setLogConfig(c);
+  mju_setLogHandler(says);
 }
 
 /* How far the scene reaches to its right as it starts, planes apart. */

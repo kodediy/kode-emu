@@ -115,6 +115,10 @@ async def test_the_persons_projects_here_and_in_the_account(exe, fake_emu, dots,
     dots.projects.append({"id": "prj_web", "slug": "web", "label": "Only there", "role": "owner", "thumbnail": None})
     s = await start(exe, tmp_path, project=project)
     try:
+        # At once, before anything is asked of the account: what is here, and that its own are not known yet.
+        dots.asked.clear()
+        r = ask(s, {"do": "projects", "known": True})[1]
+        assert len(r["here"]) == 1 and r["account"] is None and "GET /projects/mine" not in dots.asked
         code, r = ask(s, {"do": "projects"})
         assert code == 200 and [p["title"] for p in r["account"]] == ["Dimmer", "Only there"]
         [p] = r["here"]
@@ -123,6 +127,8 @@ async def test_the_persons_projects_here_and_in_the_account(exe, fake_emu, dots,
         dots.refuse["GET /projects/mine"] = (500, {})
         r = ask(s, {"do": "projects"})[1]
         assert len(r["here"]) == 1 and r["account"] == [] and r["wrong"]
+        # Those of the last time are still known.
+        assert [p["title"] for p in ask(s, {"do": "projects", "known": True})[1]["account"]] == ["Dimmer", "Only there"]
         # How it looks is kept for the list, and only a picture is.
         at = f"{s.url}api/picture"
         jpg = b"\xff\xd8 a picture"
@@ -133,5 +139,9 @@ async def test_the_persons_projects_here_and_in_the_account(exe, fake_emu, dots,
         # What is no longer there is not listed.
         shutil.rmtree(project)
         assert ask(s, {"do": "projects"})[1]["here"] == []
+        # Signed out, nothing of the account stays.
+        assert ask(s, {"do": "leave"})[0] == 200
+        assert ask(s, {"do": "projects", "known": True})[1]["account"] == []
+        assert not list(tmp_path.rglob("account-projects.json"))
     finally:
         s.stop_clean()

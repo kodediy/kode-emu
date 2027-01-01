@@ -33,7 +33,7 @@ const pinName = (n) => (/^(GPIO|IO)?\d+$/i.test(n) ? `GPIO${n.match(/\d+/)[0]}` 
 export class Wires {
   /** @said takes what a person should know: [text, part…]. Call once all is loaded and in its place. */
   constructor(world, dot, said) {
-    Object.assign(this, { world, dot, said, ribbons: [], notDrawn: [], shown: true });
+    Object.assign(this, { world, dot, said, ribbons: [], notDrawn: [], moving: [], shown: true });
     /** Once they are there, or there is nothing more to wait for. */
     this.ready = new Promise((done) => { this.done = done; });
     const ride = world.site("dot");
@@ -111,7 +111,7 @@ export class Wires {
   why(id, start, wires) {
     const part = this.world.project.parts.find((p) => p.id === id), { model } = part ?? {};
     if (!part) return "it is not in parts.json";
-    if (!start) return /^kode:(servo|tt-motor|dc-motor)$/.test(model ?? "") ? `it has no place on the table: the scene has no site ${model}/${id}` : "nothing on the table is it, or its pins are not known";
+    if (!start) return /^kode:(servo|smart-servo|tt-motor|dc-motor)$/.test(model ?? "") ? `it has no place on the table: the scene has no site ${model}/${id}` : "nothing on the table is it, or its pins are not known";
     const no = (end) => wires.filter((w) => !w[end]).map((w) => (end === "a" ? w.pin : w.to)).join(", "), of = no("a"), at = no("b");
     return [of && `it has no pin ${of}`, at && `the ${this.dot.module} module has no pin ${at}`].filter(Boolean).join("; ");
   }
@@ -120,9 +120,11 @@ export class Wires {
   leaves(part) {
     if (!part) return null;
     const { world } = this, { about } = world;
-    const seat = world.seats?.find((s) => s.name.endsWith(`/${part.id}`) && /^kode:(servo|tt-motor|dc-motor)\//.test(s.name));
+    const seat = world.seats?.find((s) => s.name.endsWith(`/${part.id}`) && /^kode:(servo|smart-servo|tt-motor|dc-motor)\//.test(s.name));
     if (seat) {
       const pins = seat.pins, servo = seat.name.startsWith("kode:servo");
+      // Out of the first of its two sockets, which looks down; its pins are 2.5 mm apart.
+      if (seat.name.startsWith("kode:smart-servo")) return { kind: "part", on: seat.model, body: seat.body, out: V(0, -1, 0), long: 0, pins: Object.fromEntries([["DATA", -0.0025], ["5V", 0], ["GND", 0.0025]].map(([n, x]) => [n, V(...pins.CABLE_1[0]).add(V(x, 0, 0))])) };
       const at = servo ? [["GND", -PITCH / 1000], ["5V", 0], ["SIG", PITCH / 1000]].map(([n, x]) => [n, V(...pins.CABLE[0]).add(V(x, 0, 0))]) : [["1", pins.A[0]], ["2", pins.B[0]]].map(([n, p]) => [n, V(...p)]);
       return { kind: servo ? "servo" : "motor", on: seat.model, body: seat.body, out: V(0, 0, 1), long: 0, pins: Object.fromEntries(at) };
     }
@@ -191,48 +193,53 @@ export class Wires {
     return out.map((m) => m.multiply(rel(last, i)));
   }
 
-  lay() {
+  /** Looks for the way of each, from where the scene starts, wherever all has gone meanwhile; or, @again, from where it is now. */
+  lay(again) {
     const { world, dot, on } = this, { bodies } = world.about, zero = this.start(on).invert();
-    // Everything from where the scene starts, wherever it has gone meanwhile.
-    const fixed = [], moving = [];
-    this.moving = [];
+    const spot = (i) => (again ? this.into(world.bodies[i]).multiply(M().copy(MM).invert()) : zero.clone().multiply(this.start(i)));
+    const fixed = [], moving = [], movers = [];
     // Other things that stand on their own, and that a wire comes from: a hand may take them elsewhere.
     const others = new Set(this.ribbons.filter((r) => !r.chain).map((r) => this.root(r.start.body)));
     world.bodies.forEach((b, i) => {
       const chain = this.joints(i), own = MM.clone().multiply(M().copy(b.matrixWorld).invert()), other = !chain && others.has(this.root(i));
       if (!chain && !other && on) return;   // it is not on this machine
       const mine = (o) => { for (let p = o; p && p !== b; p = p.parent) if (p === this.group) return true; return false; };
-      if (!chain?.length && !other) { fixed.push(...this.meshes(b, zero.clone().multiply(this.start(i)).multiply(own), mine)); return; }
+      if (!chain?.length && !other) { fixed.push(...this.meshes(b, spot(i).multiply(own), mine)); return; }
       const meshes = this.meshes(b, own);
       if (!meshes.length) return;
-      const start = zero.clone().multiply(this.start(i)).elements;
+      const start = spot(i).elements;
       moving.push({ meshes, start, poses: other ? [start] : this.poses(i, chain).map((m) => m.elements) });
-      this.moving.push({ b });
+      movers.push({ b });
     });
-    const live = MM.clone().multiply(M().copy(this.frame.matrixWorld).invert());
-    fixed.push(...this.meshes(dot.model, live));
+    // The Kode Dot, unless it rides on something, is taken up and leant over by hand: its wires go round it wherever it is.
+    if (dot.seat) fixed.push(...this.meshes(dot.model, MM.clone().multiply(M().copy(this.frame.matrixWorld).invert())));
+    else {
+      const start = this.dotNow().elements;
+      moving.push({ meshes: this.meshes(dot.model, MM.clone().multiply(M().copy(dot.model.matrixWorld).invert())), start, poses: [start], stands: true });
+      movers.push({ b: dot.model });
+    }
     this.floor = -(on ? bodies[on].starts.pos[2] * 1000 : 0);
 
     const at = (m, v) => v.clone().applyMatrix4(m), way = (m, v) => v.clone().transformDirection(m);
     const ribbons = this.ribbons.map((r) => {
-      // As the scene starts, too.
-      const s = zero.clone().multiply(this.start(r.start.body)).multiply(MM).multiply(M().copy(world.bodies[r.start.body].matrixWorld).invert()).multiply(r.start.on.matrixWorld), e = this.into(r.end.on);
+      const s = spot(r.start.body).multiply(MM).multiply(M().copy(world.bodies[r.start.body].matrixWorld).invert()).multiply(r.start.on.matrixWorld), e = this.into(r.end.on);
       const mid = (m, k) => at(m, r.wires.reduce((q, w) => q.add(w[k]), V()).divideScalar(r.wires.length));
       const a = mid(s, "a"), b = mid(e, "b");
-      if (r.chain?.length) r.reach = Math.max(...this.poses(r.start.body, r.chain).map((m) => at(m.multiply(zero.clone().multiply(this.start(r.start.body)).invert()), a).distanceTo(b)));
+      if (r.chain?.length) r.reach = Math.max(...this.poses(r.start.body, r.chain).map((m) => at(m.multiply(spot(r.start.body).invert()), a).distanceTo(b)));
       const pins = (m, k) => r.wires.map((w) => at(m, w[k]).toArray()), outA = way(s, r.start.out).toArray(), outB = way(e, r.end.out).toArray();
       return { ends: { A: pins(s, "a"), B: pins(e, "b"), outA, outB, longA: r.start.long, longB: r.end.long }, a: a.toArray(), outA, longA: r.start.long, b: b.toArray(), outB, longB: r.end.long, wires: r.wires.length, reach: r.reach && r.reach * 1.12 + r.end.long,
-        moves: !!r.chain?.length || !r.chain, via: r.via.map((v) => at(zero.clone().multiply(this.start(v.body)), V(...v.pos).multiplyScalar(1000)).toArray()) };
+        moves: !!r.chain?.length || !r.chain, via: r.via.map((v) => at(spot(v.body), V(...v.pos).multiplyScalar(1000)).toArray()) };
     });
     // In front of the module and of the screen, only if there is no other way.
     const box = new THREE.Box3().setFromObject(dot.maker).applyMatrix4(M().copy(dot.maker.matrixWorld).invert());
     const front = { m: this.into(dot.maker).invert().premultiply(MM).elements, min: [box.min.x * 1000, 0, box.min.z * 1000], max: [box.max.x * 1000, 40, box.max.z * 1000 + 85] };
-    this.search({ fixed, moving, ribbons, front, floor: this.floor });
+    this.tried = this.dotNow();
+    this.search({ fixed, moving, ribbons, front, floor: this.floor }, movers, again);
   }
 
   /** The way of each, as it was found the last time if nothing has changed since; or it is looked for, and kept. */
-  async search(ask) {
-    const t = performance.now(), key = await this.key(ask).catch(() => null), at = `../api/wires/${key}`;
+  async search(ask, movers, again) {
+    const t = performance.now(), key = again ? null : await this.key(ask).catch(() => null), at = `../api/wires/${key}`;
     const last = key && await fetch(at).then((r) => (r.ok ? r.json() : null)).catch(() => null);
     const known = last?.paths?.length === ask.ribbons.length ? last : null;
     const lie = (ways, then) => {
@@ -242,18 +249,22 @@ export class Wires {
       this.done();
     };
     if (known) lie({ ...known, looses: known.looses.map(({ by, leaves, pulls }) => Object.assign(by, { leaves, pulls })) });
-    this.kept = !!known;
+    if (!again) this.kept = !!known;
     const worker = new Worker(new URL("route.js", import.meta.url), { type: "module" });
-    worker.onerror = (e) => { console.error(`the wires: ${e.message}`); worker.terminate(); this.failed = true; this.done(); };
+    worker.onerror = (e) => { console.error(`the wires: ${e.message}`); worker.terminate(); this.seeking = false; if (!again) this.failed = true; this.done(); };
     worker.onmessage = ({ data: { fixed, moving, ...ways } }) => {
       worker.terminate();
+      this.seeking = false;
+      if (again && far(this.dotNow(), this.tried) > 2) return;   // it was taken somewhere else meanwhile
       this.still = new Grid(fixed);
-      this.moving.forEach((m, i) => { m.grid = moving[i] && new Grid(moving[i]); });
+      this.moving = movers;
+      movers.forEach((m, i) => { m.grid = moving[i] && new Grid(moving[i]); });
       this.unsaid = true;
       if (known) return;
       const keep = () => key && JSON.stringify({ ...ways, rolls: ways.rolls.map((r) => r && [...r]), looses: ways.looses.map((o) => ({ by: [...o].map((l) => [...l]), leaves: o.leaves, pulls: o.pulls })) }, (_, v) => (typeof v === "number" ? Math.round(v * 1e4) / 1e4 : v));
       const found = keep();   // before they are drawn, for from then on they move
       lie(ways, () => {
+        if (again) return;   // it goes there in front of whoever looks
         this.rest();
         // As they rest, if all is still where it starts.
         const same = this.ribbons.every((r, i) => !r.path || (r.was.a.distanceTo(V(...ask.ribbons[i].a)) < 1 && r.was.b.distanceTo(V(...ask.ribbons[i].b)) < 1));
@@ -286,11 +297,15 @@ export class Wires {
 
   draw(r, path, roll, { moves, a, b, longA, longB }, round, loose) {
     if (!path) return;
+    // Laid again, it goes over to its new way little by little.
+    r.old = r.path && { path: even(r.path, path.length), left: 1 };
+    for (const o of [r.mesh, ...(r.plugs ?? []), r.head]) if (o) this.group.remove(o);
+    r.mesh?.geometry.dispose();
     const n = path.length, k = r.wires.length, m = (n - 1) * FINE + 1;
     // One whose end moves has enough for wherever it goes, and some more.
     r.long = Math.max(long(path), moves ? (r.reach ?? 0) * 1.12 + longB : 0);
     r.each = r.long / (n - 1);
-    Object.assign(r, { path, roll, straight: [longA + 2, longB + 3], round, loose, was: { a: V(...a), b: V(...b) }, awake: moves ? 60 : 0, moves });
+    Object.assign(r, { path, roll, straight: [longA + 2, longB + 3], round, loose, was: { a: V(...a), b: V(...b) }, awake: moves || r.old ? 60 : 0, moves });
     const colour = new Float32Array(m * k * SIDES * 3), index = [];
     for (let j = 0; j < k; j++) for (let i = 0; i < m; i++) for (let s = 0; s < SIDES; s++) {
       const at = (j * m + i) * SIDES + s, next = (j * m + i) * SIDES + (s + 1) % SIDES;
@@ -322,15 +337,19 @@ export class Wires {
     return side.dot(at) < 0 ? row.negate() : row;
   }
 
-  /** Where the two ends of @r are now. */
-  ends(r) {
-    const s = this.into(r.start.on), e = this.into(r.end.on), mid = (m, k) => r.wires.reduce((q, w) => q.add(w[k]), V()).divideScalar(r.wires.length).applyMatrix4(m);
+  /** Where the two ends of @r are now; the one at the Kode Dot moved by @by. */
+  ends(r, by) {
+    const s = this.into(r.start.on), at = this.into(r.end.on), e = by ? at.premultiply(by) : at, mid = (m, k) => r.wires.reduce((q, w) => q.add(w[k]), V()).divideScalar(r.wires.length).applyMatrix4(m);
     return { s, e, a: mid(s, "a"), b: mid(e, "b"), outA: r.start.out.clone().transformDirection(s), outB: r.end.out.clone().transformDirection(e) };
   }
 
   /** Before each picture: what has moved takes its wires along. */
   follow() {
     let grids = null;
+    // Taken far from one picture to the next, the Kode Dot goes there in steps: in one it would jump over its wires.
+    const now = this.dotNow(), was = this.dotWas ?? now, steps = this.dot.seat ? 1 : Math.min(12, Math.max(1, Math.ceil(far(now, was) / 2.5)));
+    this.dotWas = now;
+    this.stood = steps > 1 || this.dot.moved ? 0 : (this.stood ?? 0) + 1;
     for (const r of this.ribbons) {
       if (!r.path || !(r.moves || this.dot.moved || r.awake)) continue;
       const e = this.ends(r);
@@ -338,15 +357,20 @@ export class Wires {
       if (!r.awake) continue;
       r.awake--;
       Object.assign(r.was, { a: e.a, b: e.b });
-      // One with length to spare has its points nearer each other.
-      const n = r.path.length, gap = Math.min(r.each, long(r.path) / (r.path.length - 1));
-      r.hold = r.straight.map((v) => Math.max(2, Math.ceil(v / gap)));
-      const put = (i, p, out, s) => { r.path[i] = p.clone().addScaledVector(out, s).toArray(); };
-      for (let i = 0; i < r.hold[0]; i++) put(i, e.a, e.outA, i * gap);
-      for (let i = 0; i < r.hold[1]; i++) put(n - 1 - i, e.b, e.outB, i * gap);
-      grids ??= this.grids();
-      r.path = even(r.path, n);   // as far from each other, all of its points
-      hang(r.path, { hold: r.hold, each: r.each, floor: this.floor, grids, round: r.round });
+      const n = r.path.length;
+      // Taken away from the other end, it is longer.
+      r.each = Math.max(r.long, e.a.distanceTo(e.b) * 1.1 + r.straight[0] + r.straight[1]) / (n - 1);
+      for (let k = 1; k <= steps; k++) {
+        const mid = k < steps ? between(was, now, k / steps) : null, f = mid ? this.ends(r, mid.clone().multiply(now.clone().invert())) : e;
+        // One with length to spare has its points nearer each other.
+        const gap = Math.min(r.each, long(r.path) / (n - 1));
+        r.hold = r.straight.map((v) => Math.max(2, Math.ceil(v / gap)));
+        const put = (i, p, out, s) => { r.path[i] = p.clone().addScaledVector(out, s).toArray(); };
+        for (let i = 0; i < r.hold[0]; i++) put(i, f.a, f.outA, i * gap);
+        for (let i = 0; i < r.hold[1]; i++) put(n - 1 - i, f.b, f.outB, i * gap);
+        r.path = even(r.path, n);   // as far from each other, all of its points
+        hang(r.path, { hold: r.hold, each: r.each, floor: this.floor, grids: mid ? this.grids(mid) : (grids ??= this.grids()), round: r.round, rounds: mid ? 4 : 8 });
+      }
       // Off the other wires: those at rest only push.
       r.ends = this.pins(r, e);
       r.s = strands(r.path, r.ends, r.roll, r.loose);
@@ -355,7 +379,14 @@ export class Wires {
     }
     // As they lie once at rest: on their way there they may touch.
     if (this.unsaid && !this.ribbons.some((r) => r.awake)) { this.unsaid = false; this.check(); }
+    // Left somewhere else, a way that no longer does is looked for again from there: once a place.
+    if (this.stood > 0 && this.stood % 40 === 0 && this.still && !this.seeking && far(now, this.tried) > 2) {
+      if (this.ribbons.some((r) => r.path && this.touching(r)) || this.crossed().length) { this.seeking = true; this.lay(true); }
+    }
   }
+
+  /** Where the Kode Dot is now, in mm. */
+  dotNow() { return this.into(this.dot.model).multiply(M().copy(MM).invert()); }
 
   /** Is their way still being looked for? */
   get laying() { return this.ms === undefined && !this.failed && this.ribbons.length > 0; }
@@ -363,9 +394,9 @@ export class Wires {
   /** Lets them fall to where they rest, all at once: a page that draws only when it is asked has no pictures for that. */
   rest() { for (let i = 0; i < 100 && this.unsaid; i++) this.follow(); }
 
-  /** What the wires go round, where it is now. */
-  grids() {
-    return [...(this.still ? [{ grid: this.still }] : []), ...this.moving.filter((m) => m.grid).map(({ b, grid }) => { const from = this.into(b).multiply(M().copy(MM).invert()); return { b, grid, from: from.elements, to: from.clone().invert().elements }; })];
+  /** What the wires go round, where it is now; the Kode Dot at @dot, if it is given. */
+  grids(dot) {
+    return [...(this.still ? [{ grid: this.still }] : []), ...this.moving.filter((m) => m.grid).map(({ b, grid }) => { const from = dot && b === this.dot.model ? dot.clone() : this.into(b).multiply(M().copy(MM).invert()); return { b, grid, from: from.elements, to: from.clone().invert().elements }; })];
   }
 
   /** The two ends of @r's wires, one by one, as strands takes them. */
@@ -376,8 +407,11 @@ export class Wires {
 
   place(r, e = this.ends(r)) {
     r.ends = this.pins(r, e);
+    if (r.old && (r.old.left -= 0.05) <= 0) r.old = null;
+    const u = r.old && r.old.left ** 2 * (3 - 2 * r.old.left), drawn = r.old && r.path.map((q, i) => q.map((v, k) => v + (r.old.path[i][k] - v) * u));
     r.s = strands(r.path, r.ends, r.roll, r.loose, 1);
-    const back = r.start.long ? 0 : STUB, lines = r.s.lines.map((l) => { const f = fine(l); f[0] = f[0].map((v, k) => v - e.outA.getComponent(k) * back); return f; }), { position, normal } = r.mesh.geometry.attributes, N = V(0, 0, 1), t = V(), side = V(), q = V(), places = position.array, normals = normal.array;
+    const shown = r.old ? strands(drawn, r.ends, r.roll, r.loose, 1) : r.s;
+    const back = r.start.long ? 0 : STUB, lines = shown.lines.map((l) => { const f = fine(l); f[0] = f[0].map((v, k) => v - e.outA.getComponent(k) * back); return f; }), { position, normal } = r.mesh.geometry.attributes, N = V(0, 0, 1), t = V(), side = V(), q = V(), places = position.array, normals = normal.array;
     let o = 0;
     for (const l of lines) {
       for (let i = 0; i < l.length; i++) {
@@ -429,6 +463,18 @@ export class Wires {
     this.rest();
     return { ms: this.ms ?? null, kept: this.kept ?? false, laying: this.laying, not_drawn: [...this.notDrawn, ...(this.ms === undefined ? [] : this.ribbons.filter((r) => !r.path)).map((r) => ({ part: r.id, why: "there is no way that does not go through a piece: it needs an opening" }))], crossed: this.crossed(), ribbons: Object.fromEntries(this.ribbons.map((r) => [r.id, r.path ? { mm: Math.round(r.long), wires: r.wires.length, inside: this.touching(r), tightest_mm: Math.round(Math.min(...r.s.lines.map(tightest))) } : null])) };
   }
+}
+
+/** How far, about, the furthest of a Kode Dot goes from @a to @b, in mm. */
+function far(a, b) {
+  return Math.max(...[[0, 0, 0], [80, 0, 100], [-80, 0, 100], [80, 0, -100], [-80, 0, -100]].map((v) => V(...v).applyMatrix4(a).distanceTo(V(...v).applyMatrix4(b))));
+}
+
+/** The place @f of the way from @a to @b. */
+function between(a, b, f) {
+  const [p, q, s, P, Q, S] = [V(), new THREE.Quaternion(), V(), V(), new THREE.Quaternion(), V()];
+  a.decompose(p, q, s); b.decompose(P, Q, S);
+  return M().compose(p.lerp(P, f), q.slerp(Q, f), s.lerp(S, f));
 }
 
 /** A line as it is drawn: curved between its points, which are only some of it. */

@@ -220,7 +220,7 @@ pub struct Launch {
     /// Whether there is anything on J3.
     pub j3: bool,
     /// The parts that talk through a serial port ([`crate::parts::serial`]).
-    pub serial: Vec<(u8, u8)>,
+    pub serial: Vec<crate::uarts::Talks>,
     pub firmware: PathBuf,
     /// The app's ELF, for esp-emu's symbols; an image from elsewhere (a
     /// factory flash) may come without one.
@@ -925,7 +925,7 @@ impl Emu {
 
     /// On J3 there is something or nothing (@any) now, and the parts that talk
     /// through a serial port are these ([`crate::parts::serial`]).
-    pub fn set_j3(&self, any: bool, parts: &[(u8, u8)]) -> io::Result<()> {
+    pub fn set_j3(&self, any: bool, parts: &[crate::uarts::Talks]) -> io::Result<()> {
         let mut freed = self.freed_i2c.lock().unwrap_or_else(PoisonError::into_inner);
         match self.chip.as_ref().filter(|_| any) {
             Some(chip) if freed.is_none() => *freed = Some(crate::freed_i2c::Freed::serve(chip.clone())?),
@@ -936,7 +936,9 @@ impl Emu {
         let mut uarts = self.uarts.lock().unwrap_or_else(PoisonError::into_inner);
         *uarts = None;
         if let Some(chip) = self.chip.as_ref().filter(|_| !parts.is_empty()) {
-            *uarts = Some(crate::uarts::Uarts::serve(&self.cosim, chip.clone(), parts)?);
+            let clock = self.clock.clone();
+            let now = Box::new(move || clock.get().map_or(0, chips::Handle::now_ns));
+            *uarts = Some(crate::uarts::Uarts::serve(&self.cosim, chip.clone(), parts, now)?);
         }
         Ok(())
     }

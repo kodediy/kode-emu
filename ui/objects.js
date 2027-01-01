@@ -10,6 +10,7 @@
 
 import * as THREE from "three";
 import { HEIGHT } from "./dot.js";
+import { GLASS } from "./finish.js";
 import { SIZES, THICK } from "./mat.js";
 import { ANTENNA, MOST_TAGS, ask, both, fresh, same, says, sixteen, told } from "./near.js";
 import { THINGS } from "./things.js";
@@ -52,7 +53,7 @@ class Thing {
       if (!o.isMesh) return;
       o.castShadow = !o.material.transparent && !o.shy;
       o.receiveShadow = !o.shy;
-      if (o.material.emissive && !o.key && o !== this.model.lamp) this.lit.push(o.material.emissive);
+      if (o.material.emissive && o.material !== GLASS && !o.key && o !== this.model.lamp) this.lit.push(o.material.emissive);
     });
     const size = new THREE.Box3().setFromObject(this.model).getSize(V());
     Object.assign(this, { w: size.x, d: size.z, h: size.y, meshes: [this.group] });
@@ -282,7 +283,8 @@ export class Objects {
   remove(p) {
     this.all.delete(p.id);
     this.group.remove(p.group);
-    p.group.traverse((o) => { o.geometry?.dispose(); o.material?.map?.dispose(); o.material?.dispose(); });
+    // A model's shapes and pictures are of all of its kind.
+    p.group.traverse((o) => { if (!o.isMesh || o.material === GLASS) return; if (!THINGS[p.kind].model) o.geometry.dispose(); if (o.material.map?.isCanvasTexture) o.material.map.dispose(); o.material.dispose(); });
     if (this.card() === p.id) this.onopen(null);
   }
 
@@ -382,8 +384,8 @@ export class Objects {
     if (!p && !its) return null;
     const { key } = hit.object;
     if (key) {
-      const cap = hit.object.cap ?? hit.object;
-      cap.position.y -= 0.9; setTimeout(() => { cap.position.y += 0.9; }, 130);
+      const { cap } = hit.object, down = 0.0009;   // its model is in metres
+      cap.position.y -= down; setTimeout(() => { cap.position.y += down; }, 130);
       Object.assign(p.is, { addr: both(0), cmd: both(key.code) });
       this.onchange(p.id);
       this.sendKey(p);

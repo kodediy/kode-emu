@@ -295,11 +295,11 @@ impl World {
                 say("bodies", self.body_name(t.root), vec![x, y, z, faces, self.lean(t.root)], 0.3);
             }
             for s in &self.servos {
-                let Some(ns) = s.pulse_ns else { continue };
+                let Some(sent) = s.sent() else { continue };
                 let (mut angle, mut force) = (0.0, 0.0);
                 // SAFETY: a servo's actuator is one of the model's, on a hinge.
                 unsafe { crate::kp_servo(self.model, self.data, s.actuator, &mut angle, &mut force) };
-                say("servos", s.part.clone(), vec![s.angle(ns).to_degrees(), angle.to_degrees()], 0.5);
+                say("servos", s.part.clone(), vec![sent.to_degrees(), angle.to_degrees()], 0.5);
             }
             for m in &self.motors {
                 // SAFETY: as above.

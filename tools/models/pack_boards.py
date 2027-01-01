@@ -4,10 +4,9 @@
 A board has two of 2048 x 2048 in its model: 43 MB there once unpacked, for
 what is a print in a few colours. In ASTC, 4 x 4, they take 11 and need no
 unpacking. Beside the model, web/models/NAME.PICTURE.astc.gz: each size of it,
-the biggest first, one after another. To be run again when a model changes.
+the biggest first, one after another. take.py runs it.
 
-    pip install pillow numpy astc-encoder-py
-    python3 tools/pack_boards.py [NAME...]
+    python3 tools/models/pack_boards.py NAME...
 """
 import gzip
 import io
@@ -20,7 +19,7 @@ import astc_encoder as astc
 import numpy as np
 from PIL import Image
 
-MODELS = Path(__file__).resolve().parent.parent / "web/models"
+MODELS = Path(__file__).resolve().parents[2] / "web/models"
 #: In three.js's ui/dot.js too: what is in a picture's name, and if it is of colours to be seen.
 BOARDS = {"BOARD_SUBSTRATE_color": True, "BOARD_SUBSTRATE_metal": False}
 
@@ -70,7 +69,7 @@ def pack(image, seen):
 
 
 for glb in sorted(MODELS.glob("*.glb")):
-    if sys.argv[1:] and glb.stem not in sys.argv[1:]:
+    if glb.stem not in sys.argv[1:]:
         continue
     for i, name, image in pictures(glb):
         seen = next((s for n, s in BOARDS.items() if name.startswith(n)), None)

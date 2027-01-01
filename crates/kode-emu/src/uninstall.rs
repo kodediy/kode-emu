@@ -141,7 +141,7 @@ fn stop(home: &Path, app: &Path) {
 }
 
 /// @p to the Trash, by the Mac itself, which asks no one for leave as the Finder does.
-fn trash(p: &Path) -> bool {
+pub fn trash(p: &Path) -> bool {
     let say = "function run(a) { ObjC.import('Foundation'); \
                return $.NSFileManager.defaultManager.trashItemAtURLResultingItemURLError($.NSURL.fileURLWithPath(a[0]), null, null); }";
     let _ = Command::new("osascript").args(["-l", "JavaScript", "-e", say]).arg(p).output();

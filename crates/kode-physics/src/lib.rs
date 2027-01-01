@@ -59,6 +59,7 @@ struct Geom {
 }
 
 extern "C" {
+    fn kp_quiet();
     fn kp_load(path: *const c_char, at: *mut f64, err: *mut c_char, len: c_int) -> *mut Model;
     fn kp_count(m: *const Model, what: c_int) -> c_int;
     fn kp_name(m: *const Model, what: c_int, i: c_int) -> *const c_char;
@@ -317,6 +318,8 @@ impl World {
     pub fn open(xml: &Path, wired: &Wired) -> Result<World, String> {
         let path = CString::new(xml.to_string_lossy().as_bytes()).map_err(|e| e.to_string())?;
         let (mut err, mut dot) = ([0 as c_char; 1000], [0.0; 2]);
+        static QUIET: std::sync::Once = std::sync::Once::new();
+        QUIET.call_once(|| unsafe { kp_quiet() });
         // SAFETY: a NUL-terminated path, and a buffer of the length said.
         let model = unsafe { kp_load(path.as_ptr(), dot.as_mut_ptr(), err.as_mut_ptr(), err.len() as c_int) };
         if model.is_null() {

@@ -378,6 +378,11 @@ impl Handle {
     pub fn now_ns(&self) -> u64 {
         self.shared.now_ns.load(Ordering::SeqCst)
     }
+
+    /// The scene goes on to the emulated time @ns, for who cannot wait for the next [`Out::Clock`].
+    pub fn clock(&self, ns: u64) {
+        (self.shared.sink.lock().unwrap_or_else(PoisonError::into_inner))(Out::Clock(ns));
+    }
 }
 
 #[cfg(test)]

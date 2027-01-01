@@ -164,6 +164,31 @@ impl Stopped {
         }
     }
 
+    /// @first, a breakpoint more or less, and those that have been asked for
+    /// since, at the same stop: a firmware that starts asks for a hundred.
+    fn change(&mut self, first: Event) -> io::Result<()> {
+        let (mut packets, mut next) = (vec![], Some(first));
+        while let Some(event) = next {
+            match event {
+                Event::Break(pc, what) => {
+                    packets.push(format!("Z1,{pc:x},2"));
+                    self.set_break(pc, what);
+                }
+                Event::Unbreak(pc) => {
+                    packets.push(format!("z1,{pc:x},2"));
+                    self.breaks.remove(&pc);
+                }
+                // In its turn.
+                other => {
+                    self.later.push_front(other);
+                    break;
+                }
+            }
+            next = self.later.pop_front().or_else(|| self.events.try_recv().ok());
+        }
+        self.ok(packets)
+    }
+
     /// As [`Chip::break_at`], from the instant it stands at.
     pub fn break_at(&mut self, pc: u32, what: AtBreak) -> io::Result<()> {
         self.ok(vec![format!("Z1,{pc:x},2")])?;
@@ -191,8 +216,9 @@ impl Stopped {
 
     /// Runs what is at @pc, the breakpoint it stands at, with no breakpoint on it.
     pub fn over(&mut self, pc: u32) -> io::Result<()> {
-        self.ask([format!("z1,{pc:x},2")])?;
-        self.say(&["s"])?;
+        self.say(&[format!("z1,{pc:x},2"), "s".into()])?;
+        // The step's own stop comes after that answer, and a late one before it.
+        self.answer()?;
         self.next(PATIENCE)?.ok_or(io::ErrorKind::TimedOut)?;
         self.ask([format!("Z1,{pc:x},2")]).map(drop)
     }
@@ -421,8 +447,8 @@ impl Stopped {
             return Err(odd(said));
         }
         let thread = said.split("thread:").nth(1).and_then(|t| t.split(';').next()).unwrap_or("1");
-        self.ask([format!("Hg{thread}"), format!("Hc{thread}")])?;
-        let pc = self.register(PC)?;
+        let at = self.ask([format!("Hg{thread}"), format!("Hc{thread}"), format!("p{PC:x}")])?;
+        let pc = word(&at[2]).ok_or_else(|| odd(&at[2]))?;
         let mut what = self.breaks.remove(&pc).ok_or_else(|| odd(said))?;
         self.unbroken.clear();
         let done = what(self);
@@ -487,13 +513,9 @@ fn turn(chip: &mut Stopped, event: Event) -> io::Result<()> {
     match event {
         Event::Gone => return Err(io::ErrorKind::UnexpectedEof.into()),
         Event::Said(said) => return chip.stopped(&said),
-        Event::Break(pc, what) => {
+        event @ (Event::Break(..) | Event::Unbreak(_)) => {
             chip.settle()?;
-            chip.break_at(pc, what)?;
-        }
-        Event::Unbreak(pc) => {
-            chip.settle()?;
-            chip.unbreak(pc)?;
+            chip.change(event)?;
         }
         Event::Job(job) => match chip.settle() {
             Ok(()) => job(Ok(chip)),
@@ -582,6 +604,28 @@ pub mod tests {
             }
         });
         (at, told)
+    }
+
+    #[test]
+    fn the_breakpoints_asked_for_meanwhile_go_in_at_one_stop() {
+        let (at, told) = stub("T02thread:1;");
+        let chip = Chip::connect(at).unwrap();
+        let (go, wait) = mpsc::channel::<()>();
+        let busy = chip.clone();
+        let held = std::thread::spawn(move || busy.at_once(move |_| Ok(wait.recv())));
+        while told.lock().unwrap().last().is_none_or(|t| t != "c") {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        chip.break_at(0x10, Box::new(|_| Ok(()))).unwrap();
+        chip.break_at(0x20, Box::new(|_| Ok(()))).unwrap();
+        chip.unbreak(0x10).unwrap();
+        go.send(()).unwrap();
+        held.join().unwrap().unwrap().unwrap();
+        // In its turn, after them.
+        assert_eq!(chip.read([0x6000_6048]).unwrap(), [0x041c_041d]);
+        let told = told.lock().unwrap().join(" ");
+        assert!(told.contains("c Z1,10,2 Z1,20,2 z1,10,2 c m60006048,4"), "{told}");
     }
 
     #[test]

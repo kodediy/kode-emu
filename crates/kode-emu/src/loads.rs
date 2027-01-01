@@ -197,7 +197,14 @@ pub struct Image<'a> {
     pub entry: u32,
     /// What runs, and where.
     code: Vec<(u32, &'a [u8])>,
+    /// Each `lui` of a page of registers: it, the code it is in, and where there.
+    luis: Vec<(u32, usize, usize)>,
+    /// Each instruction on one of the core's own registers, and where it is.
+    specials: Vec<Special>,
 }
+
+/// Where the chip's registers are, by the highest byte of their addresses.
+const REGISTERS: u32 = 0x50;
 
 /// The P4's images in @flash: the bootloader, kodeOS, the apps.
 pub fn images(flash: &[u8]) -> Vec<Image<'_>> {
@@ -219,7 +226,19 @@ fn image(flash: &[u8]) -> Option<Image<'_>> {
         }
         at += 8 + len;
     }
-    Some(Image { entry: word(4)?, code })
+    // Looked through once, for whatever is asked of it: it is some millions of instructions.
+    let (mut luis, mut specials) = (vec![], vec![]);
+    for (n, (to, code)) in code.iter().enumerate() {
+        for (i, w) in code.windows(4).enumerate().step_by(2) {
+            let word = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
+            match word & 0x7f {
+                0x37 if word >> 24 == REGISTERS => luis.push((word, n, i)),
+                0x73 if word >> 12 & 3 != 0 => specials.push(Special { at: to + i as u32, word }),
+                _ => {}
+            }
+        }
+    }
+    Some(Image { entry: word(4)?, code, luis, specials })
 }
 
 impl Image<'_> {
@@ -283,34 +302,23 @@ impl Image<'_> {
 
     /// Each instruction that has to do with one of @registers, the core's own.
     pub fn specials(&self, registers: &[u32]) -> Vec<Special> {
-        let mut found = vec![];
-        for (to, code) in &self.code {
-            for (i, w) in code.windows(4).enumerate().step_by(2) {
-                let word = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
-                if word & 0x7f == 0x73 && word >> 12 & 3 != 0 && registers.contains(&(word >> 20)) {
-                    found.push(Special { at: to + i as u32, word });
-                }
-            }
-        }
-        found
+        self.specials.iter().filter(|s| registers.contains(&s.of())).copied().collect()
     }
 
     /// What comes after each `lui` of @register's page: the register it is in,
     /// where that `lui` is, where this is, and the instruction.
     fn near(&self, register: u32, mut what: impl FnMut(u32, u32, u32, u32)) {
         let upper = register.wrapping_add(0x800) & 0xffff_f000;
-        for (to, code) in &self.code {
-            for i in (0..code.len().saturating_sub(3)).step_by(2) {
-                let word = |at: usize| {
-                    let half = |at: usize| code.get(at..at + 2).map(|b| u16::from_le_bytes([b[0], b[1]]) as u32);
-                    let low = half(at)?;
-                    Some(if low & 3 == 3 { half(at + 2)? << 16 | low } else { low })
-                };
-                let Some(lui) = word(i).filter(|w| w & 0xffff_f07f == upper | 0x37) else { continue };
-                for at in (i + 4..i + 4 + NEAR).step_by(2) {
-                    let Some(word) = word(at) else { break };
-                    what(lui >> 7 & 31, to + i as u32, to + at as u32, word);
-                }
+        for &(lui, n, i) in self.luis.iter().filter(|l| l.0 & 0xffff_f000 == upper) {
+            let (to, code) = self.code[n];
+            let word = |at: usize| {
+                let half = |at: usize| code.get(at..at + 2).map(|b| u16::from_le_bytes([b[0], b[1]]) as u32);
+                let low = half(at)?;
+                Some(if low & 3 == 3 { half(at + 2)? << 16 | low } else { low })
+            };
+            for at in (i + 4..i + 4 + NEAR).step_by(2) {
+                let Some(word) = word(at) else { break };
+                what(lui >> 7 & 31, to + i as u32, to + at as u32, word);
             }
         }
     }

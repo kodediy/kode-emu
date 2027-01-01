@@ -162,7 +162,7 @@ pub async fn run(a: Args) -> i32 {
             board: None,
             outputs: vec![],
             sensed: Default::default(),
-            j3: false,
+            i2c: false,
             serial: vec![],
             measured: Default::default(),
             wifi: a.wifi,

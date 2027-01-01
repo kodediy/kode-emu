@@ -164,7 +164,37 @@ pub fn ensure_esp_emu() -> Result<PathBuf, String> {
             return Err(format!("could not install esp-emu {ESP_EMU_VERSION} into {}", dir.display()));
         }
     }
+    for what in ["esp-emu-", "esp-emu-parts-"] {
+        forget_older(&tools_dir(), what, ESP_EMU_VERSION);
+    }
     Ok(exe)
+}
+
+/// A version's numbers, to tell the older one.
+pub fn version(v: &str) -> Vec<u32> {
+    v.trim_start_matches('v').split('.').map_while(|p| p.parse().ok()).collect()
+}
+
+/// What is in @dir of versions before @now of what is called @what and its
+/// version, gone: once @now has been there for a day, as another kode-emu that
+/// is open may still be on the one before.
+pub fn forget_older(dir: &std::path::Path, what: &str, now: &str) {
+    const A_DAY: Duration = Duration::from_secs(24 * 3600);
+    let old = |p: PathBuf| p.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|e| e > A_DAY));
+    if !old(dir.join(format!("{what}{now}"))) {
+        return;
+    }
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let Some(v) =
+            name.strip_prefix(what).filter(|v| v.trim_start_matches('v').starts_with(|c: char| c.is_ascii_digit()))
+        else {
+            continue;
+        };
+        if version(v) < version(now) {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
 }
 
 /// Every esp-emu this process started that has not gone yet: what
@@ -1168,6 +1198,20 @@ mod tests {
         assert!(e.to_string().contains("not now"), "{e}");
         let emu = on_control(answering("ok").await);
         emu.reset().await.unwrap();
+    }
+
+    #[test]
+    fn older_versions_go_once_the_new_one_has_settled() {
+        let t = crate::build::tests::Tmp::new("older");
+        let all = ["esp-emu-1.6.0", "esp-emu-1.7.0", "esp-emu-1.10.0", "esp-emu-parts-1.6.0", "sd"];
+        all.iter().for_each(|d| std::fs::create_dir_all(t.0.join(d)).unwrap());
+        let there = || all.iter().filter(|d| t.0.join(d).is_dir()).copied().collect::<Vec<_>>();
+        forget_older(&t.0, "esp-emu-", "1.7.0");
+        assert_eq!(there(), all, "the new one came just now");
+        let days_ago = std::time::SystemTime::now() - Duration::from_secs(3 * 24 * 3600);
+        std::fs::File::open(t.0.join("esp-emu-1.7.0")).unwrap().set_modified(days_ago).unwrap();
+        forget_older(&t.0, "esp-emu-", "1.7.0");
+        assert_eq!(there(), &all[1..]);
     }
 
     #[test]

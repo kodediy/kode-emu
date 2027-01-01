@@ -1,6 +1,6 @@
 [package]
 name = "p4-lp"
 description = "The ESP32-P4's LP core: its processor and its peripherals"
-version = "1.0.0-alpha.61"
+version = "1.0.0-alpha.62"
 edition.workspace = true
 license.workspace = true

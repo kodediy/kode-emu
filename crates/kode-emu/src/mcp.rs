@@ -157,7 +157,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Draw the pieces that move or hold things, and the joints between them, in the CAD that comes with Kode Emu. It runs one of the CAD's own tools on the project's design and saves each change; open then puts the pieces on the table and gives their weights and joints to the physics. Read guide first (its part The design says the names and points that Kode Emu looks for), then the CAD's own guide with tool skill_reference.",
+        description = "Draw the pieces that move or hold things, and the joints between them, in the CAD that comes with Kode Emu. It runs one of the CAD's own tools on the project's design and saves each change; open then puts the pieces on the table and gives their weights and joints to the physics. Read guide first (its part The design says the names and points that Kode Emu looks for, and The form how to make the pieces look designed, which is part of the job), then the CAD's own guide with tool skill_reference.",
         annotations(title = "Design the pieces", read_only_hint = false, destructive_hint = false)
     )]
     async fn design(&self, Parameters(d): Parameters<Design>) -> CallToolResult {

@@ -300,6 +300,9 @@ change how kode-emu is used, and says so here.
 
 ### Fixed
 
+- **The battery empties as a real Kode Dot's does.** Its voltage against its charge is the
+  one measured on a real one. kodeOS's percentage is worked out with another curve, so it
+  is not quite the slider's: with 10 % left it says about 21, as on a real one.
 - **An app's view no longer opens over the project that is being left.** It opens
   once its own project is on the table.
 - **A Kode Dot no longer fails to start, once in a long while, as a project is opened.**

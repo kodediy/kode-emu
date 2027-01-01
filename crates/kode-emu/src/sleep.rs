@@ -80,6 +80,8 @@ enum News {
     Cable(bool),
     /// The LP core calls the main ones.
     Called,
+    /// Its esp-emu has gone.
+    Gone,
 }
 
 /// The P4's sleep, for whoever has news for it.
@@ -113,6 +115,12 @@ impl Sleep {
         };
         let _ = self.0.send(news);
         told
+    }
+
+    /// Its esp-emu has gone. The LP core that is watched over holds one of these,
+    /// so the news would never end by themselves.
+    pub fn gone(&self) {
+        let _ = self.0.send(News::Gone);
     }
 
     /// The LP core calls the main ones.
@@ -271,6 +279,7 @@ impl Watch {
                 self.plug(there);
                 Ok(())
             }
+            News::Gone => Err(Over),
         }
     }
 
@@ -373,6 +382,7 @@ impl Watch {
                 Ok(News::Cable(there)) => self.plug(there),
                 Ok(News::Called) => called = true,
                 Ok(News::Awake | News::Restarted) => return Ok(()),
+                Ok(News::Gone) => return Err(Over),
                 Ok(News::Asleep { by: again, .. }) if again == by => {}
                 Ok(News::Asleep { deep, by }) => return self.asleep(deep, by),
             }

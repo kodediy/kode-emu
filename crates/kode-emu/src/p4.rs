@@ -3,7 +3,7 @@
 //! wires ([`crate::wires`]) and the PARLIO sender ([`crate::parlio`]).
 
 use std::io::{self, ErrorKind};
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
@@ -34,19 +34,24 @@ const AGAIN: Duration = Duration::from_millis(20);
 pub struct P4 {
     wanted: Arc<AtomicU8>,
     asks: mpsc::Sender<()>,
+    over: Arc<AtomicBool>,
 }
 
 impl P4 {
     pub fn serve(chip: Chip, board: Handle, sink: Sink) -> io::Result<P4> {
         let (asks, asked) = mpsc::channel();
-        let p4 = P4 { wanted: Arc::default(), asks };
-        let wanted = p4.wanted.clone();
+        let p4 = P4 { wanted: Arc::default(), asks, over: Arc::default() };
+        let (wanted, over) = (p4.wanted.clone(), p4.over.clone());
         std::thread::Builder::new().name("p4".into()).spawn(move || {
             let reads = Reads::new(board.clone(), sink);
             let (mut plays, mut tries) = (false, 0);
             loop {
                 // Until its esp-emu goes.
-                match asked.recv_timeout(PLAYS) {
+                let asked = asked.recv_timeout(PLAYS);
+                if over.load(Ordering::SeqCst) {
+                    return;
+                }
+                match asked {
                     Ok(()) => {}
                     Err(mpsc::RecvTimeoutError::Timeout) => {
                         let read = board.rfid_is_read();
@@ -88,6 +93,12 @@ impl P4 {
     fn ask(&self, what: u8) {
         self.wanted.fetch_or(what, Ordering::SeqCst);
         let _ = self.asks.send(()); // or its esp-emu has gone
+    }
+
+    /// Its esp-emu has gone.
+    pub fn over(&self) {
+        self.over.store(true, Ordering::SeqCst);
+        let _ = self.asks.send(());
     }
 
     /// The P4 restarts: what runs next is another code.

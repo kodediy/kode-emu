@@ -550,6 +550,7 @@ async fn launch_once(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) -
             }
             raw.clear();
         }
+        sleep_heard.gone();
         let _ = drained_tx.send(true);
     });
     let (exit_tx, exit_rx) = watch::channel(None::<i32>);
@@ -665,8 +666,10 @@ async fn launch_once(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) -
     if let Some(p4) = chip.clone().and_then(|chip| P4::serve(chip, board.clone(), link).ok()) {
         board.set_p4(p4);
     }
+    let told = board.clone();
     std::thread::spawn(move || {
         let _ = attached.run(); // until esp-emu goes
+        told.over();
     });
     if let Some(sd) = &cfg.sd {
         // `--sd` takes one way to the card: the other goes in here.

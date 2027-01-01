@@ -1239,7 +1239,8 @@ impl Bridge {
             }
             Err(e) => return Err(e.to_string()),
         };
-        let me = self.clone();
+        // What watches the chip holds this for good.
+        let heard = Arc::downgrade(self);
         // A launch given up half-way stops what it started (emu::launch).
         let mut closing = self.closing.subscribe();
         let (emu, wiring) = tokio::select! {
@@ -1248,6 +1249,7 @@ impl Bridge {
                 if l.contains("cli::run] control: read ") {
                     return;
                 }
+                let Some(me) = heard.upgrade() else { return };
                 if crate::measure::of_heap(&l) {
                     return me.heap.lock().unwrap_or_else(PoisonError::into_inner).push(l);
                 }
@@ -1711,7 +1713,13 @@ impl Bridge {
     fn spawn_chips(self: &Arc<Self>, emu: Arc<Emu>, mut events: mpsc::UnboundedReceiver<Out>) {
         let me = self.clone();
         tokio::spawn(async move {
-            while let Some(o) = events.recv().await {
+            // The ends that tell are @emu's own, and this holds it: they do not close by themselves.
+            let over = || async {
+                emu.wait().await;
+                let mut closing = me.closing.subscribe();
+                let _ = tokio::time::timeout(Duration::from_secs(1), closing.wait_for(|c| *c)).await;
+            };
+            while let Some(o) = tokio::select! { o = events.recv() => o, _ = over() => None } {
                 let current = me.lock().emu.as_ref().is_some_and(|e| Arc::ptr_eq(e, &emu));
                 if !current {
                     continue;
@@ -3424,6 +3432,8 @@ impl Bridge {
         if let Some(emu) = emu {
             let _ = self.save(&emu).await;
             emu.stop().await;
+            // What looks at it goes on, and holds all of this, for as long as it is here.
+            self.lock().emu = None;
         }
         if let Some(mut eyes) = self.eyes.lock().await.take() {
             let _ = eyes.kill().await;

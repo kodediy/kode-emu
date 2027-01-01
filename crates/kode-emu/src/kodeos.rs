@@ -87,7 +87,7 @@ pub fn ensure() -> Result<(String, PathBuf), String> {
     let flash = dir().join(&tag).join("flash.bin");
     if flash.is_file() {
         let _ = std::fs::write(&asked, b"");
-        crate::emu::forget_older(&dir(), "", &tag);
+        crate::emu::forget_older(&dir(), "", &tag, &dir().join(&tag));
         return Ok((tag, flash));
     }
     match fetch(&tag) {

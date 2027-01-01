@@ -160,7 +160,7 @@ impl State {
                     }
                 }
                 // There is none in the web tab.
-                Out::C5Held => {}
+                Out::C5Held(_) => {}
                 // As kode-emu's bridge: the glass dark until the firmware
                 // draws again. The LED's driver does not hear of it.
                 Out::Reset => {

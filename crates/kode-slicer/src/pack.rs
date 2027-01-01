@@ -37,34 +37,95 @@ pub fn pack(
     let small = picture::png(pieces, &print.places, 128)?;
     let md5: String = Md5::digest(&print.gcode).iter().map(|b| format!("{b:02X}")).collect();
 
-    let settings = serde_json::json!({
+    // Not all that Bambu Studio writes, but what says which printer, plate and plastic it is for, and how it was made.
+    const COLOUR: &str = "#F2F2F0";
+    let temperature = plastic.nozzle.to_string();
+    let plate = plastic.bed.to_string();
+    let mut settings = serde_json::json!({
         "name": "project_settings",
         "from": "project",
         "version": FORMAT,
         "printer_model": printer.name,
         "printer_settings_id": format!("{} 0.4 nozzle", printer.name),
         "printer_technology": "FFF",
+        "printer_structure": "corexy",
         "printer_variant": "0.4",
+        "printer_notes": "",
+        "printer_extruder_id": ["1"],
+        "printer_extruder_variant": ["Direct Drive Standard"],
+        "print_settings_id": format!("Kode Emu {} mm", how.height),
+        "print_extruder_id": ["1"],
+        "print_extruder_variant": ["Direct Drive Standard"],
+        "extruder_type": ["Direct Drive"],
+        "extruder_variant_list": ["Direct Drive Standard"],
+        "extruder_offset": ["0x0"],
+        "extruder_colour": ["#018001"],
+        "extruder_ams_count": ["1#0|4#0", "1#0|4#0"],
+        "physical_extruder_map": ["0"],
+        "master_extruder_id": "1",
+        "single_extruder_multi_material": "1",
         "nozzle_diameter": ["0.4"],
+        "nozzle_type": ["stainless_steel"],
+        "nozzle_volume_type": ["Standard"],
+        "default_nozzle_volume_type": ["Standard"],
+        "printable_area": ["0x0", "256x0", "256x256", "0x256"],
         "printable_height": printer.bed[2].to_string(),
+        "bed_exclude_area": ["0x0", "18x0", "18x28", "0x28"],
         "curr_bed_type": "Textured PEI Plate",
+        "gcode_flavor": "marlin",
         "layer_height": how.height.to_string(),
         "initial_layer_print_height": how.height.to_string(),
         "line_width": how.line.to_string(),
         "wall_loops": how.walls.to_string(),
         "sparse_infill_density": format!("{:.0}%", how.fill * 100.),
+        "sparse_infill_pattern": "gyroid",
         "enable_support": if supports { "1" } else { "0" },
-        "filament_type": each(plastic.name),
-        "filament_colour": each("#F2F2F0"),
-        "filament_diameter": each("1.75"),
-        "filament_density": each(&format!("{:.2}", plastic.density * 1e3)),
-        "filament_ids": each("GFL99"),
-        "nozzle_temperature": each(&plastic.nozzle.to_string()),
-        "nozzle_temperature_initial_layer": each(&plastic.nozzle.to_string()),
-        "textured_plate_temp": each(&plastic.bed.to_string()),
-        "textured_plate_temp_initial_layer": each(&plastic.bed.to_string()),
+        "enable_prime_tower": "0",
+        "print_sequence": "by layer",
+        "spiral_mode": "0",
+        "timelapse_type": "0",
+        "filament_map_mode": "Auto For Flush",
+        "filament_self_index": (1..=PLACES).map(|i| i.to_string()).collect::<Vec<_>>(),
+        "flush_multiplier": ["1"],
+        "flush_volumes_matrix": vec!["0"; PLACES * PLACES],
+        "flush_volumes_vector": vec!["140"; PLACES * 2],
     });
-    let objects = print.places.iter().zip(&sizes).enumerate().map(|(i, (p, s))| {
+    let density = format!("{:.2}", plastic.density * 1e3);
+    for (key, value) in [
+        ("filament_type", plastic.name),
+        ("filament_vendor", "Generic"),
+        ("filament_settings_id", "Generic PLA"),
+        ("filament_ids", "GFL99"),
+        ("filament_colour", COLOUR),
+        ("filament_multi_colour", COLOUR),
+        ("filament_colour_type", "0"),
+        ("default_filament_colour", ""),
+        ("filament_diameter", "1.75"),
+        ("filament_density", &density),
+        ("filament_cost", "0"),
+        ("filament_is_support", "0"),
+        ("filament_soluble", "0"),
+        ("filament_map", "1"),
+        ("filament_extruder_variant", "Direct Drive Standard"),
+        ("nozzle_temperature", &temperature),
+        ("nozzle_temperature_initial_layer", &temperature),
+        ("nozzle_temperature_range_low", "190"),
+        ("nozzle_temperature_range_high", "240"),
+        ("textured_plate_temp", &plate),
+        ("textured_plate_temp_initial_layer", &plate),
+        ("hot_plate_temp", &plate),
+        ("hot_plate_temp_initial_layer", &plate),
+        // The same plastic on the other plates, as its maker says.
+        ("cool_plate_temp", "35"),
+        ("cool_plate_temp_initial_layer", "35"),
+        ("supertack_plate_temp", "45"),
+        ("supertack_plate_temp_initial_layer", "45"),
+        ("eng_plate_temp", "0"),
+        ("eng_plate_temp_initial_layer", "0"),
+    ] {
+        settings[key] = each(value).into();
+    }
+    let boxes = print.places.iter().zip(&sizes).enumerate().map(|(i, (p, s))| {
         serde_json::json!({
             "area": s[0] * s[1], "bbox": [p.x, p.y, p.x + s[0], p.y + s[1]], "id": i + 1,
             "layer_height": how.height, "name": format!("piece {}", i + 1),
@@ -72,11 +133,12 @@ pub fn pack(
     });
     let plate = serde_json::json!({
         "bbox_all": [lo.x, lo.y, hi.x, hi.y],
-        "bbox_objects": objects.collect::<Vec<_>>(),
+        "bbox_objects": boxes.collect::<Vec<_>>(),
         "bed_type": "textured_plate",
-        "filament_colors": ["#F2F2F0"],
+        "filament_colors": [COLOUR],
         "filament_ids": [0],
         "first_extruder": 0,
+        "first_layer_time": print.first,
         "is_seq_print": false,
         "nozzle_diameter": 0.4,
         "version": 2,
@@ -99,12 +161,17 @@ pub fn pack(
             ("pattern_bbox_file", "Metadata/plate_1.json"),
         ])
     ));
+    let named =
+        (1..=sizes.len()).map(|i| format!("    <object identify_id=\"{i}\" name=\"piece {i}\" skipped=\"false\"/>\n"));
+    let objects: String = named.collect();
     let slice_info = paper(&format!(
         "<config>\n  <header>\n    <header_item key=\"X-BBL-Client-Type\" value=\"slicer\"/>\n    \
-         <header_item key=\"X-BBL-Client-Version\" value=\"{FORMAT}\"/>\n  </header>\n  <plate>\n{}    \
-         <filament id=\"1\" tray_info_idx=\"GFL99\" type=\"{}\" color=\"#F2F2F0\" used_m=\"{:.2}\" used_g=\"{:.2}\" \
+         <header_item key=\"X-BBL-Client-Version\" value=\"{FORMAT}\"/>\n  </header>\n  <plate>\n{}{objects}    \
+         <filament id=\"1\" tray_info_idx=\"GFL99\" type=\"{}\" color=\"{COLOUR}\" used_m=\"{:.2}\" used_g=\"{:.2}\" \
          used_for_object=\"true\" used_for_support=\"{supports}\" group_id=\"0\" nozzle_diameter=\"0.40\" \
-         volume_type=\"Standard\"/>\n  </plate>\n</config>\n",
+         volume_type=\"Standard\"/>\n    \
+         <layer_filament_lists>\n      <layer_filament_list filament_list=\"0\" layer_ranges=\"0 {}\"/>\n    \
+         </layer_filament_lists>\n  </plate>\n</config>\n",
         keys(&[
             ("index", "1"),
             ("extruder_type", "0"),
@@ -114,6 +181,7 @@ pub fn pack(
             ("timelapse_type", "0"),
             ("prediction", &format!("{:.0}", print.seconds)),
             ("weight", &format!("{:.2}", print.grams)),
+            ("first_layer_time", &format!("{:.2}", print.first)),
             ("outside", "false"),
             ("support_used", &supports.to_string()),
             ("label_object_enabled", "false"),
@@ -123,6 +191,7 @@ pub fn pack(
         plastic.name,
         print.long / 1e3,
         print.grams,
+        print.layers - 1,
     ));
     let model_file = paper(
         "<model unit=\"millimeter\" xml:lang=\"en-US\" \
@@ -150,7 +219,8 @@ pub fn pack(
     let gcode_link = links(&[("/Metadata/plate_1.gcode", format!("{BBL}/gcode"))]);
 
     let text = |v: &serde_json::Value| serde_json::to_vec_pretty(v).map_err(|e| e.to_string());
-    let files: [(&str, &[u8]); 15] = [
+    let order = serde_json::json!({ "plate_1": { "sequence": [1] } });
+    let files: [(&str, &[u8]); 16] = [
         ("[Content_Types].xml", types.as_bytes()),
         ("_rels/.rels", rels.as_bytes()),
         ("3D/3dmodel.model", model_file.as_bytes()),
@@ -160,6 +230,7 @@ pub fn pack(
         ("Metadata/top_1.png", &big),
         ("Metadata/pick_1.png", &big),
         ("Metadata/plate_1.json", &text(&plate)?),
+        ("Metadata/filament_sequence.json", &text(&order)?),
         ("Metadata/project_settings.config", &text(&settings)?),
         ("Metadata/model_settings.config", model_settings.as_bytes()),
         ("Metadata/_rels/model_settings.config.rels", gcode_link.as_bytes()),

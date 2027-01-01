@@ -1838,19 +1838,19 @@ impl Bridge {
                         }
                         continue;
                     }
-                    news @ (Out::HeaderSupply(_) | Out::C5Held) => {
+                    news @ (Out::HeaderSupply(_) | Out::C5Held(_)) => {
                         let mut st = me.lock();
                         let on = match news {
                             Out::HeaderSupply(on) => on,
-                            // With nobody on their pins, J3 has its supply and the amplifier is off.
-                            // esp-emu tells of the C5's reset only as it comes out of it.
-                            _ => {
-                                let Some(b) = st.running_emu().filter(|e| e.has_c5()).and_then(|e| e.board()) else {
-                                    continue;
-                                };
-                                b.set_amp(false);
-                                true
-                            }
+                            // J3 has its supply with nobody on the C5's pin, and as its firmware starts.
+                            Out::C5Held(held) => match st.running_emu() {
+                                Some(e) if e.has_c5() => {
+                                    e.c5_held(held);
+                                    true
+                                }
+                                _ => continue,
+                            },
+                            _ => continue,
                         };
                         if std::mem::replace(&mut st.header_supply, on) != on {
                             if let Some(b) = st.running_emu().and_then(|e| e.board()) {

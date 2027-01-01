@@ -165,7 +165,7 @@ pub fn ensure_esp_emu() -> Result<PathBuf, String> {
         }
     }
     for what in ["esp-emu-", "esp-emu-parts-"] {
-        forget_older(&tools_dir(), what, ESP_EMU_VERSION);
+        forget_older(&tools_dir(), what, ESP_EMU_VERSION, &dir);
     }
     Ok(exe)
 }
@@ -176,12 +176,12 @@ pub fn version(v: &str) -> Vec<u32> {
 }
 
 /// What is in @dir of versions before @now of what is called @what and its
-/// version, gone: once @now has been there for a day, as another kode-emu that
-/// is open may still be on the one before.
-pub fn forget_older(dir: &std::path::Path, what: &str, now: &str) {
+/// version, gone: once @came, the folder that came with @now, has been there for
+/// a day, as another kode-emu that is open may still be on the one before.
+pub fn forget_older(dir: &std::path::Path, what: &str, now: &str, came: &std::path::Path) {
     const A_DAY: Duration = Duration::from_secs(24 * 3600);
     let old = |p: PathBuf| p.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|e| e > A_DAY));
-    if !old(dir.join(format!("{what}{now}"))) {
+    if !old(came.to_path_buf()) {
         return;
     }
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
@@ -336,6 +336,7 @@ pub struct Emu {
     c5: Option<C5>,
     /// The infrared in front of the C5, once attached to it.
     ir: Arc<OnceLock<crate::ir::Ir>>,
+    amp: Arc<Mutex<Amp>>,
     /// The P4's registers and memory: held, so that nobody else has them.
     chip: Option<crate::registers::Chip>,
     uarts: Mutex<Option<crate::uarts::Uarts>>,
@@ -347,6 +348,14 @@ pub struct Emu {
     freed_i2c: Mutex<Option<crate::freed_i2c::Freed>>,
     /// The phone on the C5's Bluetooth, if Bumble is there.
     phone: Option<crate::ble::Phone>,
+}
+
+/// The speaker's amplifier, as the C5 has it.
+#[derive(Default)]
+struct Amp {
+    on: bool,
+    /// The C5's firmware has turned it on: one that does, does so as it starts.
+    raised: bool,
 }
 
 /// The C5's esp-emu, and what it leaves behind.
@@ -425,7 +434,7 @@ async fn launch_once(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) -
     let ir: Arc<OnceLock<crate::ir::Ir>> = Arc::new(OnceLock::new());
     let clock: Arc<OnceLock<chips::Handle>> = Arc::new(OnceLock::new());
     // The C5 turns the speaker's amplifier on; with no C5, it is on.
-    let amp = Arc::new(Mutex::new(c5.is_none()));
+    let amp = Arc::new(Mutex::new(Amp { on: c5.is_none(), raised: false }));
     if let Some(c5) = &c5 {
         let (cosim, core, ir, tx) = (c5.cosim.clone(), c5.core.clone(), ir.clone(), ev_tx.clone());
         let (amp, board, awaken, header) = (amp.clone(), clock.clone(), clock.clone(), ev_tx.clone());
@@ -435,7 +444,7 @@ async fn launch_once(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) -
             });
             let turn = Arc::new(move |on| {
                 let mut amp = amp.lock().unwrap_or_else(PoisonError::into_inner);
-                *amp = on;
+                *amp = Amp { on, raised: amp.raised || on };
                 if let Some(b) = board.get() {
                     b.set_amp(on);
                 }
@@ -583,6 +592,7 @@ async fn launch_once(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) -
         stdin: Mutex::new(stdin),
         c5,
         ir,
+        amp: amp.clone(),
         chip: None,
         uarts: Mutex::new(None),
         touch: None,
@@ -622,7 +632,7 @@ async fn launch_once(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) -
     {
         // …and as the C5 has had it since before there was a board to tell.
         let amp = amp.lock().unwrap_or_else(PoisonError::into_inner);
-        attached.board().set_amp(*amp);
+        attached.board().set_amp(amp.on);
         let _ = emu_stub.clock.set(attached.board());
     }
     let board = attached.board();
@@ -931,6 +941,16 @@ impl Emu {
         self.c5.is_some()
     }
 
+    /// The P4 holds the C5 in reset, which turns the amplifier off, or lets it
+    /// start. esp-emu's C5 goes on through it all and raises its pin no more, so
+    /// the amplifier is left here as its firmware leaves it on starting.
+    pub fn c5_held(&self, held: bool) {
+        let amp = self.amp.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(b) = self.board() {
+            b.set_amp(!held && amp.raised);
+        }
+    }
+
     /// A change to the board's own inputs, for its chips.
     pub fn input(&self, i: Input) {
         if let Some(tx) = &*self.inputs.lock().unwrap_or_else(PoisonError::into_inner) {
@@ -1114,6 +1134,7 @@ mod tests {
             stdin: Mutex::new(None),
             c5: None,
             ir: Arc::new(OnceLock::new()),
+            amp: Arc::default(),
             chip: None,
             uarts: Mutex::new(None),
             touch: None,
@@ -1205,13 +1226,18 @@ mod tests {
         let t = crate::build::tests::Tmp::new("older");
         let all = ["esp-emu-1.6.0", "esp-emu-1.7.0", "esp-emu-1.10.0", "esp-emu-parts-1.6.0", "sd"];
         all.iter().for_each(|d| std::fs::create_dir_all(t.0.join(d)).unwrap());
+        let came = t.0.join("esp-emu-1.7.0");
         let there = || all.iter().filter(|d| t.0.join(d).is_dir()).copied().collect::<Vec<_>>();
-        forget_older(&t.0, "esp-emu-", "1.7.0");
+        forget_older(&t.0, "esp-emu-", "1.7.0", &came);
         assert_eq!(there(), all, "the new one came just now");
         let days_ago = std::time::SystemTime::now() - Duration::from_secs(3 * 24 * 3600);
         std::fs::File::open(t.0.join("esp-emu-1.7.0")).unwrap().set_modified(days_ago).unwrap();
-        forget_older(&t.0, "esp-emu-", "1.7.0");
+        forget_older(&t.0, "esp-emu-", "1.7.0", &came);
         assert_eq!(there(), &all[1..]);
+        // Its parts are written to at each start: their own age says nothing.
+        std::fs::create_dir_all(t.0.join("esp-emu-parts-1.7.0")).unwrap();
+        forget_older(&t.0, "esp-emu-parts-", "1.7.0", &came);
+        assert_eq!(there(), ["esp-emu-1.7.0", "esp-emu-1.10.0", "sd"]);
     }
 
     #[test]

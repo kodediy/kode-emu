@@ -16,12 +16,15 @@ const ALL: [(u32, &str); 3] =
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Reach {
     pub at: u32,
+    pub word: u32,
     what: &'static str,
 }
 
 /// Where @image reaches for each.
 pub fn reaches(image: &Image) -> Vec<Reach> {
-    ALL.iter().flat_map(|(from, what)| image.pages(*from).into_iter().map(|at| Reach { at, what })).collect()
+    ALL.iter()
+        .flat_map(|(from, what)| image.pages(*from).into_iter().map(|(at, word)| Reach { at, word, what }))
+        .collect()
 }
 
 #[derive(Clone)]

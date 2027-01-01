@@ -302,12 +302,22 @@ body:has(#library.held) #corner { display: none; }
 .over :is(#view, #about, #tries, #card, #name, #tools, #agents) { display: none; }
 #library .tags, #library .spots { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
 #library .tags button { position: absolute; left: 0; top: 0; padding: 5px 12px; border-radius: 99px; background: var(--kode-soft-black); color: var(--paper); font-size: 13px; font-weight: 600; white-space: nowrap; pointer-events: auto; transition: opacity .2s, background .12s, color .12s; }
+/* Each on a layer of its own: moved on the one below, the Mac's WebKit leaves a thin line behind where it was. */
+#library .tags button, #library .spots :is(span, i) { will-change: transform; }
 #library .tags button.on { background: var(--kode-bold-yellow); color: var(--kode-soft-black); }
 #library .tags button[hidden] { display: none; }
-#library.held .tags, #library.held .trays { opacity: 0; visibility: hidden; }
+#library.held .tags, #library.held .trays, #library.held .rail { opacity: 0; visibility: hidden; }
 
 /* The trays, each with its picture, at the left. */
-#library .trays { position: absolute; left: 8px; top: 50%; translate: 0 -50%; display: flex; flex-direction: column; gap: 6px; padding: 14px 14px 16px; max-height: calc(100% - 240px); overflow: auto; transition: opacity .2s; }
+#library .trays { position: absolute; left: 8px; top: 50%; translate: 0 -50%; display: flex; flex-direction: column; gap: 6px; padding: 14px 14px 16px; max-height: calc(100% - 240px); overflow: auto; scroll-padding: 30px; scrollbar-width: none; transition: opacity .2s; }
+#library .trays::-webkit-scrollbar { display: none; }
+/* They fade where there are more of them, and a short mark says how far down they are. */
+@media (min-width: 761px) { #library .trays { -webkit-mask-image: linear-gradient(transparent, #000 var(--above, 0px), #000 calc(100% - var(--below, 0px)), transparent); mask-image: linear-gradient(transparent, #000 var(--above, 0px), #000 calc(100% - var(--below, 0px)), transparent); } }
+#library .rail { position: absolute; left: 156px; top: 50%; translate: 0 -50%; width: 16px; height: 84px; touch-action: none; cursor: pointer; transition: opacity .2s; }
+#library .rail[hidden] { display: none; }
+#library .rail::before { content: ""; position: absolute; inset: 0 6px; border-radius: 99px; background: #1919191a; }
+#library .rail i { position: absolute; left: 6px; top: 0; width: 4px; height: 30px; border-radius: 99px; background: var(--kode-soft-black); transition: scale .15s; }
+#library .rail:is(:hover, :active) i { scale: 1.5 1; }
 #library .trays button { flex: none; display: grid; justify-items: center; gap: 5px; padding: 10px 10px 8px; border-radius: 20px; font-size: 13px; font-weight: 600; transition: background .15s; }
 #library .trays canvas { width: 104px; height: 74px; }
 #library .trays button:hover { background: #ffffff66; }
@@ -344,6 +354,7 @@ body:has(#library.held) #corner { display: none; }
   #library .sheet { left: 10px; right: 10px; top: auto; bottom: 10px; width: auto; max-height: 46%; }
   body:has(#library.held) #dock { display: none; }
   #library .tags button { font-size: 11px; padding: 3px 8px; }
+  #library .rail { display: none; }
   #library .trays { left: 0; right: 0; top: 46px; translate: none; flex-direction: row; }
   #library .trays button { padding: 7px 7px 5px; border-radius: 14px; } #library .trays canvas { width: 70px; height: 50px; }
 }

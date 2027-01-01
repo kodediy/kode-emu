@@ -159,7 +159,7 @@ async fn page(bridge: Arc<Bridge>, socket: WebSocket) {
     writer.abort();
 }
 
-/// How the simulator is doing: its `version`, `serial_dropped`, the console lines its
+/// How the simulator is doing: its `version`, the `run` it is, as /api/open says it, `serial_dropped`, the console lines its
 /// serial port had no room for, and `sim_ms`, the emulated time since the
 /// chip's last reset (0 while it is off): two readings against the wall
 /// clock say how fast the Kode Dot runs.
@@ -169,6 +169,7 @@ async fn stats(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Respons
     }
     Json(json!({
         "version": env!("CARGO_PKG_VERSION"),
+        "run": bridge.run,
         "serial_dropped": bridge.serial_dropped(),
         "app_on": bridge.app_on(),
         "ais": bridge.ais(),

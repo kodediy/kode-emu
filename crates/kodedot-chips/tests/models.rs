@@ -923,7 +923,11 @@ fn aw86233_measures_its_supply_and_the_motor() {
     later(&mut c, &mut ctx, 3);
     let mut v = [0; 2];
     c.read(&mut ctx, 0x51, &mut v);
-    close(6.1 * ((v[0] & 3) as f64 * 256.0 + v[1] as f64) / 1023.0, 4.2, 0.002);
+    close(
+        6.1 * ((v[0] & 3) as f64 * 256.0 + v[1] as f64) / 1023.0,
+        kodedot_chips::CELL_OCV_MV[kodedot_chips::CELL_OCV_MV.len() - 1] as f64 / 1000.0,
+        0.002,
+    );
     w1(&mut c, &mut ctx, 0x50, 0x3 << 3 | 5); // the motor, at a gain of 10
     w1(&mut c, &mut ctx, 0x4F, 0x25);
     later(&mut c, &mut ctx, 3);

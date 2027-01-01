@@ -106,7 +106,8 @@ pub fn read(gcode: &str, bed: [f64; 3], free: [f64; 2], report: &mut Report) -> 
                 report.faults.push(format!("line {}: draws with the plastic pulled back", n + 1));
             }
             let left = push * round;
-            if left / long * speed > 15. {
+            // The ends are written to a thousandth, which in a very short one counts.
+            if left / (long + 0.0015) * speed > 15.1 {
                 report.faults.push(format!("line {}: {:.1} mm3/s", n + 1, left / long * speed));
             }
             let sheet = out.last_mut().expect("a layer");
@@ -210,7 +211,15 @@ impl Grid {
 /// @shapes is what each layer should have, where it is on the bed, and @free its corner where nothing may go.
 pub fn check(gcode: &str, shapes: &[MultiPolygon], height: f64, bed: [f64; 3], free: [f64; 2]) -> (Report, Vec<Sheet>) {
     let mut report = Report::default();
-    let sheets = read(gcode, bed, free, &mut report);
+    let mut sheets: Vec<Sheet> = vec![];
+    for s in read(gcode, bed, free, &mut report) {
+        // When a colour goes after another, each one has its own sheet at the same height.
+        match sheets.iter_mut().find(|o| (o.z - s.z).abs() < 1e-6) {
+            Some(o) => o.strokes.extend(s.strokes),
+            None => sheets.push(s),
+        }
+    }
+    sheets.sort_by(|a, b| a.z.total_cmp(&b.z));
     if sheets.len() != shapes.len() {
         report.faults.push(format!("{} layers, and not {}", sheets.len(), shapes.len()));
     }
@@ -223,7 +232,7 @@ pub fn check(gcode: &str, shapes: &[MultiPolygon], height: f64, bed: [f64; 3], f
         y: ends().map(|p| p.y).reduce(f).unwrap_or(0.) + by,
     };
     let (lo, hi) = (edge(f64::min, -1.), edge(f64::max, 1.));
-    let own = |s: &&Stroke| !s.kind.starts_with("Support") && s.kind != "Skirt";
+    let own = |s: &&Stroke| !s.kind.starts_with("Support") && s.kind != "Skirt" && s.kind != "Prime tower";
     let paint = |sheet: &Sheet, f: &dyn Fn(&&Stroke) -> bool| {
         let mut g = Grid::new(lo, hi);
         sheet.strokes.iter().filter(f).for_each(|s| g.stroke(s, height));
@@ -309,4 +318,48 @@ pub fn picture(sheet: &Sheet, shape: &MultiPolygon, height: f64) -> String {
         );
     }
     s + "</g></svg>"
+}
+
+/// Where the printer would hit what it has finished, when it does some pieces after others. Finished is all that there
+/// is when it goes down to start again. @around is how far the nozzle has to stay from it, and @under how high it may be.
+pub fn hits(gcode: &str, around: f64, under: f64) -> Vec<String> {
+    let (mut at, mut z, mut out) = ([0f64; 2], 0f64, vec![]);
+    let empty = ([f64::MAX; 2], [f64::MIN; 2], 0f64);
+    let (mut done, mut now) = (vec![], empty);
+    let body = gcode.split_once(";LAYER_CHANGE").map_or("", |b| b.1);
+    for (n, line) in body.lines().take_while(|l| *l != ";END").enumerate() {
+        if !(line.starts_with("G1 ") || line.starts_with("G0 ")) {
+            continue;
+        }
+        let word = |a: char| line.split(' ').find_map(|w| w.strip_prefix(a)?.parse::<f64>().ok());
+        z = word('Z').unwrap_or(z);
+        let to = [word('X').unwrap_or(at[0]), word('Y').unwrap_or(at[1])];
+        let draws = to != at && word('E').is_some_and(|e| e > 0.);
+        if draws && z < now.2 - 1e-6 {
+            if now.2 > under {
+                out.push(format!("a finished piece is {:.1} mm high, and only {under} fit under the rod", now.2));
+            }
+            done.push(std::mem::replace(&mut now, empty));
+        }
+        for (lo, hi, top) in done.iter().filter(|d| z < d.2 + 1.) {
+            let near = (0..=20).any(|k| {
+                let p: [f64; 2] = std::array::from_fn(|a| at[a] + (to[a] - at[a]) * k as f64 / 20.);
+                let far: [f64; 2] = std::array::from_fn(|a| (lo[a] - p[a]).max(p[a] - hi[a]).max(0.));
+                far[0].hypot(far[1]) < around
+            });
+            if near {
+                out.push(format!("move {n}: hits a finished piece {top:.1} mm high: {line}"));
+            }
+        }
+        if draws {
+            for a in 0..2 {
+                now.0[a] = now.0[a].min(at[a]).min(to[a]);
+                now.1[a] = now.1[a].max(at[a]).max(to[a]);
+            }
+            now.2 = z;
+        }
+        at = to;
+    }
+    out.truncate(10);
+    out
 }

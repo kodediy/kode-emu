@@ -20,6 +20,8 @@ pub enum Kind {
     Over,
     Solid,
     Sparse,
+    /// Where each colour starts. The printer draws it before the rest.
+    Tower,
 }
 
 #[derive(Clone, Debug)]
@@ -441,4 +443,16 @@ pub fn skirt(first: &MultiPolygon, size: [f64; 3], how: &How) -> Vec<Line> {
         out.extend(rings(&edge).into_iter().map(|r| Line::new(Kind::Skirt, r, step)));
     }
     out
+}
+
+/// Lines of the tower where each colour starts: squares one inside another, from the edge in. The ones below 0 go out
+/// of it, to hold it to the bed.
+pub fn tower(corner: Coord, side: f64, lines: std::ops::Range<i32>, how: &How) -> Vec<Line> {
+    let step = how.step();
+    let square = |k: i32| {
+        let (a, b) = ((k as f64 + 0.5) * step, side - (k as f64 + 0.5) * step);
+        let path = [(a, a), (b, a), (b, b), (a, b), (a, a)].map(|(x, y)| corner + Coord { x, y }).to_vec();
+        Line::new(Kind::Tower, path, step)
+    };
+    lines.filter(|k| (*k as f64 + 1.5) * step < side / 2.).map(square).collect()
 }

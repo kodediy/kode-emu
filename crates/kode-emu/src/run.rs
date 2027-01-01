@@ -272,6 +272,7 @@ fn instead(a: &Args, port: u16, next: &crate::open::Opened, window_open: bool) -
     for (h, g) in &a.forwards {
         c.args(["--forward", &format!("{h}:{g}")]);
     }
+    c.envs(crate::memory::ours_again());
     eprintln!("kode-emu: could not start again: {}", c.exec());
     1
 }

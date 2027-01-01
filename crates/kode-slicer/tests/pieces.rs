@@ -101,6 +101,8 @@ fn a_bambu_lab_file_has_all_its_papers() {
     assert_eq!(read("Metadata/plate_1.gcode"), g.as_bytes());
     assert_eq!(read("Metadata/plate_1.gcode.md5").len(), 32);
     assert!(read("Metadata/plate_1.png").starts_with(b"\x89PNG"));
+    let settings: serde_json::Value = serde_json::from_slice(&read("Metadata/project_settings.config")).unwrap();
+    assert_eq!(settings["print_compatible_printers"][0], settings["printer_settings_id"]);
     assert!(pack(&print, &plans, &[], &how, &VORON_350, &PLA).is_err());
     let to = link("/tmp/a b.gcode.3mf", "brazo ñ");
     assert_eq!(to, "bambu-connect://import-file?path=%2Ftmp%2Fa%20b.gcode.3mf&name=brazo%20%C3%B1&version=1.0.0");

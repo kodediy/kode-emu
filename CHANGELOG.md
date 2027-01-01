@@ -8,6 +8,10 @@ change how kode-emu is used, and says so here.
 
 ### Added
 
+- **What an AI draws has a form, and its cables a way.** The guide says how to make a piece
+  look designed and not like a box (the fit first and then the form, Kode's own style unless
+  another is asked for, and three pictures to look at before showing it), and how to draw each
+  cable's plug, its channel and its slack at a joint with the piece.
 - **A project brings parts of its own**, that Kode's library does not have, in
   `hardware/own-parts/`; the line follower's two sensors are its own now.
 - **My parts**: a part that came out well is saved from the library, in "This

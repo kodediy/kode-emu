@@ -11,29 +11,36 @@
 //! 4.2 V and from 10 to 45 C; giving, 2 A all the time, 3 A in peaks and from
 //! -10 to 55 C.
 //!
-//! The data sheet has no curve of the voltage against the charge, so that is
-//! kode-sdk's (kbsp_cell.h). It ends at 3.3 V, 0 %; under it a cell of this kind
-//! has next to nothing left, so here it falls to 3.0 V within 2 % more, and to
-//! 2.5 V, where its protection opens, within 1 %. Over 4.2 V it goes up 10 mV
-//! for each 1 %. Those three slopes are a guess.
+//! The data sheet has no curve of the voltage against the charge, so it is the
+//! one measured on a real Kode Dot (1 January 2027): charged full as kodeOS does
+//! it, emptied at some 175 mA down to 3.3 V, at rest five minutes each 50 mAh.
+//! It is one battery, and its 1029 mAh count as 100 %. kode-sdk's own curve
+//! (kbsp_cell.h) is another, so kodeOS's percentage is not quite this one: near
+//! the end it says more than there is, as on a real one.
+//!
+//! Under 0 % a cell of this kind has next to nothing left, so here it falls to
+//! 3.0 V within 2 % more, and to 2.5 V, where its protection opens, within 1 %.
+//! Over 100 % it goes up 10 mV for each 1 %. Those three slopes are a guess.
 
 use crate::{Battery, Ctx, Event};
 
-/// The cell's open-circuit voltage against its charge (kbsp_cell.h).
-pub const CELL_OCV_MV: [u16; 13] = [3300, 3500, 3600, 3680, 3740, 3800, 3850, 3920, 3980, 4040, 4100, 4150, 4200];
-pub const CELL_OCV_PCT: [u8; 13] = [0, 5, 11, 19, 30, 42, 53, 65, 75, 84, 90, 96, 100];
+/// The cell's voltage at rest against its charge, as measured.
+pub const CELL_OCV_MV: [u16; 15] =
+    [3333, 3503, 3644, 3689, 3712, 3737, 3770, 3791, 3818, 3870, 3936, 3993, 4080, 4125, 4181];
+pub const CELL_OCV_PCT: [u8; 15] = [0, 2, 5, 10, 15, 20, 30, 40, 50, 60, 70, 80, 90, 95, 100];
 
 const CAPACITY_MAH: f64 = 1000.0;
-/// What 1 % is: those 1000 mAh are from 4.2 V to 3.0 V, 2 % under kode-sdk's 0 %.
+/// What 1 % is: those 1000 mAh are from 4.2 V to 3.0 V, 2 % under this 0 %.
 const MAH: f64 = CAPACITY_MAH / 102.0;
-/// The pack's ohms, as measured, a second or two after a step (112 to 145), up to the gauge (its VCELL pin is on the battery's side of R75).
+/// The pack's ohms, as measured, a few seconds after a step (112 to 145, and 131 in the
+/// whole discharge), up to the gauge (its VCELL pin is on the battery's side of R75).
 const R_PACK: f64 = 0.13;
 /// R75, the gauge's shunt, which is before the charger.
 const R_SHUNT: f64 = 0.01;
 /// From the cell to the charger.
 pub(crate) const R_CHARGER: f64 = R_PACK + R_SHUNT;
 /// How fast it falls under 0 %, in mV for each 1 %, down to 3.0 V and after.
-const TAIL_MV: [f64; 2] = [150.0, 500.0];
+const TAIL_MV: [f64; 2] = [166.5, 500.0];
 const OVER_MV: f64 = 10.0;
 /// Its protection: gives no more from the first on, until it is charged to the second...
 const EMPTY_MV: [f64; 2] = [2500.0, 3000.0];
@@ -78,10 +85,12 @@ impl Cell {
     /// Its voltage at rest.
     pub(crate) fn ocv_mv(&self) -> f64 {
         if self.level <= 0.0 {
-            return 3300.0 + self.level.max(-2.0) * TAIL_MV[0] + (self.level + 2.0).min(0.0) * TAIL_MV[1];
+            return CELL_OCV_MV[0] as f64
+                + self.level.max(-2.0) * TAIL_MV[0]
+                + (self.level + 2.0).min(0.0) * TAIL_MV[1];
         }
         if self.level > 100.0 {
-            return 4200.0 + (self.level - 100.0) * OVER_MV;
+            return CELL_OCV_MV[CELL_OCV_MV.len() - 1] as f64 + (self.level - 100.0) * OVER_MV;
         }
         let i = CELL_OCV_PCT.iter().position(|&p| self.level <= p as f64).unwrap_or(CELL_OCV_PCT.len() - 1);
         let (pct, mv) = (|i: usize| CELL_OCV_PCT[i] as f64, |i: usize| CELL_OCV_MV[i] as f64);

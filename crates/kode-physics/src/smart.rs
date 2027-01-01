@@ -126,6 +126,7 @@ pub struct Smart {
     high_current_ns: u64,
     /// A scene moves its horn; else nothing is on it, and it does itself.
     on_table: bool,
+    /// The emulated time it is at: its scene's, if it is in one.
     at_ns: Option<u64>,
 }
 
@@ -384,10 +385,10 @@ impl Smart {
 
     /// On to the emulated time @ns, if no scene moves it: with nothing on its horn.
     fn run_to(&mut self, ns: u64) {
-        let was = self.at_ns.replace(ns);
         if self.on_table {
             return;
         }
+        let was = self.at_ns.replace(ns);
         let Some(mut left) = was.and_then(|w| ns.checked_sub(w)).filter(|l| *l <= 60_000_000_000) else { return };
         while left > 0 {
             let now = left.min(MOST_NS);
@@ -412,6 +413,11 @@ impl Smart {
             left -= now;
         }
         self.says();
+    }
+
+    /// Its scene is at the emulated time @ns.
+    pub(crate) fn scene_at(&mut self, ns: u64) {
+        self.at_ns = Some(ns);
     }
 
     /// A scene moves its horn from now on.
@@ -502,6 +508,13 @@ const FORGETS_NS: u64 = 20_000_000;
 impl Bus {
     pub fn new(servos: Vec<Arc<Mutex<Smart>>>) -> Bus {
         Bus { servos, ..Bus::default() }
+    }
+
+    /// How far its servos' scene is from getting to the emulated time @ns, in ns:
+    /// what they are told before that happens too early.
+    pub fn behind(&self, ns: u64) -> u64 {
+        let of = |s: &Arc<Mutex<Smart>>| Some(lock(s)).filter(|s| s.on_table).and_then(|s| s.at_ns);
+        self.servos.iter().filter_map(of).map(|at| ns.saturating_sub(at)).max().unwrap_or(0)
     }
 
     /// @bytes on the wire, by the emulated time @ns, at @baud (None, any

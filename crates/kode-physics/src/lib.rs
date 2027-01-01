@@ -638,6 +638,7 @@ impl World {
 
     /// Each motor's push for the next step, and each servo's.
     fn push(&mut self) {
+        let now = self.at_ns();
         for m in &mut self.motors {
             let input = |g: u8| self.inputs.get(&g).copied().unwrap_or_default();
             // SAFETY: a motor's actuator is one of the model's, on a hinge.
@@ -658,6 +659,7 @@ impl World {
                     let speed = kp_speed(self.model, self.data, s.actuator);
                     let mut smart = lock(smart);
                     smart.power(self.power);
+                    smart.scene_at(now);
                     kp_ctrl(self.data, s.actuator, smart.step(angle, speed, self.step_ns));
                 }
                 continue;

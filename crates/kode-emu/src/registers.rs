@@ -275,10 +275,13 @@ impl Stopped {
         }
         let used = 20 + bytes.len();
         assert!(used <= SPM_FREE);
-        self.core(0)?;
+        // All that can be asked together is: each answer on its own takes a millisecond.
         let regs = [PC, A0, A0 + 1, A0 + 2, A0 + 3, MSTATUS];
-        let had = regs.iter().map(|r| self.register(*r)).collect::<io::Result<Vec<_>>>()?;
-        let there = self.ask([format!("m{SPM:x},{used:x}")])?.remove(0);
+        let core = || "Hg1".to_string();
+        let asked = regs.iter().map(|r| format!("p{r:x}"));
+        let mut said = self.ask([core()].into_iter().chain(asked).chain([format!("m{SPM:x},{used:x}")]))?;
+        let there = said.pop().unwrap_or_default();
+        let had = said[1..].iter().map(|hex| word(hex).ok_or_else(|| odd(hex))).collect::<io::Result<Vec<_>>>()?;
         let mut ours: String = CODE.iter().map(|w| format!("{:08x}", w.swap_bytes())).collect();
         ours.extend(bytes.iter().map(|b| format!("{b:02x}")));
         // With no interrupts, or another of the app's tasks could be at it.
@@ -289,8 +292,7 @@ impl Stopped {
         self.say(&["c"])?;
         loop {
             let said = self.next(PATIENCE)?.ok_or(io::ErrorKind::TimedOut)?;
-            self.core(0)?;
-            if self.register(PC)? == END {
+            if word(&self.ask([core(), format!("p{PC:x}")])?[1]) == Some(END) {
                 break;
             }
             self.stopped(&said)?;

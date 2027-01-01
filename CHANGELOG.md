@@ -14,7 +14,7 @@ change how kode-emu is used, and says so here.
   invention", and any other project can use it. They are in a folder of yours, that
   you choose in the settings.
 - **What is put in front of the Kode Dot is on the table**: NFC tags, a 125 kHz card
-  and an infrared remote are in the library, with Kode's parts and with Kode's own
+  and an infrared remote are in the library, in a tray of their own, "Objects", and with Kode's own
   models of them. The Kode Dot goes on top of what it reads, or has it at its back when it
   is part of something. The remote's keys are pressed on it, and it is heard only
   from the side of the infrared window. The Kode Dot's own card keeps only what is

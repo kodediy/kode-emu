@@ -1,6 +1,6 @@
 //! From the lines to the printer's own orders, and how long they take.
 use crate::area::{dist, Path};
-use crate::plan::{skirt, How, Kind, Line, Plan};
+use crate::plan::{skirt, tower, How, Kind, Line, Plan};
 use geo::{BooleanOps, Coord, LineString, MultiPolygon, Translate};
 use std::fmt::Write;
 
@@ -10,10 +10,30 @@ pub enum Talk {
     Klipper,
     /// With the name that the printer gives to its own model: it refuses a file for another.
     Bambu(&'static str),
+    /// Klipper inside, but it does not take all of its orders.
+    Anycubic,
 }
 
-pub struct Printer {
-    pub name: &'static str,
+/// A box that changes the plastic by itself. The printer cuts it, loads the other and throws away what is mixed.
+#[derive(Clone, Copy)]
+pub struct Reels<'a> {
+    pub count: usize,
+    /// `{reel}` is the one that comes, from 0.
+    pub change: &'a str,
+    /// What a change takes, in seconds, and throws away, in mm of filament.
+    pub seconds: f64,
+    pub purge: f64,
+}
+
+/// To print a piece beside one that is finished: how far the nozzle has to stay, and how high the finished one may be.
+#[derive(Clone, Copy)]
+pub struct Beside {
+    pub around: f64,
+    pub under: f64,
+}
+
+pub struct Printer<'a> {
+    pub name: &'a str,
     pub talk: Talk,
     pub bed: [f64; 3],
     /// From the front left corner, where the nozzle must not go.
@@ -29,14 +49,16 @@ pub struct Printer {
     /// What it takes to get ready, in seconds.
     pub ready: f64,
     /// `{nozzle}` and `{bed}` are the temperatures; the others are in `fill`.
-    pub start: &'static str,
-    pub end: &'static str,
+    pub start: &'a str,
+    pub end: &'a str,
     /// Where its own things are, by the name that the start and the end give them.
-    pub spots: &'static [(&'static str, f64)],
+    pub spots: &'a [(&'a str, f64)],
+    pub reels: Option<Reels<'a>>,
+    pub beside: Option<Beside>,
 }
 
 /// Estimates for a stock one; the start and the end are the macros that nearly every Voron has.
-pub const VORON_350: Printer = Printer {
+pub const VORON_350: Printer<'static> = Printer {
     name: "Voron 2.4 350",
     talk: Talk::Klipper,
     bed: [350., 350., 330.],
@@ -51,10 +73,12 @@ pub const VORON_350: Printer = Printer {
     start: "PRINT_START EXTRUDER={nozzle} BED={bed}",
     end: "PRINT_END",
     spots: &[],
+    reels: None,
+    beside: None,
 };
 
 /// Figures from what Bambu Lab publishes, but the plastic it melts, which is kept low. Not tried on a real one.
-pub const P1S: Printer = Printer {
+pub const P1S: Printer<'static> = Printer {
     name: "Bambu Lab P1S",
     talk: Talk::Bambu("C12"),
     bed: [256., 256., 250.],
@@ -69,10 +93,12 @@ pub const P1S: Printer = Printer {
     start: include_str!("p1s-start.gcode"),
     end: include_str!("p1s-end.gcode"),
     spots: &[],
+    reels: None,
+    beside: None,
 };
 
 /// Here it is the bed that moves, so it goes slower. Where its wiper and the line are, from Kiri:Moto. Not tried.
-pub const A1: Printer = Printer {
+pub const A1: Printer<'static> = Printer {
     name: "Bambu Lab A1",
     talk: Talk::Bambu("N2S"),
     bed: [256., 256., 250.], // a little less than it has, to lift the nozzle at the end
@@ -98,7 +124,7 @@ pub const A1: Printer = Printer {
     ..P1S
 };
 
-pub const A1_MINI: Printer = Printer {
+pub const A1_MINI: Printer<'static> = Printer {
     name: "Bambu Lab A1 mini",
     talk: Talk::Bambu("N1"),
     bed: [180., 180., 176.],
@@ -121,10 +147,11 @@ pub const A1_MINI: Printer = Printer {
 };
 
 /// By the name they have in a command.
-pub const PRINTERS: [(&str, Printer); 4] = [("voron-350", VORON_350), ("p1s", P1S), ("a1", A1), ("a1-mini", A1_MINI)];
+pub const PRINTERS: [(&str, Printer<'static>); 4] =
+    [("voron-350", VORON_350), ("p1s", P1S), ("a1", A1), ("a1-mini", A1_MINI)];
 
-pub struct Plastic {
-    pub name: &'static str,
+pub struct Plastic<'a> {
+    pub name: &'a str,
     pub nozzle: u32,
     pub bed: u32,
     /// Grams in a mm3.
@@ -134,12 +161,21 @@ pub struct Plastic {
     pub layer: f64,
 }
 
-pub const PLA: Plastic = Plastic { name: "PLA", nozzle: 220, bed: 60, density: 1.24e-3, fan: 1., layer: 8. };
+pub const PLA: Plastic<'static> = Plastic { name: "PLA", nozzle: 220, bed: 60, density: 1.24e-3, fan: 1., layer: 8. };
+
+/// A plastic of a colour, as it is loaded in the printer.
+pub struct Reel<'a> {
+    pub plastic: &'a Plastic<'a>,
+    pub colour: [u8; 3],
+}
 
 const FILAMENT: f64 = 1.75;
 /// The bed's edge that is left free, and the air between pieces.
 const MARGIN: f64 = 10.;
 const APART: f64 = 8.;
+/// Plastic that a colour leaves on the tower before it goes to the piece, in mm3, and what the tower's foot sticks out.
+const PRIME: f64 = 30.;
+const BRIM: f64 = 4.;
 
 #[derive(Clone, Copy)]
 struct Move {
@@ -164,6 +200,12 @@ pub struct Print {
     pub long: f64,
     /// Seconds of the first layer.
     pub first: f64,
+    /// Times that it changes from one reel to another, and the grams of each one that it takes, without what the
+    /// printer throws away in a change: that is in `grams` and in `waste`.
+    pub changes: usize,
+    pub by_reel: Vec<f64>,
+    /// Whether all of a colour is finished before the next one begins.
+    pub beside: bool,
 }
 
 fn speed(kind: Kind, first: bool) -> (f64, f64) {
@@ -178,6 +220,7 @@ fn speed(kind: Kind, first: bool) -> (f64, f64) {
         Kind::Support => (120., 3000.),
         Kind::SupportTop => (60., 2000.),
         Kind::Skirt => (50., 1000.),
+        Kind::Tower => (90., 4000.),
     };
     if first {
         (f64::min(v, 45.), 1000.)
@@ -187,20 +230,20 @@ fn speed(kind: Kind, first: bool) -> (f64, f64) {
 }
 
 /// Puts the pieces side by side in the middle of the bed.
-fn arrange(sizes: &[[f64; 3]], bed: [f64; 3], out: [f64; 2]) -> Result<Vec<Coord>, String> {
+fn arrange(sizes: &[[f64; 3]], bed: [f64; 3], out: [f64; 2], apart: f64) -> Result<Vec<Coord>, String> {
     let mut order: Vec<usize> = (0..sizes.len()).collect();
     order.sort_by(|a, b| sizes[*b][1].total_cmp(&sizes[*a][1]));
-    let wide = sizes.iter().map(|s| (s[0] + APART) * (s[1] + APART)).sum::<f64>().sqrt() * 1.15;
+    let wide = sizes.iter().map(|s| (s[0] + apart) * (s[1] + apart)).sum::<f64>().sqrt() * 1.15;
     let wide = sizes.iter().map(|s| s[0]).fold(wide, f64::max).min(bed[0] - 2. * MARGIN);
     let (mut x, mut y, mut row, mut right) = (0., 0., 0., 0f64);
     let mut at = vec![Coord::zero(); sizes.len()];
     for i in order {
         if x > 0. && x + sizes[i][0] > wide {
-            (x, y, row) = (0., y + row + APART, 0.);
+            (x, y, row) = (0., y + row + apart, 0.);
         }
         at[i] = Coord { x, y };
-        x += sizes[i][0] + APART;
-        right = right.max(x - APART);
+        x += sizes[i][0] + apart;
+        right = right.max(x - apart);
         row = f64::max(row, sizes[i][1]);
     }
     let high = sizes.iter().map(|s| s[2]).fold(0., f64::max);
@@ -232,83 +275,253 @@ pub fn shape(plans: &[&Plan], places: &[Coord], i: usize) -> MultiPolygon {
     MultiPolygon(all.flat_map(|s| s.0).collect())
 }
 
+/// Draws the parts of a layer, each time the nearest one.
+#[allow(clippy::too_many_arguments)]
+fn fill_in(
+    mut parts: Vec<Vec<Line>>,
+    at: &mut Coord,
+    moves: &mut Vec<Move>,
+    here: &MultiPolygon,
+    first: bool,
+    how: &How,
+    printer: &Printer,
+    round: f64,
+) {
+    while let Some(k) = nearest(&parts, *at) {
+        let mut lines = parts.swap_remove(k);
+        while let Some(kind) = lines.iter().map(|l| l.kind).min() {
+            let (k, turn) = (0..lines.len())
+                .filter(|k| lines[*k].kind == kind)
+                .flat_map(|k| [(k, false), (k, true)])
+                .filter(|(k, turn)| !turn || !lines[*k].closed())
+                .min_by(|a, b| {
+                    let d = |(k, turn): (usize, bool)| {
+                        let l = &lines[k].path;
+                        dist(if turn { l[l.len() - 1] } else { l[0] }, *at)
+                    };
+                    d(*a).total_cmp(&d(*b))
+                })
+                .unwrap();
+            let mut l = lines.swap_remove(k);
+            if turn {
+                l.path.reverse();
+                l.width.reverse();
+                l.hangs.reverse();
+            }
+            go(l.path[0], l.kind, at, here, moves, printer);
+            *at = l.path[0];
+            draw(&l, at, moves, first, how, printer, round);
+        }
+    }
+}
+
+/// All of it in one plastic.
 pub fn write(plans: &[&Plan], how: &How, printer: &Printer, plastic: &Plastic) -> Result<Print, String> {
-    let places = arrange(&plans.iter().map(|p| p.size).collect::<Vec<_>>(), printer.bed, printer.corner_out)?;
-    let count = plans.iter().map(|p| p.layers.len()).max().unwrap_or(0);
+    write_reels(plans, how, printer, &[Reel { plastic, colour: [242, 242, 240] }], &vec![0; plans.len()])
+}
+
+/// The pieces of each colour in a place of their own, each place far enough from the others to do one after another.
+/// The low ones go first, as what moves the nozzle passes over them.
+fn beside(sizes: &[[f64; 3]], uses: &[usize], printer: &Printer) -> Option<(Vec<Vec<usize>>, Vec<Coord>)> {
+    let room = printer.beside.filter(|_| printer.corner_out == [0., 0.])?;
+    let mut runs: Vec<Vec<usize>> = vec![];
+    for k in 0..sizes.len() {
+        match runs.iter_mut().find(|r| uses[r[0]] == uses[k]) {
+            Some(r) => r.push(k),
+            None => runs.push(vec![k]),
+        }
+    }
+    let high = |r: &Vec<usize>| r.iter().map(|k| sizes[*k][2]).fold(0., f64::max);
+    runs.sort_by(|a, b| high(a).total_cmp(&high(b)));
+    if runs.len() < 2 || runs[..runs.len() - 1].iter().any(|r| high(r) > room.under) {
+        return None;
+    }
+    let mut blocks = vec![];
+    let mut within = vec![];
+    for r in &runs {
+        let own: Vec<_> = r.iter().map(|k| sizes[*k]).collect();
+        let places = arrange(&own, printer.bed, [0., 0.], APART).ok()?;
+        let (lo, hi) = area(&places, &own);
+        blocks.push([hi.x - lo.x, hi.y - lo.y, high(r)]);
+        within.push(places.into_iter().map(|p| p - lo).collect::<Vec<_>>());
+    }
+    // Each piece has lines around it, and the nozzle has to go that far too.
+    let at = arrange(&blocks, printer.bed, [0., 0.], room.around + 10.).ok()?;
+    let mut places = vec![Coord::zero(); sizes.len()];
+    for ((r, within), at) in runs.iter().zip(within).zip(at) {
+        r.iter().zip(within).for_each(|(k, p)| places[*k] = p + at);
+    }
+    Some((runs, places))
+}
+
+/// The reels of each layer, in the order that changes least.
+fn orders(plans: &[&Plan], run: &[usize], uses: &[usize]) -> Vec<Vec<usize>> {
+    let count = run.iter().map(|k| plans[*k].layers.len()).max().unwrap_or(0);
+    let mut loaded = None;
+    let layer = |i: usize| {
+        let mut all: Vec<usize> = run.iter().filter(|k| i < plans[**k].layers.len()).map(|k| uses[*k]).collect();
+        all.sort_by_key(|r| (Some(*r) != loaded, *r));
+        all.dedup();
+        loaded = all.last().copied();
+        all
+    };
+    (0..count).map(layer).collect()
+}
+
+/// @uses is the reel of each piece.
+pub fn write_reels(
+    plans: &[&Plan],
+    how: &How,
+    printer: &Printer,
+    reels: &[Reel],
+    uses: &[usize],
+) -> Result<Print, String> {
+    let plastic = reels.first().ok_or("no reel")?.plastic;
+    let changer = printer.reels.filter(|_| reels.len() > 1);
+    if uses.len() != plans.len() || uses.iter().any(|u| *u >= reels.len()) {
+        return Err("each piece needs one of the reels".into());
+    }
+    if reels.len() > printer.reels.map_or(1, |r| r.count) {
+        let has = printer.reels.map_or(1, |r| r.count);
+        return Err(format!("{} takes {has} reel(s) at a time, and not {}", printer.name, reels.len()));
+    }
+    if reels.iter().any(|r| r.plastic.name != plastic.name) {
+        return Err("two plastics do not go in the same print yet, only colours of one".into());
+    }
+    let mut sizes: Vec<_> = plans.iter().map(|p| p.size).collect();
+    let all: Vec<usize> = (0..plans.len()).collect();
+    let apart = beside(&sizes, uses, printer);
+    let one_by_one = apart.is_some();
+    let (runs, mut places) = apart.unwrap_or((vec![all], vec![]));
+    let orders: Vec<_> = runs.iter().map(|r| orders(plans, r, uses)).collect();
+
+    // Where a layer has several colours, each one starts on a tower, so that the piece does not get what is left
+    // of the one before, nor lacks plastic.
+    let mut loaded = orders[0].first().and_then(|o| o.first()).copied().unwrap_or(0);
+    let first_reel = loaded;
+    let changes_in: Vec<Vec<usize>> = orders
+        .iter()
+        .map(|run| {
+            let count = |o: &Vec<usize>| o.iter().filter(|r| std::mem::replace(&mut loaded, **r) != **r).count();
+            run.iter().map(count).collect()
+        })
+        .collect();
+    let changes: usize = changes_in.iter().flatten().sum();
+    let bands = if one_by_one { 0 } else { changes_in[0].iter().copied().max().unwrap_or(0) };
+    let tall = if bands > 0 { changes_in[0].iter().rposition(|c| *c > 0).map_or(0, |i| i + 1) } else { 0 };
+    let side = (tall as f64 * how.height / 5.).clamp(30., 60.);
+    let loops = (PRIME / (4. * side * how.step() * how.height)).ceil() as i32;
+    if tall > 0 {
+        sizes.push([side + 2. * BRIM, side + 2. * BRIM, tall as f64 * how.height]);
+    }
+    if !one_by_one {
+        places = arrange(&sizes, printer.bed, printer.corner_out, APART)?;
+    }
+    let tower_at = (tall > 0).then(|| places.pop().expect("its place") + Coord { x: BRIM, y: BRIM });
+    sizes.truncate(plans.len());
+
     let round = FILAMENT * FILAMENT / 4. * std::f64::consts::PI;
-    let (mut total, mut used, mut waste, mut body) = (0., 0., 0., String::new());
+    let (mut total, mut used, mut waste, mut body) = (0., vec![0.; reels.len()], 0., String::new());
     let mut at = Coord { x: printer.bed[0] / 2., y: 5. };
     let mut ends = vec![];
-    for i in 0..count {
-        let first = i == 0;
-        let z = (i + 1) as f64 * how.height;
-        let here = shape(plans, &places, i);
-        let mut parts: Vec<Vec<Line>> = vec![];
-        for (p, place) in plans.iter().zip(&places) {
-            let Some(l) = p.layers.get(i) else { continue };
-            parts.extend(l.parts.iter().map(|p| p.iter().map(|l| moved(l, *place)).collect()));
-        }
-        let mut moves: Vec<Move> = vec![];
-        if first {
-            for (p, place) in plans.iter().zip(&places) {
-                let s = skirt(&p.layers[0].shape.translate(place.x, place.y), p.size, how);
-                s.iter().for_each(|l| draw(l, &mut at, &mut moves, first, how, printer, round));
-            }
-        }
-        while let Some(k) = nearest(&parts, at) {
-            let mut lines = parts.swap_remove(k);
-            while let Some(kind) = lines.iter().map(|l| l.kind).min() {
-                let (k, turn) = (0..lines.len())
-                    .filter(|k| lines[*k].kind == kind)
-                    .flat_map(|k| [(k, false), (k, true)])
-                    .filter(|(k, turn)| !turn || !lines[*k].closed())
-                    .min_by(|a, b| {
-                        let d = |(k, turn): (usize, bool)| {
-                            let l = &lines[k].path;
-                            dist(if turn { l[l.len() - 1] } else { l[0] }, at)
-                        };
-                        d(*a).total_cmp(&d(*b))
-                    })
-                    .unwrap();
-                let mut l = lines.swap_remove(k);
-                if turn {
-                    l.path.reverse();
-                    l.width.reverse();
-                    l.hangs.reverse();
+    let count: usize = orders.iter().map(Vec::len).sum();
+    let top = plans.iter().map(|p| p.layers.len()).max().unwrap_or(0) as f64 * how.height;
+    let mut loaded = first_reel;
+    // Above all that is finished.
+    let mut over: f64 = 5.;
+    for (run, (orders, changes_in)) in runs.iter().zip(orders.iter().zip(&changes_in)) {
+        for (i, order) in orders.iter().enumerate() {
+            let first = i == 0;
+            let n = ends.len();
+            let z = (i + 1) as f64 * how.height;
+            let here = shape(plans, &places, i);
+            let mut steps: Vec<(Option<usize>, Vec<Move>)> = vec![];
+            let mut band = 0;
+            for reel in order {
+                let change = (std::mem::replace(&mut loaded, *reel) != *reel).then_some(*reel);
+                let mine = || run.iter().filter(|k| uses[**k] == *reel).map(|k| (&plans[*k], places[*k]));
+                let mut moves: Vec<Move> = vec![];
+                if let Some(corner) = tower_at.filter(|_| i < tall) {
+                    let mut lines = vec![];
+                    if change.is_some() {
+                        lines.extend(tower(corner, side, band * loops..(band + 1) * loops, how));
+                        band += 1;
+                    }
+                    if steps.is_empty() {
+                        // What no change uses in this layer is there too, to hold the next one.
+                        lines.extend(tower(corner, side, changes_in[i] as i32 * loops..bands as i32 * loops, how));
+                        if first {
+                            lines.splice(0..0, tower(corner, side, -((BRIM / how.step()) as i32)..0, how));
+                        }
+                    }
+                    for l in &lines {
+                        go(l.path[0], l.kind, &at, &here, &mut moves, printer);
+                        at = l.path[0];
+                        draw(l, &mut at, &mut moves, first, how, printer, round);
+                    }
                 }
-                go(l.path[0], l.kind, &at, &here, &mut moves, printer);
-                at = l.path[0];
-                draw(&l, &mut at, &mut moves, first, how, printer, round);
+                let mut parts: Vec<Vec<Line>> = vec![];
+                for (p, place) in mine() {
+                    let Some(l) = p.layers.get(i) else { continue };
+                    parts.extend(l.parts.iter().map(|p| p.iter().map(|l| moved(l, place)).collect()));
+                }
+                if first {
+                    for (p, place) in mine() {
+                        let s = skirt(&p.layers[0].shape.translate(place.x, place.y), p.size, how);
+                        s.iter().for_each(|l| draw(l, &mut at, &mut moves, first, how, printer, round));
+                    }
+                }
+                fill_in(parts, &mut at, &mut moves, &here, first, how, printer, round);
+                steps.push((change, moves));
+            }
+            let pause = changes_in[i] as f64 * printer.reels.map_or(0., |r| r.seconds);
+            let time = |steps: &[(Option<usize>, Vec<Move>)]| {
+                steps.iter().map(|s| seconds(&s.1, printer)).sum::<f64>() + pause
+            };
+            // A short layer goes slower, so that it does not pile up hot.
+            let mut long = time(&steps);
+            for _ in 0..3 {
+                if first || long >= plastic.layer {
+                    break;
+                }
+                for m in steps.iter_mut().flat_map(|s| &mut s.1).filter(|m| m.kind.is_some()) {
+                    m.speed = f64::max(m.speed * long / plastic.layer, f64::min(m.speed, 15.));
+                }
+                long = time(&steps);
+            }
+            total += long;
+            ends.push(total);
+            for ((_, moves), reel) in steps.iter().zip(order) {
+                for m in moves {
+                    used[*reel] += m.push.max(0.) * f64::from(m.kind.is_some());
+                    if matches!(m.kind, Some(Kind::Skirt | Kind::Tower | Kind::Support | Kind::SupportTop)) {
+                        waste += m.push;
+                    }
+                }
+            }
+            let fan = if i < 2 { 0. } else { plastic.fan };
+            let _ = match printer.talk {
+                Talk::Klipper | Talk::Anycubic => {
+                    write!(body, ";LAYER_CHANGE\n;Z:{z:.2}\n;HEIGHT:{:.2}\n@{n}\n", how.height)
+                }
+                Talk::Bambu(_) => {
+                    write!(body, "; CHANGE_LAYER\n; Z_HEIGHT: {z:.2}\n; LAYER_HEIGHT: {:.2}\n@{n}\n", how.height)
+                }
+            };
+            for (change, moves) in &steps {
+                if let Some((r, b)) = change.zip(changer) {
+                    // The nozzle leaves the piece before the printer takes it away.
+                    let up = f64::min(if first { over } else { z + 1. }, printer.bed[2]);
+                    let change = b.change.replace("{reel}", &r.to_string());
+                    let _ = write!(body, "G1 Z{up:.3} F1200\n{change}\nG90\nG21\nM83\n");
+                }
+                layer(&mut body, moves, z, i, over, fan, printer);
             }
         }
-        // A short layer goes slower, so that it does not pile up hot.
-        let mut long = seconds(&moves, printer);
-        for _ in 0..3 {
-            if first || long >= plastic.layer {
-                break;
-            }
-            for m in moves.iter_mut().filter(|m| m.kind.is_some()) {
-                m.speed = f64::max(m.speed * long / plastic.layer, f64::min(m.speed, 15.));
-            }
-            long = seconds(&moves, printer);
-        }
-        total += long;
-        ends.push(total);
-        for m in &moves {
-            used += m.push.max(0.) * f64::from(m.kind.is_some());
-            if matches!(m.kind, Some(Kind::Skirt | Kind::Support | Kind::SupportTop)) {
-                waste += m.push;
-            }
-        }
-        let fan = if i < 2 { 0. } else { plastic.fan };
-        let _ = match printer.talk {
-            Talk::Klipper => write!(body, ";LAYER_CHANGE\n;Z:{z:.2}\n;HEIGHT:{:.2}\n@{i}\n", how.height),
-            Talk::Bambu(_) => {
-                write!(body, "; CHANGE_LAYER\n; Z_HEIGHT: {z:.2}\n; LAYER_HEIGHT: {:.2}\n@{i}\n", how.height)
-            }
-        };
-        layer(&mut body, &moves, z, i, fan, printer);
+        over = f64::min(over.max(orders.len() as f64 * how.height + 5.), printer.bed[2]);
     }
+    let long: f64 = used.iter().sum();
+    let purge = changes as f64 * printer.reels.map_or(0., |r| r.purge);
 
     // How much is left is only known at the end.
     for i in (0..count).rev() {
@@ -317,13 +530,14 @@ pub fn write(plans: &[&Plan], how: &How, printer: &Printer, plastic: &Plastic) -
         let n = i + 1;
         let layer = match printer.talk {
             Talk::Klipper => format!("SET_PRINT_STATS_INFO CURRENT_LAYER={n}\n"),
+            Talk::Anycubic => String::new(),
             Talk::Bambu(_) => format!("; layer num/total_layer_count: {n}/{count}\nM73 L{n}\nM991 S0 P{i}\n"),
         };
         body = body.replacen(&format!("@{i}\n"), &format!("{layer}M73 P{at:.0} R{left:.0}\n"), 1);
     }
-    let grams = used * round * plastic.density;
-    let top = count as f64 * how.height;
-    let sizes: Vec<_> = plans.iter().map(|p| p.size).collect();
+    let weigh = |long: f64| long * round * plastic.density;
+    let by_reel: Vec<f64> = used.iter().map(|u| weigh(*u)).collect();
+    let grams = weigh(long + purge);
     let fill = |text: &str| fill(text, &places, &sizes, top, printer, plastic);
     let whole = total + printer.ready;
     let mut g = String::new();
@@ -337,11 +551,28 @@ pub fn write(plans: &[&Plan], how: &How, printer: &Printer, plastic: &Plastic) -
             let _ = writeln!(g, "{}\nSET_PRINT_STATS_INFO TOTAL_LAYER={count}", fill(printer.start));
             write!(g, "G90\nG21\nM83\nM107\n{body};END\nM107\nSET_VELOCITY_LIMIT ACCEL={}\n", printer.accel)
         }
+        Talk::Anycubic => {
+            let _ = write!(g, "; HEADER_BLOCK_START\n; generated by Kode Emu\n; total layer number: {count}\n");
+            let _ = write!(g, "; HEADER_BLOCK_END\n\n; printer_model = {}\n", printer.name);
+            let each = |f: &dyn Fn(usize) -> String, by: &str| (0..reels.len()).map(f).collect::<Vec<_>>().join(by);
+            let _ = writeln!(g, "; filament_type = {}", each(&|k| reels[k].plastic.name.into(), ";"));
+            let hex = |k: usize| reels[k].colour.iter().fold("#".to_string(), |s, c| format!("{s}{c:02X}"));
+            let _ = writeln!(g, "; filament_colour = {}", each(&hex, ";"));
+            let _ = writeln!(g, "; filament used [mm] = {}", each(&|k| format!("{:.2}", used[k]), ", "));
+            let _ = writeln!(g, "; filament used [g] = {}", each(&|k| format!("{:.2}", by_reel[k]), ", "));
+            let _ = write!(g, "; layer_height = {}\n; total layers count = {count}\n", how.height);
+            let _ = writeln!(g, "; estimated printing time (normal mode) = {}\n", clock(whole));
+            let _ = write!(g, "; EXECUTABLE_BLOCK_START\nM73 P0 R{:.0}\n{}\n", whole / 60., fill(printer.start));
+            if let Some(b) = changer {
+                let _ = writeln!(g, "{}", b.change.replace("{reel}", &first_reel.to_string()));
+            }
+            write!(g, "G90\nG21\nM83\nM106 S0\n{body};END\nM106 S0\n")
+        }
         Talk::Bambu(_) => {
             let _ = write!(g, "; HEADER_BLOCK_START\n; Kode Emu {}\n", env!("CARGO_PKG_VERSION"));
             let _ = writeln!(g, "; model printing time: {}; total estimated time: {}", clock(total), clock(whole));
-            let _ = write!(g, "; total layer number: {count}\n; total filament length [mm] : {used:.2}\n");
-            let _ = writeln!(g, "; total filament volume [cm^3] : {:.2}", used * round / 1e3);
+            let _ = write!(g, "; total layer number: {count}\n; total filament length [mm] : {long:.2}\n");
+            let _ = writeln!(g, "; total filament volume [cm^3] : {:.2}", long * round / 1e3);
             let _ = writeln!(g, "; total filament weight [g] : {grams:.2}");
             let _ = write!(g, "; filament_density: {:.2}\n; filament_diameter: {FILAMENT}\n", plastic.density * 1e3);
             let _ = write!(g, "; max_z_height: {top:.2}\n; filament: 1\n; HEADER_BLOCK_END\n\n; CONFIG_BLOCK_START\n");
@@ -355,9 +586,21 @@ pub fn write(plans: &[&Plan], how: &How, printer: &Printer, plastic: &Plastic) -
     if printer.talk != Talk::Klipper {
         g += "; EXECUTABLE_BLOCK_END\n";
     }
-    let waste = waste * round * plastic.density;
+    let waste = weigh(waste + purge);
     let first = ends.first().copied().unwrap_or(0.);
-    Ok(Print { gcode: g, seconds: whole, grams, waste, places, layers: count, long: used, first })
+    Ok(Print {
+        gcode: g,
+        seconds: whole,
+        grams,
+        waste,
+        places,
+        layers: count,
+        long,
+        first,
+        changes,
+        by_reel,
+        beside: one_by_one,
+    })
 }
 
 fn clock(t: f64) -> String {
@@ -501,11 +744,12 @@ fn seconds(moves: &[Move], p: &Printer) -> f64 {
     t
 }
 
-fn layer(g: &mut String, moves: &[Move], z: f64, i: usize, fan: f64, p: &Printer) {
+/// @over is a height where nothing is in the way.
+fn layer(g: &mut String, moves: &[Move], z: f64, i: usize, over: f64, fan: f64, p: &Printer) {
     let (mut kind, mut accel, mut speed, mut blows) = (None, 0., 0., -1.);
     // It comes down on the bed only once it is over the place where it starts.
     let mut high = i == 0;
-    let _ = writeln!(g, "G1 Z{:.3} F1200", if high { 5. } else { z });
+    let _ = writeln!(g, "G1 Z{:.3} F1200", if high { over } else { z });
     for m in moves {
         if high && m.push > 0. {
             high = false;
@@ -516,12 +760,12 @@ fn layer(g: &mut String, moves: &[Move], z: f64, i: usize, fan: f64, p: &Printer
             accel = m.accel;
             let _ = match p.talk {
                 Talk::Klipper => writeln!(g, "SET_VELOCITY_LIMIT ACCEL={accel:.0}"),
-                Talk::Bambu(_) => writeln!(g, "M204 S{accel:.0}"),
+                Talk::Bambu(_) | Talk::Anycubic => writeln!(g, "M204 S{accel:.0}"),
             };
         }
         if let Some(k) = m.kind.filter(|k| kind != Some(*k)) {
             kind = Some(k);
-            let mark = if p.talk == Talk::Klipper { ";TYPE:" } else { "; FEATURE: " };
+            let mark = if matches!(p.talk, Talk::Bambu(_)) { "; FEATURE: " } else { ";TYPE:" };
             let _ = writeln!(g, "{mark}{}", name(k));
             let want = if matches!(k, Kind::Bridge | Kind::Over) && i > 0 { 1. } else { fan };
             if want != blows {
@@ -550,6 +794,7 @@ fn layer(g: &mut String, moves: &[Move], z: f64, i: usize, fan: f64, p: &Printer
 pub fn name(k: Kind) -> &'static str {
     match k {
         Kind::Skirt => "Skirt",
+        Kind::Tower => "Prime tower",
         Kind::Support => "Support",
         Kind::SupportTop => "Support interface",
         Kind::Inner => "Inner wall",

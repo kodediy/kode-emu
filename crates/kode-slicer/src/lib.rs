@@ -7,4 +7,5 @@ pub mod mesh;
 pub mod pack;
 pub mod picture;
 pub mod plan;
+pub mod printer_file;
 pub mod view;

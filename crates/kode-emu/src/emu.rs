@@ -217,8 +217,8 @@ pub fn net_arg(forwards: &[(u16, u16)], restrict: bool) -> String {
 /// What to run, and how.
 #[derive(Clone, Debug)]
 pub struct Launch {
-    /// Whether there is anything on J3.
-    pub j3: bool,
+    /// Whether a part on J3 talks I2C.
+    pub i2c: bool,
     /// The parts that talk through a serial port ([`crate::parts::serial`]).
     pub serial: Vec<crate::uarts::Talks>,
     pub firmware: PathBuf,
@@ -636,7 +636,7 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
         }
     });
     (emu_stub.chip, emu_stub.touch) = (chip, touch);
-    if let Err(e) = emu_stub.set_j3(cfg.j3, &cfg.serial) {
+    if let Err(e) = emu_stub.set_j3(cfg.i2c, &cfg.serial) {
         eprintln!("kode-emu: what talks through a serial port reaches UART0 and UART1 only: {e}");
     }
     *emu_stub.inputs.lock().unwrap_or_else(PoisonError::into_inner) = Some(in_tx);
@@ -923,7 +923,7 @@ impl Emu {
         }
     }
 
-    /// On J3 there is something or nothing (@any) now, and the parts that talk
+    /// On J3 there is a part that talks I2C, or none (@any), now, and the parts that talk
     /// through a serial port are these ([`crate::parts::serial`]).
     pub fn set_j3(&self, any: bool, parts: &[crate::uarts::Talks]) -> io::Result<()> {
         let mut freed = self.freed_i2c.lock().unwrap_or_else(PoisonError::into_inner);

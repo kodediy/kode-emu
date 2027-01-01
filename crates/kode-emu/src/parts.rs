@@ -500,6 +500,11 @@ pub fn same_servos(was: &[Plugged], parts: &mut [Plugged]) {
     }
 }
 
+/// Does any talk I2C?
+pub fn on_i2c(parts: &[Plugged]) -> bool {
+    parts.iter().any(|p| p.kind.pins.iter().any(|(_, w)| *w == I2c))
+}
+
 /// What kode-emu's own sensors put on J3.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Sensed {

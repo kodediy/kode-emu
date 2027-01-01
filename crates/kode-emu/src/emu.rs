@@ -1117,6 +1117,10 @@ impl Emu {
         if let Some(c5) = &self.c5 {
             c5.stop().await;
         }
+        // Now, and not once nobody looks at this any more: kode-emu may be about to start itself again.
+        if let Some(phone) = &self.phone {
+            phone.over();
+        }
     }
 }
 

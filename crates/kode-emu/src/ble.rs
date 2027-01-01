@@ -354,13 +354,22 @@ fn lock(runs: &Mutex<Runs>) -> std::sync::MutexGuard<'_, Runs> {
     runs.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-impl Drop for Phone {
-    fn drop(&mut self) {
-        if let Runs::Yes(mut child) = std::mem::replace(&mut *lock(&self.runs), Runs::Over) {
-            end(&mut child);
+impl Phone {
+    /// It goes, and starts no more.
+    pub fn over(&self) {
+        match std::mem::replace(&mut *lock(&self.runs), Runs::Over) {
+            Runs::Over => return,
+            Runs::Yes(mut child) => end(&mut child),
+            Runs::No => {}
         }
         // So that whoever waits for the C5 sees that it is over.
         let _ = TcpStream::connect(("127.0.0.1", self.port));
+    }
+}
+
+impl Drop for Phone {
+    fn drop(&mut self) {
+        self.over();
     }
 }
 

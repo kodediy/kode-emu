@@ -1,7 +1,7 @@
 [package]
 links = "mujoco"
 name = "kode-physics"
-version = "1.0.0-alpha.62"
+version = "1.0.0-alpha.63"
 description = "What a Kode Dot's servos move: a MuJoCo scene on the emulated clock"
 edition.workspace = true
 license.workspace = true

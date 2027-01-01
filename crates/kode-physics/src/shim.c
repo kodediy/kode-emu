@@ -163,35 +163,80 @@ double kp_speed(const mjModel* m, const mjData* d, int i) { return d->qvel[m->jn
 
 static double linear(double v) { return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4); }
 
+/* How far geom i is along the ray, or -1, and how its surface is turned there. */
+static mjtNum ray_to(const mjModel* m, const mjData* d, int i, const mjtNum from[3], const mjtNum dir[3], mjtNum normal[3]) {
+  const int type = m->geom_type[i];
+  if (type == mjGEOM_MESH) return mj_rayMesh(m, d, i, from, dir, normal);
+  if (type == mjGEOM_HFIELD) return mj_rayHfield(m, d, i, from, dir, normal);
+  return mju_rayGeom(d->geom_xpos + 3 * i, d->geom_xmat + 9 * i, m->geom_size + 3 * i, from, dir, type, normal);
+}
+
 /*
- * What is seen from a site along `way`, in the site's own frame: how far it is
- * (-1, nothing), how light its colour is, from 0 to 1, and the cosine it is
- * seen at. Neither what carries the site, with all that is fixed to it, nor
- * what only the physics has (groups 3 and up) is seen.
+ * What is seen from a site along each of the @n ways (x, y, 1, in the site's
+ * own frame): how far it is (-1, nothing), how light its colour is, from 0 to
+ * 1, and the cosine it is seen at, three numbers for each way. Neither what
+ * carries the site, with all that is fixed to it, nor what only the physics
+ * has (groups 3 and up) is seen.
+ *
+ * mj_ray looks at every shape for every way, and at the faces of what carries
+ * the site too. All the ways are in a narrow cone, so what is not in it is left
+ * out once for them all.
  */
-double kp_look(const mjModel* m, const mjData* d, int site, const double way[3], double* light, double* facing) {
-  static const mjtByte groups[mjNGROUP] = {1, 1, 1, 0, 0, 0};
-  mjtNum dir[3], normal[3];
-  int geom = -1;
-  mju_mulMatVec3(dir, d->site_xmat + 9 * site, way);
-  mju_normalize3(dir);
+void kp_look(const mjModel* m, mjData* d, int site, int n, const double* ways, double* seen) {
+  const mjtNum *from = d->site_xpos + 3 * site, *turned = d->site_xmat + 9 * site;
   const int own = m->site_bodyid[site], fixed = m->body_weldid[own];
-  mjtNum from[3];
-  mju_copy3(from, d->site_xpos + 3 * site);
-  double far = 0;
-  /* Past each face of its own, a hair further on. */
-  for (int faces = 0; faces < 64; faces++) {
-    double on = mj_ray(m, d, from, dir, groups, 1, own, &geom, normal);
-    if (geom < 0) return -1;
-    far += on;
-    if (!fixed || m->body_weldid[m->geom_bodyid[geom]] != fixed) break;
-    far += 1e-6;
-    mju_addToScl3(from, dir, on + 1e-6);
+  const mjtNum axis[3] = {turned[2], turned[5], turned[8]};
+  /* The cone's half angle, by its tangent and one over its cosine. */
+  mjtNum wide = 0;
+  for (int k = 0; k < n; k++) wide = mju_max(wide, hypot(ways[3 * k], ways[3 * k + 1]) / ways[3 * k + 2]);
+  const mjtNum slant = sqrt(1 + wide * wide);
+  mj_markStack(d);
+  int *in = mj_stackAllocInt(d, m->ngeom), many = 0;
+  for (int i = 0; i < m->ngeom; i++) {
+    const int body = m->geom_bodyid[i], mat = m->geom_matid[i];
+    if (body == own || (fixed && m->body_weldid[body] == fixed) || m->geom_group[i] > 2) continue;
+    if ((mat >= 0 ? m->mat_rgba[4 * mat + 3] : m->geom_rgba[4 * i + 3]) == 0) continue;
+    /* A plane has no end. */
+    const mjtNum r = m->geom_rbound[i] * (1 + 1e-9);
+    if (r > 0) {
+      mjtNum to[3], aside[3];
+      mju_sub3(to, d->geom_xpos + 3 * i, from);
+      const mjtNum ahead = mju_dot3(to, axis);
+      mju_addScl3(aside, to, axis, -ahead);
+      if (ahead < -r * slant || mju_norm3(aside) > mju_max(ahead, 0) * wide + r * slant + 1e-9) continue;
+    }
+    in[many++] = i;
   }
-  const float* c = m->geom_matid[geom] >= 0 ? m->mat_rgba + 4 * m->geom_matid[geom] : m->geom_rgba + 4 * geom;
-  *light = 0.2126 * linear(c[0]) + 0.7152 * linear(c[1]) + 0.0722 * linear(c[2]);
-  *facing = mju_abs(mju_dot3(dir, normal));
-  return far;
+  for (int k = 0; k < n; k++) {
+    mjtNum dir[3], normal[3] = {0, 0, 0}, far = -1;
+    int geom = -1;
+    mju_mulMatVec3(dir, turned, ways + 3 * k);
+    mju_normalize3(dir);
+    for (int j = 0; j < many; j++) {
+      const int i = in[j];
+      const mjtNum r = m->geom_rbound[i] * (1 + 1e-9);
+      if (r > 0) {
+        mjtNum to[3], aside[3];
+        mju_sub3(to, d->geom_xpos + 3 * i, from);
+        const mjtNum ahead = mju_dot3(to, dir);
+        mju_addScl3(aside, to, dir, -ahead);
+        if (ahead < -r || (geom >= 0 && ahead - r > far) || mju_dot3(aside, aside) > r * r + 1e-12) continue;
+      }
+      mjtNum turns[3];
+      const mjtNum on = ray_to(m, d, i, from, dir, turns);
+      if (on < 0 || (geom >= 0 && on >= far)) continue;
+      far = on;
+      geom = i;
+      mju_copy3(normal, turns);
+    }
+    double* see = seen + 3 * k;
+    see[0] = far;
+    if (geom < 0) continue;
+    const float* c = m->geom_matid[geom] >= 0 ? m->mat_rgba + 4 * m->geom_matid[geom] : m->geom_rgba + 4 * geom;
+    see[1] = 0.2126 * linear(c[0]) + 0.7152 * linear(c[1]) + 0.0722 * linear(c[2]);
+    see[2] = mju_abs(mju_dot3(dir, normal));
+  }
+  mj_freeStack(d);
 }
 
 void kp_pose(const mjData* d, int body, double pos[3], double quat[4]) {
@@ -290,19 +335,37 @@ int kp_moves(const mjModel* m, int i) {
  * they are nearest, of what collides (a mesh by its hull); below 0, one is in
  * the other. `most`: that far, or further.
  */
-double kp_apart(const mjModel* m, const mjData* d, int a, int b, double most) {
+double kp_apart(const mjModel* m, mjData* d, int a, int b, double most) {
   double least = most;
+  mj_markStack(d);
+  int *of_a = mj_stackAllocInt(d, m->ngeom), *of_b = mj_stackAllocInt(d, m->ngeom), na = 0, nb = 0;
   for (int i = 0; i < m->ngeom; i++) {
-    if (m->body_rootid[m->geom_bodyid[i]] != a || !(m->geom_contype[i] || m->geom_conaffinity[i])) continue;
-    for (int j = 0; j < m->ngeom; j++) {
-      if (m->body_rootid[m->geom_bodyid[j]] != b) continue;
-      if (!((m->geom_contype[i] & m->geom_conaffinity[j]) || (m->geom_contype[j] & m->geom_conaffinity[i]))) continue;
-      double far = mju_dist3(d->geom_xpos + 3 * i, d->geom_xpos + 3 * j) - m->geom_rbound[i] - m->geom_rbound[j];
-      if (far >= least) continue;
-      far = mj_geomDistance(m, d, i, j, least, NULL);
-      if (far < least) least = far;
+    if (!(m->geom_contype[i] || m->geom_conaffinity[i])) continue;
+    const int root = m->body_rootid[m->geom_bodyid[i]];
+    if (root == a) of_a[na++] = i;
+    if (root == b) of_b[nb++] = i;
+  }
+  /* The two that may be nearest go first, by the spheres they are in, and then
+     most of the others are too far to be worth it. */
+  double nearest = most;
+  int first[2] = {-1, -1};
+  for (int turn = 0; turn < 2; turn++) {
+    if (turn && first[0] >= 0) least = mju_min(least, mj_geomDistance(m, d, first[0], first[1], least, NULL));
+    for (int k = 0; k < na; k++) {
+      for (int l = 0; l < nb; l++) {
+        const int i = of_a[k], j = of_b[l];
+        if (!((m->geom_contype[i] & m->geom_conaffinity[j]) || (m->geom_contype[j] & m->geom_conaffinity[i]))) continue;
+        double far = mju_dist3(d->geom_xpos + 3 * i, d->geom_xpos + 3 * j) - m->geom_rbound[i] - m->geom_rbound[j];
+        if (!turn) {
+          if (far < nearest) nearest = far, first[0] = i, first[1] = j;
+          continue;
+        }
+        if (far >= least || (i == first[0] && j == first[1])) continue;
+        least = mju_min(least, mj_geomDistance(m, d, i, j, least, NULL));
+      }
     }
   }
+  mj_freeStack(d);
   return least;
 }
 

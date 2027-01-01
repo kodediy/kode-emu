@@ -1,0 +1,80 @@
+//! `kode-slicer [try|use|strong] [--as-is] [--no-supports] [--look LAYER] OUT.gcode PIECE.stl...`
+use kode_slicer::{check, gcode, mesh, plan};
+use rayon::prelude::*;
+
+fn main() {
+    if let Err(e) = run() {
+        eprintln!("{e}");
+        std::process::exit(1);
+    }
+}
+
+fn run() -> Result<(), String> {
+    let (mut what, mut supports, mut as_is, mut looks, mut files) = (plan::Use::Use, true, false, vec![], vec![]);
+    let mut args = std::env::args().skip(1);
+    while let Some(a) = args.next() {
+        match a.as_str() {
+            "try" => what = plan::Use::Try,
+            "use" => what = plan::Use::Use,
+            "strong" => what = plan::Use::Strong,
+            "--as-is" => as_is = true,
+            "--no-supports" => supports = false,
+            "--look" => looks.push(args.next().and_then(|n| n.parse::<usize>().ok()).ok_or("--look LAYER")?),
+            _ => files.push(a),
+        }
+    }
+    if files.len() < 2 {
+        return Err(
+            "kode-slicer [try|use|strong] [--as-is] [--no-supports] [--look LAYER] OUT.gcode PIECE.stl...".into()
+        );
+    }
+    let out = files.remove(0);
+    let how = plan::How { supports, ..plan::How::to(what) };
+    let (printer, plastic) = (gcode::VORON_350, gcode::PLA);
+    let began = std::time::Instant::now();
+    let pieces = files.iter().map(|f| {
+        let t = mesh::read_stl(&std::fs::read(f).map_err(|e| format!("{f}: {e}"))?)?;
+        Ok(if as_is { t } else { plan::lay(&t) })
+    });
+    let pieces = pieces.collect::<Result<Vec<_>, String>>()?;
+    let plans: Vec<_> = pieces.par_iter().map(|t| plan::plan(t, &how)).collect();
+    let planned = began.elapsed();
+    let print = gcode::write(&plans, &how, &printer, &plastic)?;
+    std::fs::write(&out, &print.gcode).map_err(|e| format!("{out}: {e}"))?;
+    let took = began.elapsed();
+
+    let shapes: Vec<geo::MultiPolygon> = (0..print.layers).map(|i| gcode::shape(&plans, &print.places, i)).collect();
+    let (r, sheets) = check::check(&print.gcode, &shapes, how.height, printer.bed);
+    let whole: f64 = pieces.iter().map(|t| mesh::volume(t)).sum::<f64>() * plastic.density;
+    let size = plans.iter().map(|p| format!("{:.0}x{:.0}x{:.0}", p.size[0], p.size[1], p.size[2]));
+    println!(
+        "{out}: {} layers, {:.1} g ({:.1} thrown away; solid it would be {whole:.1}), {:.0} min, {} | plan {:.0} ms, all {:.0} ms",
+        print.layers,
+        print.grams,
+        print.waste,
+        print.seconds / 60.,
+        size.collect::<Vec<_>>().join(" "),
+        planned.as_secs_f64() * 1e3,
+        took.as_secs_f64() * 1e3
+    );
+    let found = |f: &check::Found| format!("{:.1} (worst {:.1}, layer {})", f.all, f.worst, f.layer);
+    println!(
+        "  mm2: edge {:.0}, bare {}, outside {}, heaped {}, in the air {} | {} retractions, {:.1} m of travel",
+        r.edge,
+        found(&r.bare),
+        found(&r.outside),
+        found(&r.heaped),
+        found(&r.in_air),
+        r.retractions,
+        r.travel / 1e3
+    );
+    let grams = r.plastic.iter().map(|(k, v)| format!("{k} {:.2}", v * plastic.density));
+    println!("  g: {}", grams.collect::<Vec<_>>().join(", "));
+    r.faults.iter().for_each(|f| println!("  FAULT {f}"));
+    for i in looks {
+        let Some(s) = sheets.get(i) else { continue };
+        std::fs::write(format!("{out}.{i}.svg"), check::picture(s, &shapes[i], how.height))
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}

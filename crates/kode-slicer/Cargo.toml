@@ -1,0 +1,11 @@
+[package]
+name = "kode-slicer"
+description = "From a printed piece to what the printer does: layers, lines and G-code"
+version = "1.0.0-alpha.59"
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+boostvoronoi = "0.12.1"
+geo = { version = "0.34.0", default-features = false }
+rayon = "1.12"

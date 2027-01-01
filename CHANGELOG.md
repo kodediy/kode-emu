@@ -8,6 +8,9 @@ change how kode-emu is used, and says so here.
 
 ### Added
 
+- **Print**, in the bar of a project with printed parts: they are seen on a printer's bed
+  made into lines by a slicer of our own, and go to a Bambu Lab through Bambu Connect, or to
+  a file for a Voron. It is being tested: nothing has been printed with it yet.
 - **A project brings parts of its own**, that Kode's library does not have, in
   `hardware/own-parts/`; the line follower's two sensors are its own now.
 - **My parts**: a part that came out well is saved from the library, in "This

@@ -29,7 +29,7 @@ const TRAYS = [
 ];
 /** What goes in none of them. */
 const REST = { name: "More parts", kinds: [] };
-/** Whose they are, when not Kode's: a tray for the open project's own, and one for the person's. */
+/** Whose they are, when not Kode's: a tray for the open project's own, the first, and one for the person's, the last. */
 const OWNED = { project: { name: "This invention" }, mine: { name: "My parts" } };
 /** The aerials, in mm: a part lies in line with the others by its case, and they go beyond it. */
 const AERIAL = { "kode:mesh": 50, "kode:fck": 50 };
@@ -123,7 +123,7 @@ export class Library {
     const host = el("div.table"), say = el("p", {}, t("Loading the parts…"));
     this.tags = el("div.tags"); this.spots = el("div.spots"); this.sheet = el("aside.sheet", { hidden: true });
     this.list = el("nav.trays", { "aria-label": t("Trays") });
-    this.box.append(host, el("header", {}, el("h1", {}, t("Library")), say), this.tags, this.list, this.spots, this.sheet);
+    this.box.append(host, el("header", {}, el("h1", {}, t("Library")), say), this.tags, this.list, this.rail(), this.spots, this.sheet);
     const stage = this.stage = new Stage(host, this.under);
     this.onlaid?.(stage);
     this.smoke = new Smoke(stage);
@@ -148,11 +148,38 @@ export class Library {
     tidy(stage);
   }
 
+  /** How far down the trays are, when they do not all fit: a short mark on a line beside them, that can be dragged. They fade where they go on. */
+  rail() {
+    const { list } = this, mark = el("i"), line = el("div.rail", { hidden: true, "aria-hidden": "true" }, mark);
+    const more = () => list.scrollHeight - list.clientHeight;
+    const show = () => {
+      const all = more(), at = list.scrollTop;
+      line.hidden = all < 2;
+      list.style.setProperty("--above", `${Math.min(28, Math.max(0, at))}px`);
+      list.style.setProperty("--below", `${Math.min(28, Math.max(0, all - at))}px`);
+      if (all >= 2) mark.style.transform = `translateY(${Math.min(1, Math.max(0, at / all)) * (line.clientHeight - mark.offsetHeight)}px)`;
+    };
+    let from = null;
+    line.onpointerdown = (e) => {
+      line.setPointerCapture(e.pointerId);
+      const r = line.getBoundingClientRect(), long = r.height - mark.offsetHeight;
+      if (e.target !== mark) list.scrollTop = (e.clientY - r.top - mark.offsetHeight / 2) / long * more();
+      from = { y: e.clientY, at: list.scrollTop, long };
+    };
+    line.onpointermove = (e) => { if (from) list.scrollTop = from.at + (e.clientY - from.y) / from.long * more(); };
+    line.onpointerup = line.onpointercancel = () => { from = null; };
+    list.addEventListener("scroll", show);
+    const sizes = new ResizeObserver(show);
+    sizes.observe(list);
+    new MutationObserver(show).observe(list, { childList: true });
+    return line;
+  }
+
   /** Each part to its tray, and each tray with its mat. */
   fill() {
     const known = TRAYS.flatMap((x) => x.kinds), { stage } = this;
     const kodes = this.pieces.filter((p) => !p.about.whose);
-    for (const about of [...TRAYS, REST, ...Object.values(OWNED)]) {
+    for (const about of [OWNED.project, ...TRAYS, REST, OWNED.mine]) {
       const pieces = about.kinds ? kodes.filter((p) => (about === REST ? !known.includes(p.about.kind) : about.kinds.includes(p.about.kind)))
         : this.pieces.filter((p) => OWNED[p.about.whose] === about);
       if (pieces.length) this.add(about, pieces);

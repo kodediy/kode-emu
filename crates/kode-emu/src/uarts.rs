@@ -15,14 +15,19 @@
 //! The part itself does not change: it hears a second device on its own two
 //! wires, the other way round, which is this.
 //!
-//! A bus of one wire (smart servos) goes through the registers on UART1 too:
-//! esp-emu takes nothing plugged in to one pad for both ways. What the app
-//! says comes back to it, as on the wire, and then what the servos answer,
-//! which hear only who talks at their own speed. An answer takes some
-//! milliseconds to come, or tens of them on a busy computer, whose esp-emu is
-//! slow to stop. On UART0, the console's, there is no bus.
+//! A bus of one wire (smart servos) gives the app what it says itself, as the
+//! wire does, and then what the servos answer, which hear only who talks at
+//! their own speed. esp-emu takes nothing plugged in to one pad for both ways,
+//! so on UART1 the receiver is moved to a pad that the Kode Dot does not use
+//! ([`SPARE`]), and esp-emu carries the bytes itself: the chip is stopped only
+//! to read how fast they go. On UART2 to UART4 a bus goes through the registers
+//! too, and the chip stands still for most of the time that there is talk on
+//! it. On UART0, the console's, there is no bus.
 //!
-//! What it does not do: an app that reads the receiver's FIFO without its
+//! What it does not do: an app on a bus that empties its receiver right after it
+//! has talked, to be rid of its own words, still gets them, as they come back
+//! some microseconds late (and on UART2 to UART4 may take the question away from
+//! the servos); an app that reads the receiver's FIFO without its
 //! interrupts may find its own bytes there now and then; how fast each byte
 //! goes by (of a part alone on its port, not even whether both have the same);
 //! and an app's own CTS and RTS on these ports, which no part has.
@@ -49,12 +54,20 @@ const LULL: Duration = Duration::from_millis(300);
 /// How many turns with nothing asked for, and there is room all the same: for
 /// who writes without waiting for the interrupt.
 const ANYWAY: u32 = 5;
+/// The scene that the servos move may be this far behind the chip, and no more: the
+/// chip waits for it. Unless it gets no further in so long: it is not being run.
+const BEHIND_NS: u64 = 5_000_000;
+const STANDS: Duration = Duration::from_millis(30);
 /// How long there is room.
 const ROOM: Duration = Duration::from_micros(300);
 
 /// The UARTs that esp-emu joins nothing to, and those that a bus may be on.
 const OURS: &[u32] = &[2, 3, 4];
 const BUSES: &[u32] = &[1, 2, 3, 4];
+/// The one of them whose bytes esp-emu brings, and where it hears a bus: a GPIO
+/// that is on nothing in the Kode Dot (kode-sdk's kbsp_pins.h has none there).
+const JOINED: u32 = 1;
+const SPARE: u8 = 53;
 
 /// Something that talks through a serial port, by the GPIOs it is on.
 #[derive(Clone, Debug)]
@@ -81,14 +94,17 @@ const fn uart(n: u32) -> u32 {
 }
 const FIFO: u32 = 0x00;
 const INT_ENA: u32 = 0x0C;
-const INT_CLR: u32 = 0x10;
 const CLKDIV: u32 = 0x14;
 const STATUS: u32 = 0x1C;
 const CONF0: u32 = 0x20;
+const CONF1: u32 = 0x24;
+const TOUT_CONF: u32 = 0x64;
 const LOOPBACK: u32 = 1 << 12;
 const TX_FLOW_EN: u32 = 1 << 13;
-/// RXFIFO_FULL, PARITY_ERR, FRM_ERR, RXFIFO_OVF and RXFIFO_TOUT; TXFIFO_EMPTY.
-const RX_INTS: u32 = 1 << 0 | 1 << 2 | 1 << 3 | 1 << 4 | 1 << 8;
+/// By CONF1, how many bytes there are in the receiver when it calls the app (never,
+/// with all of these); and by TOUT_CONF, whether it does when no more come.
+const NEVER_FULL: u32 = 0xFF;
+const TOUT_EN: u32 = 1 << 0;
 /// What the driver waits for to write more, and to know that all is out:
 /// TXFIFO_EMPTY and TX_DONE.
 const TX_INTS: u32 = 1 << 1 | 1 << 14;
@@ -143,6 +159,8 @@ struct Line {
     turns: u32,
     /// When the app last said something on a bus.
     talked: Option<Instant>,
+    /// esp-emu carries its bytes, until the app puts a UART there again.
+    joined: Arc<AtomicBool>,
     /// For the app, once it has room.
     said: Arc<Mutex<Vec<u8>>>,
     end: End,
@@ -151,7 +169,7 @@ struct Line {
 /// Who is at the other end.
 enum End {
     Part(cosim::client::Sender),
-    Servos(Bus),
+    Servos(Arc<Mutex<Bus>>, cosim::client::Sender),
 }
 
 /// The emulated time, in ns since the chip's reset.
@@ -165,17 +183,24 @@ impl Uarts {
         for p in parts {
             lines.push(match p {
                 Talks::Alone { hears, says } => Line::join(cosim, *hears, *says)?,
-                Talks::Bus { on, servos } => Line::bus(*on, servos),
+                Talks::Bus { on, servos } => Line::bus(cosim, &chip, *on, servos)?,
             });
         }
         let over = Arc::new(AtomicBool::new(false));
-        let heard: Vec<(u8, &[u32])> = parts.iter().map(Talks::hears).collect();
+        let heard: Vec<_> =
+            parts.iter().zip(&lines).map(|(p, l)| (p.hears().0, p.hears().1, l.joined.clone())).collect();
         chip.break_at(
             CONNECT_OUT,
             Box::new(move |s| {
                 let (gpio, signal) = (s.register(A0)?, s.register(A0 + 1)?);
-                let ports = heard.iter().filter(|(h, _)| u32::from(*h) == gpio).flat_map(|(_, ports)| *ports);
-                ports.copied().find(|n| data(*n) == signal).map_or(Ok(()), |n| hold(s, n))
+                for (_, ports, joined) in heard.iter().filter(|(hears, ..)| u32::from(*hears) == gpio) {
+                    joined.store(false, Ordering::SeqCst);
+                    let bus = ports.contains(&JOINED);
+                    if let Some(n) = ports.iter().find(|n| data(**n) == signal && !(bus && **n == JOINED)) {
+                        return hold(s, *n);
+                    }
+                }
+                Ok(())
             }),
         )?;
         let buses: Vec<u32> =
@@ -186,16 +211,17 @@ impl Uarts {
                 CONNECT_IN,
                 Box::new(move |s| {
                     let (gpio, signal) = (s.register(A0)?, s.register(A0 + 1)?);
-                    let ours = buses.contains(&gpio) && BUSES.iter().any(|n| data(*n) == signal);
-                    if ours {
-                        s.set_registers(&[(A0, HIGH)])
-                    } else {
-                        Ok(())
+                    match BUSES.iter().find(|n| data(**n) == signal).filter(|_| buses.contains(&gpio)) {
+                        Some(&JOINED) => s.set_registers(&[(A0, SPARE.into())]),
+                        Some(_) => s.set_registers(&[(A0, HIGH)]),
+                        None => Ok(()),
                     }
                 }),
             )?;
         }
-        let senders = lines.iter().filter_map(|l| if let End::Part(p) = &l.end { Some(p.clone()) } else { None });
+        let senders = lines.iter().map(|l| match &l.end {
+            End::Part(to) | End::Servos(_, to) => to.clone(),
+        });
         let (senders, stop) = (senders.collect(), over.clone());
         let carries = std::thread::Builder::new().name("uarts".into()).spawn(move || {
             while !stop.load(Ordering::SeqCst) {
@@ -204,7 +230,7 @@ impl Uarts {
                     let _ = l.turn(&chip, &now);
                 }
                 let talking = lines.iter().any(|l| l.talked.is_some_and(|at| at.elapsed() < LULL));
-                let on = lines.iter().any(|l| l.on.is_some());
+                let on = lines.iter().any(|l| l.on.is_some() && !l.joined.load(Ordering::SeqCst));
                 std::thread::sleep(if talking {
                     TALKING
                 } else if on {
@@ -252,18 +278,56 @@ impl Line {
                 }
             }
         })?;
-        Ok(Line { hears, talks, ports: OURS, on: None, turns: 0, talked: None, said, end: End::Part(to_part) })
+        let (joined, end) = (Arc::default(), End::Part(to_part));
+        Ok(Line { hears, talks, ports: OURS, on: None, turns: 0, talked: None, joined, said, end })
     }
 
-    fn bus(on: u8, servos: &[Arc<Mutex<Smart>>]) -> Line {
-        let end = End::Servos(Bus::new(servos.to_vec()));
-        Line { hears: on, talks: on, ports: BUSES, on: None, turns: 0, talked: None, said: Arc::default(), end }
+    /// Joins a bus to its wire, for when it is [`JOINED`] that the app has there.
+    fn bus(cosim: &str, chip: &Chip, on: u8, servos: &[Arc<Mutex<Smart>>]) -> io::Result<Line> {
+        let mut client = Client::connect(cosim, Duration::from_secs(5))?;
+        client.send(&register("kodedot-bus", &[Claim::Uart { tx: on, rx: SPARE }]))?;
+        let (to_app, chip) = (client.sender(), chip.clone());
+        let servos = Arc::new(Mutex::new(Bus::new(servos.to_vec())));
+        let (bus, back) = (servos.clone(), to_app.clone());
+        std::thread::Builder::new().name("serial-bus".into()).spawn(move || {
+            while let Ok(Some(m)) = client.next_message() {
+                if let Payload::UartTx(bytes) = m.payload {
+                    // The wire's own echo first. While the chip crashes it cannot be asked.
+                    let _ = back.send(&uart_rx(&bytes));
+                    let (scene, at) = (bus.clone(), m.sim_time_ns);
+                    let waits = move |s: &mut Stopped| {
+                        let baud = baud(s, JOINED)?;
+                        catch_up(&scene, at);
+                        Ok(baud)
+                    };
+                    let Ok(baud) = chip.at_once(waits) else { continue };
+                    let answer = bus.lock().unwrap_or_else(PoisonError::into_inner).hear(&bytes, m.sim_time_ns, baud);
+                    for some in answer.chunks(DEEP) {
+                        let _ = back.send(&uart_rx(some));
+                    }
+                }
+            }
+        })?;
+        let (said, joined, end) = (Arc::default(), Arc::default(), End::Servos(servos, to_app));
+        Ok(Line { hears: on, talks: on, ports: BUSES, on: None, turns: 0, talked: None, joined, said, end })
     }
 
     /// Carries what there is, both ways.
     fn turn(&mut self, chip: &Chip, now: &Now) -> io::Result<()> {
+        if self.joined.swap(true, Ordering::SeqCst) {
+            return Ok(());
+        }
+        let joined = self.looks(chip, now);
+        if !matches!(joined, Ok(true)) {
+            self.joined.store(false, Ordering::SeqCst);
+        }
+        joined.map(drop)
+    }
+
+    /// As [`Line::turn`]. Says whether there is nothing to carry from now on.
+    fn looks(&mut self, chip: &Chip, now: &Now) -> io::Result<bool> {
         let (hears, talks, was, ports) = (self.hears, self.talks, self.on, self.ports);
-        let bus = matches!(self.end, End::Servos(_));
+        let bus = matches!(self.end, End::Servos(..));
         self.turns = self.turns.wrapping_add(1);
         let anyway = self.turns.is_multiple_of(ANYWAY);
         let mut for_app = std::mem::take(&mut *self.said.lock().unwrap_or_else(PoisonError::into_inner));
@@ -273,6 +337,14 @@ impl Line {
             let on = port_on(s, ports, hears, talks)?;
             if let Some(was) = was.filter(|was| Some(*was) != on) {
                 let_go(s, was, talks)?;
+            }
+            if bus && on == Some(JOINED) {
+                // The app had it there before the servos came.
+                let hears = in_sel(data(JOINED));
+                if s.words(&[hears])?[0] & 0xFF == u32::from(talks) | THROUGH_MATRIX {
+                    s.write(&[(hears, u32::from(SPARE) | THROUGH_MATRIX)])?;
+                }
+                return Ok((on, vec![], None));
             }
             let from_app = on.map_or(Ok(vec![]), |port| carry(s, port, &for_app, bus, anyway))?;
             let baud = if bus && !from_app.is_empty() { on.map_or(Ok(None), |port| baud(s, port))? } else { None };
@@ -288,14 +360,30 @@ impl Line {
                     to_part.send(&uart_rx(some))?;
                 }
             }
-            End::Servos(bus) if !from_app.is_empty() => {
-                let answer = bus.hear(&from_app, now(), baud);
+            End::Servos(bus, _) if !from_app.is_empty() => {
+                let answer = bus.lock().unwrap_or_else(PoisonError::into_inner).hear(&from_app, now(), baud);
                 self.talked = Some(Instant::now());
                 self.said.lock().unwrap_or_else(PoisonError::into_inner).extend(answer);
             }
-            End::Servos(_) => {}
+            End::Servos(..) => {}
         }
-        Ok(())
+        Ok(bus && on == Some(JOINED))
+    }
+}
+
+/// Waits, with the chip standing still, for the scene of @bus to get to the emulated time @ns.
+/// On a computer that is slow for that scene, the servos would be told where to go seconds early.
+fn catch_up(bus: &Mutex<Bus>, ns: u64) {
+    let (mut least, mut since) = (u64::MAX, Instant::now());
+    loop {
+        let behind = bus.lock().unwrap_or_else(PoisonError::into_inner).behind(ns);
+        if behind < least {
+            (least, since) = (behind, Instant::now());
+        }
+        if behind <= BEHIND_NS || since.elapsed() > STANDS {
+            return;
+        }
+        std::thread::sleep(Duration::from_micros(500));
     }
 }
 
@@ -337,7 +425,7 @@ fn hold(s: &mut Stopped, n: u32) -> io::Result<()> {
 fn let_go(s: &mut Stopped, n: u32, talks: u8) -> io::Result<()> {
     let w = s.words(&[uart(n) + CONF0, in_sel(data(n))])?;
     let conf = w[0];
-    if w[1] & 0xFF == HIGH | THROUGH_MATRIX {
+    if [HIGH, SPARE.into()].contains(&(w[1] & 0x3F)) && w[1] & THROUGH_MATRIX != 0 {
         s.write(&[(in_sel(data(n)), u32::from(talks) | THROUGH_MATRIX)])?;
     }
     if conf & TX_FLOW_EN != 0 {
@@ -351,8 +439,8 @@ fn let_go(s: &mut Stopped, n: u32, talks: u8) -> io::Result<()> {
 /// what it says as it says it, and the answer apart, later.
 fn carry(s: &mut Stopped, n: u32, for_app: &[u8], echoes: bool, anyway: bool) -> io::Result<Vec<u8>> {
     let at = |r: u32| uart(n) + r;
-    let w = s.words(&[at(STATUS), at(CONF0), at(INT_ENA), at(CLKDIV)])?;
-    let [status, conf, ints, div] = [w[0], w[1], w[2], w[3]];
+    let w = s.words(&[at(STATUS), at(CONF0), at(INT_ENA), at(CLKDIV), at(CONF1), at(TOUT_CONF)])?;
+    let [status, conf, ints, div, calls, quiet] = [w[0], w[1], w[2], w[3], w[4], w[5]];
     if conf & TX_FLOW_EN == 0 || status >> 16 & 0xFF < DEEP as u32 {
         hold(s, n)?;
     }
@@ -362,21 +450,25 @@ fn carry(s: &mut Stopped, n: u32, for_app: &[u8], echoes: bool, anyway: bool) ->
     // What the app has not read yet: out of the way, and back in its place.
     let unread = drain(s, n)?;
     let open = conf & !TX_FLOW_EN | LOOPBACK;
-    s.write(&[(at(INT_ENA), ints & !RX_INTS), (at(CLKDIV), FAST), (at(CONF0), open)])?;
-    s.go_on(ROOM)?;
+    // Nothing calls the app to what it says, or it would read it itself. Not by INT_ENA: who empties
+    // the receiver and then asks (uart_flush_input) turns those interrupts on again in between.
+    let alone = [(at(CONF1), calls | NEVER_FULL), (at(TOUT_CONF), quiet & !TOUT_EN)];
+    s.write(&[alone[0], alone[1], (at(CLKDIV), FAST), (at(CONF0), open)])?;
+    // With an answer and nothing to hear, no moment for the app: the answer is there sooner.
+    if ints & TX_INTS != 0 || for_app.is_empty() {
+        s.go_on(ROOM)?;
+    }
     let from_app = drain(s, n)?;
+    s.write(&[(at(CONF1), calls), (at(TOUT_CONF), quiet)])?;
     let echo: &[u8] = if echoes { &from_app } else { &[] };
-    if [&unread, for_app, echo].iter().any(|b| !b.is_empty()) {
-        s.put(at(FIFO), &unread)?;
-        s.put(at(FIFO), for_app)?;
-        s.put(at(FIFO), echo)?;
-    } else {
-        s.write(&[(at(INT_CLR), RX_INTS)])?;
+    for some in [&unread, for_app, echo].concat().chunks(DEEP) {
+        s.put(at(FIFO), some)?;
     }
     hold(s, n)?;
-    // As the app has them now: it may have changed them meanwhile.
-    let now = s.words(&[at(INT_ENA), at(CLKDIV)])?;
-    s.write(&[(at(INT_ENA), now[0] | ints & RX_INTS), (at(CLKDIV), if now[1] == FAST { div } else { now[1] })])?;
+    // Its speed as the app has it now: it may have changed it meanwhile.
+    if s.words(&[at(CLKDIV)])?[0] == FAST {
+        s.write(&[(at(CLKDIV), div)])?;
+    }
     Ok(from_app)
 }
 

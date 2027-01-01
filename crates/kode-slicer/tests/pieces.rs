@@ -1,7 +1,9 @@
 //! Slices pieces and looks at what the G-code leaves, with the reader that shares nothing with the writer.
+use std::ops::RangeInclusive;
+
 use kode_slicer::{
     check::{check, Report},
-    gcode::{shape, write, Print, P1S, PLA, VORON_350},
+    gcode::{shape, write, Print, Printer, A1, A1_MINI, P1S, PLA, VORON_350},
     mesh::{read_stl, volume, Tri},
     pack::{link, pack},
     plan::{plan, How, Use},
@@ -68,12 +70,22 @@ fn a_real_piece_comes_out_whole() {
 
 #[test]
 fn a_bambu_lab_file_has_all_its_papers() {
-    let t = block([0.; 3], [225., 200., 1.]); // big enough to have to move out of the corner
+    // How far it may go in its own steps: from the wiper, at the left, to behind the bed.
+    for (printer, x, y) in
+        [(P1S, 18. ..=240., -3. ..=265.), (A1, -48.2..=153., -0.5..=254.), (A1_MINI, -13.5..=113., -2.5..=175.)]
+    {
+        bambu(&printer, x, y);
+    }
+}
+
+fn bambu(printer: &Printer, reach_x: RangeInclusive<f64>, reach_y: RangeInclusive<f64>) {
+    // Big enough to have to move out of the corner that a P1S keeps free.
+    let t = block([0.; 3], [printer.bed[0] * 0.88, printer.bed[1] * 0.78, 1.]);
     let how = How::to(Use::Use);
     let plans = [plan(&t, &how)];
-    let print = write(&plans, &how, &P1S, &PLA).unwrap();
+    let print = write(&plans, &how, printer, &PLA).unwrap();
     let shapes: Vec<_> = (0..print.layers).map(|i| shape(&plans, &print.places, i)).collect();
-    let (r, _) = check(&print.gcode, &shapes, how.height, P1S.bed, P1S.corner_out);
+    let (r, _) = check(&print.gcode, &shapes, how.height, printer.bed, printer.corner_out);
     assert!(r.faults.is_empty() && r.outside.all < 1., "{r:?}");
 
     // Its own steps: nothing left to fill, inside what it reaches, and at the end above the piece.
@@ -85,13 +97,13 @@ fn a_bambu_lab_file_has_all_its_papers() {
         moves.flat_map(|l| l.split(' ').filter_map(|w| w.strip_prefix(a)?.parse().ok()).collect::<Vec<_>>()).collect()
     };
     for text in [start, end] {
-        assert!(axis(text, 'X').iter().all(|x| (18. ..=240.).contains(x)));
-        assert!(axis(text, 'Y').iter().all(|y| (-3. ..=265.).contains(y)));
+        assert!(axis(text, 'X').iter().all(|x| reach_x.contains(x)));
+        assert!(axis(text, 'Y').iter().all(|y| reach_y.contains(y)));
     }
-    assert!(axis(end, 'Z').iter().all(|z| (3. ..=P1S.bed[2]).contains(z)));
+    assert!(axis(end, 'Z').iter().all(|z| (3. ..=printer.bed[2]).contains(z)));
     assert_eq!(g.lines().filter(|l| l.starts_with("M991 S0 P") && !l.ends_with("-1")).count(), print.layers);
 
-    let file = pack(&print, &plans, &[t], &how, &P1S, &PLA).unwrap();
+    let file = pack(&print, &plans, &[t], &how, printer, &PLA).unwrap();
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(file)).unwrap();
     let mut read = |name: &str| {
         let mut out = vec![];

@@ -12,7 +12,7 @@ This file says which licence applies to each part of this repository. Read it be
 | `radio/kode_c5-*/`, the firmware of the Kode Dot's ESP32-C5, built | Kode and Espressif Systems | Apache-2.0; its text and the notices of what is linked into it are in `radio/licenses/` |
 | `web/brand/web/dm-sans.woff2`, `web/brand/web/outfit.woff2` | the DM Sans and the Outfit project authors | SIL Open Font License 1.1 (`web/brand/OFL-dm-sans.txt`, `web/brand/OFL-outfit.txt`) |
 
-The steps with which a Bambu Lab P1S gets ready and finishes, in `crates/kode-slicer/src/p1s-start.gcode` and `p1s-end.gcode`, follow [CaosMaker96's start and end for the P1S](https://github.com/CaosMaker96/Bambulab-P1S-Ultimate-Start-and-End-gCode), and what goes inside its files, in `crates/kode-slicer/src/pack.rs`, was learnt from [bambox](https://github.com/estampo/bambox) and [Kiri:Moto](https://github.com/GridSpace/grid-apps). The three are under the MIT licence:
+The steps with which a Bambu Lab P1S gets ready and finishes, in `crates/kode-slicer/src/p1s-start.gcode` and `p1s-end.gcode`, follow [CaosMaker96's start and end for the P1S](https://github.com/CaosMaker96/Bambulab-P1S-Ultimate-Start-and-End-gCode); those of an A1 and an A1 mini, in `a1-start.gcode` and `a1-end.gcode`, follow the A1 of [Kiri:Moto](https://github.com/GridSpace/grid-apps); and what goes inside its files, in `crates/kode-slicer/src/pack.rs`, was learnt from [bambox](https://github.com/estampo/bambox) and [Kiri:Moto](https://github.com/GridSpace/grid-apps). The three are under the MIT licence:
 
 - Copyright (c) 2025 CaosMaker96
 - Copyright (c) 2026 estampo contributors

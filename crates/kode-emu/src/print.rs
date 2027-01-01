@@ -89,6 +89,7 @@ static LAST: Mutex<Vec<Arc<Made>>> = Mutex::new(vec![]);
 /// Lets go of them.
 pub fn forget() {
     LAST.lock().unwrap_or_else(PoisonError::into_inner).clear();
+    crate::memory::give_back();
 }
 
 fn how(what: &str) -> Result<How, Said> {
@@ -164,6 +165,9 @@ pub fn seen(root: &Path, job: &Job) -> Result<Vec<u8>, Said> {
     let mut out = (head.len() as u32).to_le_bytes().to_vec();
     out.extend(head);
     lines.iter().for_each(|l| out.extend(l));
+    drop(lines);
+    // Making them took more than they are: most of it is free by now.
+    crate::memory::give_back();
     Ok(out)
 }
 

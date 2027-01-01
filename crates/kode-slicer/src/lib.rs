@@ -1,3 +1,4 @@
+#![recursion_limit = "256"]
 pub mod area;
 pub mod check;
 pub mod gcode;

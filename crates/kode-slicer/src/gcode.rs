@@ -106,6 +106,8 @@ pub struct Print {
     pub layers: usize,
     /// Plastic used, in mm of filament.
     pub long: f64,
+    /// Seconds of the first layer.
+    pub first: f64,
 }
 
 fn speed(kind: Kind, first: bool) -> (f64, f64) {
@@ -298,7 +300,8 @@ pub fn write(plans: &[Plan], how: &How, printer: &Printer, plastic: &Plastic) ->
         g += "; EXECUTABLE_BLOCK_END\n";
     }
     let waste = waste * round * plastic.density;
-    Ok(Print { gcode: g, seconds: whole, grams, waste, places, layers: count, long: used })
+    let first = ends.first().copied().unwrap_or(0.);
+    Ok(Print { gcode: g, seconds: whole, grams, waste, places, layers: count, long: used, first })
 }
 
 fn clock(t: f64) -> String {

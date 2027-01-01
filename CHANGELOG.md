@@ -300,6 +300,9 @@ change how kode-emu is used, and says so here.
 
 ### Fixed
 
+- **A Kode Dot no longer fails to start, once in a long while, as a project is opened.**
+  Another program could take one of esp-emu's ports before esp-emu opened it. It is
+  started again with others.
 - **Moving or tilting the Kode Dot no longer puts its board through the wires.** They
   went round where it had been when they were laid. Now they go round it wherever it
   is, give more length if it is taken away, and are laid again where it is left if

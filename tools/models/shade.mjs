@@ -99,10 +99,26 @@ for (const name of names) {
     // its vertices at its edges alone, and one down in a corner would darken it all. What something lies
     // on, as a label, is seen by nobody, and says nothing of the face around it.
     const FROM = [[1, 1, 1], [4, 1, 1], [1, 4, 1], [1, 1, 4]], COVERED = 4e-4, at0 = new Vector3();
+    // A flat face of metal is one sheen: with its vertices at its edges alone, what each sees would
+    // run along its triangles and draw them. So the whole face takes what it sees on average.
+    const LEVEL = 0.9999, way = new Vector3();
+    const faces = (o, tris, sum, size) => {
+      const p = o.geometry.attributes.position, normal = o.geometry.attributes.normal, up = Array.from({ length: p.count }, (_, i) => i), first = new Map();
+      const root = (i) => { while (up[i] !== i) i = up[i] = up[up[i]]; return i; };
+      for (let i = 0; i < p.count; i++) {   // the same place facing the same way is one vertex, whatever its seams
+        way.fromBufferAttribute(normal, i);
+        const key = [p.getX(i), p.getY(i), p.getZ(i)].map((x) => Math.round(x * 1e6)) + "/" + [way.x, way.y, way.z].map((x) => Math.round(x * 50));
+        if (first.has(key)) up[i] = root(first.get(key)); else first.set(key, i);
+      }
+      const level = tris.filter(({ level }) => level), all = new Map();
+      for (const { at } of level) { up[root(at[1])] = root(at[0]); up[root(at[2])] = root(at[0]); }
+      for (const { at, sees, seen, area } of level) { const f = all.get(root(at[0])) ?? all.set(root(at[0]), [0, 0]).get(root(at[0])); f[0] += sees * area; f[1] += seen * area; }
+      for (const { at } of level) for (const a of at) { const f = all.get(root(a)); if (f[1]) [sum[a], size[a]] = f; }
+    };
     const out = [], P = [0, 1, 2].map(() => new Vector3()), N = [0, 1, 2].map(() => new Vector3()), side = new Vector3();
     for (const o of meshes) {
       const p = o.geometry.attributes.position, normal = o.geometry.attributes.normal, ix = o.geometry.index;
-      const sum = new Float64Array(p.count), size = new Float64Array(p.count);
+      const sum = new Float64Array(p.count), size = new Float64Array(p.count), tris = [];
       for (let i = 0; i < (ix ?? p).count; i += 3) {
         const at = [0, 1, 2].map((k) => (ix ? ix.getX(i + k) : i + k));
         at.forEach((a, k) => { P[k].fromBufferAttribute(p, a).applyMatrix4(o.matrixWorld); N[k].fromBufferAttribute(normal, a).transformDirection(o.matrixWorld); });
@@ -115,8 +131,10 @@ for (const name of names) {
           sees += open(v, n); seen++;
         }
         if (!seen) continue;
+        if (o.material.metalness > 0.5) tris.push({ at, sees, seen, area, level: N[0].dot(N[1]) > LEVEL && N[0].dot(N[2]) > LEVEL && N[1].dot(N[2]) > LEVEL });
         for (const a of at) { sum[a] += sees * area; size[a] += area * seen; }
       }
+      faces(o, tris, sum, size);
       for (let i = 0; i < p.count; i++) out.push(Math.round(255 * (size[i] ? sum[i] / size[i] : 1)));
     }
     return out;

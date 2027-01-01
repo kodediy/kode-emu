@@ -8,12 +8,16 @@
  "charging-base": {
   "glb": "36c3c1de48ce31ba",
   "pins.json": "07daf60ff5aa5734",
-  "shade": "36c3c1de48ce31ba"
+  "sc": "07ed2ae8cee9a754",
+  "shade": "36c3c1de48ce31ba",
+  "step": "1c122850f61df91a"
  },
  "fck-module": {
   "glb": "c92fc64d1eb73c3d",
   "pins.json": "115e50683b5732c8",
-  "shade": "c92fc64d1eb73c3d"
+  "sc": "94d4637041ae6d87",
+  "shade": "c92fc64d1eb73c3d",
+  "step": "fc3e7d3c2ca382fe"
  },
  "ir-remote": {
   "glb": "50c9881ac9737cb3",
@@ -30,31 +34,37 @@
  "kode-dot": {
   "glb": "51fe3bf7361f784c",
   "pins.json": "cb62fae8b39f14d7",
-  "shade": "51fe3bf7361f784c"
+  "sc": "5b8ae0f3513f0311",
+  "shade": "51fe3bf7361f784c",
+  "step": "8cc0c2539915ac8d"
  },
  "kode-servo": {
-  "glb": "1322a21430dd6fe8",
-  "pins.json": "51d597a21a835476",
-  "sc": "fac4dd7afe37f995",
+  "glb": "fe85e2d3c4cfab88",
+  "pins.json": "af83567a2664958d",
+  "sc": "1687e8521a74306b",
   "step": "30e680adff9b3ca4"
  },
  "kode-smart-servo": {
-  "glb": "82e535c6ef16e99e",
-  "pins.json": "8e22daf07b46f3d7",
-  "sc": "6c8dacc5d7b57f64",
-  "shade": "82e535c6ef16e99e",
-  "step": "767969a1a7b69333"
+  "glb": "058c54dd0cde69b6",
+  "pins.json": "a8164f19f4562532",
+  "sc": "4bbe077d661eb9c8",
+  "shade": "058c54dd0cde69b6",
+  "step": "2b590030d7959a76"
  },
  "maker-module": {
   "astc": "8cf7e9cda3f44ba5",
   "glb": "8cf7e9cda3f44ba5",
   "pins.json": "100a54522312188f",
-  "shade": "8cf7e9cda3f44ba5"
+  "sc": "be7aedc482c1cdde",
+  "shade": "8cf7e9cda3f44ba5",
+  "step": "3ceaa46b9533df31"
  },
  "mesh-module": {
   "glb": "8cfabda0cae16228",
   "pins.json": "55c251fbfb6dd003",
-  "shade": "8cfabda0cae16228"
+  "sc": "d73e77cd5bcde2f7",
+  "shade": "8cfabda0cae16228",
+  "step": "5741b86a1b243299"
  },
  "nfc-tag": {
   "glb": "a2444ff7da24d4f9",
@@ -70,7 +80,9 @@
   "astc": "4f0dc56c1e373d58",
   "glb": "4f0dc56c1e373d58",
   "pins.json": "3353ed5678e32a08",
-  "shade": "4f0dc56c1e373d58"
+  "sc": "a7f96bd16d1e6413",
+  "shade": "4f0dc56c1e373d58",
+  "step": "3fee4dbb4e779833"
  },
  "tt-wheel": {
   "glb": "a801d5a8cdfac578",

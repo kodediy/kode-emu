@@ -31,6 +31,8 @@ pub const SCL: u8 = 5;
 pub const PIN_NFC_IRQ: u8 = 29;
 /// From the C5, which raises it to wake the P4.
 pub const PIN_C5_WAKE: u8 = 2;
+/// To the C5's EN, active low.
+pub const PIN_C5_RESET: u8 = 23;
 /// The ES8311's I2S data pads (kbsp_pins.h), from the P4's end: DSDIN, the
 /// one the P4 sends on, and ASDOUT, the one it reads.
 pub const PIN_I2S_DOUT: u8 = 38;
@@ -62,6 +64,8 @@ pub enum Out {
     Screen(Shown),
     /// The chip reset: the firmware boots again.
     Reset,
+    /// The P4 holds the C5 in reset: the C5 lets go of its pins.
+    C5Held,
     /// The USB host's port: a UsbLink or a UsbResult.
     Usb(Payload),
     /// One of the pins the caller reads for its own parts (a LED's): its level.
@@ -207,12 +211,13 @@ impl Dot {
                 | (1 << rfid::PIN_FIELD)
                 | (1 << nfc::PIN_MISO),
             // The NFC reader's chip select: where each of its accesses begins and
-            // ends; and the screen's reset.
-            watch: (1 << nfc::PIN_CS) | (1 << PIN_SCREEN_RESET),
-            // In runs: a motor's PWM is 40 000 of them a second.
-            // And so the 125 kHz front end's: its carrier, and what loads its
+            // ends; and the resets of the screen and of the C5.
+            watch: (1 << nfc::PIN_CS) | (1 << PIN_SCREEN_RESET) | (1 << PIN_C5_RESET),
+            // In runs, the 125 kHz front end's: its carrier, and what loads its
             // antenna when the Dot is a card.
-            edge: self.outs | (1 << rfid::PIN_CARRIER) | (1 << rfid::PIN_PULL) | (1 << nfc::PIN_MOSI),
+            edge: (1 << rfid::PIN_CARRIER) | (1 << rfid::PIN_PULL) | (1 << nfc::PIN_MOSI),
+            // Of a pin in `pwm` a level that is set is told too, and no edges of its
+            // PWM: a motor's are 40 000 a second, braked as well.
             pwm: self.outs,
         }];
         // The NFC reader on its SPI, its chip select a GPIO the driver drives.
@@ -342,6 +347,7 @@ impl Dot {
             }
             Payload::Dsi(e) => self.panel.event(e, self.board.now_us()),
             Payload::Level { pin: PIN_SCREEN_RESET, level } => self.set_screen_reset(!level),
+            Payload::Level { pin: PIN_C5_RESET, level: false } => self.seen.push(Out::C5Held),
             p @ (Payload::UsbLink { .. } | Payload::UsbResult { .. }) => self.seen.push(Out::Usb(p)),
             Payload::Level { pin: nfc::PIN_CS, level } => {
                 self.nfc.chip.select(!level);
@@ -685,6 +691,15 @@ mod tests {
         let mut d = Dot::new(&[]);
         d.handle(msg(1_000_000_000, Payload::Level { pin: 35, level: true }));
         assert_eq!(d.now_ns(), 1_000_000_000);
+    }
+
+    #[test]
+    fn the_c5_held_in_reset_is_told_and_its_going_on_is_not() {
+        let mut d = Dot::new(&[]);
+        d.handle(msg(1, Payload::Level { pin: PIN_C5_RESET, level: true }));
+        assert!(!d.take_outs().contains(&Out::C5Held));
+        d.handle(msg(2, Payload::Level { pin: PIN_C5_RESET, level: false }));
+        assert!(d.take_outs().contains(&Out::C5Held));
     }
 
     #[test]

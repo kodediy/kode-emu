@@ -1,4 +1,4 @@
-//! `kode-slicer [--printer voron-350|p1s|a1|a1-mini] [try|use|strong] [--as-is] [--no-supports] [--look LAYER] OUT.gcode PIECE.stl...`
+//! `kode-slicer [--printer voron-350|p1s|a1|a1-mini] [try|use|strong] [--as-is] [--no-supports] [--look LAYER] OUT.gcode PIECE.3mf|PIECE.stl...`
 use kode_slicer::{check, gcode, mesh, pack, plan};
 use rayon::prelude::*;
 
@@ -32,7 +32,7 @@ fn run() -> Result<(), String> {
     }
     if files.len() < 2 {
         return Err(
-            "kode-slicer [--printer voron-350|p1s|a1|a1-mini] [try|use|strong] [--as-is] [--no-supports] [--look LAYER] OUT PIECE.stl...\n\
+            "kode-slicer [--printer voron-350|p1s|a1|a1-mini] [try|use|strong] [--as-is] [--no-supports] [--look LAYER] OUT PIECE.3mf|PIECE.stl...\n\
              OUT is a .gcode for a Voron, and a .gcode.3mf for a Bambu Lab"
                 .into(),
         );
@@ -42,16 +42,19 @@ fn run() -> Result<(), String> {
     let plastic = gcode::PLA;
     let began = std::time::Instant::now();
     let pieces = files.iter().map(|f| {
-        let t = mesh::read_stl(&std::fs::read(f).map_err(|e| format!("{f}: {e}"))?)?;
+        let read = if f.ends_with(".3mf") { mesh::read_3mf } else { mesh::read_stl };
+        let t = read(&std::fs::read(f).map_err(|e| format!("{f}: {e}"))?)?;
         Ok(if as_is { t } else { plan::lay(&t) })
     });
     let pieces = pieces.collect::<Result<Vec<_>, String>>()?;
     let plans: Vec<_> = pieces.par_iter().map(|t| plan::plan(t, &how)).collect();
     let planned = began.elapsed();
+    let plans: Vec<&plan::Plan> = plans.iter().collect();
+    let shapes: Vec<&[mesh::Tri]> = pieces.iter().map(Vec::as_slice).collect();
     let print = gcode::write(&plans, &how, &printer, &plastic)?;
     let file = match printer.talk {
         gcode::Talk::Klipper => print.gcode.clone().into_bytes(),
-        gcode::Talk::Bambu(_) => pack::pack(&print, &plans, &pieces, &how, &printer, &plastic)?,
+        gcode::Talk::Bambu(_) => pack::pack(&print, &plans, &shapes, &how, &printer, &plastic)?,
     };
     std::fs::write(&out, file).map_err(|e| format!("{out}: {e}"))?;
     let took = began.elapsed();

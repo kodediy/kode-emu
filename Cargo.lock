@@ -1047,6 +1047,7 @@ dependencies = [
  "flate2",
  "futures-util",
  "kode-physics",
+ "kode-slicer",
  "kodedot-board",
  "kodedot-chips",
  "kodedot-usb",
@@ -1077,13 +1078,14 @@ dependencies = [
 
 [[package]]
 name = "kode-slicer"
-version = "1.0.0-alpha.59"
+version = "1.0.0-alpha.63"
 dependencies = [
  "boostvoronoi",
  "geo",
  "md-5",
  "png",
  "rayon",
+ "roxmltree",
  "serde_json",
  "zip",
 ]

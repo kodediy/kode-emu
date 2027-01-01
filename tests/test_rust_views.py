@@ -137,6 +137,16 @@ async def test_the_dot_comes_in_with_the_key_it_was_given(exe, fake_emu, dots, l
         s.stop_clean()
 
 
+async def test_a_page_can_tell_that_the_room_is_of_another_run(exe, fake_emu, dots, lamp, tmp_path):
+    """The page of the project being left asks at the same address: it must not take the next one's view for its own."""
+    s = await start(exe, tmp_path, project=lamp)
+    try:
+        run, stats = (json.loads(get(f"{s.url}api/{what}")[2]) for what in ("open", "stats"))
+        assert run["run"] and stats["run"] == run["run"]
+    finally:
+        s.stop_clean()
+
+
 async def test_a_project_with_no_views_has_none_and_is_left_alone(exe, fake_emu, dots, tmp_path):
     s = await start(exe, tmp_path, project=ROOT / "examples/dimmer")
     try:

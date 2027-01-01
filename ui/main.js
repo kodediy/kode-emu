@@ -250,7 +250,9 @@ function listen() {
 let read = [];
 setInterval(async () => {
   try {
-    const at = performance.now(), { sim_ms: ms, version, app_on, ais, cloud, saved, room, board: plated } = await (await fetch("../api/stats")).json();
+    const at = performance.now(), { run, sim_ms: ms, version, app_on, ais, cloud, saved, room, board: plated } = await (await fetch("../api/stats")).json();
+    // Another project's already, at the same address: this page is about to go (Opener.follow), and nothing of that one is for it.
+    if (opened && run !== opened.run) return;
     connect.here(ais ?? []);
     now.saved = saved;
     view.hear(room);

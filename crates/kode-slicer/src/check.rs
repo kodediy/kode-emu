@@ -51,16 +51,23 @@ pub struct Report {
 }
 
 /// What the printer's own words say, layer by layer.
-pub fn read(gcode: &str, bed: [f64; 3], report: &mut Report) -> Vec<Sheet> {
+pub fn read(gcode: &str, bed: [f64; 3], free: [f64; 2], report: &mut Report) -> Vec<Sheet> {
     let (mut at, mut z, mut speed, mut kind, mut pulled) = (Coord::zero(), 0., 0., String::new(), 0f64);
     let mut out: Vec<Sheet> = vec![];
     let round = 1.75f64 * 1.75 / 4. * std::f64::consts::PI;
     for (n, line) in gcode.lines().enumerate() {
-        if line == ";LAYER_CHANGE" {
+        if line == ";LAYER_CHANGE" || line == "; CHANGE_LAYER" {
             out.push(Sheet::default());
         }
-        if let Some(k) = line.strip_prefix(";TYPE:") {
+        if line == ";END" {
+            break;
+        }
+        if let Some(k) = line.strip_prefix(";TYPE:").or(line.strip_prefix("; FEATURE: ")) {
             kind = k.into();
+        }
+        // Before the first layer go the printer's own steps.
+        if out.is_empty() {
+            continue;
         }
         if !(line.starts_with("G1 ") || line.starts_with("G0 ")) {
             continue;
@@ -82,6 +89,13 @@ pub fn read(gcode: &str, bed: [f64; 3], report: &mut Report) -> Vec<Sheet> {
         }
         if to.x < 0. || to.y < 0. || to.x > bed[0] || to.y > bed[1] || z > bed[2] {
             report.faults.push(format!("line {}: outside the bed: {line}", n + 1));
+        }
+        let touches = |k: i32| {
+            let p = at + (to - at) * (k as f64 / 20.);
+            p.x < free[0] && p.y < free[1]
+        };
+        if at != Coord::zero() && (0..=20).any(touches) {
+            report.faults.push(format!("line {}: in the corner that has to be free: {line}", n + 1));
         }
         let long = (to.x - at.x).hypot(to.y - at.y);
         if long == 0. {
@@ -193,10 +207,10 @@ impl Grid {
     }
 }
 
-/// @shapes is what each layer should have, where it is on the bed.
-pub fn check(gcode: &str, shapes: &[MultiPolygon], height: f64, bed: [f64; 3]) -> (Report, Vec<Sheet>) {
+/// @shapes is what each layer should have, where it is on the bed, and @free its corner where nothing may go.
+pub fn check(gcode: &str, shapes: &[MultiPolygon], height: f64, bed: [f64; 3], free: [f64; 2]) -> (Report, Vec<Sheet>) {
     let mut report = Report::default();
-    let sheets = read(gcode, bed, &mut report);
+    let sheets = read(gcode, bed, free, &mut report);
     if sheets.len() != shapes.len() {
         report.faults.push(format!("{} layers, and not {}", sheets.len(), shapes.len()));
     }

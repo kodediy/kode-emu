@@ -1,8 +1,9 @@
 //! Slices pieces and looks at what the G-code leaves, with the reader that shares nothing with the writer.
 use kode_slicer::{
     check::{check, Report},
-    gcode::{shape, write, Print, PLA, VORON_350},
+    gcode::{shape, write, Print, P1S, PLA, VORON_350},
     mesh::{read_stl, volume, Tri},
+    pack::{link, pack},
     plan::{plan, How, Use},
 };
 
@@ -16,7 +17,7 @@ fn slice(t: &[Tri], how: &How) -> (Print, Report) {
     let plans = [plan(t, how)];
     let print = write(&plans, how, &VORON_350, &PLA).unwrap();
     let shapes: Vec<_> = (0..print.layers).map(|i| shape(&plans, &print.places, i)).collect();
-    let (report, _) = check(&print.gcode, &shapes, how.height, VORON_350.bed);
+    let (report, _) = check(&print.gcode, &shapes, how.height, VORON_350.bed, VORON_350.corner_out);
     assert!(report.faults.is_empty(), "{:?}", report.faults);
     assert!(report.outside.all < 1. && report.bare.all < report.edge * 0.025, "{report:?}");
     (print, report)
@@ -63,4 +64,44 @@ fn a_real_piece_comes_out_whole() {
     for what in [Use::Try, Use::Use, Use::Strong] {
         slice(&t, &How::to(what));
     }
+}
+
+#[test]
+fn a_bambu_lab_file_has_all_its_papers() {
+    let t = block([0.; 3], [225., 200., 1.]); // big enough to have to move out of the corner
+    let how = How::to(Use::Use);
+    let plans = [plan(&t, &how)];
+    let print = write(&plans, &how, &P1S, &PLA).unwrap();
+    let shapes: Vec<_> = (0..print.layers).map(|i| shape(&plans, &print.places, i)).collect();
+    let (r, _) = check(&print.gcode, &shapes, how.height, P1S.bed, P1S.corner_out);
+    assert!(r.faults.is_empty() && r.outside.all < 1., "{r:?}");
+
+    // Its own steps: nothing left to fill, inside what it reaches, and at the end above the piece.
+    let g = &print.gcode;
+    assert!(!g.contains(['{', '}', '@']) && !g.contains("SET_"));
+    let (start, end) = (g.split("; CHANGE_LAYER").next().unwrap(), g.split(";END").nth(1).unwrap());
+    let axis = |text: &str, a: char| -> Vec<f64> {
+        let moves = text.lines().filter(|l| l.starts_with("G1 "));
+        moves.flat_map(|l| l.split(' ').filter_map(|w| w.strip_prefix(a)?.parse().ok()).collect::<Vec<_>>()).collect()
+    };
+    for text in [start, end] {
+        assert!(axis(text, 'X').iter().all(|x| (18. ..=240.).contains(x)));
+        assert!(axis(text, 'Y').iter().all(|y| (-3. ..=265.).contains(y)));
+    }
+    assert!(axis(end, 'Z').iter().all(|z| (3. ..=P1S.bed[2]).contains(z)));
+    assert_eq!(g.lines().filter(|l| l.starts_with("M991 S0 P") && !l.ends_with("-1")).count(), print.layers);
+
+    let file = pack(&print, &plans, &[t], &how, &P1S, &PLA).unwrap();
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(file)).unwrap();
+    let mut read = |name: &str| {
+        let mut out = vec![];
+        std::io::Read::read_to_end(&mut zip.by_name(name).unwrap(), &mut out).unwrap();
+        out
+    };
+    assert_eq!(read("Metadata/plate_1.gcode"), g.as_bytes());
+    assert_eq!(read("Metadata/plate_1.gcode.md5").len(), 32);
+    assert!(read("Metadata/plate_1.png").starts_with(b"\x89PNG"));
+    assert!(pack(&print, &plans, &[], &how, &VORON_350, &PLA).is_err());
+    let to = link("/tmp/a b.gcode.3mf", "brazo ñ");
+    assert_eq!(to, "bambu-connect://import-file?path=%2Ftmp%2Fa%20b.gcode.3mf&name=brazo%20%C3%B1&version=1.0.0");
 }

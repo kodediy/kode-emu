@@ -9,3 +9,8 @@ license.workspace = true
 boostvoronoi = "0.12.1"
 geo = { version = "0.34.0", default-features = false }
 rayon = "1.12"
+# What a Bambu Lab opens is a zip with a few papers and a picture.
+md-5 = "0.10"
+png = "0.18"
+serde_json = { version = "1", features = ["preserve_order"] }
+zip = { version = "8", default-features = false, features = ["deflate-flate2-zlib-rs"] }

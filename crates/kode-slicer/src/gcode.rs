@@ -4,9 +4,20 @@ use crate::plan::{skirt, How, Kind, Line, Plan};
 use geo::{BooleanOps, Coord, LineString, MultiPolygon, Translate};
 use std::fmt::Write;
 
+/// The orders that change from one maker to another.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Talk {
+    Klipper,
+    /// With the name that the printer gives to its own model: it refuses a file for another.
+    Bambu(&'static str),
+}
+
 pub struct Printer {
     pub name: &'static str,
+    pub talk: Talk,
     pub bed: [f64; 3],
+    /// From the front left corner, where the nozzle must not go.
+    pub corner_out: [f64; 2],
     pub accel: f64,
     pub travel: f64,
     /// Speed at which it takes a square corner, as Klipper names it.
@@ -15,7 +26,9 @@ pub struct Printer {
     pub retract_speed: f64,
     /// Plastic that its hot end melts, in mm3 a second.
     pub melts: f64,
-    /// `{nozzle}` and `{bed}` are the temperatures.
+    /// What it takes to get ready, in seconds.
+    pub ready: f64,
+    /// `{nozzle}` and `{bed}` are the temperatures; the others are in `fill`.
     pub start: &'static str,
     pub end: &'static str,
 }
@@ -23,15 +36,35 @@ pub struct Printer {
 /// Estimates for a stock one; the start and the end are the macros that nearly every Voron has.
 pub const VORON_350: Printer = Printer {
     name: "Voron 2.4 350",
+    talk: Talk::Klipper,
     bed: [350., 350., 330.],
+    corner_out: [0., 0.],
     accel: 4000.,
     travel: 300.,
     corner: 5.,
     retract: 0.6,
     retract_speed: 35.,
     melts: 12.,
+    ready: 0.,
     start: "PRINT_START EXTRUDER={nozzle} BED={bed}",
     end: "PRINT_END",
+};
+
+/// Figures from what Bambu Lab publishes, but the plastic it melts, which is kept low. Not tried on a real one.
+pub const P1S: Printer = Printer {
+    name: "Bambu Lab P1S",
+    talk: Talk::Bambu("C12"),
+    bed: [256., 256., 250.],
+    corner_out: [18., 28.],
+    accel: 8000.,
+    travel: 400.,
+    corner: 9.,
+    retract: 0.8,
+    retract_speed: 30.,
+    melts: 12.,
+    ready: 360.,
+    start: include_str!("p1s-start.gcode"),
+    end: include_str!("p1s-end.gcode"),
 };
 
 pub struct Plastic {
@@ -45,7 +78,7 @@ pub struct Plastic {
     pub layer: f64,
 }
 
-pub const PLA: Plastic = Plastic { name: "PLA", nozzle: 210, bed: 60, density: 1.24e-3, fan: 1., layer: 8. };
+pub const PLA: Plastic = Plastic { name: "PLA", nozzle: 220, bed: 60, density: 1.24e-3, fan: 1., layer: 8. };
 
 const FILAMENT: f64 = 1.75;
 /// The bed's edge that is left free, and the air between pieces.
@@ -71,6 +104,8 @@ pub struct Print {
     /// Where the corner of each piece is on the bed.
     pub places: Vec<Coord>,
     pub layers: usize,
+    /// Plastic used, in mm of filament.
+    pub long: f64,
 }
 
 fn speed(kind: Kind, first: bool) -> (f64, f64) {
@@ -94,7 +129,7 @@ fn speed(kind: Kind, first: bool) -> (f64, f64) {
 }
 
 /// Puts the pieces side by side in the middle of the bed.
-fn arrange(sizes: &[[f64; 3]], bed: [f64; 3]) -> Result<Vec<Coord>, String> {
+fn arrange(sizes: &[[f64; 3]], bed: [f64; 3], out: [f64; 2]) -> Result<Vec<Coord>, String> {
     let mut order: Vec<usize> = (0..sizes.len()).collect();
     order.sort_by(|a, b| sizes[*b][1].total_cmp(&sizes[*a][1]));
     let wide = sizes.iter().map(|s| (s[0] + APART) * (s[1] + APART)).sum::<f64>().sqrt() * 1.15;
@@ -114,7 +149,18 @@ fn arrange(sizes: &[[f64; 3]], bed: [f64; 3]) -> Result<Vec<Coord>, String> {
     if right > bed[0] - 2. * MARGIN || y + row > bed[1] - 2. * MARGIN || high > bed[2] {
         return Err("they do not fit on the bed".into());
     }
-    let corner = Coord { x: (bed[0] - right) / 2., y: (bed[1] - y - row) / 2. };
+    let mut corner = Coord { x: (bed[0] - right) / 2., y: (bed[1] - y - row) / 2. };
+    let free = |c: Coord| c.x >= out[0] + MARGIN || c.y >= out[1] + MARGIN;
+    if out[0] > 0. && !free(corner) {
+        // Away from the corner it must not touch: to the back, or to the right.
+        corner.y = bed[1] - MARGIN - y - row;
+        if !free(corner) {
+            corner.x = bed[0] - MARGIN - right;
+        }
+        if !free(corner) {
+            return Err("they do not fit on the bed: its front left corner has to be free".into());
+        }
+    }
     Ok(at.into_iter().map(|p| p + corner).collect())
 }
 
@@ -129,7 +175,7 @@ pub fn shape(plans: &[Plan], places: &[Coord], i: usize) -> MultiPolygon {
 }
 
 pub fn write(plans: &[Plan], how: &How, printer: &Printer, plastic: &Plastic) -> Result<Print, String> {
-    let places = arrange(&plans.iter().map(|p| p.size).collect::<Vec<_>>(), printer.bed)?;
+    let places = arrange(&plans.iter().map(|p| p.size).collect::<Vec<_>>(), printer.bed, printer.corner_out)?;
     let count = plans.iter().map(|p| p.layers.len()).max().unwrap_or(0);
     let round = FILAMENT * FILAMENT / 4. * std::f64::consts::PI;
     let (mut total, mut used, mut waste, mut body) = (0., 0., 0., String::new());
@@ -197,34 +243,94 @@ pub fn write(plans: &[Plan], how: &How, printer: &Printer, plastic: &Plastic) ->
             }
         }
         let fan = if i < 2 { 0. } else { plastic.fan };
-        let _ = write!(body, ";LAYER_CHANGE\n;Z:{z:.2}\n;HEIGHT:{:.2}\n@{i}\n", how.height);
+        let _ = match printer.talk {
+            Talk::Klipper => write!(body, ";LAYER_CHANGE\n;Z:{z:.2}\n;HEIGHT:{:.2}\n@{i}\n", how.height),
+            Talk::Bambu(_) => {
+                write!(body, "; CHANGE_LAYER\n; Z_HEIGHT: {z:.2}\n; LAYER_HEIGHT: {:.2}\n@{i}\n", how.height)
+            }
+        };
         layer(&mut body, &moves, z, i, fan, printer);
     }
 
     // How much is left is only known at the end.
-    for (i, end) in ends.iter().enumerate().rev() {
-        let done = ends.get(i.wrapping_sub(1)).copied().unwrap_or(0.);
-        let _ = end;
-        let mark = format!(
-            "SET_PRINT_STATS_INFO CURRENT_LAYER={}\nM73 P{:.0} R{:.0}\n",
-            i + 1,
-            done / total * 100.,
-            (total - done) / 60.
-        );
-        body = body.replacen(&format!("@{i}\n"), &mark, 1);
+    for i in (0..count).rev() {
+        let done = if i == 0 { 0. } else { ends[i - 1] };
+        let (at, left) = (done / total * 100., (total - done) / 60.);
+        let n = i + 1;
+        let layer = match printer.talk {
+            Talk::Klipper => format!("SET_PRINT_STATS_INFO CURRENT_LAYER={n}\n"),
+            Talk::Bambu(_) => format!("; layer num/total_layer_count: {n}/{count}\nM73 L{n}\nM991 S0 P{i}\n"),
+        };
+        body = body.replacen(&format!("@{i}\n"), &format!("{layer}M73 P{at:.0} R{left:.0}\n"), 1);
     }
     let grams = used * round * plastic.density;
+    let top = count as f64 * how.height;
+    let sizes: Vec<_> = plans.iter().map(|p| p.size).collect();
+    let fill = |text: &str| fill(text, &places, &sizes, top, printer, plastic);
+    let whole = total + printer.ready;
     let mut g = String::new();
-    let _ = write!(g, "; generated by Kode Emu\n; printer = {}\n; filament_type = {}\n", printer.name, plastic.name);
-    let _ = write!(g, "; layer_height = {}\n; total filament used [g] = {grams:.2}\n", how.height);
-    let (h, m, s) = (total as u64 / 3600, total as u64 / 60 % 60, total as u64 % 60);
-    let _ = write!(g, "; estimated printing time (normal mode) = {h}h {m}m {s}s\n\nM73 P0 R{:.0}\n", total / 60.);
-    let start = printer.start.replace("{nozzle}", &plastic.nozzle.to_string());
-    let _ = writeln!(g, "{}", start.replace("{bed}", &plastic.bed.to_string()));
-    let _ = write!(g, "SET_PRINT_STATS_INFO TOTAL_LAYER={count}\nG90\nG21\nM83\nM107\n");
-    g += &body;
-    let _ = write!(g, "M107\nSET_VELOCITY_LIMIT ACCEL={}\nM73 P100 R0\n{}\n", printer.accel, printer.end);
-    Ok(Print { gcode: g, seconds: total, grams, waste: waste * round * plastic.density, places, layers: count })
+    let _ = match printer.talk {
+        Talk::Klipper => {
+            let _ = write!(g, "; generated by Kode Emu\n; printer = {}\n", printer.name);
+            let _ = write!(g, "; filament_type = {}\n; layer_height = {}\n", plastic.name, how.height);
+            let _ = writeln!(g, "; total filament used [g] = {grams:.2}");
+            let _ =
+                write!(g, "; estimated printing time (normal mode) = {}\n\nM73 P0 R{:.0}\n", clock(whole), whole / 60.);
+            let _ = writeln!(g, "{}\nSET_PRINT_STATS_INFO TOTAL_LAYER={count}", fill(printer.start));
+            write!(g, "G90\nG21\nM83\nM107\n{body};END\nM107\nSET_VELOCITY_LIMIT ACCEL={}\n", printer.accel)
+        }
+        Talk::Bambu(_) => {
+            let _ = write!(g, "; HEADER_BLOCK_START\n; Kode Emu {}\n", env!("CARGO_PKG_VERSION"));
+            let _ = writeln!(g, "; model printing time: {}; total estimated time: {}", clock(total), clock(whole));
+            let _ = write!(g, "; total layer number: {count}\n; total filament length [mm] : {used:.2}\n");
+            let _ = writeln!(g, "; total filament volume [cm^3] : {:.2}", used * round / 1e3);
+            let _ = writeln!(g, "; total filament weight [g] : {grams:.2}");
+            let _ = write!(g, "; filament_density: {:.2}\n; filament_diameter: {FILAMENT}\n", plastic.density * 1e3);
+            let _ = write!(g, "; max_z_height: {top:.2}\n; filament: 1\n; HEADER_BLOCK_END\n\n; CONFIG_BLOCK_START\n");
+            let _ = write!(g, "; printer_model = {}\n; nozzle_diameter = 0.4\n", printer.name);
+            let _ = write!(g, "; layer_height = {}\n; filament_type = {}\n", how.height, plastic.name);
+            let _ = write!(g, "; CONFIG_BLOCK_END\n\n; EXECUTABLE_BLOCK_START\nM73 P0 R{:.0}\n", whole / 60.);
+            write!(g, "{}G90\nG21\nM83\nM106 S0\n{body};END\nM106 S0\n", fill(printer.start))
+        }
+    };
+    let _ = writeln!(g, "{}\nM73 P100 R0", fill(printer.end).trim_end());
+    if printer.talk != Talk::Klipper {
+        g += "; EXECUTABLE_BLOCK_END\n";
+    }
+    let waste = waste * round * plastic.density;
+    Ok(Print { gcode: g, seconds: whole, grams, waste, places, layers: count, long: used })
+}
+
+fn clock(t: f64) -> String {
+    let t = t as u64;
+    format!("{}h {}m {}s", t / 3600, t / 60 % 60, t % 60)
+}
+
+/// The start and the end, with what changes from one print to another.
+fn fill(text: &str, places: &[Coord], sizes: &[[f64; 3]], top: f64, printer: &Printer, plastic: &Plastic) -> String {
+    let (lo, hi) = area(places, sizes);
+    let clear = top + 2.;
+    let values = [
+        ("{nozzle}", plastic.nozzle as f64),
+        ("{cool}", plastic.nozzle as f64 - 20.),
+        ("{bed}", plastic.bed as f64),
+        ("{feed}", printer.melts / (FILAMENT * FILAMENT / 4. * std::f64::consts::PI) * 60.),
+        ("{x}", lo.x),
+        ("{y}", lo.y),
+        ("{wide}", hi.x - lo.x),
+        ("{deep}", hi.y - lo.y),
+        ("{clear}", clear),
+        ("{low}", f64::max(clear, f64::min(top + 25., printer.bed[2]))),
+    ];
+    let round = |v: f64| (v * 100.).round() / 100.;
+    values.iter().fold(text.to_string(), |t, (k, v)| t.replace(k, &round(*v).to_string()))
+}
+
+/// The part of the bed that the pieces take.
+pub fn area(places: &[Coord], sizes: &[[f64; 3]]) -> (Coord, Coord) {
+    places.iter().zip(sizes).fold((Coord { x: f64::MAX, y: f64::MAX }, Coord::zero()), |(lo, hi), (p, s)| {
+        (Coord { x: lo.x.min(p.x), y: lo.y.min(p.y) }, Coord { x: hi.x.max(p.x + s[0]), y: hi.y.max(p.y + s[1]) })
+    })
 }
 
 fn nearest(parts: &[Vec<Line>], at: Coord) -> Option<usize> {
@@ -347,11 +453,15 @@ fn layer(g: &mut String, moves: &[Move], z: f64, i: usize, fan: f64, p: &Printer
         }
         if m.accel != accel {
             accel = m.accel;
-            let _ = writeln!(g, "SET_VELOCITY_LIMIT ACCEL={accel:.0}");
+            let _ = match p.talk {
+                Talk::Klipper => writeln!(g, "SET_VELOCITY_LIMIT ACCEL={accel:.0}"),
+                Talk::Bambu(_) => writeln!(g, "M204 S{accel:.0}"),
+            };
         }
         if let Some(k) = m.kind.filter(|k| kind != Some(*k)) {
             kind = Some(k);
-            let _ = writeln!(g, ";TYPE:{}", name(k));
+            let mark = if p.talk == Talk::Klipper { ";TYPE:" } else { "; FEATURE: " };
+            let _ = writeln!(g, "{mark}{}", name(k));
             let want = if matches!(k, Kind::Bridge | Kind::Over) && i > 0 { 1. } else { fan };
             if want != blows {
                 blows = want;

@@ -59,6 +59,8 @@ pub fn app(bridge: Arc<Bridge>) -> Router {
         .route("/api/language.js", get(language))
         .route("/api/board", get(board))
         .route("/api/board/{part}", get(board_part))
+        .route("/api/print", get(print).post(print_it))
+        .route("/api/print/seen", post(print_seen))
         .route("/api/files", get(files))
         .route("/api/files/one", get(file))
         .route("/api/project/file", get(project_read).put(project_write))
@@ -176,6 +178,7 @@ async fn stats(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Respons
         "cloud": bridge.cloud.busy(),
         "room": bridge.room.get().map(|r| r.json()),
         "board": project_folder(&bridge).and_then(|root| crate::board::version(&root)),
+        "print": project_folder(&bridge).and_then(|root| crate::print::version(&root)),
         "saved": bridge.has_saved.load(std::sync::atomic::Ordering::Relaxed),
         "sim_ms": bridge.sim_time_ns().unwrap_or(0) / 1_000_000,
     }))
@@ -232,17 +235,17 @@ async fn looked(
     if bridge.looked(id, said) { StatusCode::NO_CONTENT } else { StatusCode::GONE }.into_response()
 }
 
-/// POST `{"library": true}`, `{"code": true}` or `{"board": true}`: the window goes there, or back
+/// POST `{"library": true}`, `{"code": true}`, `{"board": true}` or `{"print": true}`: the window goes there, or back
 /// to the project's table with false, as if its button had been pressed.
 async fn show(State(bridge): State<Arc<Bridge>>, headers: HeaderMap, Json(what): Json<serde_json::Value>) -> Response {
     if !bridge.origin_ok(origin(&headers)) {
         return forbidden();
     }
-    let known = |n: &&str| what[*n].is_boolean() || (*n != "code" && what[*n].is_string());
-    let Some(name) = ["library", "code", "board"].into_iter().find(known) else {
+    let known = |n: &&str| what[*n].is_boolean() || (!["code", "print"].contains(n) && what[*n].is_string());
+    let Some(name) = ["library", "code", "board", "print"].into_iter().find(known) else {
         return refuse(
             StatusCode::BAD_REQUEST,
-            "it takes \"library\", \"code\" or \"board\", true or false, a part of the library, or \"schematic\", \"copper\" or \"solid\" of the board",
+            "it takes \"library\", \"code\", \"board\" or \"print\", true or false, a part of the library, or \"schematic\", \"copper\" or \"solid\" of the board",
         );
     };
     bridge.show(name, &what[name]);
@@ -327,10 +330,7 @@ async fn my_parts(
     });
     match done.await {
         Ok(Ok(said)) => Json(said).into_response(),
-        Ok(Err(e)) => {
-            let said = json!({"ok": false, "error": e.to_string(), "said": e.json()});
-            (StatusCode::UNPROCESSABLE_ENTITY, Json(said)).into_response()
-        }
+        Ok(Err(e)) => untold(&e),
         Err(e) => refuse(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     }
 }
@@ -478,6 +478,76 @@ async fn board_part(
     }
 }
 
+/// What of the open project can be printed, and on which printers: [`crate::print::about`].
+async fn print(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Response {
+    if !bridge.origin_ok(origin(&headers)) {
+        return forbidden();
+    }
+    match project_folder(&bridge) {
+        Some(root) => Json(crate::print::about(&root)).into_response(),
+        None => refuse(StatusCode::NOT_FOUND, "no project is open"),
+    }
+}
+
+fn job(asked: &serde_json::Value) -> crate::print::Job {
+    let text = |k: &str| asked[k].as_str().unwrap_or_default().to_string();
+    let ids = asked["pieces"].as_array().into_iter().flatten().filter_map(|p| p.as_str().map(str::to_string));
+    crate::print::Job { printer: text("printer"), what: text("for"), pieces: ids.collect() }
+}
+
+/// POST `{"printer": "p1s", "for": "use", "pieces": ["base"]}`: their lines, as [`crate::print::seen`] has them.
+async fn print_seen(
+    State(bridge): State<Arc<Bridge>>,
+    headers: HeaderMap,
+    Json(asked): Json<serde_json::Value>,
+) -> Response {
+    if !bridge.origin_ok(origin(&headers)) {
+        return forbidden();
+    }
+    let Some(root) = project_folder(&bridge) else { return refuse(StatusCode::NOT_FOUND, "no project is open") };
+    match tokio::task::spawn_blocking(move || crate::print::seen(&root, &job(&asked))).await {
+        Ok(Ok(all)) => ([(axum::http::header::CONTENT_TYPE, "application/octet-stream")], all).into_response(),
+        Ok(Err(e)) => untold(&e),
+        Err(e) => refuse(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    }
+}
+
+/// POST `{"choose": "p1s"}`, the person's printer from now on; `{"done": true}`, nobody looks at them any more; or
+/// what print_seen takes, to Bambu Connect, or to the downloads with `"file": true`: [`crate::print::send`].
+async fn print_it(
+    State(bridge): State<Arc<Bridge>>,
+    headers: HeaderMap,
+    Json(asked): Json<serde_json::Value>,
+) -> Response {
+    if !bridge.origin_ok(origin(&headers)) {
+        return forbidden();
+    }
+    let Some(root) = project_folder(&bridge) else { return refuse(StatusCode::NOT_FOUND, "no project is open") };
+    let title = bridge.cfg.about.as_ref().and_then(|a| a["title"].as_str()).unwrap_or_default().to_string();
+    let did = tokio::task::spawn_blocking(move || {
+        if asked["done"] == true {
+            crate::print::forget();
+            return Ok(json!({"ok": true}));
+        }
+        if let Some(id) = asked["choose"].as_str() {
+            crate::remember::keep_printer(id).map_err(|e| crate::open::said!("The file could not be kept: {0}", e))?;
+            return Ok(json!({"ok": true}));
+        }
+        crate::print::send(&root, &job(&asked), &title, asked["file"] == true)
+    });
+    match did.await {
+        Ok(Ok(is)) => Json(is).into_response(),
+        Ok(Err(e)) => untold(&e),
+        Err(e) => refuse(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    }
+}
+
+/// What went wrong, for the page to say in the person's language.
+fn untold(e: &crate::open::Said) -> Response {
+    let said = json!({"ok": false, "error": e.to_string(), "said": e.json()});
+    (StatusCode::UNPROCESSABLE_ENTITY, Json(said)).into_response()
+}
+
 /// What is open: `kind` (a "project", an "app" by itself, or "other"), its
 /// `title` and `path`, the folder with its `code`, the `app` it runs and its `notes`, each a text and what
 /// goes in its `{0}`; and `run`, this run's number.
@@ -513,10 +583,7 @@ async fn open(State(bridge): State<Arc<Bridge>>, headers: HeaderMap, Json(asked)
             bridge.open(o);
             Json(json!({"ok": true, "name": name})).into_response()
         }
-        Ok(Err(e)) => {
-            let said = json!({"ok": false, "error": e.to_string(), "said": e.json()});
-            (StatusCode::UNPROCESSABLE_ENTITY, Json(said)).into_response()
-        }
+        Ok(Err(e)) => untold(&e),
         Err(e) => refuse(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     }
 }
@@ -626,10 +693,7 @@ async fn connect(
 async fn connecting(work: impl FnOnce() -> Result<serde_json::Value, crate::open::Said> + Send + 'static) -> Response {
     match tokio::task::spawn_blocking(work).await {
         Ok(Ok(j)) => Json(j).into_response(),
-        Ok(Err(e)) => {
-            let said = json!({"ok": false, "error": e.to_string(), "said": e.json()});
-            (StatusCode::UNPROCESSABLE_ENTITY, Json(said)).into_response()
-        }
+        Ok(Err(e)) => untold(&e),
         Err(e) => refuse(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     }
 }

@@ -14,6 +14,7 @@ kodedot-chips = { path = "../kodedot-chips" }
 kodedot-board = { path = "../kodedot-board" }
 kodedot-usb = { path = "../kodedot-usb" }
 kode-physics = { path = "../kode-physics" }
+kode-slicer = { path = "../kode-slicer" }
 p4-lp = { path = "../p4-lp" }
 cosim = { path = "../cosim" }
 clap = { version = "4", features = ["derive", "env"] }

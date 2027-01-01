@@ -1,0 +1,20 @@
+{
+ "piece": "rfid-card",
+ "fingerprint": "66e318a3edddf6a5",
+ "units": "m",
+ "size_mm": [
+  54.0,
+  1.82,
+  85.5
+ ],
+ "frame": "glTF: Y up; a point (x, y, z) of the .blend is (x, z, -y)",
+ "pins": {
+  "NUMBER": [
+   [
+    -0.0215,
+    0.0018,
+    -0.0092
+   ]
+  ]
+ }
+}

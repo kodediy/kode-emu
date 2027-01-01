@@ -13,9 +13,9 @@ change how kode-emu is used, and says so here.
 - **My parts**: a part that came out well is saved from the library, in "This
   invention", and any other project can use it. They are in a folder of yours, that
   you choose in the settings.
-- **What is put in front of the Kode Dot is on the table**: NFC tags, a 125 kHz card,
-  a pet's microchip, a phone, a 125 kHz reader and a remote are in the library, under
-  "Objects". The Kode Dot goes on top of what it reads, or has it at its back when it
+- **What is put in front of the Kode Dot is on the table**: NFC tags, a 125 kHz card
+  and an infrared remote are in the library, with Kode's parts and with Kode's own
+  models of them. The Kode Dot goes on top of what it reads, or has it at its back when it
   is part of something. The remote's keys are pressed on it, and it is heard only
   from the side of the infrared window. The Kode Dot's own card keeps only what is
   its own: "Shake it" and "Knock on it" are gone from it; a test still knocks on it.
@@ -154,12 +154,19 @@ change how kode-emu is used, and says so here.
   Kode Dot here and the window share that room. They stay on this computer
   until the person says otherwise.
 - "Upload to Kode" on each project of "My projects" is made, and off for now.
+- "My plan and usage" has a window here, for when Kode's cloud lets Kode Emu read
+  it. Until then it opens the web, as before.
 
 ### Changed
 
+- **Less memory, for the same.** The Bluetooth phone runs only while it is used; the
+  firmwares are read where they are, with no copies of them; the Kode Dot's flash is
+  given to esp-emu without the part that is erased, which it would hold twice; and what
+  opening a project leaves behind goes back to the system.
 - **"My projects" is wider than tall**: its title stays put, those on this computer
   and those only in the account are apart, and all of a project is what is pressed.
-  What scrolls in the window has a thin bar of its own.
+  What scrolls in the window has a thin bar of its own. It opens at its size, with what
+  was known the last time, and nothing jumps when the account answers.
 - **The microSD is a 32 GB card**, the size people buy, laid out as one comes
   from its shop, and it still takes only the room of what is in it. Whoever had the 1 GB one
   finds its files in the new one, and the old one kept beside it as `card-1gb.img`.
@@ -293,8 +300,23 @@ change how kode-emu is used, and says so here.
 
 ### Fixed
 
+- **Moving or tilting the Kode Dot no longer puts its board through the wires.** They
+  went round where it had been when they were laid. Now they go round it wherever it
+  is, give more length if it is taken away, and are laid again where it is left if
+  they do not lie well there.
+- **The Kode Dot keeps its Wi-Fi and Bluetooth however many times it is restarted.**
+  Restarted while the radio was sending it something, it could be left without them
+  until Kode Emu was opened again.
 - **A Kode Dot no longer crashes now and then as it starts** ("Cache error"): Kode Emu
   read the app's code while the app had its flash out of reach.
+- **The console of a plain ESP-IDF app is read once.** Espressif's own examples, with
+  ESP-IDF's default console, printed every letter twice.
+- **The compass measures right after its self-test**: the first reading was still the
+  self-test's.
+- **Kode Emu goes a little faster**: it no longer stops the ESP32-P4 all the time to look
+  for touch pads and pins of J3 that nobody uses.
+- **An app that is mostly idle reads the screen's registers too**: its code was never
+  found, and it got zeros.
 - **The links to the web open in the app**, in the person's own browser: "My plan
   and usage", a project of the account, a part's data sheet. Nothing happened, as
   the app's window only goes to its own table.

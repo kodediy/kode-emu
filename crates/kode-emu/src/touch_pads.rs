@@ -33,9 +33,9 @@ use serde_json::Value;
 use crate::registers::{Chip, Stopped};
 
 /// How often the pads are looked at when an app has the controller on, and how
-/// often whether it has.
+/// often whether it has: each look stops the chip, whether or not an app uses it.
 const EVERY: Duration = Duration::from_millis(15);
-const LOOKS: Duration = Duration::from_millis(40);
+const LOOKS: Duration = Duration::from_millis(100);
 /// For the app's handler to have run.
 const HANDLED: Duration = Duration::from_micros(300);
 

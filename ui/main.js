@@ -22,9 +22,10 @@ import { Project } from "./project.js";
 import { Sound } from "./sound.js";
 import { Stage } from "./stage.js";
 import { Projects } from "./projects.js";
+import { openPlan } from "./plan.js";
 import { Sheet } from "./sheet.js";
 import { settings } from "./settings.js";
-import { PARTS } from "./things.js";
+import { PARTS, load as things } from "./things.js";
 import { num, said, t } from "./words.js";
 import { tidy } from "./tidy.js";
 import { Tries } from "./tries.js";
@@ -85,7 +86,7 @@ Opener.follow(link, now);
 link.connect();
 await wired;
 const rides = world?.site("dot");   // on what the scene moves, not on the table
-await Promise.all([dot.load(world?.site("robotics") || now.opened?.parts?.some((p) => p.model === "kode:robotics") ? "robotics" : now.j3.length > 0 && "maker"), world?.load()]);
+await Promise.all([dot.load(world?.site("robotics") || now.opened?.parts?.some((p) => p.model === "kode:robotics") ? "robotics" : now.j3.length > 0 && "maker"), world?.load(), things()]);
 if (rides) (dot.seat = (group) => world.place(rides, group))(dot.group);
 // With no pose heard yet, the bodies are where the scene starts: the first pose comes with the clock.
 if (world) {
@@ -288,6 +289,8 @@ account.askWhere = () => where.ask();
 view.account = account;
 const projects = new Projects(sheet, account, opener, now);
 account.onprojects = () => projects.open();
+account.onplan = (month) => openPlan(sheet, month);
+account.onopen = () => projects.know();
 
 const seen = new Look(link, stage, world, now, () => $("status").hidden ? "" : $("status").textContent, shelf, code, board, objects);
 // For the person's list: as it stands when it has settled, with all of it in view.

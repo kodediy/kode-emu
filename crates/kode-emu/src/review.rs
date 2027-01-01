@@ -1504,6 +1504,7 @@ async fn review_in(
             board: None,
             outputs: vec![],
             sensed: Default::default(),
+            j3: false,
             serial: vec![],
             measured: crate::emu::Measured { memory: s.counts_memory(), processor: None },
             wifi: s.wifi,

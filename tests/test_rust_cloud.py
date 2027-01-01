@@ -201,6 +201,23 @@ async def test_a_no_in_the_browser_and_a_change_of_mind(exe, fake_emu, cloud, tm
         s.stop_clean()
 
 
+async def test_the_plan_is_said_once_the_cloud_says_it(exe, fake_emu, inside, tmp_path):
+    s = await start(exe, tmp_path)
+    try:
+        # As it is today: a key is not told, and that ends nobody's session.
+        assert ask(s, {"do": "plan"}) == (200, {"ok": True, "month": None})
+        assert inside.kept.exists() and ask(s)[1]["account"]["username"] == "ada"
+        inside.month = {"tier": "maker", "usedPct": 36, "now": "2027-01-04T10:00:00.000Z", "from": "2026-12-14T00:00:00.000Z",
+                        "parts": {"kody": 22, "builds": 10, "running": 3, "storage": 1}, "builds": {"count": 14, "pct": 10},
+                        "kody": [{"title": "A chat of mine", "pct": 5}]}
+        month = ask(s, {"do": "plan"})[1]["month"]
+        assert month["usedPct"] == 36 and month["parts"]["kody"] == 22 and "chat of mine" not in json.dumps(month)
+        inside.month = {"usedPct": 36}          # another shape: no figure is made up
+        assert ask(s, {"do": "plan"})[1]["month"] is None
+    finally:
+        s.stop_clean()
+
+
 async def test_another_sites_page_cannot_ask_for_it(exe, fake_emu, inside, tmp_path):
     s = await start(exe, tmp_path)
     try:

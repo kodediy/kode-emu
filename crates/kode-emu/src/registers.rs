@@ -20,6 +20,8 @@ const PATIENCE: Duration = Duration::from_millis(500);
 const AGAIN: Duration = Duration::from_millis(2);
 /// The flash and the PSRAM, as the P4's cores see them.
 const BEHIND_CACHE: [std::ops::Range<u32>; 2] = [0x4000_0000..0x4400_0000, 0x4800_0000..0x4C00_0000];
+/// The memory that the cores' stacks are in.
+const RAM: std::ops::Range<u32> = 0x4FF0_0000..0x4FFC_0000;
 /// How long a crash has to tell why, before the chip is reached again.
 const AFTER_A_CRASH: Duration = Duration::from_secs(1);
 /// The signals that it stops with: asked to, and at a breakpoint. With any
@@ -28,6 +30,9 @@ const ASKED: &str = "T02";
 const BROKE: &str = "T05";
 /// A core's program counter, as its debugger numbers its registers.
 pub const PC: u32 = 0x20;
+/// Where a function goes back to.
+const RA: u32 = 1;
+const SP: u32 = 2;
 /// a0, and mstatus, a CSR, with its bit for the interrupts.
 pub const A0: u32 = 10;
 const MSTATUS: u32 = 0x300 + 65;
@@ -62,7 +67,7 @@ impl Chip {
     pub fn connect(at: SocketAddr) -> io::Result<Chip> {
         let (tx, rx) = mpsc::channel();
         let stream = reach(at, &tx)?;
-        let mut chip = Stopped { stream, events: rx, later: VecDeque::new(), breaks: HashMap::new(), unbroken: None };
+        let mut chip = Stopped { stream, events: rx, later: VecDeque::new(), breaks: HashMap::new(), unbroken: vec![] };
         chip.greet()?;
         // Not a sender of its own to hold: when nobody has the chip any more, it is let go.
         let again = Box::new(move |to: &Sender<Event>| reach(at, to));
@@ -93,7 +98,8 @@ impl Chip {
         })
     }
 
-    /// @what, each time that a core is about to run what is at @pc.
+    /// @what, each time that a core is about to run what is at @pc. One place
+    /// is one's alone: whoever asks for it last has it, and that is told.
     pub fn break_at(&self, pc: u32, what: AtBreak) -> io::Result<()> {
         self.0.send(Event::Break(pc, what)).map_err(|_| io::ErrorKind::BrokenPipe.into())
     }
@@ -121,8 +127,8 @@ pub struct Stopped {
     later: VecDeque<Event>,
     /// What to do at each breakpoint, by its address.
     breaks: HashMap<u32, AtBreak>,
-    /// The last one taken out: it may be the one it stands at.
-    unbroken: Option<u32>,
+    /// Those taken out at a stop: the one it stands at may be of them.
+    unbroken: Vec<u32>,
 }
 
 impl Stopped {
@@ -145,7 +151,7 @@ impl Stopped {
     /// always be read: it is then [`io::ErrorKind::WouldBlock`], for a while.
     pub fn memory(&mut self, at: u32, len: usize) -> io::Result<Vec<u8>> {
         const AT_ONCE: usize = 0x1000;
-        if BEHIND_CACHE.iter().any(|r| r.contains(&at)) && !self.sees_flash()? {
+        if behind_cache(at) && !self.sees_flash()? {
             return Err(io::ErrorKind::WouldBlock.into());
         }
         let some = |from: usize| (at + from as u32, (len - from).min(AT_ONCE));
@@ -161,13 +167,24 @@ impl Stopped {
     /// As [`Chip::break_at`], from the instant it stands at.
     pub fn break_at(&mut self, pc: u32, what: AtBreak) -> io::Result<()> {
         self.ok(vec![format!("Z1,{pc:x},2")])?;
-        self.breaks.insert(pc, what);
+        self.set_break(pc, what);
         Ok(())
+    }
+
+    /// @what is done at @pc, and no longer what was. Says whether there was: two
+    /// parts of kode-emu that want one place are a mistake in it, and the first
+    /// is left without.
+    fn set_break(&mut self, pc: u32, what: AtBreak) -> bool {
+        let two = self.breaks.insert(pc, what).is_some();
+        if two {
+            eprintln!("kode-emu: two parts of it stop the ESP32-P4 at {pc:08x}, and only the last one is heard");
+        }
+        two
     }
 
     /// As [`Chip::unbreak`].
     pub fn unbreak(&mut self, pc: u32) -> io::Result<()> {
-        self.unbroken = Some(pc);
+        self.unbroken.push(pc);
         self.breaks.remove(&pc);
         self.ok(vec![format!("z1,{pc:x},2")])
     }
@@ -283,16 +300,44 @@ impl Stopped {
     /// reads through it makes the chip crash, a debugger too. It is on for sure
     /// while one of its cores runs from there.
     fn sees_flash(&mut self) -> io::Result<bool> {
-        for core in ["Hg1", "Hg2"] {
-            if self.ask([core.to_string()])?[0] != "OK" {
-                continue; // that core is not on yet
-            }
-            let pc = self.register(PC)?;
-            if BEHIND_CACHE.iter().any(|r| r.contains(&pc)) {
+        for core in self.cores()? {
+            self.core(core)?;
+            if behind_cache(self.register(PC)?) {
                 return Ok(true);
             }
         }
         Ok(false)
+    }
+
+    /// The cores that are on.
+    fn cores(&mut self) -> io::Result<Vec<u8>> {
+        let said = self.ask(["Hg1", "Hg2"].map(String::from))?;
+        Ok((0..).zip(said).filter(|(_, s)| s == "OK").map(|(core, _)| core).collect())
+    }
+
+    /// Where the cores may go back to behind the cache, from what they run in
+    /// the RAM: what is of there at the top of their stacks. Some may be no code,
+    /// and are never got to.
+    pub fn ways_back(&mut self) -> io::Result<Vec<u32>> {
+        const TOP: u32 = 16;
+        let mut ways = vec![];
+        for core in self.cores()? {
+            self.core(core)?;
+            let (from, top) = (self.register(RA)?, self.register(SP)?);
+            let mut some = vec![from];
+            if RAM.contains(&top) {
+                some.extend(self.words(&std::array::from_fn::<_, { TOP as usize }, _>(|i| top + 4 * i as u32))?);
+            }
+            ways.extend(some.into_iter().filter(|at| behind_cache(*at) && at % 2 == 0));
+        }
+        ways.sort_unstable();
+        ways.dedup();
+        Ok(ways)
+    }
+
+    /// Whether something is done at @pc.
+    pub fn breaks_at(&self, pc: u32) -> bool {
+        self.breaks.contains_key(&pc)
     }
 
     /// Lets the chip go on for a moment, and stops it again.
@@ -379,9 +424,9 @@ impl Stopped {
         self.ask([format!("Hg{thread}"), format!("Hc{thread}")])?;
         let pc = self.register(PC)?;
         let mut what = self.breaks.remove(&pc).ok_or_else(|| odd(said))?;
-        self.unbroken = None;
+        self.unbroken.clear();
         let done = what(self);
-        let stays = self.unbroken != Some(pc);
+        let stays = !self.unbroken.contains(&pc);
         if stays {
             self.breaks.insert(pc, what);
         }
@@ -391,6 +436,10 @@ impl Stopped {
         }
         self.say(&["c"])
     }
+}
+
+fn behind_cache(at: u32) -> bool {
+    BEHIND_CACHE.iter().any(|r| r.contains(&at))
 }
 
 /// A word as its debugger writes it, the low byte first.
@@ -418,7 +467,7 @@ fn own(mut chip: Stopped, again: Again, to: &Weak<Sender<Event>>) {
         for event in left {
             match event {
                 Event::Job(j) => j(Err(io::Error::other("the firmware crashed"))),
-                Event::Break(pc, what) => drop(chip.breaks.insert(pc, what)),
+                Event::Break(pc, what) => drop(chip.set_break(pc, what)),
                 Event::Unbreak(pc) => drop(chip.breaks.remove(&pc)),
                 Event::Said(_) | Event::Gone => {}
             }
@@ -483,8 +532,10 @@ pub mod tests {
     use std::net::TcpListener;
     use std::sync::{Arc, Mutex};
 
-    /// Where [`stub`] keeps the PC of its cores.
+    /// Where [`stub`] keeps the PC of its cores, and the two registers after it.
     const STUB_PC: u32 = 0x10;
+    const STUB_RA: u32 = 0x14;
+    const STUB_SP: u32 = 0x18;
 
     /// A stub with some memory, that answers as esp-emu's; what it was told.
     pub fn stub(at_stop: &'static str) -> (SocketAddr, Arc<Mutex<Vec<String>>>) {
@@ -511,8 +562,10 @@ pub mod tests {
                         said.lock().unwrap().push(p.clone());
                         match (&p[..1], p[1..].split_once(',')) {
                             ("c" | "D", _) => continue,
-                            ("p", _) if p == format!("p{PC:x}") => {
-                                memory.get(&format!("{STUB_PC:x}")).cloned().unwrap_or("00000000".into())
+                            ("p", _) if [PC, RA, SP].iter().any(|r| p == format!("p{r:x}")) => {
+                                let kept = [(PC, STUB_PC), (RA, STUB_RA), (SP, STUB_SP)];
+                                let at = kept.iter().find(|(r, _)| p == format!("p{r:x}")).unwrap().1;
+                                memory.get(&format!("{at:x}")).cloned().unwrap_or("00000000".into())
                             }
                             ("m", Some((a, _))) => memory.get(a).cloned().unwrap_or("00000000".into()),
                             ("M", Some((a, v))) => {
@@ -562,6 +615,34 @@ pub mod tests {
             assert_eq!(asked, reads);
         }
         assert_eq!(chip.at_once(|s| s.memory(0x4FF0_0000, 4)).unwrap(), [0; 4], "the RAM always is");
+    }
+
+    #[test]
+    fn a_core_that_waits_in_the_ram_goes_back_to_what_its_stack_has_of_the_flash() {
+        const TOP: u32 = 0x4FF3_9000;
+        let (at, _) = stub("T02thread:1;");
+        let chip = Chip::connect(at).unwrap();
+        let ways = chip.at_once(|s| {
+            s.write(&[(STUB_PC, 0x4FF2_4750), (STUB_RA, 0x4FF2_473E), (STUB_SP, TOP)])?;
+            s.write(&[(TOP + 4, 0x4FF3_0000), (TOP + 12, 0x4001_56DA), (TOP + 20, 0x4000_0101)])?;
+            s.ways_back()
+        });
+        assert_eq!(ways.unwrap(), [0x4001_56DA], "neither the RAM nor an odd one");
+    }
+
+    #[test]
+    fn a_place_that_two_want_is_told() {
+        let (at, _) = stub("T02thread:1;");
+        let chip = Chip::connect(at).unwrap();
+        let does = || -> AtBreak { Box::new(|_| Ok(())) };
+        let two = chip.at_once(move |s| {
+            let first = s.set_break(0x4000_0100, does());
+            let other = s.set_break(0x4000_0200, does());
+            let again = s.set_break(0x4000_0100, does());
+            s.unbreak(0x4000_0100)?;
+            Ok([first, other, again, s.set_break(0x4000_0100, does())])
+        });
+        assert_eq!(two.unwrap(), [false, false, true, false]);
     }
 
     #[test]

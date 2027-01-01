@@ -136,3 +136,15 @@ above = 31.71
 
 [kode-smart-servo.body."Smart servo free disc"]
 parts = ["FREE_HORN"]
+
+# What is put in front of the Kode Dot (ui/things.js): of nobody's make, drawn by Kode.
+# Nothing is designed around them, so they have no .sc.
+
+[nfc-tag]
+whole = true
+
+[rfid-card]
+whole = true
+
+[ir-remote]
+whole = true

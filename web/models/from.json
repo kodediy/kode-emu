@@ -33,17 +33,17 @@
   "shade": "51fe3bf7361f784c"
  },
  "kode-servo": {
-  "glb": "1322a21430dd6fe8",
-  "pins.json": "51d597a21a835476",
-  "sc": "fac4dd7afe37f995",
+  "glb": "fe85e2d3c4cfab88",
+  "pins.json": "af83567a2664958d",
+  "sc": "1687e8521a74306b",
   "step": "30e680adff9b3ca4"
  },
  "kode-smart-servo": {
-  "glb": "82e535c6ef16e99e",
-  "pins.json": "8e22daf07b46f3d7",
-  "sc": "6c8dacc5d7b57f64",
-  "shade": "82e535c6ef16e99e",
-  "step": "767969a1a7b69333"
+  "glb": "058c54dd0cde69b6",
+  "pins.json": "a8164f19f4562532",
+  "sc": "4bbe077d661eb9c8",
+  "shade": "058c54dd0cde69b6",
+  "step": "2b590030d7959a76"
  },
  "maker-module": {
   "astc": "8cf7e9cda3f44ba5",

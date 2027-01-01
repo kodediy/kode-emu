@@ -96,6 +96,10 @@ async def test_why_it_does_not_arrive_is_said(exe, fake_emu, dots, tmp_path):
         for last, why in [
             ([{"done": True, "ok": False, "reason": "KD-1 is busy — try again in a moment"}], "is busy"),
             ([{"done": True, "ok": False, "reason": "broker_unreachable"}], "didn't answer"),
+            (
+                [{"done": True, "ok": False, "reason": "KD-1 refused the install (timeout waiting for the board to close the command)"}],
+                "may still be installing",
+            ),
             ([], "connection was cut"),                                    # no last word: nobody knows
         ]:
             dots.goes = [{"phase": "sending"}, *last]

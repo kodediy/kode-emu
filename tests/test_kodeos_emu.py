@@ -388,6 +388,28 @@ async def test_review_puts_a_real_app_through_kodeos(exe, kodeos, display_lvgl, 
         assert (out / name).stat().st_size > 1000, name
 
 
+async def test_a_project_s_app_is_installed_for_the_first_of_its_tests_alone(exe, tmp_path):
+    """The next one starts with the app as kodeOS left it, and is as strict."""
+    from sim import env
+    project = tmp_path / "dimmer"
+    shutil.copytree(Path(__file__).parent.parent / "examples" / "dimmer", project)
+    test = project / "tests" / "knob-and-button.json"
+
+    async def checks():
+        r = await asyncio.to_thread(subprocess.run, [str(exe), "review", str(project), str(test), "--out", str(tmp_path / "out")],
+                                    env=env(tmp_path / "cache"), capture_output=True, text=True, timeout=600)
+        v = json.loads((tmp_path / "out" / "verdict.json").read_text())
+        return r.returncode, [c["name"] for c in v["checks"]]
+
+    rc, first = await checks()
+    assert rc == 0 and first[:3] == ["kodeos_boots", "installs", "app_starts"]
+    assert await checks() == (0, first[1:])
+    asked = json.loads(test.read_text())
+    test.write_text(json.dumps({**asked, "steps": [{"expect_console": "never said", "timeout_s": 1}]}))
+    rc, last = await checks()
+    assert rc == 1 and last[0] == "installs"
+
+
 async def test_the_computer_on_the_usb_c_port_finds_kodeos_s_own_usb(exe, kodeos, tmp_path):
     """The USB-C port is esp-emu's (1.3.0): kodeOS's own TinyUSB runs on the
     P4's USB-OTG, and kode-emu is the computer on the cable, over the

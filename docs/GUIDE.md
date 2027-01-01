@@ -832,6 +832,12 @@ it cannot write). A SIGTERM, SIGINT or SIGHUP stops the emulator, takes the
 review's temporary files (its flash and card) away and exits 128 + the
 signal, with no verdict.
 
+With a Kode project's folder, its first test installs the app and the others,
+then and later, start with it as kodeOS left it: what is tried is the app, and
+`installs` says so, with no `kodeos_boots` nor `kodeos.png`. Another app or
+another kodeOS is installed anew. A `.bin`, as the store's, always goes through
+it all, and so does a test with `"wifi": true` or that counts memory.
+
 Every time is a number from 0 to 86400 seconds (a day); `hold_ms` is from 0
 to 60000. A screenshot's name is a plain file name (up to 100 characters,
 no `/`, `\` or `..`): it becomes `<name>.png` in the out folder. Button holds,

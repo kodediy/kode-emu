@@ -1084,9 +1084,10 @@ the voltage and the rest are in `look`, in a review's verdict and in
 
 What is not in it, or is a guess:
 
-- **The voltage against the charge.** The data sheet has no curve, so it is kode-sdk's.
-  `tools/battery_bench` measures it on a real Kode Dot.
-  Between 95 and 30 % a real one seemed to fall sooner than this curve does.
+- **The voltage against the charge.** The data sheet has no curve, so it is the one measured on
+  a real Kode Dot with `tools/battery_bench`: one battery, full to 3.3 V at some 175 mA. It gave
+  1029 mAh; here it is the data sheet's 1000. kodeOS works out its percentage with a curve of its
+  own, kode-sdk's, so it is not quite the slider's, as on a real one: with 10 % left kodeOS says about 21.
 - **What the board takes.** 100 mA, about what a real one took with kodeOS and WiFi
   joined, doing nothing (with no kodeOS, 61), plus what the motors and servos on the table
   take from J3's 5 V. The screen, the sound, the LED, the radio at work and other parts on

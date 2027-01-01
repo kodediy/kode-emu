@@ -858,6 +858,11 @@ impl Emu {
         self.clock.get()
     }
 
+    /// Is there a C5 beside the P4?
+    pub fn has_c5(&self) -> bool {
+        self.c5.is_some()
+    }
+
     /// A change to the board's own inputs, for its chips.
     pub fn input(&self, i: Input) {
         if let Some(tx) = &*self.inputs.lock().unwrap_or_else(PoisonError::into_inner) {

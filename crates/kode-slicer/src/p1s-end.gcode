@@ -1,0 +1,34 @@
+; How a P1S finishes, after CaosMaker's end for the P1S, MIT, see NOTICE.md
+M400
+G92 E0
+G1 E-0.8 F1800
+G1 Z{clear} F900
+M140 S0
+M106 P1 S0
+M106 P2 S0
+M106 P3 S0
+G1 X65 Y245 F12000
+G1 Y265 F3000
+G1 X100 F18000
+G1 X60 Y265
+G1 X100 F5000
+G1 X65 Y264 F15000
+M400
+G29.2 S0
+M104 S0
+M17 Z0.4
+G1 Z{low} F600
+M400
+M17 R
+M622.1 S1
+M1002 judge_flag timelapse_record_flag
+M622 J1
+M400
+M991 S0 P-1
+M623
+M17 X0.8 Y0.8 Z0.5
+G29.1 Z0
+M220 S100
+M201.2 K1.0
+M73.2 R1.0
+M1002 set_gcode_claim_speed_level : 0

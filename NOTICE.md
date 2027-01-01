@@ -12,6 +12,16 @@ This file says which licence applies to each part of this repository. Read it be
 | `radio/kode_c5-*/`, the firmware of the Kode Dot's ESP32-C5, built | Kode and Espressif Systems | Apache-2.0; its text and the notices of what is linked into it are in `radio/licenses/` |
 | `web/brand/web/dm-sans.woff2`, `web/brand/web/outfit.woff2` | the DM Sans and the Outfit project authors | SIL Open Font License 1.1 (`web/brand/OFL-dm-sans.txt`, `web/brand/OFL-outfit.txt`) |
 
+The steps with which a Bambu Lab P1S gets ready and finishes, in `crates/kode-slicer/src/p1s-start.gcode` and `p1s-end.gcode`, follow [CaosMaker96's start and end for the P1S](https://github.com/CaosMaker96/Bambulab-P1S-Ultimate-Start-and-End-gCode), and what goes inside its files, in `crates/kode-slicer/src/pack.rs`, was learnt from [bambox](https://github.com/estampo/bambox) and [Kiri:Moto](https://github.com/GridSpace/grid-apps). The three are under the MIT licence:
+
+- Copyright (c) 2025 CaosMaker96
+- Copyright (c) 2026 estampo contributors
+- Copyright 2014-2018 Stewart Allen
+
+> Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions: The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
 ## The code of Kode
 
 Copyright (C) 2026 Kode.

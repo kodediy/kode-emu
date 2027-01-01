@@ -1,5 +1,5 @@
-//! `kode-slicer [try|use|strong] [--as-is] [--no-supports] [--look LAYER] OUT.gcode PIECE.stl...`
-use kode_slicer::{check, gcode, mesh, plan};
+//! `kode-slicer [--printer voron-350|p1s] [try|use|strong] [--as-is] [--no-supports] [--look LAYER] OUT.gcode PIECE.stl...`
+use kode_slicer::{check, gcode, mesh, pack, plan};
 use rayon::prelude::*;
 
 fn main() {
@@ -11,12 +11,20 @@ fn main() {
 
 fn run() -> Result<(), String> {
     let (mut what, mut supports, mut as_is, mut looks, mut files) = (plan::Use::Use, true, false, vec![], vec![]);
+    let mut printer = gcode::VORON_350;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
             "try" => what = plan::Use::Try,
             "use" => what = plan::Use::Use,
             "strong" => what = plan::Use::Strong,
+            "--printer" => {
+                printer = match args.next().as_deref() {
+                    Some("voron-350") => gcode::VORON_350,
+                    Some("p1s") => gcode::P1S,
+                    _ => return Err("--printer voron-350|p1s".into()),
+                }
+            }
             "--as-is" => as_is = true,
             "--no-supports" => supports = false,
             "--look" => looks.push(args.next().and_then(|n| n.parse::<usize>().ok()).ok_or("--look LAYER")?),
@@ -25,12 +33,14 @@ fn run() -> Result<(), String> {
     }
     if files.len() < 2 {
         return Err(
-            "kode-slicer [try|use|strong] [--as-is] [--no-supports] [--look LAYER] OUT.gcode PIECE.stl...".into()
+            "kode-slicer [--printer voron-350|p1s] [try|use|strong] [--as-is] [--no-supports] [--look LAYER] OUT PIECE.stl...\n\
+             OUT is a .gcode for a Voron, and a .gcode.3mf for a Bambu Lab"
+                .into(),
         );
     }
     let out = files.remove(0);
     let how = plan::How { supports, ..plan::How::to(what) };
-    let (printer, plastic) = (gcode::VORON_350, gcode::PLA);
+    let plastic = gcode::PLA;
     let began = std::time::Instant::now();
     let pieces = files.iter().map(|f| {
         let t = mesh::read_stl(&std::fs::read(f).map_err(|e| format!("{f}: {e}"))?)?;
@@ -40,11 +50,15 @@ fn run() -> Result<(), String> {
     let plans: Vec<_> = pieces.par_iter().map(|t| plan::plan(t, &how)).collect();
     let planned = began.elapsed();
     let print = gcode::write(&plans, &how, &printer, &plastic)?;
-    std::fs::write(&out, &print.gcode).map_err(|e| format!("{out}: {e}"))?;
+    let file = match printer.talk {
+        gcode::Talk::Klipper => print.gcode.clone().into_bytes(),
+        gcode::Talk::Bambu(_) => pack::pack(&print, &plans, &pieces, &how, &printer, &plastic)?,
+    };
+    std::fs::write(&out, file).map_err(|e| format!("{out}: {e}"))?;
     let took = began.elapsed();
 
     let shapes: Vec<geo::MultiPolygon> = (0..print.layers).map(|i| gcode::shape(&plans, &print.places, i)).collect();
-    let (r, sheets) = check::check(&print.gcode, &shapes, how.height, printer.bed);
+    let (r, sheets) = check::check(&print.gcode, &shapes, how.height, printer.bed, printer.corner_out);
     let whole: f64 = pieces.iter().map(|t| mesh::volume(t)).sum::<f64>() * plastic.density;
     let size = plans.iter().map(|p| format!("{:.0}x{:.0}x{:.0}", p.size[0], p.size[1], p.size[2]));
     println!(

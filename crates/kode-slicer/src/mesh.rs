@@ -1,7 +1,7 @@
 //! The piece as triangles: reading it, laying it down and cutting it in layers.
 use geo::{BooleanOps, Coord, LineString, MultiPolygon, Polygon, Simplify};
 use rayon::prelude::*;
-use std::collections::HashMap;
+use std::{collections::HashMap, io::Read};
 
 pub type V = [f64; 3];
 pub type Tri = [V; 3];
@@ -30,6 +30,80 @@ pub fn read_stl(bytes: &[u8]) -> Result<Vec<Tri>, String> {
     let float = |o: usize| f32::from_le_bytes(bytes[o..o + 4].try_into().unwrap()) as f64;
     let at = |i: usize, v: usize, k: usize| float(84 + 50 * i + 12 + 12 * v + 4 * k);
     Ok((0..n).map(|i| std::array::from_fn(|v| std::array::from_fn(|k| at(i, v, k)))).collect())
+}
+
+/// What a 3MF puts on its plate, in millimetres.
+pub fn read_3mf(bytes: &[u8]) -> Result<Vec<Tri>, String> {
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| format!("not a 3MF: {e}"))?;
+    let name = zip.file_names().find(|n| n.to_lowercase().ends_with(".model")).map(str::to_string);
+    let mut text = String::new();
+    let model = zip.by_name(&name.ok_or("a 3MF with no model")?).map_err(|e| e.to_string())?;
+    model.take(MOST).read_to_string(&mut text).map_err(|e| e.to_string())?;
+    let doc = roxmltree::Document::parse(&text).map_err(|e| e.to_string())?;
+    let scale = match doc.root_element().attribute("unit").unwrap_or("millimeter") {
+        "micron" => 1e-3,
+        "millimeter" => 1.,
+        "centimeter" => 10.,
+        "meter" => 1e3,
+        "inch" => 25.4,
+        "foot" => 304.8,
+        unit => return Err(format!("a 3MF in {unit}")),
+    };
+    let objects = doc.descendants().filter(|n| n.has_tag_name("object"));
+    let objects: HashMap<&str, roxmltree::Node> = objects.filter_map(|n| Some((n.attribute("id")?, n))).collect();
+    let mut out = vec![];
+    for item in doc.descendants().filter(|n| n.has_tag_name("item")) {
+        put(item, &objects, 0, &|p| p.map(|x| x * scale), &mut out)?;
+    }
+    if out.is_empty() {
+        return Err("a 3MF with nothing on its plate".into());
+    }
+    Ok(out)
+}
+
+/// A model's text is no longer than this: a zip can hold far more than it says.
+const MOST: u64 = 400 << 20;
+
+/// The object that @item names, and those it is made of, where @place leaves them.
+fn put(
+    item: roxmltree::Node,
+    objects: &HashMap<&str, roxmltree::Node>,
+    deep: usize,
+    place: &dyn Fn(V) -> V,
+    out: &mut Vec<Tri>,
+) -> Result<(), String> {
+    let id = item.attribute("objectid").unwrap_or_default();
+    let object = objects.get(id).filter(|_| deep < 8).ok_or_else(|| format!("a 3MF without its object {id}"))?;
+    let num = |t: &str| t.parse::<f64>().ok().filter(|v| v.is_finite()).ok_or("a number that is none in a 3MF");
+    let m = match item.attribute("transform") {
+        None => vec![1., 0., 0., 0., 1., 0., 0., 0., 1., 0., 0., 0.],
+        Some(t) => t.split_whitespace().map(num).collect::<Result<Vec<_>, _>>()?,
+    };
+    if m.len() != 12 {
+        return Err("a 3MF with a transform that is none".into());
+    }
+    let here = |p: V| place(std::array::from_fn(|k| p[0] * m[k] + p[1] * m[3 + k] + p[2] * m[6 + k] + m[9 + k]));
+    let mut points: Vec<V> = vec![];
+    for n in object.descendants() {
+        let of = |names: [&str; 3]| -> Result<[f64; 3], String> {
+            let mut v = [0.; 3];
+            for (to, name) in v.iter_mut().zip(names) {
+                *to = num(n.attribute(name).unwrap_or_default())?;
+            }
+            Ok(v)
+        };
+        match n.tag_name().name() {
+            "vertex" => points.push(here(of(["x", "y", "z"])?)),
+            "triangle" => {
+                let corner = |i: f64| points.get(i as usize).copied().ok_or("a 3MF with a corner that is not there");
+                let [a, b, c] = of(["v1", "v2", "v3"])?;
+                out.push([corner(a)?, corner(b)?, corner(c)?]);
+            }
+            "component" => put(n, objects, deep + 1, &here, out)?,
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 pub fn volume(t: &[Tri]) -> f64 {

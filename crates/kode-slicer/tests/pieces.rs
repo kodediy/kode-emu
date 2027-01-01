@@ -16,7 +16,8 @@ fn block(lo: [f64; 3], hi: [f64; 3]) -> Vec<Tri> {
 }
 
 fn slice(t: &[Tri], how: &How) -> (Print, Report) {
-    let plans = [plan(t, how)];
+    let plan = plan(t, how);
+    let plans = [&plan];
     let print = write(&plans, how, &VORON_350, &PLA).unwrap();
     let shapes: Vec<_> = (0..print.layers).map(|i| shape(&plans, &print.places, i)).collect();
     let (report, _) = check(&print.gcode, &shapes, how.height, VORON_350.bed, VORON_350.corner_out);
@@ -82,7 +83,8 @@ fn bambu(printer: &Printer, reach_x: RangeInclusive<f64>, reach_y: RangeInclusiv
     // Big enough to have to move out of the corner that a P1S keeps free.
     let t = block([0.; 3], [printer.bed[0] * 0.88, printer.bed[1] * 0.78, 1.]);
     let how = How::to(Use::Use);
-    let plans = [plan(&t, &how)];
+    let plan = plan(&t, &how);
+    let plans = [&plan];
     let print = write(&plans, &how, printer, &PLA).unwrap();
     let shapes: Vec<_> = (0..print.layers).map(|i| shape(&plans, &print.places, i)).collect();
     let (r, _) = check(&print.gcode, &shapes, how.height, printer.bed, printer.corner_out);
@@ -103,7 +105,7 @@ fn bambu(printer: &Printer, reach_x: RangeInclusive<f64>, reach_y: RangeInclusiv
     assert!(axis(end, 'Z').iter().all(|z| (3. ..=printer.bed[2]).contains(z)));
     assert_eq!(g.lines().filter(|l| l.starts_with("M991 S0 P") && !l.ends_with("-1")).count(), print.layers);
 
-    let file = pack(&print, &plans, &[t], &how, printer, &PLA).unwrap();
+    let file = pack(&print, &plans, &[&t], &how, printer, &PLA).unwrap();
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(file)).unwrap();
     let mut read = |name: &str| {
         let mut out = vec![];

@@ -1,6 +1,6 @@
 //! What Bambu Lab's printers and Bambu Connect open: the orders in a zip, with a few papers around them.
 //! The format is not published. What goes in each paper comes from two projects with an MIT licence, bambox and
-//! Kiri:Moto, see NOTICE.md. Not opened yet with Bambu Connect, nor printed.
+//! Kiri:Moto, see NOTICE.md. Bambu Connect 2.7.1 beta opens the P1S one; none has been printed.
 use crate::{
     gcode::{area, Plastic, Print, Printer, Talk},
     mesh::Tri,
@@ -18,8 +18,8 @@ const PLACES: usize = 5;
 
 pub fn pack(
     print: &Print,
-    plans: &[Plan],
-    pieces: &[Vec<Tri>],
+    plans: &[&Plan],
+    pieces: &[&[Tri]],
     how: &How,
     printer: &Printer,
     plastic: &Plastic,

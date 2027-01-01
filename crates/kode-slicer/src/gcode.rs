@@ -227,12 +227,12 @@ fn moved(l: &Line, by: Coord) -> Line {
 }
 
 /// What the piece, or all of them, should have in a layer, on the bed.
-pub fn shape(plans: &[Plan], places: &[Coord], i: usize) -> MultiPolygon {
+pub fn shape(plans: &[&Plan], places: &[Coord], i: usize) -> MultiPolygon {
     let all = plans.iter().zip(places).filter_map(|(p, at)| Some(p.layers.get(i)?.shape.translate(at.x, at.y)));
     MultiPolygon(all.flat_map(|s| s.0).collect())
 }
 
-pub fn write(plans: &[Plan], how: &How, printer: &Printer, plastic: &Plastic) -> Result<Print, String> {
+pub fn write(plans: &[&Plan], how: &How, printer: &Printer, plastic: &Plastic) -> Result<Print, String> {
     let places = arrange(&plans.iter().map(|p| p.size).collect::<Vec<_>>(), printer.bed, printer.corner_out)?;
     let count = plans.iter().map(|p| p.layers.len()).max().unwrap_or(0);
     let round = FILAMENT * FILAMENT / 4. * std::f64::consts::PI;

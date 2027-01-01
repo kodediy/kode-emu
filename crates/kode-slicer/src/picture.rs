@@ -5,7 +5,7 @@ use geo::Coord;
 const COLOUR: [f64; 3] = [242., 242., 240.];
 
 /// Seen from the front, the right and above.
-pub fn png(pieces: &[Vec<Tri>], places: &[Coord], side: usize) -> Result<Vec<u8>, String> {
+pub fn png(pieces: &[&[Tri]], places: &[Coord], side: usize) -> Result<Vec<u8>, String> {
     let (c, s) = (0.5f64.sqrt(), 0.5f64);
     let up = (1. - s * s).sqrt();
     let see = |p: [f64; 3]| {

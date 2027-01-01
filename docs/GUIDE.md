@@ -434,8 +434,8 @@ kode-sdk's `nfc_read` reads the UID with TOP and the text with BOT.
 
 ## What is put in front of it, on the table
 
-The library has, beside Kode's hardware, what the Kode Dot reads and hears: NFC
-tags, a 125 kHz card and a remote.
+The library's **Objects** tray has what the Kode Dot reads and hears: NFC tags, a
+125 kHz card and a remote.
 "Put it on the table" takes one there; what it says is written in its card. Both
 antennas are behind the upper half of the Kode Dot's back, so **the Kode Dot goes
 on top**: drag it by its case onto the thing, or press "Put the Kode Dot on it".

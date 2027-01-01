@@ -20,10 +20,12 @@ import { SERVO_OUTSIDE } from "./world.js";
 const V = (...a) => new THREE.Vector3(...a);
 /** The trays, and the kinds of part that go in each. One with nothing in it is not there. */
 const TRAYS = [
-  { name: "Kode", kinds: ["board", "module", "accessory", "object"] },
+  { name: "Kode", kinds: ["board", "module", "accessory"] },
   { name: "Motors", kinds: ["motor", "mechanical"] },
   { name: "Sensors", kinds: ["sensor"] },
   { name: "Electronics", kinds: ["input", "light", "passive"] },
+  // What is put in front of the Kode Dot, which is not a part of an invention.
+  { name: "Objects", kinds: ["object"] },
 ];
 /** What goes in none of them. */
 const REST = { name: "More parts", kinds: [] };

@@ -24,7 +24,8 @@ use crate::lp_core::LpCore;
 use crate::memory::{give_back, Mapped};
 use crate::missing::{reaches, Missing, Reach};
 use crate::pads::Pads;
-use crate::registers::{Chip, Stopped};
+use crate::registers::{AtBreak, Chip, Stopped};
+use crate::spots::Spots;
 
 /// How often the pads of a chip asleep are looked at.
 const LOOK: Duration = Duration::from_millis(5);
@@ -167,13 +168,15 @@ impl Waiting {
             read_flash,
             size: 0,
             loads: Loads::default(),
+            spots: Spots::default(),
             woke: Arc::default(),
             cable: Arc::new(AtomicBool::new(true)),
         };
         // A deep sleep ends in a start, and esp-emu's forgets which pads they were.
         let woke = watch.woke.clone();
-        let (pads, missing) = (watch.pads.clone(), watch.missing.clone());
+        let (pads, missing, spots) = (watch.pads.clone(), watch.missing.clone(), watch.spots.clone());
         let again = move |s: &mut Stopped| {
+            spots.starts(s)?;
             missing.starts();
             pads.starts(s)?;
             of(&woke).map_or(Ok(()), |why| why.tell(s))
@@ -220,17 +223,17 @@ impl Loads {
             l.missing.extend(reaches(&image));
             l.entries.push(image.entry);
         }
-        l.stores.sort_by_key(|l| l.at);
-        l.stores.dedup_by_key(|l| l.at);
-        l.specials.sort_by_key(|l| l.at);
-        l.specials.dedup_by_key(|l| l.at);
-        l.addresses.sort_by_key(|l| l.at);
-        l.addresses.dedup_by_key(|l| l.at);
-        l.missing.sort_by_key(|l| l.at);
-        l.missing.dedup_by_key(|l| l.at);
+        l.stores.sort_by_key(|l| (l.at, l.word));
+        l.stores.dedup();
+        l.specials.sort_by_key(|l| (l.at, l.word));
+        l.specials.dedup();
+        l.addresses.sort_by_key(|l| (l.at, l.word));
+        l.addresses.dedup();
+        l.missing.sort_by_key(|l| (l.at, l.word));
+        l.missing.dedup();
         for all in [&mut l.cause, &mut l.lp_pads, &mut l.usb] {
-            all.sort_by_key(|l| l.at);
-            all.dedup_by_key(|l| l.at);
+            all.sort_by_key(|l| (l.at, l.word));
+            all.dedup();
         }
         l
     }
@@ -251,6 +254,7 @@ struct Watch {
     /// Of its flash.
     size: usize,
     loads: Loads,
+    spots: Spots,
     /// What it was woken by from here, until it sleeps again.
     woke: Arc<Mutex<Option<Why>>>,
     cable: Arc<AtomicBool>,
@@ -301,43 +305,44 @@ impl Watch {
 
     /// The reads of the firmwares there are, answered from now on.
     fn learn(&mut self, loads: Loads) -> io::Result<()> {
-        let old = &self.loads;
-        let reads = old.lp_pads.iter().chain(&old.cause).map(|l| l.at);
-        let writes = old.stores.iter().map(|l| l.at).chain(old.specials.iter().map(|l| l.at));
-        let addresses = old.addresses.iter().map(|l| l.at).chain(old.missing.iter().map(|l| l.at));
-        for at in reads.chain(writes).chain(addresses).chain(old.entries.iter().copied()) {
+        for at in self.spots.all().into_iter().chain(self.loads.entries.iter().copied()) {
             self.chip.unbreak(at)?;
         }
         self.loads = loads;
-        for load in self.loads.cause.clone() {
+        let all = &self.loads;
+        let mut spots: Vec<(u32, u32, AtBreak)> = vec![];
+        for load in all.cause.iter().copied() {
             let woke = self.woke.clone();
             let answer = move |s: &mut Stopped| of(&woke).map_or(Ok(()), |why| load.answer(s, WAKEUP_CAUSE, why.cause));
-            self.chip.break_at(load.at, Box::new(answer))?;
+            spots.push((load.at, load.word, Box::new(answer)));
         }
-        for load in self.loads.lp_pads.clone() {
+        for load in all.lp_pads.iter().copied() {
             let lp = self.lp.clone();
             let answer = move |s: &mut Stopped| {
                 let pads = lp.levels(s)?;
                 load.answer(s, LP_PADS, pads)
             };
-            self.chip.break_at(load.at, Box::new(answer))?;
+            spots.push((load.at, load.word, Box::new(answer)));
         }
-        for store in self.loads.stores.clone() {
+        for store in all.stores.iter().copied() {
             let (mut lp, pads) = (self.lp.at(store), self.pads.clone());
             let both = move |s: &mut Stopped| {
                 lp(s)?;
                 pads.at(store, s)
             };
-            self.chip.break_at(store.at, Box::new(both))?;
+            spots.push((store.at, store.word, Box::new(both)));
         }
-        for special in self.loads.specials.clone() {
-            self.chip.break_at(special.at, self.pads.at_special(special))?;
+        for special in all.specials.iter().copied() {
+            spots.push((special.at, special.word, self.pads.at_special(special)));
         }
-        for address in self.loads.addresses.clone() {
-            self.chip.break_at(address.at, Box::new(move |s| Pads::address(address, s)))?;
+        for address in all.addresses.iter().copied() {
+            spots.push((address.at, address.word, Box::new(move |s| Pads::address(address, s))));
         }
-        for reach in self.loads.missing.clone() {
-            self.chip.break_at(reach.at, self.missing.at(reach))?;
+        for reach in all.missing.iter().copied() {
+            spots.push((reach.at, reach.word, self.missing.at(reach)));
+        }
+        for (at, what) in self.spots.learn(spots) {
+            self.chip.break_at(at, what)?;
         }
         // The one in the RAM is read at each tick of the system, too often to
         // stop there: it is written over as the firmware starts, once there.

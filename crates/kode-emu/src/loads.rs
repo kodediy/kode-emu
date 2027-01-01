@@ -24,7 +24,7 @@ const CODE: [std::ops::Range<u32>; 2] = [0x4000_0000..0x5000_0000, 0x5010_8000..
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Load {
     pub at: u32,
-    word: u32,
+    pub word: u32,
 }
 
 impl Load {
@@ -93,7 +93,7 @@ impl Load {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Store {
     pub at: u32,
-    word: u32,
+    pub word: u32,
 }
 
 impl Store {
@@ -129,7 +129,7 @@ impl Store {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Address {
     pub at: u32,
-    word: u32,
+    pub word: u32,
 }
 
 impl Address {
@@ -146,7 +146,7 @@ impl Address {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Special {
     pub at: u32,
-    word: u32,
+    pub word: u32,
 }
 
 impl Special {
@@ -284,8 +284,8 @@ impl Image<'_> {
     }
 
     /// Each `lui` that is the start of the page of registers at @page, and not
-    /// of what is before it.
-    pub fn pages(&self, page: u32) -> Vec<u32> {
+    /// of what is before it: where it is, and itself.
+    pub fn pages(&self, page: u32) -> Vec<(u32, u32)> {
         // What first uses it says whether it goes on or back from there.
         let mut found: Vec<(u32, Option<bool>)> = vec![];
         self.near(page, |base, lui, at, word| {
@@ -297,7 +297,8 @@ impl Image<'_> {
                 *before = Some(word >> 31 != 0);
             }
         });
-        found.into_iter().filter(|f| f.1 != Some(true)).map(|f| f.0).collect()
+        let its = |at: u32| self.luis.iter().find(|l| self.code[l.1].0 + l.2 as u32 == at).map(|l| (at, l.0));
+        found.into_iter().filter(|f| f.1 != Some(true)).filter_map(|f| its(f.0)).collect()
     }
 
     /// Each instruction that has to do with one of @registers, the core's own.
@@ -383,7 +384,7 @@ pub(crate) mod tests {
     fn a_page_of_registers_is_not_the_end_of_the_one_before() {
         // lui a5,0x500a3 ; mv a5,a5 ; addi a5,a5,-2048 ; and: lui a4,0x500a3 ; nop ; addi a4,a4,-2048
         let (is, not) = ([0x500a_37b7u32, 0x0007_8793, 0x8007_8793], [0x500a_3737u32, 0x0000_0013, 0x8007_0713]);
-        for (words, found) in [(is, vec![0x4000_0020]), (not, vec![])] {
+        for (words, found) in [(is, vec![(0x4000_0020, is[0])]), (not, vec![])] {
             let code: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
             let flash = app(0x4000_0020, &code);
             assert_eq!(images(&flash)[0].pages(0x500a_3000), found);

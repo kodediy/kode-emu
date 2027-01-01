@@ -66,6 +66,7 @@ mod saved;
 mod sdcard;
 mod serial;
 mod sleep;
+mod spots;
 mod table;
 mod touch;
 mod touch_pads;

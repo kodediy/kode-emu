@@ -85,6 +85,11 @@ const INT_CLR: u32 = 0x10;
 const CLKDIV: u32 = 0x14;
 const STATUS: u32 = 0x1C;
 const CONF0: u32 = 0x20;
+const CONF1: u32 = 0x24;
+const TOUT_CONF: u32 = 0x64;
+/// How many bytes wait before RXFIFO_FULL; whether RXFIFO_TOUT is looked for.
+const FULL_AT: u32 = 0xFF;
+const TOUT_EN: u32 = 1 << 0;
 const LOOPBACK: u32 = 1 << 12;
 const TX_FLOW_EN: u32 = 1 << 13;
 /// RXFIFO_FULL, PARITY_ERR, FRM_ERR, RXFIFO_OVF and RXFIFO_TOUT; TXFIFO_EMPTY.
@@ -351,8 +356,8 @@ fn let_go(s: &mut Stopped, n: u32, talks: u8) -> io::Result<()> {
 /// what it says as it says it, and the answer apart, later.
 fn carry(s: &mut Stopped, n: u32, for_app: &[u8], echoes: bool, anyway: bool) -> io::Result<Vec<u8>> {
     let at = |r: u32| uart(n) + r;
-    let w = s.words(&[at(STATUS), at(CONF0), at(INT_ENA), at(CLKDIV)])?;
-    let [status, conf, ints, div] = [w[0], w[1], w[2], w[3]];
+    let w = s.words(&[at(STATUS), at(CONF0), at(INT_ENA), at(CLKDIV), at(CONF1), at(TOUT_CONF)])?;
+    let [status, conf, ints, div, full, tout] = [w[0], w[1], w[2], w[3], w[4], w[5]];
     if conf & TX_FLOW_EN == 0 || status >> 16 & 0xFF < DEEP as u32 {
         hold(s, n)?;
     }
@@ -362,9 +367,19 @@ fn carry(s: &mut Stopped, n: u32, for_app: &[u8], echoes: bool, anyway: bool) ->
     // What the app has not read yet: out of the way, and back in its place.
     let unread = drain(s, n)?;
     let open = conf & !TX_FLOW_EN | LOOPBACK;
-    s.write(&[(at(INT_ENA), ints & !RX_INTS), (at(CLKDIV), FAST), (at(CONF0), open)])?;
+    // Its interrupts alone are not enough: an app that empties its receiver in between
+    // (`uart_flush_input`) turns them on again, and would read what it says before it is taken.
+    s.write(&[
+        (at(INT_ENA), ints & !RX_INTS),
+        (at(INT_CLR), RX_INTS),
+        (at(CONF1), full | FULL_AT),
+        (at(TOUT_CONF), tout & !TOUT_EN),
+        (at(CLKDIV), FAST),
+        (at(CONF0), open),
+    ])?;
     s.go_on(ROOM)?;
     let from_app = drain(s, n)?;
+    s.write(&[(at(CONF1), full), (at(TOUT_CONF), tout)])?;
     let echo: &[u8] = if echoes { &from_app } else { &[] };
     if [&unread, for_app, echo].iter().any(|b| !b.is_empty()) {
         s.put(at(FIFO), &unread)?;

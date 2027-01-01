@@ -48,6 +48,7 @@ pub fn guide() -> String {
         .replace("<!-- HERE -->\n", &here())
         .replace("<!-- PARTS -->\n", &parts)
         .replace("<!-- LIBRARY -->\n", &crate::library::rows())
+        .replace("<!-- MINE -->\n", &crate::mine::rows(&crate::mine::folder()))
         .replace("<!-- DESIGNS -->\n", &crate::library::designs(&crate::files::home().join("library")))
 }
 

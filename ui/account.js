@@ -3,7 +3,7 @@
 // Compile is over the code, and the app it leaves goes into the Kode Dot by itself.
 
 import { el } from "./make.js";
-import { said, t } from "./words.js";
+import { percent, said, t } from "./words.js";
 
 const $ = (id) => document.getElementById(id);
 const HOME = "https://app.kode.diy";
@@ -88,7 +88,7 @@ export class Account {
     this.box.replaceChildren(...(who ? [
       el("div.who", {}, face(who), el("div", {}, el("h2", {}, who.name), el("small", {}, t("Kode account")))),
       wrong ? el("p.wrong", { role: "alert" }, wrong) : "",
-      el("nav", {}, el("button", { onclick: () => { this.close(); this.onprojects(); } }, t("My projects")), go(t("My plan and usage"), "/usage"), el("button", { onclick: () => this.leave() }, t("Sign out"))),
+      el("nav", {}, el("button", { onclick: () => { this.close(); this.onprojects(); } }, t("My projects")), this.plan(go), el("button", { onclick: () => this.leave() }, t("Sign out"))),
     ] : [
       el("h2", {}, t("Sign in to Kode")),
       el("p", {}, t("Compile your apps without installing anything.")),
@@ -96,7 +96,23 @@ export class Account {
       el("button.go", { onclick: () => this.enter() }, t("Sign in with the browser")),
     ]), this.settings());
     this.box.hidden = false;
+    this.onopen?.();
     this.box.querySelector(".go, nav > *").focus({ focusVisible: false });
+  }
+
+  /** The plan: on the web, until the account says it to Kode Emu too (cloud.rs); then, a window here. */
+  plan(go) {
+    const name = t("My plan and usage");
+    const here = (month) => el("button.agents", { onclick: () => { this.close(); this.onplan(month); } }, name, el("span", {}, `${percent(month.usedPct)} ›`));
+    const line = go(name, "/usage");
+    // One no is enough until the window is opened again.
+    if (!this.noplan) {
+      this.ask({ do: "plan" }).then(({ month }) => {
+        if (month) line.replaceWith(here(month));
+        else this.noplan = true;
+      }, () => {});
+    }
+    return line;
   }
 
   async enter() {
@@ -107,6 +123,7 @@ export class Account {
   }
 
   async leave() {
+    this.noplan = false;
     try { await this.ask({ do: "leave" }); this.close(); } catch (e) { this.open(e.message); }
     this.follow();
   }

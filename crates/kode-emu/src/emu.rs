@@ -9,7 +9,7 @@
 //! console is the USB-Serial/JTAG's, esp-emu's stdin and stdout, and the
 //! computer on the USB port is kode-emu's ([`crate::usblink`]).
 
-use std::io::{self, BufRead, BufReader};
+use std::io::{self, BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
@@ -42,6 +42,9 @@ const STOP_WAIT: Duration = Duration::from_secs(5);
 const C5_WAIT: Duration = Duration::from_secs(10);
 /// The P4's pin on the C5's EN (CONFIG_ESP_HOSTED_SDIO_GPIO_RESET_SLAVE).
 const PIN_C5_RESET: &str = "23";
+/// What the C5's esp-emu says as it throws away what was on its way to a P4
+/// that starts again.
+const P4_IS_BACK: &str = "host re-enumerated";
 
 /// kode-emu's cache: what it can build or fetch again, and the notes of the
 /// ones running. What cannot be had again is in [`kept`].
@@ -744,7 +747,8 @@ async fn start_c5(exe: &std::path::Path, cfg: &Launch, ble_port: Option<u16>) ->
     let log_path = crate::journal::folder().join("c5.log");
     let _ = std::fs::create_dir_all(crate::journal::folder());
     let log = std::fs::File::create(&log_path).map_err(|e| format!("{}: {e}", log_path.display()))?;
-    let log2 = log.try_clone().map_err(|e| e.to_string())?;
+    let mut log2 = log.try_clone().map_err(|e| e.to_string())?;
+    let (says, said) = io::pipe().map_err(|e| e.to_string())?;
     let cosim_socket = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
     let cosim = cosim_socket.local_addr().map_err(|e| e.to_string())?.to_string();
     let gdb_socket = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
@@ -766,7 +770,7 @@ async fn start_c5(exe: &std::path::Path, cfg: &Launch, ble_port: Option<u16>) ->
     if kept.is_some() {
         cmd.arg("--save-state");
     }
-    cmd.stdin(Stdio::null()).stdout(log).stderr(log2).kill_on_drop(true);
+    cmd.stdin(Stdio::null()).stdout(log).stderr(said).kill_on_drop(true);
     drop((cosim_socket, gdb_socket));
     let mut child = cmd.spawn().map_err(|e| format!("could not start the C5's {}: {e}", exe.display()))?;
     let pid = child.id().unwrap_or(0) as i32;
@@ -779,6 +783,19 @@ async fn start_c5(exe: &std::path::Path, cfg: &Launch, ble_port: Option<u16>) ->
         };
         LIVE.lock().unwrap_or_else(PoisonError::into_inner).retain(|p| *p != pid);
         let _ = exit_tx.send(Some(rc));
+    });
+    // What esp-emu itself says goes to the log too, and tells when the P4 has started again.
+    let core = Arc::new(OnceLock::<crate::c5core::Core>::new());
+    let told = core.clone();
+    std::thread::spawn(move || {
+        let (mut r, mut line) = (BufReader::new(says), Vec::new());
+        while matches!(r.read_until(b'\n', &mut line), Ok(n) if n > 0) {
+            if String::from_utf8_lossy(&line).contains(P4_IS_BACK) {
+                let _ = told.get().map(|core| core.p4_is_back());
+            }
+            let _ = log2.write_all(&line);
+            line.clear();
+        }
     });
     let mut scratch = vec![sock.clone()];
     if kept.is_none() {
@@ -799,9 +816,12 @@ async fn start_c5(exe: &std::path::Path, cfg: &Launch, ble_port: Option<u16>) ->
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     let (at, elf) = (c5.cosim.clone(), img.elf);
-    let core = tokio::task::spawn_blocking(move || crate::c5core::Core::attach(gdb, &at, &elf)).await;
-    match core.map_err(|e| e.to_string())? {
-        Ok(core) => c5.core = Some(core),
+    let attached = tokio::task::spawn_blocking(move || crate::c5core::Core::attach(gdb, &at, &elf)).await;
+    match attached.map_err(|e| e.to_string())? {
+        Ok(it) => {
+            let _ = core.set(it.clone());
+            c5.core = Some(it);
+        }
         // It stands still, and nobody else can let it go.
         Err(e) => {
             c5.stop().await;

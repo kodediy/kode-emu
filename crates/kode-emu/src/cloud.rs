@@ -133,6 +133,7 @@ impl Cloud {
                 return Err(said!("Kode couldn't sign you out ({0}). Try again later", status));
             }
         }
+        let _ = std::fs::remove_file(last_projects());
         match std::fs::remove_file(&self.kept) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
                 Err(said!("{0} can't be deleted: {1}", self.kept.display(), e))
@@ -514,7 +515,37 @@ impl Cloud {
             _ => said!("Kode can't say which projects your account has right now. Try again later").into(),
         })?;
         let of = |p: &Value| json!({"id": p["id"], "title": p["label"].as_str().or(p["slug"].as_str()), "thumbnail": p["thumbnail"]});
-        Ok(all.json()["projects"].as_array().into_iter().flatten().map(of).collect())
+        let all: Vec<Value> = all.json()["projects"].as_array().into_iter().flatten().map(of).collect();
+        // For the next time their list is opened: it is there at once.
+        let kept = json!({"of": self.who().map(|w| w["username"].clone()), "projects": all});
+        let at = last_projects();
+        let _ = at.parent().map(std::fs::create_dir_all);
+        let _ = std::fs::write(at, kept.to_string());
+        Ok(all)
+    }
+
+    /// The account's projects as they were the last time Kode said so, with nothing asked of it. None, if it never did.
+    pub fn projects_before(&self) -> Option<Vec<Value>> {
+        let kept = json_of(&last_projects());
+        let of = self.who()?["username"].clone();
+        (kept["of"] == of).then(|| kept["projects"].as_array().cloned()).flatten()
+    }
+
+    /// The month of the person's plan, in shares of it, for the window; or nothing if the account does not say it.
+    /// Today it says it only to a browser: a key gets a 401 there, which does not mean that it was ended.
+    pub fn plan(&self) -> Result<Option<Value>, Failed> {
+        let a = self.ask(Some(&self.key()?), ("GET", "/usage/month", None))?;
+        let mut m = a.json()["month"].take();
+        let whole = m["usedPct"].is_number()
+            && ["tier", "now", "from"].iter().all(|k| m[k].as_str().is_some_and(|s| !s.is_empty()))
+            && m["parts"].as_object().is_some_and(|p| p.values().all(Value::is_number))
+            && m["builds"]["count"].is_number()
+            && m["builds"]["pct"].is_number();
+        // What is not shown stays out: the titles of their chats, and which projects run.
+        if let Some(m) = m.as_object_mut() {
+            m.retain(|k, _| !["kody", "running", "days", "resets"].contains(&k.as_str()));
+        }
+        Ok((a.0 == 200 && whole).then_some(m))
     }
 
     /// The project's own in the account, and whether it was made now.
@@ -684,6 +715,10 @@ fn build(root: &Path, app: Option<&str>, step: impl Fn(Step)) -> Result<PathBuf,
         }
         _ => Cloud::new().build(root, app, step),
     }
+}
+
+fn last_projects() -> PathBuf {
+    crate::emu::kept("account-projects.json".as_ref())
 }
 
 /// The person's projects on this computer, the last opened first: `path`,

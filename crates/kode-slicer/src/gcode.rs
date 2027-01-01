@@ -537,7 +537,7 @@ pub fn write_reels(
         };
         let (before, after) = rest.split_once(&format!("@{i}\n")).expect("each layer has its mark");
         whole_body += before;
-        let _ = write!(whole_body, "{layer}M73 P{at:.0} R{left:.0}\n");
+        let _ = writeln!(whole_body, "{layer}M73 P{at:.0} R{left:.0}");
         rest = after;
     }
     whole_body += rest;

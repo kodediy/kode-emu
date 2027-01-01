@@ -100,7 +100,10 @@ fn how(what: &str) -> Result<How, Said> {
     }))
 }
 
-fn make(root: &Path, job: &Job) -> Result<(Printer<'static>, How, Vec<(String, Arc<Made>)>), Said> {
+/// The printer, how, and each part by its id.
+type OnBed = (Printer<'static>, How, Vec<(String, Arc<Made>)>);
+
+fn make(root: &Path, job: &Job) -> Result<OnBed, Said> {
     let printer = printer(&job.printer).ok_or_else(|| said!("There is no such printer: {0}", job.printer))?;
     let how = how(&job.what)?;
     let wanted: Vec<Piece> = pieces(root).into_iter().filter(|p| job.pieces.contains(&p.id)).collect();

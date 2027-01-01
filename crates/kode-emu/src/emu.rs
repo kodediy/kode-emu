@@ -39,6 +39,8 @@ const INSTALLER: &str = "https://raw.githubusercontent.com/espressif/esp-emulato
 const PSRAM: &str = "32M";
 const CHIPS_WAIT: Duration = Duration::from_secs(15);
 const STOP_WAIT: Duration = Duration::from_secs(5);
+/// How long an esp-emu that is going takes to be gone.
+const GOES: Duration = Duration::from_millis(300);
 const C5_WAIT: Duration = Duration::from_secs(10);
 /// The P4's pin on the C5's EN (CONFIG_ESP_HOSTED_SDIO_GPIO_RESET_SLAVE).
 const PIN_C5_RESET: &str = "23";
@@ -336,10 +338,37 @@ pub struct Wiring {
     pub chips: mpsc::UnboundedReceiver<chips::Out>,
 }
 
+/// What esp-emu says as it goes because somebody has one of its ports.
+const TAKEN: &str = "ddress already in use";
+
 /// esp-emu on `cfg`, with the board's chips attached. Every console line
 /// (stdout and stderr, in the order esp-emu wrote them) goes to `on_line`
 /// from the moment it starts, from a thread of its own.
+///
+/// esp-emu opens its ports some time after it is given them, and any program may
+/// take one meanwhile: then it goes, and it is started again with others.
 pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) -> Result<(Arc<Emu>, Wiring), String> {
+    for _ in 0..2 {
+        let taken = Arc::new(Mutex::new(None::<String>));
+        let (says, on_line) = (taken.clone(), on_line.clone());
+        let heard = move |line: String| {
+            if line.contains(TAKEN) {
+                *says.lock().unwrap_or_else(PoisonError::into_inner) = Some(line.clone());
+            }
+            on_line(line);
+        };
+        let launched = launch_once(cfg, Arc::new(heard)).await;
+        let Err(e) = &launched else { return launched };
+        let taken = taken.lock().unwrap_or_else(PoisonError::into_inner).take();
+        if taken.is_none() && !e.contains(TAKEN) {
+            return launched;
+        }
+        eprintln!("kode-emu: {}; starting it again", taken.as_deref().unwrap_or(e));
+    }
+    launch_once(cfg, on_line).await
+}
+
+async fn launch_once(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) -> Result<(Arc<Emu>, Wiring), String> {
     let exe = ensure_esp_emu()?;
     // Keep both ports reserved until esp-emu is ready to spawn.
     let reserve = || TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string());
@@ -569,6 +598,9 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
     let board = attached.board();
     // The P4's registers, for whoever does what esp-emu does not.
     let chip = crate::registers::Chip::connect(registers).ok();
+    if chip.is_none() && tokio::time::timeout(GOES, exit_rx.clone().wait_for(|r| r.is_some())).await.is_ok() {
+        return fail(emu_stub, "esp-emu exited as it started".into()).await;
+    }
     if let Some(chip) = chip.clone() {
         let (flash, control) = (cfg.firmware.clone(), control.clone());
         let read = Box::new(move |len| read_flash(&control, len));
@@ -807,7 +839,13 @@ async fn start_c5(exe: &std::path::Path, cfg: &Launch, ble_port: Option<u16>) ->
         let exited = *c5.exit.borrow();
         if let Some(rc) = exited {
             c5.stop().await;
-            return Err(format!("the C5's esp-emu exited with {rc} as it started: see {}", log_path.display()));
+            let log = std::fs::read(&log_path).unwrap_or_default();
+            let log = String::from_utf8_lossy(&log);
+            let last = log.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("it says nothing");
+            return Err(format!(
+                "the C5's esp-emu exited with {rc} as it started ({last}): see {}",
+                log_path.display()
+            ));
         }
         if tokio::time::Instant::now() > deadline {
             c5.stop().await;

@@ -142,3 +142,26 @@ test("it leaves straight out of what it comes from, and is a ribbon until it is 
     assert.ok(gap < 1.35, `${gap} mm apart, ${Math.round(all - i * each)} mm from the pins`);
   }
 });
+
+test("a board taken by hand takes its wire along, which never ends up through it", () => {
+  // A board of 80 by 60, 10 mm up, its wire plugged in on the far side of it; turned about x, 45 degrees either way.
+  const board = box([-40, -30, -1], [40, 30, 1]), at = (a) => { const [c, s] = [Math.cos(a), Math.sin(a)]; return [1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0, 0, 0, 40, 1]; };
+  const back = (a) => { const [c, s] = [Math.cos(a), Math.sin(a)]; return [1, 0, 0, 0, 0, c, -s, 0, 0, s, c, 0, 0, -s * 40, -c * 40, 1]; };
+  const put = (a, [x, y, z]) => { const [c, s] = [Math.cos(a), Math.sin(a)]; return [x, y * c - z * s, y * s + z * c]; };
+  const r = ribbon([0, -90, 20], [0, 1, 0], [0, 22, 45], [0, 0, 1], { longB: 14 });
+  const { paths: [p], rounds: [round], fixed, moving: [grid] } = run([r], [], [{ meshes: [board], start: at(0), poses: [at(0)], stands: true }]);
+  assert.ok(grid, "its grid comes back apart from what is fixed");
+  assert.equal(inside([{ grid: fixed }], [[[0, 0, 40]]], [0, 0]), 0, "and it is not in that one");
+  for (const way of [1, -1]) {
+    let path = p.map((q) => [...q]);
+    const n = path.length, each = long(p) / (n - 1), hold = [2, Math.ceil(17 / each)];
+    for (let i = 1; i <= 60; i++) {
+      const a = way * Math.min(1, i / 20) * Math.PI / 4, grids = [{ grid: fixed }, { grid, from: at(a), to: back(a) }];
+      const [x, y, z] = put(a, [0, 22, 5]), out = put(a, [0, 0, 1]);
+      for (let k = 0; k < hold[1]; k++) path[n - 1 - k] = [x + out[0] * k * each, y + out[1] * k * each, z + 40 + out[2] * k * each];
+      path = even(path, n);
+      hang(path, { hold, each: Math.max(each, 1.6), floor: 0, grids, round, rounds: 8 });
+      assert.equal(inside(grids, [path], [2, hold[1]]), 0, `at ${Math.round(a * 180 / Math.PI)} degrees`);
+    }
+  }
+});

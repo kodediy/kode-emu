@@ -47,6 +47,7 @@ it is `"/Applications/Kode Emu.app/Contents/MacOS/kode-emu"`, with the quotes.
 ```text
 hardware/parts.json          the parts
 hardware/circuit.json        the wires
+hardware/own-parts/X.json    a part that Kode's library does not have, if there is one
 hardware/assembly.json       the steps to put it together
 hardware/design/<name>.sc    the design: the original, these three come from it
 hardware/models/X.stl        each piece as the physics takes it, in millimetres
@@ -90,9 +91,10 @@ design is the `.sc`; its models, its prints and its weights are never edited.
     { "from": "led.K", "to": "maker.GND", "note": "The short leg" } ] }
 ```
 
-- Each part has an `id`, and either `part`, one of Kode's library below, or
-  `print`, a piece you design. Nothing else says what it is: its name, its pins
-  and its weight are the library's.
+- Each part has an `id`, and either `part`, one of Kode's library below or [one of
+  the project's own](#a-part-the-library-does-not-have), or `print`, a piece you
+  design. Nothing else says what it is: its name, its pins and its weight are the
+  library's.
 - `options` are what you choose when you buy it, among those of its line in the
   table. If its pins or its shape were others, it would be another part.
 - `qty` is for what has no wires. Each part that is wired has its own line.
@@ -113,10 +115,63 @@ A provisional one works, but its shape and its figures will change.
 - Wire each part's supply too, 5V or 3V3 and GND: with one missing it does
   nothing, and kode-emu says which. A LED needs only GND; a button, GND or 3V3.
 - Only GPIO 16 to 21 read a voltage.
+- Smart servos share one wire: `DATA` of all of them to the same GPIO, each with
+  its own `"options": {"id": 2}`. Each has its 5V and GND too.
 - With a Robotics module in place of the Maker, a motor's wires go from
   `tt-motor-left.1` and `.2` to `robotics.AOUT1` and `AOUT2` (or `BOUT1` and
   `BOUT2`), a servo's to `robotics.GPIO11`, analog eyes to `GPIO16` to `18`, I2C
   to `GPIO8` (SCL) and `GPIO9` (SDA). The example `line-follower` has them all.
+
+### A part the library does not have
+
+Look in the table first. If what the invention needs is not there, describe it in
+the project, in `hardware/own-parts/NAME.json`, and ask for it by that name:
+`{ "id": "distance-sensor", "part": "own:distance-sensor" }`. Do not put another
+part of the library in its place.
+
+```json
+{ "name": "Distance sensor", "summary": "A small laser that says how far what is in front is.",
+  "kind": "sensor", "acts_as": "vl53l1x",
+  "pins": [
+    { "name": "GND", "type": "ground", "at": [[-0.0029, -0.003, -0.0005]] },
+    { "name": "SDA", "type": "i2c", "at": [[-0.0029, -0.001, -0.0005]] },
+    { "name": "SCL", "type": "i2c", "at": [[-0.0029, 0.001, -0.0005]] },
+    { "name": "VCC", "type": "supply", "at": [[-0.0029, 0.003, -0.0005]] } ],
+  "figures": { "voltage": { "value": 3.3, "unit": "V", "origin": "datasheet", "source": "ST, VL53L1X" } } }
+```
+
+- `pins` are the ones printed on it. `at` is where its wire comes out, in
+  **metres** (0.003 is 3 mm), from the middle of the box round the piece, along the
+  design's axes as the piece is drawn. Without it the part works and its wires are not drawn.
+- `acts_as` is what it does for the app, one of [these](#what-a-hand-can-do-to-a-part)
+  but `robotics` and `ov5640`, and its signals are called as there. Say it only if
+  it is that chip, or answers just as it does. **With none of them that fits, leave
+  `acts_as` out**: the part is drawn and wired, the app finds nothing there, and
+  `open` says so. Say it too when you tell what was tested.
+- `kind` is `sensor`, `motor`, `light`, `input`, `passive` (a resistor: the signal
+  goes through it), `mechanical`, `power` (a battery: it feeds others) or `accessory`.
+- `options` and `figures` are as the library has them, and may be left out. Say of
+  each figure where it comes from: `measured`, `datasheet` or `estimate`.
+- **Its shape is in the project's design**, as any other piece: a component called as
+  its `id`, all its bodies in that one component, with its real size and its weight
+  (`body.mass`). If its maker gives a STEP file, bring it in with the CAD.
+- The example `line-follower` has two.
+
+#### The person's own library
+
+A part they have finished can be kept in **My parts**, a folder of theirs, to be used
+in any invention. Look there too before describing a new one:
+
+<!-- MINE -->
+
+- Ask for one by its name, `"part": "own:gripper"`: as the project opens it gets its
+  own copy of the file, which is the one that counts from then on.
+- Put its shape in the design with `component.insert_design {"path": "own:gripper",
+  "name": "gripper"}`, the `name` being the part's `id`. Measure it first, with
+  `"in": "own:gripper"`: it is where it was drawn in its first invention. If you turn
+  it, turn the `at` of its pins in the project's copy too.
+- One that is printed is listed as any printed piece, with `print`.
+- Whether a part goes there is the person's to say, with a button in the library.
 
 ### How it goes together
 
@@ -161,6 +216,24 @@ the app takes its pins from there, never from numbers of its own:
   gives that pin.
 - If a wire changes and the app is not compiled again, kode-emu says so.
 
+### Smart servos
+
+They speak Feetech's protocol for its STS servos, at 1 Mbps, on any of the P4's
+UARTs but UART0, the console's:
+
+- One GPIO is both ways: `uart_set_pin(UART_NUM_1, ELBOW_PIN, ELBOW_PIN, -1, -1)`.
+  The app hears first what it says itself, and then the answer.
+- To move: write to register 41 the acceleration, the goal (0 to 4095, with 2048
+  in the middle), the time (0) and the speed, two bytes each but the first, one. To know
+  where one is: read two bytes from 56. To move several at once: a sync write (0x83).
+- All come with number 1. To give a real one its own, connect it alone.
+- At the Kode Dot's 5 V one held still by force takes 1.7 A, and the Kode Dot
+  gives 1: put 770 in register 48, its torque limit, for about 1 A.
+- Here an answer takes some milliseconds more than on the real one, or tens of
+  them on a busy computer: wait for it 100 ms. Not there: what the I and D of its
+  control do, and its getting hot. Which way it counts as it turns has not been
+  checked on a real one.
+
 ### What a hand can do to a part
 
 For a test: `{ "part": "button", "input": "press" }`, by the part's `id`.
@@ -169,9 +242,9 @@ For a test: `{ "part": "button", "input": "press" }`, by the part's `id`.
 |---|---|---|---|
 <!-- PARTS -->
 
-`kode:button` acts as `pushbutton`, `kode:servo` as `sg90` and
-`kode:distance-sensor` as `vl53l1x`; the others by their own name. Those that are
-not in the library are for projects with no version.
+`kode:button` acts as `pushbutton`, `kode:servo` as `sg90` and `kode:smart-servo` as
+`sts3215`; the others by their own name. Those that are not in the library are for a
+part of the project's own.
 
 ## The design
 
@@ -203,7 +276,8 @@ What kode-emu goes by is names:
   about, a car or a cube to push, let it go:
   `occurrence.ground {"occurrence": "robot:1", "grounded": false}`.
 - **A joint called as a servo's `id` is turned by that servo**, and one called
-  as a motor's `id` by that motor. A servo's needs limits, and the lower one is where its shortest pulse takes it;
+  as a motor's `id` by that motor. A smart servo's needs no limits: it turns all the way
+  round. A servo's needs them, and the lower one is where its shortest pulse takes it;
   the longest is always 180 degrees further. A lid that opens 80 is `[[0, 80]]`:
   it stops there, and the app has to ask for no more than 80, or the servo pushes
   against the stop. `[[-90, 90]]` is all that a servo turns. Pieces drawn in their place want `"flip": true` in
@@ -219,6 +293,7 @@ What kode-emu goes by is names:
   | name | where, and which way |
   |---|---|
   | `kode:servo/ID` | the middle of its bottom, z along the shaft, the cable towards -y. Case 12.2 by 22.8 (y from -6 to 16.8), ears 32.5 long at z 17.2 to 19.7, the shaft's end at z = 32.5 |
+  | `kode:smart-servo/ID` | the underside, on its shaft's axis, z along the shaft, its two sockets on the underside. Case 24.7 by 45.2 (y from -10.1 to 35.1); its metal disc turns, up to z = 37.1. The disc on the underside turns free: it holds, and does not push |
   | `kode:tt-motor/ID` | the middle of the gearbox's shaft, whose outer end is at z = 9; the can towards -y |
   | `kode:tt-wheel/ID` | the wheel's outer face, the motor towards -z; radius 34.5. On the piece that turns, which may be an empty component |
   | `kode:dot` | the middle of its screen, x to its right, y up it, z out of it: 46.6 wide, y from -49.7 to 27.3, 19.5 thick behind the glass, and its buttons 2 in front. Only if it rides on what you make |
@@ -234,12 +309,10 @@ What kode-emu goes by is names:
   detailed one makes each change slower to take.
 - To measure it alone, with the design as it is, any of the CAD's tools takes
   `"in": "kode:servo"`: `{"tool": "measure", "args": {"in": "kode:servo"}}`.
-- Drawn for both: `kode:servo`, `kode:tt-motor`, `kode:tt-wheel`, `kode:dot`,
-  `kode:robotics`, `kode:maker`, `kode:line-sensor` and `kode:distance-sensor`,
-  each from its point above (the line sensor's is its middle eye). `measure` gives
+- Drawn for both: `kode:servo`, `kode:smart-servo`, `kode:tt-motor`, `kode:tt-wheel`, `kode:dot`,
+  `kode:robotics` and `kode:maker`, each from its point above. `measure` gives
   each of their pieces by its name: the Dot's `Screen`, `Button A` or `Infrared
-  window`, not to be covered. The two sensors are stand-ins until the real ones
-  are chosen: a 34 by 18.5 board and a 20 by 10.4 one.
+  window`, not to be covered; the smart servo's `Smart servo disc`, that turns.
 - **A piece touches as it is**, holes and inner corners too, to about 0.05 mm. If
   a simple shape will do, `body.collision` gives it one, or none. When what two
   pieces touch with goes further into each other than the pieces do, `open` says
@@ -251,7 +324,9 @@ What kode-emu goes by is names:
 - **How a piece is held is yours to design**: a screw, a printed pin, a tab, a
   shape that grips. Measure Kode's part as said above, see that yours
   goes in, stays and can be printed, and look for pieces inside each other: the
-  physics does not say how well a joint holds.
+  physics does not say how well a joint holds. `inspect.interference
+  {"skip_within": "component"}` looks for them between pieces only: a servo's shaft
+  in its own case takes longer than the rest and says nothing.
 <!-- DESIGNS -->
 - **Weights** come from the volume and the material: assign `PLA`
   (`material.assign`), or `body.mass` for something weighed. How a piece slides
@@ -336,6 +411,10 @@ MuJoCo's own format, in metres, kilograms and radians, z up.
 - A micro servo's figures, from an MG90S's data sheet and not measured:
   `kp="1.2" forcerange="-0.1765 0.1765"`, and on its joint
   `damping="0.01686" armature="5e-5"`. It weighs 13.4 g.
+- A smart servo has a `<motor>` actuator called as the part's `id`, on a hinge with
+  `damping="0.012" armature="0.028" frictionloss="0.052"`: how hard it pushes is
+  worked out from what the app tells it. It weighs 55 g. With a weight on it, it
+  stops some degrees short, as the real one does: its register 21 (P) stiffens it.
 - A TT motor has a `<motor>` actuator called as the part's `id`, on the wheel's
   hinge; how hard it pushes is worked out from the module's bridge (0.4 A at
   most a motor). On its joint, estimated: `armature="1.7e-4"
@@ -375,10 +454,10 @@ MuJoCo's own format, in metres, kilograms and radians, z up.
   the motor towards -z. Servo: its bottom, the shaft towards z, the cable towards -y.
 - **The wires lay themselves.** Each connection of `circuit.json` between a
   part and the module is drawn, those of a part side by side, round whatever is
-  in the way, moving pieces too, and loose enough for them to move. Do not draw
-  them. All they need is where they leave the part: the
-  library knows it. The stand-in sensors are drawn from a mesh of the project's
-  called as the part, `line-sensor.stl`.
+  in the way, moving pieces and the Kode Dot in a hand too, and loose enough for
+  them to move. Do not draw them. All they need is where they leave the part: the
+  library knows it, or the file of a part of the project's own, which is drawn from
+  the piece called as its `id`.
   A wire between two parts is not drawn yet.
   A project's first opening looks for their ways, some seconds, and the table
   waits up to 6 s for them; they are kept on this computer, so that the next

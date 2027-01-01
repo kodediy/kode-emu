@@ -9,7 +9,7 @@
 //! console is the USB-Serial/JTAG's, esp-emu's stdin and stdout, and the
 //! computer on the USB port is kode-emu's ([`crate::usblink`]).
 
-use std::io::{self, BufRead, BufReader};
+use std::io::{self, BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
@@ -26,6 +26,7 @@ use tokio::sync::{mpsc, watch};
 
 use crate::chips;
 use crate::ir::Line;
+use crate::memory::Mapped;
 use crate::p4::P4;
 
 /// The esp-emu kode-emu runs: the first with MIPI-DSI, SDMMC and a C5 as
@@ -41,6 +42,9 @@ const STOP_WAIT: Duration = Duration::from_secs(5);
 const C5_WAIT: Duration = Duration::from_secs(10);
 /// The P4's pin on the C5's EN (CONFIG_ESP_HOSTED_SDIO_GPIO_RESET_SLAVE).
 const PIN_C5_RESET: &str = "23";
+/// What the C5's esp-emu says as it throws away what was on its way to a P4
+/// that starts again.
+const P4_IS_BACK: &str = "host re-enumerated";
 
 /// kode-emu's cache: what it can build or fetch again, and the notes of the
 /// ones running. What cannot be had again is in [`kept`].
@@ -216,7 +220,7 @@ pub struct Launch {
     /// Whether there is anything on J3.
     pub j3: bool,
     /// The parts that talk through a serial port ([`crate::parts::serial`]).
-    pub serial: Vec<(u8, u8)>,
+    pub serial: Vec<crate::uarts::Talks>,
     pub firmware: PathBuf,
     /// The app's ELF, for esp-emu's symbols; an image from elsewhere (a
     /// factory flash) may come without one.
@@ -352,7 +356,7 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
     // The C5 first: the P4 connects to its socket as it boots.
     // What the board, the infrared and the Bluetooth phone do, for the bridge.
     let (ev_tx, ev_rx) = mpsc::unbounded_channel();
-    // The phone first: its controller is listening when the C5 boots.
+    // The phone first: its port is listening when the C5 boots.
     let phone = if cfg.wifi && cfg.phone { start_phone(ev_tx.clone()).await } else { None };
     let ble_port = phone.as_ref().map(|(port, _)| *port);
     let c5 = if cfg.wifi { Some(start_c5(&exe, cfg, ble_port).await?) } else { None };
@@ -641,7 +645,7 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
 }
 
 /// The first @len bytes of the flash, as it now is.
-fn read_flash(control: &str, len: usize) -> io::Result<Vec<u8>> {
+fn read_flash(control: &str, len: usize) -> io::Result<Mapped> {
     use std::io::{BufRead, Write};
     let port = control.rsplit(':').next().unwrap_or_default();
     let to = std::env::temp_dir().join(format!("kode-emu-flash-{port}.bin"));
@@ -650,7 +654,7 @@ fn read_flash(control: &str, len: usize) -> io::Result<Vec<u8>> {
     writeln!(s, "read-region 0 0x{len:x} {}", to.display())?;
     let mut said = String::new();
     std::io::BufReader::new(s).read_line(&mut said)?;
-    let flash = if said.starts_with("ok") { std::fs::read(&to) } else { Err(io::Error::other(said)) };
+    let flash = if said.starts_with("ok") { Mapped::open(&to) } else { Err(io::Error::other(said)) };
     let _ = std::fs::remove_file(&to);
     flash
 }
@@ -708,18 +712,16 @@ fn c5_scratch(name: &str) -> PathBuf {
 /// The C5's esp-emu, listening on its SDIO socket: Kode's C5 firmware, the
 /// network behind it (esp-emu's open soft AP, [`crate::c5::SSID`], NAT'd
 /// through the Mac, with the forwards), its console into the cache's c5.log.
-/// The Bluetooth phone, its controller on a port of its own: None, and the C5
+/// The Bluetooth phone, reached on a port of its own: None, and the C5
 /// keeps esp-emu's own controller, when Bumble is not there and will not
 /// install.
 async fn start_phone(ev_tx: mpsc::UnboundedSender<chips::Out>) -> Option<(u16, crate::ble::Phone)> {
     let started = tokio::task::spawn_blocking(move || -> Result<(u16, crate::ble::Phone), String> {
         crate::ble::ensure()?;
-        let port = TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).map_err(|e| e.to_string())?.port();
         let sink: crate::ble::Sink = Arc::new(move |ev| {
             let _ = ev_tx.send(chips::Out::Ble(ev));
         });
-        let phone = crate::ble::Phone::start(port, sink).map_err(|e| e.to_string())?;
-        Ok((port, phone))
+        crate::ble::Phone::new(sink).map_err(|e| e.to_string())
     })
     .await;
     match started {
@@ -745,7 +747,8 @@ async fn start_c5(exe: &std::path::Path, cfg: &Launch, ble_port: Option<u16>) ->
     let log_path = crate::journal::folder().join("c5.log");
     let _ = std::fs::create_dir_all(crate::journal::folder());
     let log = std::fs::File::create(&log_path).map_err(|e| format!("{}: {e}", log_path.display()))?;
-    let log2 = log.try_clone().map_err(|e| e.to_string())?;
+    let mut log2 = log.try_clone().map_err(|e| e.to_string())?;
+    let (says, said) = io::pipe().map_err(|e| e.to_string())?;
     let cosim_socket = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
     let cosim = cosim_socket.local_addr().map_err(|e| e.to_string())?.to_string();
     let gdb_socket = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
@@ -767,7 +770,7 @@ async fn start_c5(exe: &std::path::Path, cfg: &Launch, ble_port: Option<u16>) ->
     if kept.is_some() {
         cmd.arg("--save-state");
     }
-    cmd.stdin(Stdio::null()).stdout(log).stderr(log2).kill_on_drop(true);
+    cmd.stdin(Stdio::null()).stdout(log).stderr(said).kill_on_drop(true);
     drop((cosim_socket, gdb_socket));
     let mut child = cmd.spawn().map_err(|e| format!("could not start the C5's {}: {e}", exe.display()))?;
     let pid = child.id().unwrap_or(0) as i32;
@@ -780,6 +783,19 @@ async fn start_c5(exe: &std::path::Path, cfg: &Launch, ble_port: Option<u16>) ->
         };
         LIVE.lock().unwrap_or_else(PoisonError::into_inner).retain(|p| *p != pid);
         let _ = exit_tx.send(Some(rc));
+    });
+    // What esp-emu itself says goes to the log too, and tells when the P4 has started again.
+    let core = Arc::new(OnceLock::<crate::c5core::Core>::new());
+    let told = core.clone();
+    std::thread::spawn(move || {
+        let (mut r, mut line) = (BufReader::new(says), Vec::new());
+        while matches!(r.read_until(b'\n', &mut line), Ok(n) if n > 0) {
+            if String::from_utf8_lossy(&line).contains(P4_IS_BACK) {
+                let _ = told.get().map(|core| core.p4_is_back());
+            }
+            let _ = log2.write_all(&line);
+            line.clear();
+        }
     });
     let mut scratch = vec![sock.clone()];
     if kept.is_none() {
@@ -800,9 +816,12 @@ async fn start_c5(exe: &std::path::Path, cfg: &Launch, ble_port: Option<u16>) ->
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     let (at, elf) = (c5.cosim.clone(), img.elf);
-    let core = tokio::task::spawn_blocking(move || crate::c5core::Core::attach(gdb, &at, &elf)).await;
-    match core.map_err(|e| e.to_string())? {
-        Ok(core) => c5.core = Some(core),
+    let attached = tokio::task::spawn_blocking(move || crate::c5core::Core::attach(gdb, &at, &elf)).await;
+    match attached.map_err(|e| e.to_string())? {
+        Ok(it) => {
+            let _ = core.set(it.clone());
+            c5.core = Some(it);
+        }
         // It stands still, and nobody else can let it go.
         Err(e) => {
             c5.stop().await;
@@ -906,7 +925,7 @@ impl Emu {
 
     /// On J3 there is something or nothing (@any) now, and the parts that talk
     /// through a serial port are these ([`crate::parts::serial`]).
-    pub fn set_j3(&self, any: bool, parts: &[(u8, u8)]) -> io::Result<()> {
+    pub fn set_j3(&self, any: bool, parts: &[crate::uarts::Talks]) -> io::Result<()> {
         let mut freed = self.freed_i2c.lock().unwrap_or_else(PoisonError::into_inner);
         match self.chip.as_ref().filter(|_| any) {
             Some(chip) if freed.is_none() => *freed = Some(crate::freed_i2c::Freed::serve(chip.clone())?),
@@ -917,7 +936,9 @@ impl Emu {
         let mut uarts = self.uarts.lock().unwrap_or_else(PoisonError::into_inner);
         *uarts = None;
         if let Some(chip) = self.chip.as_ref().filter(|_| !parts.is_empty()) {
-            *uarts = Some(crate::uarts::Uarts::serve(&self.cosim, chip.clone(), parts)?);
+            let clock = self.clock.clone();
+            let now = Box::new(move || clock.get().map_or(0, chips::Handle::now_ns));
+            *uarts = Some(crate::uarts::Uarts::serve(&self.cosim, chip.clone(), parts, now)?);
         }
         Ok(())
     }

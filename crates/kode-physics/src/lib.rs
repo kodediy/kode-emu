@@ -12,11 +12,15 @@ pub use fits::Sunk;
 mod knock;
 mod motor;
 mod news;
+pub mod smart;
+pub use smart::{Bus, Smart};
 
 use std::collections::BTreeMap;
+use std::f64::consts::PI;
 
-use std::ffi::{c_char, c_int, CStr, CString};
+use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::path::Path;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde_json::{json, Value};
 
@@ -96,6 +100,8 @@ extern "C" {
     fn kp_going(m: *const Model, d: *const Data, i: c_int, speed: *mut f64, spin: *mut f64);
     fn kp_put(m: *const Model, d: *mut Data, i: c_int, pos: *const f64, quat: *const f64) -> c_int;
 
+    fn mj_getCache() -> *mut c_void;
+    fn mj_clearCache(cache: *mut c_void);
     fn mj_makeData(m: *const Model) -> *mut Data;
     fn mj_deleteData(d: *mut Data);
     fn mj_deleteModel(m: *mut Model);
@@ -119,6 +125,8 @@ struct Servo {
     moves: c_int,
     range: (f64, f64),
     pulse_ns: Option<u64>,
+    /// One on a serial bus: it is told where to go there, and drives its own motor.
+    smart: Option<Arc<Mutex<Smart>>>,
     /// The most torque it has, in N m; 0, no limit is set.
     most: f64,
     seen: Seen,
@@ -128,6 +136,8 @@ struct Servo {
 #[derive(Clone, Debug, Default)]
 pub struct Wired {
     pub servos: Vec<String>,
+    /// The servos on a serial bus, each shared with its [`Bus`].
+    pub smart: Vec<(String, Arc<Mutex<Smart>>)>,
     pub motors: Vec<OnBridge>,
     pub eyes: Vec<Eye>,
     /// The distance sensors.
@@ -233,6 +243,19 @@ fn wider(r: &mut (f64, f64), v: f64) {
 const AWAY: f64 = 0.087;
 
 impl Servo {
+    /// Where it was told to be, if it was.
+    fn sent(&self) -> Option<f64> {
+        match &self.smart {
+            Some(s) => lock(s).sent(),
+            None => self.pulse_ns.map(|ns| self.angle(ns)),
+        }
+    }
+
+    /// The most torque it has; 0, no limit is set.
+    fn most(&self) -> f64 {
+        self.smart.as_ref().map_or(self.most, |s| lock(s).most())
+    }
+
     fn angle(&self, pulse_ns: u64) -> f64 {
         let f = ((pulse_ns as f64 - PULSE_NS.0) / (PULSE_NS.1 - PULSE_NS.0)).clamp(0.0, 1.0);
         self.range.0 + f * (self.range.1 - self.range.0)
@@ -277,6 +300,13 @@ pub struct World {
     heed: news::Heed,
     /// What hits what, for whoever makes it sound.
     knocks: knock::Knocks,
+}
+
+/// MuJoCo keeps the meshes it has read, in case the same scene is opened
+/// again: once it is laid, nobody will.
+pub fn forget_files() {
+    // SAFETY: MuJoCo's own, with its own lock.
+    unsafe { mj_clearCache(mj_getCache()) };
 }
 
 // MuJoCo's model and data are plain memory, only ever touched through this.
@@ -341,12 +371,19 @@ impl World {
                     stalled_ns: 0,
                 });
             }
-            if let Some(part) = wired.servos.iter().find(|p| same(p, &name)) {
+            let smart = wired.smart.iter().find(|(p, _)| same(p, &name));
+            let part = smart.map(|(p, _)| p).or_else(|| wired.servos.iter().find(|p| same(p, &name)));
+            if let Some(part) = part {
+                if let Some((_, s)) = smart {
+                    lock(s).on_table();
+                }
                 w.servos.push(Servo {
                     part: part.clone(),
+                    smart: smart.map(|(_, s)| s.clone()),
                     actuator: i,
                     moves,
-                    range: (range[0], range[1]),
+                    // A smart one's actuator is told a torque, and it goes all the way round.
+                    range: if smart.is_some() { (-PI, PI) } else { (range[0], range[1]) },
                     pulse_ns: None,
                     most: unsafe { kp_most(model, i) },
                     seen: Seen::default(),
@@ -595,6 +632,18 @@ impl World {
             unsafe { kp_ctrl(self.data, m.actuator, m.does.torque()) };
         }
         for s in &self.servos {
+            if let Some(smart) = &s.smart {
+                let (mut angle, mut force) = (0.0, 0.0);
+                // SAFETY: a servo's actuator is one of the model's, on a hinge.
+                unsafe {
+                    kp_servo(self.model, self.data, s.actuator, &mut angle, &mut force);
+                    let speed = kp_speed(self.model, self.data, s.actuator);
+                    let mut smart = lock(smart);
+                    smart.power(self.power);
+                    kp_ctrl(self.data, s.actuator, smart.step(angle, speed, self.step_ns));
+                }
+                continue;
+            }
             let Some(ns) = s.pulse_ns else { continue };
             let (mut to, mut force) = (s.angle(ns), 0.0);
             if !self.power {
@@ -688,10 +737,12 @@ impl World {
         self.grab = None;
         unsafe { mj_resetData(self.model, self.data) };
         for s in &self.servos {
-            if let Some(ns) = s.pulse_ns {
+            if let Some(to) = s.sent() {
                 unsafe {
-                    kp_ctrl(self.data, s.actuator, s.angle(ns));
-                    kp_place(self.model, self.data, s.actuator, s.angle(ns));
+                    if s.smart.is_none() {
+                        kp_ctrl(self.data, s.actuator, to);
+                    }
+                    kp_place(self.model, self.data, s.actuator, to);
                 }
             }
         }
@@ -703,7 +754,14 @@ impl World {
     /// Everything as the scene starts, for a Kode Dot that starts too: no
     /// servo has been sent anywhere yet.
     pub fn restart(&mut self) {
-        self.servos.iter_mut().for_each(|s| s.pulse_ns = None);
+        for s in &mut self.servos {
+            s.pulse_ns = None;
+            // The 5 V go and come back: a smart one forgets but what it keeps.
+            if let Some(s) = &s.smart {
+                lock(s).power(false);
+                lock(s).power(true);
+            }
+        }
         self.inputs.clear();
         self.reset();
     }
@@ -737,20 +795,23 @@ impl World {
             taken += m.does.supply;
         }
         for s in &mut self.servos {
-            let Some(ns) = s.pulse_ns else { continue };
+            if let Some(s) = &s.smart {
+                taken += lock(s).supply();
+            }
+            let Some(sent) = s.sent() else { continue };
+            let most = s.most();
             let (mut angle, mut force) = (0.0, 0.0);
             // SAFETY: a servo's actuator is one of the model's, on a hinge.
             unsafe { kp_servo(self.model, self.data, s.actuator, &mut angle, &mut force) };
-            let sent = s.angle(ns);
             wider(&mut s.seen.sent, sent);
             wider(&mut s.seen.angle, angle);
-            if self.power {
+            if self.power && s.smart.is_none() {
                 let turning = (unsafe { kp_speed(self.model, self.data, s.actuator) }.abs() / 2.0).min(1.0);
-                let hard = if s.most > 0.0 { (force.abs() / s.most).min(1.0) } else { 0.0 };
+                let hard = if most > 0.0 { (force.abs() / most).min(1.0) } else { 0.0 };
                 taken += SERVO_A.0 + SERVO_A.1 * turning + SERVO_A.2 * hard;
             }
             s.seen.torque = s.seen.torque.max(force.abs());
-            if s.most > 0.0 && force.abs() >= 0.98 * s.most && (sent - angle).abs() > AWAY {
+            if most > 0.0 && force.abs() >= 0.98 * most && (sent - angle).abs() > AWAY {
                 s.seen.overcome_ns += self.step_ns;
             }
         }
@@ -828,15 +889,22 @@ impl World {
             servos.insert(
                 s.part.clone(),
                 json!({
-                    "sent_deg": s.pulse_ns.map(|ns| round(s.angle(ns).to_degrees())),
+                    "sent_deg": s.sent().map(|to| round(to.to_degrees())),
                     "angle_deg": round(angle.to_degrees()), "torque_mNm": round(force * 1000.0),
-                    "most_torque_mNm": (s.most > 0.0).then(|| round(s.most * 1000.0)),
+                    "most_torque_mNm": (s.most() > 0.0).then(|| round(s.most() * 1000.0)),
                     "so_far": {
                         "sent_deg": over(s.seen.sent), "angle_deg": over(s.seen.angle),
                         "torque_mNm": round(s.seen.torque * 1000.0), "overcome_ms": s.seen.overcome_ns / 1_000_000,
                     },
                 }),
             );
+            if let Some(smart) = &s.smart {
+                let (smart, said) = (lock(smart), &mut servos[&s.part]);
+                said["id"] = json!(smart.id());
+                said["current_mA"] = json!(round(smart.amps() * 1000.0));
+                // It was held for too long and gave up: a new goal wakes it.
+                said["overloaded"] = json!(smart.overloaded());
+            }
         }
         let mut motors = serde_json::Map::new();
         let rpm = |v: f64| round(v * 60.0 / std::f64::consts::TAU);
@@ -856,10 +924,13 @@ impl World {
             );
         }
         let mut out = json!({"at_ms": self.at_ns() / 1_000_000, "bodies": bodies, "servos": servos});
+        let smart = self.servos.iter().any(|s| s.smart.is_some());
         if !self.motors.is_empty() {
+            out["motors"] = json!(motors);
+        }
+        if smart || !self.motors.is_empty() {
             let t = &self.taken;
             let average = if t.over > 0 { t.all / t.over as f64 } else { 0.0 };
-            out["motors"] = json!(motors);
             out["five_volts"] = json!({
                 "on": self.power, "now_mA": round(t.now * 1000.0), "budget_mA": BUDGET_A * 1000.0,
                 "so_far": {
@@ -917,7 +988,7 @@ impl World {
         for s in &self.servos {
             let (mut angle, mut force) = (0.0, 0.0);
             unsafe { kp_servo(self.model, self.data, s.actuator, &mut angle, &mut force) };
-            [s.pulse_ns.map_or(angle, |ns| s.angle(ns)), angle, force].into_iter().for_each(&mut put);
+            [s.sent().unwrap_or(angle), angle, force].into_iter().for_each(&mut put);
         }
         for m in &self.motors {
             // SAFETY: a motor's actuator is one of the model's, on a hinge.
@@ -926,6 +997,10 @@ impl World {
         }
         out
     }
+}
+
+fn lock(s: &Mutex<Smart>) -> MutexGuard<'_, Smart> {
+    s.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// To a hundredth: more is noise to whoever reads it.
@@ -1014,6 +1089,63 @@ mod tests {
         for t in (from_ms..=from_ms + ms).step_by(5) {
             w.run_to(t * MS);
         }
+    }
+
+    /// Two smart servos of one bus, each with an arm 10 cm long that points
+    /// away from it, level: one with 200 g at its end, the other with 2 kg,
+    /// more than it can hold at 5 V.
+    #[test]
+    fn smart_servos_lift_what_they_can_and_say_how_hard_it_is() {
+        let arm = |id: &str, y: f64, kg: f64| {
+            format!(
+                r#"<body name="{id}-arm" pos="0 {y} .3"><joint name="{id}" axis="0 -1 0" armature="{}" frictionloss="{}" damping="{}"/>
+                   <geom type="capsule" fromto="0 0 0 .1 0 0" size=".005" mass=".01"/><geom pos=".1 0 0" size=".02" mass="{kg}"/></body>"#,
+                smart::ARMATURE,
+                smart::RUBS,
+                smart::DAMPS
+            )
+        };
+        let xml = format!(
+            r#"<mujoco><option timestep="0.0005" integrator="implicitfast"/><worldbody>{}{}</worldbody>
+               <actuator><motor name="near" joint="near"/><motor name="far" joint="far"/></actuator></mujoco>"#,
+            arm("near", 0.0, 0.2),
+            arm("far", 0.2, 2.0)
+        );
+        let file = std::env::temp_dir().join(format!("kode-emu-smart-{}.xml", std::process::id()));
+        std::fs::write(&file, xml).unwrap();
+        let all: Vec<_> = [1, 2].map(|id| Arc::new(Mutex::new(Smart::new(id)))).into();
+        let mut bus = Bus::new(all.clone());
+        let smart = vec![("near".to_string(), all[0].clone()), ("far".to_string(), all[1].clone())];
+        let mut w = World::open(&file, &Wired { smart, ..Wired::default() }).unwrap();
+        std::fs::remove_file(&file).unwrap();
+        run(&mut w, 0, 5);
+        // SYNC WRITE of a goal to both: 30 degrees up, 341 steps from the middle.
+        let to = (2048 + 341_u16).to_le_bytes();
+        let mut p = vec![0xFF, 0xFF, 0xFE, 10, 0x83, 42, 2, 1, to[0], to[1], 2, to[0], to[1]];
+        p.push(!p[2..].iter().fold(0u8, |a, b| a.wrapping_add(*b)));
+        assert!(bus.hear(&p, 5 * MS, None).is_empty());
+        run(&mut w, 5, 1500);
+        let s = w.state();
+        let (near, far) = (&s["servos"]["near"], &s["servos"]["far"]);
+        assert!((near["angle_deg"].as_f64().unwrap() - 30.0).abs() < 4.0, "{near}");
+        // What holds 200 g at 10 cm, 30 degrees up.
+        assert!((near["torque_mNm"].as_f64().unwrap() - 174.0).abs() < 60.0, "{near}");
+        assert!(far["angle_deg"].as_f64().unwrap() < 0.0, "{far}");
+        assert!(far["so_far"]["overcome_ms"].as_f64().unwrap() > 500.0, "{far}");
+        let five = &s["five_volts"];
+        assert!(five["so_far"]["most_mA"].as_f64().unwrap() > 1500.0, "{five}");
+        // Asked, it says where it is by the table.
+        let r = bus.hear(&[0xFF, 0xFF, 1, 4, 2, 56, 2, 0xBE], w.at_ns(), None);
+        let at = f64::from(u16::from_le_bytes([r[5], r[6]])) - 2048.0;
+        assert!((at * 360.0 / 4096.0 - near["angle_deg"].as_f64().unwrap()).abs() < 0.2, "{r:x?}");
+        // With no 5 V it is limp, and forgets where it was going.
+        w.power(false);
+        run(&mut w, 1505, 1500);
+        let s = w.state();
+        assert!(
+            s["servos"]["near"]["angle_deg"].as_f64().unwrap() < 0.0 && s["servos"]["near"]["sent_deg"].is_null(),
+            "{s}"
+        );
     }
 
     #[test]

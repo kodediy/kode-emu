@@ -120,6 +120,10 @@ body:has(#code:not([hidden])) #status { top: auto; bottom: 92px; }
 .near .note { overflow-wrap: anywhere; }
 .near .off { width: 100%; margin-top: 8px; padding: 6px; color: var(--kode-text-muted); font-weight: 600; }
 .near .off:hover { color: var(--kode-text); }
+#library .sheet p.wrong { margin-top: 14px; color: #A33B3F; }
+#library .sheet .off { width: 100%; margin-top: 14px; padding: 6px; color: var(--kode-text-muted); font-weight: 600; }
+#library .sheet .off:hover { color: var(--kode-text); }
+#library .sheet button:disabled { opacity: .55; cursor: default; }
 #library .put { margin-top: 14px; padding: 11px; background: var(--kode-bold-yellow); font-weight: 700; }
 .near .two { display: grid; grid-template-columns: 1fr 1fr auto; gap: 6px; align-items: end; }
 .near .any { display: grid; grid-template-columns: 1fr auto; gap: 6px; align-items: end; }
@@ -495,6 +499,14 @@ body:has(#library.held) #corner { display: none; }
 /* What needs more room than a menu, over all of it (sheet.js). */
 #veil { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; padding: 20px; background: #19191926; }
 #sheet { width: min(var(--w), 100%); max-height: min(620px, calc(100vh - 40px)); display: flex; flex-direction: column; overflow: hidden; border-radius: 26px; background: var(--paper); box-shadow: var(--shade); animation: pop .22s var(--ease); outline: none; }
+/* As big with little in it as with much, and before it is known. */
+#sheet.tall { height: min(620px, calc(100vh - 40px)); }
+#sheet.tall > .in { flex: 1; }
+#sheet .empty { height: 100%; display: grid; place-content: center; text-align: center; }
+/* What is not known yet: only if it takes a moment is it seen to wait. */
+.soon { animation: arrive .3s .15s both, breathe 1s .45s ease-in-out infinite alternate; }
+@keyframes breathe { to { opacity: .55; } }
+#kodes .soon b { color: var(--kode-text-muted); }
 #sheet > header { display: flex; align-items: center; gap: 12px; padding: 22px 24px 6px; }
 /* Only this moves, under its title, and what is cut fades out. Room for its bar is always kept. */
 #sheet > .in { min-height: 0; overflow: hidden scroll; padding: 8px 14px 24px 24px; -webkit-mask: linear-gradient(transparent, #000 8px calc(100% - 20px), transparent); mask: linear-gradient(transparent, #000 8px calc(100% - 20px), transparent); }
@@ -503,6 +515,7 @@ body:has(#library.held) #corner { display: none; }
 #sheet .shut:hover { background: #1919190f; }
 #sheet p { margin: 0; color: var(--kode-text-muted); }
 #sheet p.wrong { margin-bottom: 14px; color: #A33B3F; }
+#sheet .path { margin: 10px 0; padding: 10px 14px; border-radius: 14px; background: #1919190a; color: var(--kode-text); font-weight: 600; overflow-wrap: anywhere; user-select: text; }
 #sheet .foot { margin-top: 18px; padding-top: 14px; border-top: 1px solid #19191914; }
 #sheet .pick { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 #sheet .pick button { display: flex; flex-direction: column; gap: 3px; padding: 14px 16px; text-align: left; border-radius: 18px; background: #1919190a; }
@@ -513,6 +526,7 @@ body:has(#library.held) #corner { display: none; }
 #sheet .pick small { font-size: 13px; color: var(--kode-text-muted); }
 #sheet h3 { margin: 22px 0 10px; font-size: 14px; font-weight: 700; color: var(--kode-text-muted); }
 #sheet h3:first-of-type { margin-top: 0; }
+#sheet h3 .wrong { margin-left: 10px; font-weight: 400; color: #A33B3F; }
 #sheet .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px; }
 #sheet .tile { display: flex; flex-direction: column; padding: 0; border-radius: 18px; background: #1919190a; overflow: hidden; text-align: left; color: inherit; text-decoration: none; transition: background .12s; }
 #sheet .tile:is(button, a):hover { background: #19191917; }
@@ -532,6 +546,14 @@ body:has(#library.held) #corner { display: none; }
 #sheet .tile small { font-size: 13px; color: var(--kode-text-muted); }
 #sheet .tile svg { flex: none; width: 16px; height: 16px; margin-top: 2px; fill: none; stroke: var(--kode-text-muted); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 #sheet .tile:hover svg { stroke: currentColor; }
+#sheet .used { display: flex; align-items: baseline; gap: 8px; }
+#sheet .used b { font-size: 34px; line-height: 1; font-weight: 700; }
+#sheet .used span, #sheet .spent small { color: var(--kode-text-muted); }
+#sheet .meter { height: 10px; margin: 14px 0 12px; border-radius: 99px; background: #19191914; overflow: hidden; }
+#sheet .meter i { display: block; height: 100%; border-radius: 99px; background: var(--kode-bold-yellow); }
+#sheet .spent small { display: block; font-size: 13px; }
+#sheet .do.end { justify-content: flex-end; }
+#sheet a.soft { color: inherit; text-decoration: none; }
 #sheet .do { display: flex; flex-wrap: wrap; gap: 10px; }
 #sheet .do > * { padding: 9px 16px; border-radius: 99px; font-weight: 600; }
 #sheet .go { background: var(--kode-bold-yellow); font-weight: 700; color: inherit; text-decoration: none; }

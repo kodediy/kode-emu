@@ -1,0 +1,11 @@
+{
+ "piece": "nfc-tag",
+ "fingerprint": "38b943a53da5658f",
+ "units": "m",
+ "size_mm": [
+  30.0,
+  0.23,
+  29.99
+ ],
+ "frame": "glTF: Y up; a point (x, y, z) of the .blend is (x, z, -y)"
+}

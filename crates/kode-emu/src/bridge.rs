@@ -52,6 +52,7 @@ use kodedot_board::audio::Levels;
 use kodedot_chips::{Battery, Event, Motion};
 
 use crate::chips::Out;
+use crate::memory::{give_back, Mapped};
 use kodedot_board::near::Held;
 use kodedot_board::page::{from_page_len, picture_of};
 use serde_json::{json, Value};
@@ -1094,7 +1095,10 @@ impl Bridge {
         };
         let journal = self.cfg.journal.clone();
         match crate::table::Table::open(xml, &wired, said, senses, move |what| journal.put(what)) {
-            Ok(t) => drop(self.table.set(t)),
+            Ok(t) => {
+                drop(self.table.set(t));
+                kode_physics::forget_files();
+            }
             Err(e) => {
                 self.lock().wrong.push(format!("the table is empty, as its scene does not load: {e}"));
                 self.line(&format!("[kode-emu] the table: {e}"));
@@ -1213,6 +1217,10 @@ impl Bridge {
         launch.sensed = crate::parts::sensed(&j3);
         launch.j3 = !j3.is_empty();
         launch.serial = crate::parts::serial(&j3);
+        // The 5 V go and come back with the Kode Dot.
+        for on in [false, true] {
+            j3.iter().filter_map(|p| p.smart.as_ref()).for_each(|s| s.power(on));
+        }
         {
             // A new boot: nothing drives the LEDs' pins yet.
             let mut st = self.lock();
@@ -1261,6 +1269,8 @@ impl Bridge {
         self.lock().send_battery();
         self.spawn_ports(emu.clone());
         self.keep_saving(emu.clone());
+        // What laying the table, the flash and reading its firmwares leave.
+        drop(tokio::task::spawn_blocking(give_back));
         self.install_project_app(emu, flash, installed);
         Ok(())
     }
@@ -1382,6 +1392,7 @@ impl Bridge {
             if let Err(e) = me.keep_install(&emu, lines, &image).await {
                 eprintln!("kode-emu: this install is not kept for the next time: {e}");
             }
+            drop(tokio::task::spawn_blocking(give_back));
         });
     }
 
@@ -1394,7 +1405,7 @@ impl Bridge {
         let kodeos = self.firmware.lock().unwrap_or_else(PoisonError::into_inner).0.clone();
         let image = image.to_vec();
         let file = tokio::task::spawn_blocking(move || {
-            Some(installed::kept_at(&emu::cache_dir().join("installed"), &std::fs::read(kodeos).ok()?, &image))
+            Some(installed::kept_at(&emu::cache_dir().join("installed"), &Mapped::open(&kodeos).ok()?, &image))
         });
         file.await.ok()?
     }
@@ -1408,7 +1419,7 @@ impl Bridge {
         let kodeos = launch.firmware.clone();
         let dir = self.temp_dir("installed").ok()?;
         let laid = tokio::task::spawn_blocking(move || {
-            let laid = installed::lay(&file, &std::fs::read(kodeos).ok()?, &image, &dir.0.join("flash.bin"));
+            let laid = installed::lay(&file, &Mapped::open(&kodeos).ok()?, &image, &dir.0.join("flash.bin"));
             laid.is_ok_and(|yes| yes).then_some(dir)
         });
         laid.await.ok()?
@@ -1809,6 +1820,7 @@ impl Bridge {
                         if let Some(t) = me.table() {
                             t.power(on);
                         }
+                        me.lock().j3.iter().filter_map(|p| p.smart.as_ref()).for_each(|s| s.power(on));
                         continue;
                     }
                     Out::Link(link) => {
@@ -2292,14 +2304,14 @@ impl Bridge {
         }
         if let Some(t) = self.table() {
             let has = |p: &str| table["servos"].get(p).is_some();
-            for p in st.j3.iter().filter(|p| crate::parts::is_servo(p) && !has(&p.name)) {
+            for p in st.j3.iter().filter(|p| (crate::parts::is_servo(p) || p.smart.is_some()) && !has(&p.name)) {
                 wrong.push(format!(
                     "the servo {} moves nothing: the scene has no actuator called {0} that turns a hinge",
                     p.name
                 ));
             }
             for p in st.j3.iter().filter(|p| !t.drawn(&p.name)) {
-                let model = if crate::parts::is_servo(p) { "servo" } else { "tt-motor" };
+                let model = crate::parts::model(p);
                 wrong.push(format!(
                     "{0} is not drawn as it is: put a <site name=\"kode:{model}/{0}\"> on the body that carries it, where its shaft is",
                     p.name.replace('_', "-")
@@ -2309,7 +2321,7 @@ impl Bridge {
                 wrong.push(format!("the scene's actuator {a} is driven by no servo of the circuit"));
             }
             for (name, s) in table["servos"].as_object().into_iter().flatten() {
-                if st.app.is_some() && s["sent_deg"].is_null() {
+                if st.app.is_some() && s["sent_deg"].is_null() && s["id"].is_null() {
                     wrong.push(format!("the servo {name} has had no pulse from the app yet"));
                 }
             }
@@ -2603,7 +2615,7 @@ impl Bridge {
     /// now is, as one would plug a sensor in with the board off.
     async fn set_j3(self: &Arc<Self>, asked: &Value) {
         let _one = self.rebuilding.lock().await;
-        let parts = match crate::parts::plan(asked) {
+        let mut parts = match crate::parts::plan(asked) {
             Ok(p) => p,
             Err(e) => {
                 self.line(&format!("[kode-emu] {e}"));
@@ -2615,6 +2627,7 @@ impl Bridge {
             if st.j3 == parts {
                 return;
             }
+            crate::parts::same_servos(&st.j3, &mut parts);
             let old = std::mem::replace(&mut st.j3, parts.clone());
             st.part_state.retain(|name, _| parts.iter().any(|p| &p.name == name));
             st.part_set.retain(|(name, _), _| parts.iter().any(|p| &p.name == name));

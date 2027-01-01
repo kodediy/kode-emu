@@ -7,4 +7,4 @@ cd "$(dirname "$0")/.."
 cargo test -q
 cargo build --release -q -p kode-emu
 .venv/bin/pytest -q -m "not emu" tests
-if command -v node >/dev/null; then node --test tests/test_page.mjs tests/test_route.mjs tests/test_sound.mjs tests/test_still.mjs tests/test_near.mjs; else echo "no node: the page's tests not run"; fi
+if command -v node >/dev/null; then node --test tests/test_page.mjs tests/test_route.mjs tests/test_sound.mjs tests/test_still.mjs tests/test_near.mjs tests/test_plan.mjs; else echo "no node: the page's tests not run"; fi

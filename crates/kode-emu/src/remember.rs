@@ -102,6 +102,19 @@ pub fn view(at: &str) -> std::io::Result<()> {
     })
 }
 
+/// The folder the person chose for My parts; None, the usual one.
+pub fn parts() -> Option<PathBuf> {
+    read(&kept())["parts"].as_str().map(PathBuf::from)
+}
+
+/// @folder from now on; None, the usual one again.
+pub fn keep_parts(folder: Option<&Path>) -> std::io::Result<()> {
+    change(|is| {
+        is["parts"] = json!(folder);
+        Some(())
+    })
+}
+
 fn before(is: &Value, now: Option<&str>) -> Vec<Value> {
     let there = |r: &&Value| r["path"].as_str().is_some_and(|p| Some(p) != now && Path::new(p).exists());
     is["recent"].as_array().into_iter().flatten().filter(there).cloned().collect()

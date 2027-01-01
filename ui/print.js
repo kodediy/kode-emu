@@ -330,7 +330,7 @@ export class Print {
       this.ask({ choose: this.printer.id }).catch((e) => console.warn(e.message));
       this.make();
     };
-    const sum = el("div.sums", {}, el("div.sum", {}, el("div", {}, el("b.num", {}, head ? grams(head.grams) : "…"), el("small", {}, t("of PLA"))), el("div", {}, el("b.num", {}, head ? time(head.seconds) : "…"), el("small", {}, t("more or less"))),
+    const sum = el("div.sums", {}, el("div.sum", {}, el("div", {}, el("b.num", {}, head ? grams(head.grams) : "…"), el("small", {}, t("of PLA"))), el("div", {}, el("b.num", {}, head ? time(head.seconds) : "…"), el("small", {}, t("more or less")))),
       head?.waste > 1 ? el("p.note", {}, t("The white is support, {x} that you pull off afterwards.", grams(head.waste))) : "");
     const go = el("button.go", { "data-is": "go", disabled: !head || !this.chosen || this.sending, onclick: () => this.send() }, this.sending ? t("Sending…") : this.printer.connect || !this.chosen ? t("Print") : t("Save the file"));
     panel.replaceChildren(...[el("h2", {}, one ? t("What is it for?") : t("What are they for?")), uses, one ? null : el("h3", {}, t("Parts on the bed")), one ? null : pieces,

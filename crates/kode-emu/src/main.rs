@@ -340,6 +340,7 @@ enum Cmd {
 }
 
 fn main() -> ExitCode {
+    memory::ours();
     match Cli::parse().cmd {
         Cmd::Build { project, sdk, board: _, json } => {
             ExitCode::from(build::command(&project, sdk.as_deref(), json) as u8)

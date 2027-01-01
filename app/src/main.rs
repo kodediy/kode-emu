@@ -78,6 +78,9 @@ fn spawn(app: &AppHandle, what: &Path) -> std::io::Result<Child> {
         // The phone needs Python, which a Mac does not come with: no Bluetooth.
         .args(["--port", "0", "--no-open", "--no-phone", "--until-eof"]);
     c.env("KODE_EMU_HOME", home)
+        // macOS's allocator keeps the large blocks let go for a minute otherwise: over 400 MB once a part is
+        // sliced. It reads this only as a program starts.
+        .env("MallocLargeCache", "0")
         // Its end is how it knows this app has gone, however it went.
         .stdin(Stdio::piped())
         .stdout(Stdio::null())

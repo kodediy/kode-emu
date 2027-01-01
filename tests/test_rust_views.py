@@ -6,6 +6,7 @@ import asyncio
 import json
 import re
 import shutil
+import subprocess
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -143,6 +144,40 @@ async def test_a_page_can_tell_that_the_room_is_of_another_run(exe, fake_emu, do
     try:
         run, stats = (json.loads(get(f"{s.url}api/{what}")[2]) for what in ("open", "stats"))
         assert run["run"] and stats["run"] == run["run"]
+    finally:
+        s.stop_clean()
+
+
+async def test_what_the_window_says_of_memory_is_kept_as_a_project_is_opened(exe, fake_emu, dots, lamp, tmp_path, monkeypatch):
+    """MallocLargeCache is read as a program starts: kode-emu, which starts itself again for another project,
+    must have it then too, and esp-emu never."""
+    def ps(*how):
+        return subprocess.run(["ps", *how], capture_output=True, text=True).stdout
+
+    def has(pid):
+        return "MallocLargeCache=0" in ps("eww", "-o", "command=", "-p", str(pid))
+
+    def of(pid):
+        rows = (line.split() for line in ps("-ax", "-o", "pid=,ppid=").splitlines())
+        return [int(p) for p, its in rows if int(its) == pid and ps("-o", "command=", "-p", p)]
+    monkeypatch.setenv("MallocLargeCache", "0")
+    s = await start(exe, tmp_path, project=ROOT / "examples/dimmer")
+    try:
+        was = json.loads(get(f"{s.url}api/open")[2])["run"]
+        for _ in range(2):
+            status, _, body = get(f"{s.url}api/open", {"Content-Type": "application/json", "Origin": s.url[:-1]}, json.dumps({"path": str(lamp)}).encode())
+            assert status == 200, body
+
+            def other():
+                try:
+                    return json.loads(get(f"{s.url}api/open")[2])["run"] != was
+                except OSError:              # between one and the other
+                    return False
+            until(other)
+            was = json.loads(get(f"{s.url}api/open")[2])["run"]
+            until(lambda: of(s.proc.pid))
+            assert has(s.proc.pid)
+            assert not any(has(p) for p in of(s.proc.pid))
     finally:
         s.stop_clean()
 

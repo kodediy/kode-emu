@@ -37,6 +37,8 @@ pub enum Out {
     Screen(Shown),
     /// The chip reset: the firmware boots again.
     Reset,
+    /// The P4 holds the C5 in reset, if there is one.
+    C5Held,
     /// The USB host's port: a UsbLink or a UsbResult, for [`crate::usblink`].
     Usb(cosim::Payload),
     /// What the app sent through the infrared (the C5's, [`crate::ir`]).
@@ -72,6 +74,7 @@ impl From<kodedot_board::Out> for Out {
             B::MicRate(r) => Out::MicRate(r),
             B::Screen(s) => Out::Screen(s),
             B::Reset => Out::Reset,
+            B::C5Held => Out::C5Held,
             B::Usb(p) => Out::Usb(p),
             B::Pin { pin, level } => Out::Pin { pin, level },
             B::FiveVolts(on) => Out::FiveVolts(on),

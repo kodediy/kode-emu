@@ -63,6 +63,7 @@ export class Stage {
     sun.castShadow = true;
     sun.shadow.mapSize.set(SHADE, SHADE);
     sun.shadow.map = this.shared.shade;
+    sun.shadow.autoUpdate = false;
     Object.assign(sun.shadow.camera, { left: -300, right: 300, top: 300, bottom: -300, near: 10, far: 1000 });
     sun.shadow.normalBias = 0.5;
     sun.shadow.radius = 5;
@@ -107,7 +108,8 @@ export class Stage {
     renderer.setAnimationLoop((now) => {
       const from = performance.now();
       this.step(now);
-      if (!UNSEEN && !this.warming && (this.still.changed(this.scene, this.camera) || this.resized() || from - this.drawnAt >= AT_LEAST)) this.draw();
+      const late = from - this.drawnAt >= AT_LEAST;
+      if (!UNSEEN && !this.warming && (this.still.changed(this.scene, this.camera) || this.resized() || late)) this.draw(late);
       this.took = performance.now() - from;
     });
   }
@@ -205,11 +207,13 @@ export class Stage {
     return is.x !== this.size.x || is.y !== this.size.y;
   }
 
-  draw() {
+  /** @whole: with its shadows drawn again too, whatever moved. */
+  draw(whole = true) {
     if (this.resized()) this.renderer.setSize(this.size.x, this.size.y, false);
     this.drawn++;
     this.drawnAt = performance.now();
     for (const f of this.before) f();
+    if (this.still.shaded(this.scene) || whole) this.sun.shadow.needsUpdate = true;
     this.renderer.render(this.scene, this.camera);
     this.shared.show();
     this.shared.drawn++;

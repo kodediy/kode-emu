@@ -937,6 +937,8 @@ struct Run {
     checks: Vec<Value>,
     shots: Vec<String>,
     project: Regex,
+    /// From which line of the console on the app may start.
+    asked: usize,
     /// How many steps were played to their end.
     played: usize,
     /// From when to when they were, in the emulator's ns.
@@ -955,6 +957,7 @@ impl Run {
             checks: vec![],
             shots: vec![],
             project: Regex::new(PROJECT).unwrap(),
+            asked: 0,
             played: 0,
             during: None,
             way: [0.0; 3],
@@ -1334,7 +1337,31 @@ impl Run {
     }
 }
 
-async fn play(r: &mut Run, image: &[u8], s: &Scenario) {
+/// @kept: where the install is kept for the next time, and it @is_in the flash already.
+async fn play(r: &mut Run, image: &[u8], s: &Scenario, kept: Option<PathBuf>, is_in: bool) {
+    if is_in {
+        r.check("installs", true, "as kodeOS left it in the first test of this app");
+    } else if !installs(r, image, kept.clone()).await {
+        return;
+    }
+    let project = r.project.clone();
+    let mark = r.asked;
+    let name = r.until(|l| project_of(&project, l).filter(|n| n != KODEOS), START_S, mark).await;
+    let detail = match &name {
+        Some(n) => format!("booted {n}"),
+        None => format!("no app booted in {}s", secs(START_S)),
+    };
+    if let Some(file) = kept.filter(|_| is_in && name.is_none()) {
+        let _ = std::fs::remove_file(file);
+    }
+    if !r.check("app_starts", name.is_some(), &detail) {
+        return;
+    }
+    plays(r, s).await;
+}
+
+/// kodeOS starts, and takes the app.
+async fn installs(r: &mut Run, image: &[u8], kept: Option<PathBuf>) -> bool {
     let b = r.bridge.clone();
     // kodeOS up, answering its console as kcli would find it.
     let mut up = None;
@@ -1353,26 +1380,24 @@ async fn play(r: &mut Run, image: &[u8], s: &Scenario) {
         "its screen stayed dark".into()
     };
     if !r.check("kodeos_boots", drawn, &why) {
-        return;
+        return false;
     }
     sleep(2.0).await; // the UI's first frames, past its first rows
     r.shoot("kodeos");
 
-    let mark = r.said();
-    if let Err(e) = b.install_image(image.to_vec()).await {
-        r.check("installs", false, &e.0);
-        return;
-    }
-    r.check("installs", true, &format!("{} bytes", image.len()));
-    let project = r.project.clone();
-    let name = r.until(|l| project_of(&project, l).filter(|n| n != KODEOS), START_S, mark).await;
-    let detail = match &name {
-        Some(n) => format!("booted {n}"),
-        None => format!("no app booted in {}s", secs(START_S)),
+    r.asked = r.said();
+    let went = match kept {
+        Some(file) => b.install_kept(image.to_vec(), file).await,
+        None => b.install_image(image.to_vec()).await,
     };
-    if !r.check("app_starts", name.is_some(), &detail) {
-        return;
+    match went {
+        Ok(()) => r.check("installs", true, &format!("{} bytes", image.len())),
+        Err(e) => r.check("installs", false, &e.0),
     }
+}
+
+async fn plays(r: &mut Run, s: &Scenario) {
+    let b = r.bridge.clone();
     r.held(s.settle_s).await;
     r.shoot("app");
     if let Some(t) = b.table() {
@@ -1410,6 +1435,9 @@ pub struct Bench {
     pub about: Option<Value>,
     /// The app's own, for where a crash was.
     pub elf: Option<PathBuf>,
+    /// A project's tests are of its app, not of how kodeOS installs it: that
+    /// is done once, and kept here for all of them.
+    pub keeps: Option<PathBuf>,
 }
 
 /// How a review that gave no verdict ended.
@@ -1477,8 +1505,20 @@ async fn review_in(
         return Err(ReviewError(crate::bridge::NO_ELF.into()));
     }
     let flash = tmp.join("flash.bin");
-    std::fs::copy(&kodeos.merged_bin, &flash)
-        .map_err(|e| ReviewError(format!("{}: {e}", kodeos.merged_bin.display())))?;
+    let unread = |e| ReviewError(format!("{}: {e}", kodeos.merged_bin.display()));
+    // Not with its WiFi, whose state kodeOS keeps too, nor where esp-emu has to have followed kodeOS first.
+    let keeps = bench.keeps.filter(|_| !s.wifi && !s.counts_memory());
+    let mut kept = None;
+    let mut is_in = false;
+    if let Some(dir) = &keeps {
+        let clean = crate::memory::Mapped::open(&kodeos.merged_bin).map_err(unread)?;
+        let file = crate::installed::kept_at(dir, &clean, image);
+        is_in = crate::installed::lay(&file, &clean, image, &flash).unwrap_or(false);
+        kept = Some(file);
+    }
+    if !is_in {
+        std::fs::copy(&kodeos.merged_bin, &flash).map_err(unread)?;
+    }
     let card = if s.sd {
         let card = tmp.join("card.img");
         crate::sdcard::make_card(&card).map_err(ReviewError)?;
@@ -1504,7 +1544,7 @@ async fn review_in(
             board: None,
             outputs: vec![],
             sensed: Default::default(),
-            j3: false,
+            i2c: false,
             serial: vec![],
             measured: crate::emu::Measured { memory: s.counts_memory(), processor: None },
             wifi: s.wifi,
@@ -1555,7 +1595,7 @@ async fn review_in(
         bridge.close().await;
         return Err(ReviewError(e));
     }
-    if tokio::time::timeout(duration(s.timeout_s), play(&mut r, image, s)).await.is_err() {
+    if tokio::time::timeout(duration(s.timeout_s), play(&mut r, image, s, kept, is_in)).await.is_err() {
         r.ended();
         r.check("in_time", false, &format!("the scenario took more than {}s", secs(s.timeout_s)));
     }
@@ -1793,6 +1833,7 @@ async fn one(app: &Path, scenario: Option<&Path>, out: &Path, kodeos_at: Option<
             // A Kode project: its app as it was built, with its circuit and its table.
             let o = crate::open::project(app, None).map_err(|e| ReviewError(e.to_string()))?;
             bench.about = Some(o.about());
+            bench.keeps = Some(crate::emu::cache_dir().join("tested"));
             // As in the app, where the C5 is off: its firmware takes an ESP-IDF to build.
             if let Some(s) = scenario.as_object_mut() {
                 s.entry("wifi").or_insert(json!(false));

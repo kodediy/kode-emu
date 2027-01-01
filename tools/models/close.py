@@ -12,16 +12,18 @@ solid with nothing in it:
     add      the same, for what is outside and the STEP does not have
     above    nothing under that Z stays
     tight    small faces that do not reach their edges, made anew: see `tight`
+    crown    its dished top, turned round its middle, made anew as one face: see `crowned`
     beside   a body before it, which keeps the room that both would take
 
 A solid is `box` = [x0, x1, y0, y1, z0, z1], `plate` = the same and the radius of
 its corners, `rod` = [x, y, z, x, y, z, r], `along` = [x0, x1, [[y, z], ...]], an
 outline drawn out along X, or `up` = [z0, z1, [[x, y], ...]], one along Z.
 
-What renders-3d has with no STEP is not drawn here either: `round`, `stub`, `nut`,
-`drawn`, `blocks` or `rolled` = the part of the GLB that its shape is read off (`read`
+What renders-3d has with no STEP is not drawn here either: `round`, `screw`, `stub`, `nut`,
+`drawn`, `blocks`, `rolled` or `mesh` = the part of the GLB that its shape is read off (`read`
 in take.py says how). With `into` it goes on that far, in mm, behind what is seen of
-it (`drawn`, towards its low end).
+it (`drawn`, towards its low end; `blocks`, down). `holes` = the least width, in mm, of those that a
+`drawn` one keeps.
 
 It writes <out>/<Body>.step, each with its one solid, in the frame of the model, and
 <out>/looks.json: of each body, a point on each face that is not seen as the rest.
@@ -38,7 +40,9 @@ import Part
 MATCH_MM = 0.5
 SPECK_MM = 0.005
 LOOSE_MM = 0.0075
-JOB = json.loads(os.environ["KODE_CLOSE_JOB"])
+SLIVER_MM2 = 0.02
+CROWN_STEP = 0.25
+JOB = json.loads(pathlib.Path(os.environ["KODE_CLOSE_JOB"]).read_text())
 RENDERS = pathlib.Path(JOB["renders"])
 
 
@@ -145,6 +149,14 @@ def primitive(spec):
     stop(f"{kind}? See the top of close.py for what a solid may be")
 
 
+def flat_by_flat(mesh):
+    points, faces = mesh
+    skin = Part.Shape()
+    skin.makeShapeFromMesh(([App.Vector(*p) for p in points], [tuple(f) for f in faces]), 1e-4)
+    solid = Part.Solid(skin.Shells[0]).removeSplitter()
+    return solid if solid.Volume > 0 else solid.reversed()
+
+
 def as_seen(shape):
     """A solid of what take.py read off the GLB (`read` there), of a part with no STEP."""
     def at(axis, height, side, other):
@@ -159,8 +171,19 @@ def as_seen(shape):
 
     if "box" in shape:
         return primitive({"box": shape["box"]})
+    if "mesh" in shape:
+        return flat_by_flat(shape["mesh"])
     if "prism" in shape:
-        return prism(*shape["prism"])
+        body = prism(*shape["prism"])
+        axis, low, high, _ = shape["prism"]
+        out = App.Vector(*(float(k == axis) for k in range(3)))
+        for hole in shape.get("holes", []):
+            if isinstance(hole[0], list):
+                body = body.cut(prism(axis, low - 1, high + 1, hole))
+            else:
+                at = [low - 1 if k == axis else hole[[j for j in range(3) if j != axis].index(k)] for k in range(3)]
+                body = body.cut(Part.makeCylinder(hole[2], high - low + 2, App.Vector(*at), out))
+        return body
     axis, side, other, line = shape["lathe"]
     if into := shape.get("into"):
         end = 0 if line[0][0] > line[-1][0] else -1
@@ -172,6 +195,7 @@ def as_seen(shape):
         line = [[0, line[0][1]]] * (line[0][0] > 0) + line + [[0, line[-1][1]]] * (line[-1][0] > 0)
     outline = Part.makePolygon([at(axis, h, side + r, other) for r, h in line + line[:1]])
     body = Part.Face(outline).revolve(at(axis, 0, side, other), at(axis, 1, 0, 0), 360)
+    body = body.cut(flat_by_flat(shape["recess"])) if "recess" in shape else body
     return body.common(prism(*shape["flats"])) if "flats" in shape else body
 
 
@@ -231,6 +255,9 @@ def looks(shape, spec, parts, cables):
     of = [(p, parts[p]) for p in spec.get("parts", [])]
     of += [(s["look"], primitive(s)) for s in spec.get("add", []) if "look" in s]
     of += [w for c in spec.get("cables", []) for w in wires(cables[c])]
+    rest = [(f, f.BoundBox) for name, s in of if seen[name] == most for f in s.Faces]
+    for _, box in rest:
+        box.enlarge(SPECK_MM)
     theirs = []
     for name, s in of:
         for face in s.Faces if seen[name] != most else []:
@@ -240,6 +267,10 @@ def looks(shape, spec, parts, cables):
     out = {}
     for face in shape.Faces if theirs else []:
         point = on(face)
+        # a sliver level with the rest is the rest: of a contact that touches the wall of its
+        # hole, and SolidCraft would take the wall for it
+        if face.Area < SLIVER_MM2 and any(box.isInside(point) and f.distToShape(Part.Vertex(point))[0] < SPECK_MM for f, box in rest):
+            continue
         for name, f, room in theirs:
             if room.isInside(point) and f.distToShape(Part.Vertex(point))[0] < SPECK_MM:
                 out.setdefault(name, []).append([round(c, 5) for c in point])
@@ -269,6 +300,53 @@ def tight(solid):
     return Part.Solid(shell)
 
 
+def crowned(solid):
+    """With its top, two half turns that meet in a point, as one face with no such point, in the
+    same place and between the same edges: round it SolidCraft paints half a ring that is not there."""
+    room = solid.optimalBoundingBox()
+    x0, y0 = (room.XMin + room.XMax) / 2, (room.YMin + room.YMax) / 2
+    tops = sorted((f for f in solid.Faces if f.normalAt(*f.Surface.parameter(on(f))).z > 0.9), key=lambda f: -f.Area)[:2]
+    edges = [e for f in tops for e in f.Edges]
+    rim = [e for i, e in enumerate(edges) if not any(e.isSame(o) for j, o in enumerate(edges) if j != i)]
+    top, step = tops[0].Surface, CROWN_STEP / 2
+    way = App.Vector(tops[0].CenterOfMass.x - x0, tops[0].CenterOfMass.y - y0, 0).normalize()
+    heights = []
+    while True:
+        p = App.Vector(x0, y0, room.ZMax) + way * (len(heights) * step)
+        for _ in range(4):
+            # the nearest of it, until it is the one under the point
+            q = top.value(*top.parameter(p))
+            p.z = q.z
+        if math.hypot(q.x - p.x, q.y - p.y) > 0.05:
+            break
+        heights.append(q.z)
+    line = Part.BSplineCurve()
+    line.interpolate([App.Vector(k * step, 0, z) for k, z in enumerate(heights)])
+    line, last, known = line.toShape(), (len(heights) - 1) * step, {}
+
+    def height(r):
+        if r >= last:
+            return heights[-1] + (heights[-1] - heights[-2]) / step * (r - last)
+        if r not in known:
+            known[r] = line.distToShape(Part.makeLine(App.Vector(r, 0, 0), App.Vector(r, 0, 2 * room.ZMax)))[1][0][0].z
+        return known[r]
+
+    n = int(max(room.XLength, room.YLength) / 2 / CROWN_STEP) + 2
+    steps = [k * CROWN_STEP for k in range(-n, n + 1)]
+    skin = Part.BSplineSurface()
+    skin.interpolate([[App.Vector(x0 + a, y0 + b, height(round(math.hypot(a, b), 6))) for b in steps] for a in steps])
+    around = max((Part.Wire(w) for w in Part.sortEdges(rim)), key=lambda w: w.Length)
+    face = Part.Face(skin, around)
+    # gives its edges their place on the new surface: without it the face has no area
+    face.validate()
+    shell = Part.makeShell([f for f in solid.Faces if not any(f.isSame(t) for t in tops)] + [face])
+    shell.sewShape(1e-3)
+    new = Part.Solid(shell)
+    if not (new.isValid() and shell.isClosed()) or abs(new.Volume - solid.Volume) > 1e-3 * solid.Volume:
+        stop("its crown could not be made anew")
+    return new
+
+
 def differs(look, spec):
     return look is not None and JOB["seen"][look] != JOB["seen"][spec["look"]]
 
@@ -277,6 +355,9 @@ def closed(name, spec, parts, cables, before):
     fill = [primitive(s) for s in spec.get("fill", [])]
     for hole in spec.get("keep", []):
         fill = [f.cut(primitive(hole)) for f in fill]
+    # nor do they fill what a driver or a plug goes in
+    for shape in (shape for add in spec.get("add", []) for shape in add.get("seen", []) if "recess" in shape):
+        fill = [f.cut(flat_by_flat(shape["recess"])) for f in fill]
     pieces = [(None, f) for f in fill] + [(s.get("look"), primitive(s)) for s in spec.get("add", [])]
     pieces += [(p, parts[p]) for p in spec.get("parts", [])] + [w for c in spec.get("cables", []) for w in wires(cables[c])]
     for step in spec.get("steps", []):
@@ -305,6 +386,7 @@ def closed(name, spec, parts, cables, before):
     solid = shape.Solids[0]
     # a hollow with no way out
     solid = Part.makeSolid(solid.OuterShell) if len(solid.Shells) > 1 else solid
+    solid = crowned(solid) if spec.get("crown") else solid
     return tight(solid) if spec.get("tight") else solid
 
 

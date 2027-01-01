@@ -159,6 +159,8 @@ impl State {
                         self.set_mic(true);
                     }
                 }
+                // There is none in the web tab.
+                Out::C5Held => {}
                 // As kode-emu's bridge: the glass dark until the firmware
                 // draws again. The LED's driver does not hear of it.
                 Out::Reset => {

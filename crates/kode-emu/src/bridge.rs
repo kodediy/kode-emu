@@ -1215,7 +1215,7 @@ impl Bridge {
         *self.j3_fed.lock().await = true;
         launch.outputs = crate::parts::heard(&j3);
         launch.sensed = crate::parts::sensed(&j3);
-        launch.j3 = !j3.is_empty();
+        launch.i2c = crate::parts::on_i2c(&j3);
         launch.serial = crate::parts::serial(&j3);
         // The 5 V go and come back with the Kode Dot.
         for on in [false, true] {
@@ -1389,8 +1389,8 @@ impl Bridge {
                 }
                 return me.line(&format!("[kode-emu] the app did not install: {}", e.0));
             }
-            if let Err(e) = me.keep_install(&emu, lines, &image).await {
-                eprintln!("kode-emu: this install is not kept for the next time: {e}");
+            if let Some(file) = me.kept_file(&image).await {
+                me.keep_install(&emu, lines, &image, file).await;
             }
             drop(tokio::task::spawn_blocking(give_back));
         });
@@ -1579,11 +1579,18 @@ impl Bridge {
 
     /// The install kodeOS is making of `image`, kept as it ends: what is
     /// around the app as it was just before the app began, then the app.
-    async fn keep_install(
+    async fn keep_install(&self, emu: &Emu, lines: mpsc::UnboundedReceiver<String>, image: &[u8], file: PathBuf) {
+        if let Err(e) = self.keep_install_in(emu, lines, image, file).await {
+            eprintln!("kode-emu: this install is not kept for the next time: {e}");
+        }
+    }
+
+    async fn keep_install_in(
         &self,
         emu: &Emu,
         mut lines: mpsc::UnboundedReceiver<String>,
         image: &[u8],
+        file: PathBuf,
     ) -> Result<(), String> {
         let adopted = async { while lines.recv().await.is_some_and(|l| !l.contains("adopted from the mailbox")) {} };
         tokio::select! {
@@ -1615,7 +1622,6 @@ impl Bridge {
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         };
-        let Some(file) = self.kept_file(image).await else { return Ok(()) };
         let mut pieces = kept.ok_or("the app started before it could be copied")?;
         let apps = self.flash(emu, &dir, (places.apps.0, size)).await?;
         pieces
@@ -1832,8 +1838,20 @@ impl Bridge {
                         }
                         continue;
                     }
-                    Out::HeaderSupply(on) => {
+                    news @ (Out::HeaderSupply(_) | Out::C5Held) => {
                         let mut st = me.lock();
+                        let on = match news {
+                            Out::HeaderSupply(on) => on,
+                            // With nobody on their pins, J3 has its supply and the amplifier is off.
+                            // esp-emu tells of the C5's reset only as it comes out of it.
+                            _ => {
+                                let Some(b) = st.running_emu().filter(|e| e.has_c5()).and_then(|e| e.board()) else {
+                                    continue;
+                                };
+                                b.set_amp(false);
+                                true
+                            }
+                        };
                         if std::mem::replace(&mut st.header_supply, on) != on {
                             if let Some(b) = st.running_emu().and_then(|e| e.board()) {
                                 let _ = b.set_header_supply(on);
@@ -2668,7 +2686,7 @@ impl Bridge {
                         break;
                     }
                 }
-                let (its, any, serial) = (emu.clone(), !parts.is_empty(), crate::parts::serial(&parts));
+                let (its, any, serial) = (emu.clone(), crate::parts::on_i2c(&parts), crate::parts::serial(&parts));
                 let joined = tokio::task::spawn_blocking(move || its.set_j3(any, &serial)).await;
                 match failed {
                     None if matches!(joined, Ok(Ok(()))) => return,
@@ -3310,6 +3328,17 @@ impl Bridge {
     pub async fn install_image(self: &Arc<Self>, image: Vec<u8>) -> Result<(), InstallError> {
         let one = self.installing.clone().lock_owned().await;
         self.install_with(one, image).await
+    }
+
+    /// [`Bridge::install_image`], and the install kept as @file once it is done.
+    pub async fn install_kept(self: &Arc<Self>, image: Vec<u8>, file: PathBuf) -> Result<(), InstallError> {
+        let emu = self.lock().running_emu().cloned().ok_or(InstallError("the Kode Dot is off".into()))?;
+        let (tx, lines) = mpsc::unbounded_channel();
+        self.line_watch.lock().unwrap_or_else(PoisonError::into_inner).push(tx);
+        self.install_image(image.clone()).await?;
+        let me = self.clone();
+        tokio::spawn(async move { me.keep_install(&emu, lines, &image, file).await });
+        Ok(())
     }
 
     /// [`Bridge::install_image`], holding the install `one` already. The

@@ -1,7 +1,7 @@
 [package]
 name = "kode-slicer"
 description = "From a printed piece to what the printer does: layers, lines and G-code"
-version = "1.0.0-alpha.65"
+version = "1.0.0-alpha.66"
 edition.workspace = true
 license.workspace = true
 

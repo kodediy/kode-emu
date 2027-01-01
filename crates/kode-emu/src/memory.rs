@@ -1,11 +1,12 @@
 //! The memory of the computer it runs on: no more of it than what is in use.
 
-use std::ffi::c_void;
+use std::ffi::{c_void, OsString};
 use std::fs::File;
 use std::io;
 use std::ops::Deref;
 use std::os::fd::AsRawFd;
 use std::path::Path;
+use std::sync::OnceLock;
 
 /// What was used for a moment, to lay a table or to look through a flash, back
 /// to the system: the allocator keeps it otherwise, and it was over 100 MB with a
@@ -24,6 +25,22 @@ pub fn give_back() {
     unsafe {
         libc::malloc_trim(0);
     }
+}
+
+/// How macOS's allocator is told not to keep the large blocks that are let go. It reads it as a program starts.
+const LARGE: &str = "MallocLargeCache";
+static OURS: OnceLock<Option<OsString>> = OnceLock::new();
+
+/// Takes that one of the window's for this process alone: esp-emu and the rest keep theirs.
+/// Before there is any other thread.
+pub fn ours() {
+    OURS.get_or_init(|| std::env::var_os(LARGE));
+    std::env::remove_var(LARGE);
+}
+
+/// For this same process once more, in another run.
+pub fn ours_again() -> Option<(&'static str, &'static OsString)> {
+    Some((LARGE, OURS.get()?.as_ref()?))
 }
 
 /// A file read where the system has it, and not from a copy: a flash is 32 MB.

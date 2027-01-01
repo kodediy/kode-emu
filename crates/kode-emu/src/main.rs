@@ -340,8 +340,7 @@ enum Cmd {
 }
 
 fn main() -> ExitCode {
-    // The window's, for this process alone: its allocator has read it, and esp-emu and the rest keep theirs.
-    std::env::remove_var("MallocLargeCache");
+    memory::ours();
     match Cli::parse().cmd {
         Cmd::Build { project, sdk, board: _, json } => {
             ExitCode::from(build::command(&project, sdk.as_deref(), json) as u8)

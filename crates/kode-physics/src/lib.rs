@@ -43,6 +43,11 @@ struct Model {
 struct Data {
     _p: [u8; 0],
 }
+/// What clear.c knows of the bodies that cannot touch yet.
+#[repr(C)]
+struct Clear {
+    _p: [u8; 0],
+}
 
 #[repr(C)]
 #[derive(Default)]
@@ -108,6 +113,10 @@ extern "C" {
     fn mj_resetData(m: *const Model, d: *mut Data);
     fn mj_forward(m: *const Model, d: *mut Data);
     fn kp_step(m: *const Model, d: *mut Data);
+    fn kp_clear_new(m: *const Model) -> *mut Clear;
+    fn kp_clear_free(c: *mut Clear);
+    fn kp_clear(c: *mut Clear, m: *mut Model, d: *mut Data) -> c_int;
+    fn kp_cleared(c: *mut Clear, m: *mut Model, d: *const Data);
 }
 
 const BODY: c_int = 0;
@@ -274,6 +283,8 @@ pub struct Grab {
 pub struct World {
     model: *mut Model,
     data: *mut Data,
+    /// Null when no two bodies are of so many pieces that it is worth it.
+    clear: *mut Clear,
     servos: Vec<Servo>,
     motors: Vec<Motor>,
     eyes: Vec<(Eye, c_int)>,
@@ -335,6 +346,8 @@ impl World {
         let mut w = World {
             model,
             data,
+            // SAFETY: the model is whole, and its pieces stay as they are.
+            clear: unsafe { kp_clear_new(model) },
             servos: vec![],
             motors: vec![],
             eyes: vec![],
@@ -690,7 +703,13 @@ impl World {
                         HAND_N,
                     );
                 }
+                if !self.clear.is_null() {
+                    kp_clear(self.clear, self.model, self.data);
+                }
                 kp_step(self.model, self.data);
+                if !self.clear.is_null() {
+                    kp_cleared(self.clear, self.model, self.data);
+                }
             }
             self.see();
             self.at_ns = Some(self.at_ns() + self.step_ns);
@@ -1049,6 +1068,7 @@ impl Drop for World {
     fn drop(&mut self) {
         // SAFETY: both are this world's own, made in open().
         unsafe {
+            kp_clear_free(self.clear);
             mj_deleteData(self.data);
             mj_deleteModel(self.model);
         }
@@ -1643,5 +1663,87 @@ mod bench {
             );
             println!("{:?} {:?}", last, w.pose(1));
         }
+    }
+
+    /// A cup and what rattles in it, each of many pieces: with clear.c they go
+    /// the same way, to the last bit, as when MuJoCo looks at every pair.
+    #[test]
+    fn what_cannot_touch_yet_is_left_out_and_nothing_changes() {
+        let ring = |r: f64, n: usize, size: &str| -> String {
+            (0..n)
+                .map(|i| {
+                    let a = i as f64 * std::f64::consts::TAU / n as f64;
+                    format!(
+                        r#"<geom type="box" size="{size}" pos="{} {} 0" euler="0 0 {}"/>"#,
+                        r * a.cos(),
+                        r * a.sin(),
+                        a.to_degrees()
+                    )
+                })
+                .collect()
+        };
+        let xml = std::env::temp_dir().join(format!("kode-clear-{}.xml", std::process::id()));
+        std::fs::write(
+            &xml,
+            format!(
+                r#"<mujoco><option timestep="0.0005" integrator="implicitfast" cone="elliptic"/><worldbody>
+<geom type="plane" size="1 1 .1"/>
+<body name="cup" pos="0 0 .03"><freejoint/>{}<geom type="box" size=".05 .05 .002" pos="0 0 -.022"/></body>
+<body name="in" pos="0 0 .04"><freejoint/>{}<geom type="box" size=".012 .003 .003"/></body>
+</worldbody></mujoco>"#,
+                ring(0.045, 24, ".002 .007 .02"),
+                ring(0.03, 16, ".003 .006 .008"),
+            ),
+        )
+        .unwrap();
+        let open = || World::open(&xml, &Wired::default()).unwrap();
+        let (mut with, mut without) = (open(), open());
+        let _ = std::fs::remove_file(&xml);
+        assert!(!with.clear.is_null());
+        // SAFETY: it is this world's own, and it does without from here on.
+        unsafe { kp_clear_free(std::mem::replace(&mut without.clear, std::ptr::null_mut())) };
+        let body =
+            |w: &World, name: &str| (0..w.count(BODY)).find(|i| w.name(BODY, *i).as_deref() == Some(name)).unwrap();
+        let (cup, inner) = (body(&with, "cup"), body(&with, "in"));
+        let (mut left_out, mut touched) = (0, 0);
+        for step in 1..8000u64 {
+            for w in [&mut with, &mut without] {
+                // SAFETY: bodies of its own scene.
+                unsafe {
+                    if step % 2000 == 1 {
+                        let lean = 0.4 + step as f64 / 8000.;
+                        kp_put(
+                            w.model,
+                            w.data,
+                            cup,
+                            [0., 0., 0.12].as_ptr(),
+                            [lean.cos(), lean.sin(), 0., 0.].as_ptr(),
+                        );
+                        kp_put(
+                            w.model,
+                            w.data,
+                            inner,
+                            [0., 0., 0.12].as_ptr(),
+                            [lean.cos(), lean.sin(), 0., 0.].as_ptr(),
+                        );
+                    }
+                }
+                w.run_to(step * 500_000);
+            }
+            for b in [cup, inner] {
+                assert_eq!(with.pose(b), without.pose(b), "step {step}");
+            }
+            // SAFETY: as in run_to().
+            unsafe {
+                left_out += (kp_clear(with.clear, with.model, with.data) > 0) as u32;
+                kp_cleared(with.clear, with.model, with.data);
+                let (mut g, mut of) = ([0; 2], [0; 2]);
+                touched += (0..kp_touches(without.data)).any(|i| {
+                    kp_touch(without.model, without.data, i, g.as_mut_ptr(), of.as_mut_ptr());
+                    of == [cup, inner]
+                }) as u32;
+            }
+        }
+        assert!(left_out > 300 && touched > 300, "left out in {left_out} steps, touching in {touched}");
     }
 }

@@ -1033,8 +1033,10 @@ impl Emu {
         *uarts = None;
         if let Some(chip) = self.chip.as_ref().filter(|_| !parts.is_empty()) {
             let clock = self.clock.clone();
+            let scene = clock.clone();
             let now = Box::new(move || clock.get().map_or(0, chips::Handle::now_ns));
-            *uarts = Some(crate::uarts::Uarts::serve(&self.cosim, chip.clone(), parts, now)?);
+            let goes_to = Arc::new(move |ns| scene.get().into_iter().for_each(|c| c.clock(ns)));
+            *uarts = Some(crate::uarts::Uarts::serve(&self.cosim, chip.clone(), parts, now, goes_to)?);
         }
         Ok(())
     }

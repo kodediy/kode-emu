@@ -174,16 +174,18 @@ enum End {
 
 /// The emulated time, in ns since the chip's reset.
 type Now = Box<dyn Fn() -> u64 + Send>;
+/// Tells the scene to go on to an emulated time.
+type GoesTo = Arc<dyn Fn(u64) + Send + Sync>;
 
 impl Uarts {
     /// For the parts of [`crate::parts::serial`], plugged into the esp-emu at
-    /// @cosim, whose P4 is @chip and whose clock says @now.
-    pub fn serve(cosim: &str, chip: Chip, parts: &[Talks], now: Now) -> io::Result<Uarts> {
+    /// @cosim, whose P4 is @chip and whose clock says @now, with a scene that @goes_to a time.
+    pub fn serve(cosim: &str, chip: Chip, parts: &[Talks], now: Now, goes_to: GoesTo) -> io::Result<Uarts> {
         let mut lines = vec![];
         for p in parts {
             lines.push(match p {
                 Talks::Alone { hears, says } => Line::join(cosim, *hears, *says)?,
-                Talks::Bus { on, servos } => Line::bus(cosim, &chip, *on, servos)?,
+                Talks::Bus { on, servos } => Line::bus(cosim, &chip, *on, servos, goes_to.clone())?,
             });
         }
         let over = Arc::new(AtomicBool::new(false));
@@ -283,7 +285,7 @@ impl Line {
     }
 
     /// Joins a bus to its wire, for when it is [`JOINED`] that the app has there.
-    fn bus(cosim: &str, chip: &Chip, on: u8, servos: &[Arc<Mutex<Smart>>]) -> io::Result<Line> {
+    fn bus(cosim: &str, chip: &Chip, on: u8, servos: &[Arc<Mutex<Smart>>], goes_to: GoesTo) -> io::Result<Line> {
         let mut client = Client::connect(cosim, Duration::from_secs(5))?;
         client.send(&register("kodedot-bus", &[Claim::Uart { tx: on, rx: SPARE }]))?;
         let (to_app, chip) = (client.sender(), chip.clone());
@@ -295,6 +297,8 @@ impl Line {
                     // The wire's own echo first. While the chip crashes it cannot be asked.
                     let _ = back.send(&uart_rx(&bytes));
                     let (scene, at) = (bus.clone(), m.sim_time_ns);
+                    // It is told the time now and then, and not while the chip stands still.
+                    goes_to(at);
                     let waits = move |s: &mut Stopped| {
                         let baud = baud(s, JOINED)?;
                         catch_up(&scene, at);
@@ -522,9 +526,14 @@ mod tests {
                 }
             }
         });
-        let _uarts =
-            Uarts::serve(&cosim, Chip::connect(gdb).unwrap(), &[Talks::Alone { hears: 8, says: 9 }], Box::new(|| 0))
-                .unwrap();
+        let _uarts = Uarts::serve(
+            &cosim,
+            Chip::connect(gdb).unwrap(),
+            &[Talks::Alone { hears: 8, says: 9 }],
+            Box::new(|| 0),
+            Arc::new(|_| ()),
+        )
+        .unwrap();
         let mut said = String::new();
         emu.stdout.take().unwrap().read_to_string(&mut said).unwrap();
         emu.wait().unwrap();
@@ -555,7 +564,7 @@ mod tests {
         });
         let servo = Arc::new(Mutex::new(Smart::new(1)));
         let bus = Talks::Bus { on: 8, servos: vec![servo] };
-        let _uarts = Uarts::serve(&cosim, chip.unwrap(), &[bus], Box::new(|| 0)).unwrap();
+        let _uarts = Uarts::serve(&cosim, chip.unwrap(), &[bus], Box::new(|| 0), Arc::new(|_| ())).unwrap();
         let mut said = String::new();
         emu.stdout.take().unwrap().read_to_string(&mut said).unwrap();
         emu.wait().unwrap();

@@ -53,14 +53,14 @@ fn stamp(file: &Path) -> (PathBuf, u64, Option<std::time::SystemTime>) {
     (file.into(), of.as_ref().map_or(0, |m| m.len()), of.ok().and_then(|m| m.modified().ok()))
 }
 
-fn printer(id: &str) -> Option<Printer> {
+fn printer(id: &str) -> Option<Printer<'static>> {
     PRINTERS.into_iter().find(|p| p.0 == id).map(|p| p.1)
 }
 
 /// What can be printed and where: `pieces`, `printers`, and the `printer` the person chose, null until they do.
 pub fn about(root: &Path) -> Value {
     let printers = PRINTERS.map(|(id, p)| {
-        json!({"id": id, "name": p.name, "bed": p.bed, "corner_out": p.corner_out, "connect": p.talk != Talk::Klipper})
+        json!({"id": id, "name": p.name, "bed": p.bed, "corner_out": p.corner_out, "connect": matches!(p.talk, Talk::Bambu(_))})
     });
     let chosen = crate::remember::printer().filter(|id| printer(id).is_some());
     let pieces: Vec<String> = pieces(root).into_iter().map(|p| p.id).collect();
@@ -100,7 +100,7 @@ fn how(what: &str) -> Result<How, Said> {
     }))
 }
 
-fn make(root: &Path, job: &Job) -> Result<(Printer, How, Vec<(String, Arc<Made>)>), Said> {
+fn make(root: &Path, job: &Job) -> Result<(Printer<'static>, How, Vec<(String, Arc<Made>)>), Said> {
     let printer = printer(&job.printer).ok_or_else(|| said!("There is no such printer: {0}", job.printer))?;
     let how = how(&job.what)?;
     let wanted: Vec<Piece> = pieces(root).into_iter().filter(|p| job.pieces.contains(&p.id)).collect();
@@ -177,7 +177,7 @@ fn file(root: &Path, job: &Job, title: &str) -> Result<(Vec<u8>, String, bool), 
     let print = write(&printer, &how, &made)?;
     let name = named(title);
     Ok(match printer.talk {
-        Talk::Klipper => (print.gcode.into_bytes(), format!("{name}.gcode"), false),
+        Talk::Klipper | Talk::Anycubic => (print.gcode.into_bytes(), format!("{name}.gcode"), false),
         Talk::Bambu(_) => {
             let plans: Vec<&Plan> = made.iter().map(|m| &m.1.plan).collect();
             let shapes: Vec<&[mesh::Tri]> = made.iter().map(|m| m.1.shape.as_slice()).collect();

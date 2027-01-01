@@ -13,9 +13,9 @@ const V = (...a) => new THREE.Vector3(...a);
 const still = matchMedia("(prefers-reduced-motion: reduce)");
 /** What they can be for, as kode-slicer has it. */
 const USES = [["try", "Check the fit", "The fastest"], ["use", "Use them", "The usual"], ["strong", "Make them strong", "For knocks and weight"]];
-/** Each kind of line, in kode-slicer's order, and which of them are only seen from inside. */
+/** Each kind of line, in kode-slicer's order, and the mark of one that is only seen from inside. */
 const WALL = "#FFAC00", FILL = "#FFD27A", HOLD = "#E9E1D3";
-const KINDS = [HOLD, HOLD, HOLD, "#F59A00", WALL, WALL, WALL, FILL, "#FFB51F", FILL], INSIDE = new Set([3, 7, 9]);
+const KINDS = [HOLD, HOLD, HOLD, "#F59A00", WALL, WALL, WALL, FILL, "#FFB51F", FILL], COVERED = 0x80;
 /** How thick the bed is drawn, and how far down one sees into a piece, in layers. */
 const BED = 3, DEEP = 24;
 /** What the panel takes at the right, in pixels. */
@@ -205,7 +205,7 @@ export class Print {
     for (let l = 0, at = 0; l < p.layers; l++) {
       const many = v.getUint32(at, true);
       at += 4;
-      for (let i = 0; i < many; i++, at += 10) sets[+INSIDE.has(v.getUint8(at + 9))].push(at, l);
+      for (let i = 0; i < many; i++, at += 10) sets[v.getUint8(at + 9) & COVERED ? 1 : 0].push(at, l);
       sets.forEach((s, k) => ends[k].push(s.length / 2));
     }
     const meshes = sets.map((s) => {
@@ -217,7 +217,7 @@ export class Print {
         where[o] = c * long; where[o + 2] = -q * long; where[o + 5] = head.height; where[o + 8] = q * wide; where[o + 10] = c * wide;
         where[o + 12] = x0; where[o + 13] = (l + 0.5) * head.height; where[o + 14] = -y0; where[o + 15] = 1;
         // A hair darker every other one, or they cannot be told apart.
-        const t = colours[v.getUint8(at + 9)], j = l % 2 ? 0.96 : 1;
+        const t = colours[v.getUint8(at + 9) & ~COVERED], j = l % 2 ? 0.96 : 1;
         paint[k * 3] = t.r * j; paint[k * 3 + 1] = t.g * j; paint[k * 3 + 2] = t.b * j;
       }
       return [where, paint, n];
@@ -330,9 +330,10 @@ export class Print {
       this.ask({ choose: this.printer.id }).catch((e) => console.warn(e.message));
       this.make();
     };
-    const sum = el("div.sum", {}, el("div", {}, el("b.num", {}, head ? grams(head.grams) : "…"), el("small", {}, t("of PLA"))), el("div", {}, el("b.num", {}, head ? time(head.seconds) : "…"), el("small", {}, t("more or less"))));
+    const sum = el("div.sums", {}, el("div.sum", {}, el("div", {}, el("b.num", {}, head ? grams(head.grams) : "…"), el("small", {}, t("of PLA"))), el("div", {}, el("b.num", {}, head ? time(head.seconds) : "…"), el("small", {}, t("more or less"))),
+      head?.waste > 1 ? el("p.note", {}, t("The white is support, {x} that you pull off afterwards.", grams(head.waste))) : "");
     const go = el("button.go", { "data-is": "go", disabled: !head || !this.chosen || this.sending, onclick: () => this.send() }, this.sending ? t("Sending…") : this.printer.connect || !this.chosen ? t("Print") : t("Save the file"));
-    panel.replaceChildren(...[el("h2", {}, one ? t("What do you want it for?") : t("What do you want them for?")), uses, one ? null : el("h3", {}, t("Parts on the bed")), one ? null : pieces,
+    panel.replaceChildren(...[el("h2", {}, one ? t("What is it for?") : t("What are they for?")), uses, one ? null : el("h3", {}, t("Parts on the bed")), one ? null : pieces,
       el("h3", {}, t("Printer")), which, sum, this.wrong ? el("p.wrong", { role: "alert" }, this.wrong) : null, go,
       el("p.note", {}, t("Being tested: nothing has been printed with this yet. Stay by the printer."))].filter(Boolean));
     if (focus) panel.querySelector(`[data-is="${CSS.escape(focus)}"]`)?.focus({ focusVisible: false });

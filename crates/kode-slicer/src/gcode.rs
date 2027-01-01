@@ -1,7 +1,7 @@
 //! From the lines to the printer's own orders, and how long they take.
 use crate::area::{dist, Path};
 use crate::plan::{skirt, tower, How, Kind, Line, Plan};
-use geo::{BooleanOps, Coord, LineString, MultiPolygon, Translate};
+use geo::{BooleanOps, Contains, Coord, Intersects, LineString, MultiPolygon, Translate};
 use std::fmt::Write;
 
 /// The orders that change from one maker to another.
@@ -524,7 +524,9 @@ pub fn write_reels(
     let purge = changes as f64 * printer.reels.map_or(0., |r| r.purge);
 
     // How much is left is only known at the end.
-    for i in (0..count).rev() {
+    let mut whole_body = String::with_capacity(body.len() + 64 * count);
+    let mut rest = body.as_str();
+    for i in 0..count {
         let done = if i == 0 { 0. } else { ends[i - 1] };
         let (at, left) = (done / total * 100., (total - done) / 60.);
         let n = i + 1;
@@ -533,8 +535,13 @@ pub fn write_reels(
             Talk::Anycubic => String::new(),
             Talk::Bambu(_) => format!("; layer num/total_layer_count: {n}/{count}\nM73 L{n}\nM991 S0 P{i}\n"),
         };
-        body = body.replacen(&format!("@{i}\n"), &format!("{layer}M73 P{at:.0} R{left:.0}\n"), 1);
+        let (before, after) = rest.split_once(&format!("@{i}\n")).expect("each layer has its mark");
+        whole_body += before;
+        let _ = write!(whole_body, "{layer}M73 P{at:.0} R{left:.0}\n");
+        rest = after;
     }
+    whole_body += rest;
+    let body = whole_body;
     let weigh = |long: f64| long * round * plastic.density;
     let by_reel: Vec<f64> = used.iter().map(|u| weigh(*u)).collect();
     let grams = weigh(long + purge);
@@ -653,9 +660,18 @@ fn go(to: Coord, kind: Kind, at: &Coord, here: &MultiPolygon, moves: &mut Vec<Mo
         return;
     }
     let stays = || {
-        let way = LineString(vec![*at, to]);
         let shows = matches!(kind, Kind::Support | Kind::SupportTop | Kind::Skirt);
-        !shows && here.clip(&geo::MultiLineString::new(vec![way]), true).0.is_empty()
+        if shows {
+            return false;
+        }
+        // Most often it meets no edge at all, and that is soon known.
+        let way = geo::Line::new(*at, to);
+        let rings = here.iter().flat_map(|p| std::iter::once(p.exterior()).chain(p.interiors()));
+        if !rings.flat_map(|r| r.lines()).any(|l| l.intersects(&way)) {
+            return here.contains(at);
+        }
+        let way = LineString(vec![*at, to]);
+        here.clip(&geo::MultiLineString::new(vec![way]), true).0.is_empty()
     };
     let pull = far > 1.5 && (far > 40. || !stays());
     let turn = |push: f64| Move { to: *at, push, speed: p.retract_speed, accel: p.accel, kind: None };

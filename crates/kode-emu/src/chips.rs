@@ -286,6 +286,13 @@ impl Handle {
         let _ = self.shared.p4.set(p4);
     }
 
+    /// Its esp-emu has gone: nothing more is done of the P4.
+    pub fn over(&self) {
+        if let Some(p4) = self.shared.p4.get() {
+            p4.over();
+        }
+    }
+
     /// Whether the app that runs can be given them.
     pub fn panel_answers(&self, yes: bool) {
         self.shared.dot().panel_answers(yes);

@@ -12,7 +12,7 @@ const table = () => {
   const still = new Still(), changed = () => still.changed(scene, camera);
   assert.ok(changed(), "the first time");
   assert.ok(!changed(), "nothing has moved");
-  return { all, camera, changed };
+  return { all, camera, changed, still, scene };
 };
 
 test("each thing that is seen to change is drawn once", () => {
@@ -33,6 +33,20 @@ test("each thing that is seen to change is drawn once", () => {
     does();
     assert.ok(changed(), what);
     assert.ok(!changed(), `${what}, once drawn`);
+  }
+});
+
+test("the shadows change with what casts them, and not with who looks nor with a paint", () => {
+  const { all, camera, still, scene } = table(), last = all[2];
+  const shaded = () => { scene.updateMatrixWorld(); return still.shaded(scene); };
+  last.castShadow = true;
+  assert.ok(shaded(), "the first time");
+  camera.matrixWorld.elements[12] += 1; last.material.map.version++; all[1].matrixWorld.elements[12] += 1;
+  assert.ok(!shaded(), "the camera, a picture, and what casts none");
+  for (const does of [() => { last.matrixWorld.elements[13] += 1; }, () => { last.geometry.attributes.position.version++; }, () => { all[0].matrixWorld.elements[12] += 1; }, () => { all.pop(); }]) {
+    does();
+    assert.ok(shaded(), String(does));
+    assert.ok(!shaded(), `${does}, once drawn`);
   }
 });
 

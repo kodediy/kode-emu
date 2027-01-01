@@ -18,6 +18,7 @@ import { KODE_DOT, el } from "./make.js";
 import { Objects } from "./objects.js";
 import { Opener } from "./open.js";
 import { Mine, ofPerson, ofProject } from "./own.js";
+import { Print } from "./print.js";
 import { Project } from "./project.js";
 import { Sound } from "./sound.js";
 import { Stage } from "./stage.js";
@@ -131,6 +132,7 @@ const ICON = {
   library: '<rect x="3.5" y="3.5" width="7" height="7" rx="1.8"/><circle cx="17" cy="7" r="3.5"/><path d="M7 13.5 10.8 20H3.2z"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.8"/>',
   code: '<path d="M8 6.5 2.8 12 8 17.5M16 6.5l5.2 5.5-5.2 5.5M13.6 4.5l-3.2 15"/>',
   board: '<rect x="6.5" y="6.5" width="11" height="11" rx="2"/><path d="M9.5 6.5V3M14.5 6.5V3M9.5 21v-3.500M14.5 21v-3.500M6.5 9.500H3M6.5 14.500H3M21 9.500h-3.500M21 14.500h-3.500"/>',
+  print: '<path d="M9 3h6v5l-3 4-3-4zM4 20h16M6 16h12"/>',
   table: '<path d="M6.5 5h11L21 16H3zM5 16v3.5M19 16v3.5"/>',
   view: '<rect x="3" y="4.5" width="18" height="15" rx="3"/><path d="M3 9.2h18M6.3 6.9h.01M9 6.9h.01"/>',
   back: '<path d="M4 5v5h5"/><path d="M4.6 10A8 8 0 1 1 4 13.5"/>',
@@ -163,12 +165,15 @@ const pages = code && button("code", t("Code"), () => cover(code));
 /** Its circuit board; its place is there once it has one, which an AI may make meanwhile. */
 const plate = button("board", t("Board"), () => cover(board));
 const board = new Board(stage, plate, { notice: (...a) => opener.notice(...a) }, () => cover(null));
+/** Its printed parts on a printer's bed; its place is there with something to print. */
+const press = button("print", t("Print"), () => cover(print));
+const print = new Print(stage, press, now, () => cover(null));
 const table = button("table", t("Table"), () => cover(null));
-/** @what goes over the project's table, which is not drawn meanwhile: the library, the code, the board or nothing. */
+/** @what goes over the project's table, which is not drawn meanwhile: the library, the code, the board, what is printed or nothing. */
 function cover(what) {
   if (what) { cards.open(null); hands.hover(null); if (!advanced.box.hidden) advanced.show(false); }
   document.body.classList.toggle("over", !!what);
-  for (const [it, its] of [[null, table], [shelf, parts], [code, pages], [board, plate]]) {
+  for (const [it, its] of [[null, table], [shelf, parts], [code, pages], [board, plate], [print, press]]) {
     its?.setAttribute("aria-pressed", String(it === what));
     if (it !== what) it?.show(false);
   }
@@ -179,7 +184,7 @@ function cover(what) {
   tidy(stage);
   seen.counted = null;   // no picture was late while none was asked for
 }
-$("dock").append(...[table, plate, pages, parts].filter(Boolean));
+$("dock").append(...[table, plate, pages, parts, press].filter(Boolean));
 table.setAttribute("aria-pressed", "true");
 // What is of the table and nowhere else.
 const pane = button("view", t("App view"));
@@ -250,11 +255,14 @@ function listen() {
 let read = [];
 setInterval(async () => {
   try {
-    const at = performance.now(), { sim_ms: ms, version, app_on, ais, cloud, saved, room, board: plated } = await (await fetch("../api/stats")).json();
+    const at = performance.now(), { run, sim_ms: ms, version, app_on, ais, cloud, saved, room, board: plated, print: printed } = await (await fetch("../api/stats")).json();
+    // Another project's already, at the same address: this page is about to go (Opener.follow), and nothing of that one is for it.
+    if (opened && run !== opened.run) return;
     connect.here(ais ?? []);
     now.saved = saved;
     view.hear(room);
     board.hear(plated ?? null);
+    print.hear(printed ?? null);
     if (cloud) account?.follow();
     $("version").textContent = now.version = version;
     if (ms < (now.ms ?? 0)) read = [];   // it was reset
@@ -292,7 +300,7 @@ account.onprojects = () => projects.open();
 account.onplan = (month) => openPlan(sheet, month);
 account.onopen = () => projects.know();
 
-const seen = new Look(link, stage, world, now, () => $("status").hidden ? "" : $("status").textContent, shelf, code, board, objects);
+const seen = new Look(link, stage, world, now, () => $("status").hidden ? "" : $("status").textContent, shelf, code, board, objects, print);
 // For the person's list: as it stands when it has settled, with all of it in view.
 if (opened?.kind === "project" && !opened.carried && !new URLSearchParams(location.search).has("unseen")) {
   let on = 0;
@@ -300,12 +308,12 @@ if (opened?.kind === "project" && !opened.carried && !new URLSearchParams(locati
     // The app on for a while, not kodeOS as it starts.
     if ((on = now.ready ? on + 1 : 0) < 3) return;
     clearInterval(wait);
-    if (stage.byHand || shelf.open || code?.open || board.open || document.hidden) return;
+    if (stage.byHand || shelf.open || code?.open || board.open || print.open || document.hidden) return;
     const jpg = await seen.small();
     if (jpg) fetch("../api/picture", { method: "POST", body: jpg }).catch(() => {});
   }, 2500);
 }
-link.on("show", (to) => { (to.board && !plate.hidden ? board.see(to.board) : null, cover(to.library ? shelf : to.code ? code : to.board && !plate.hidden ? board : null)); if (typeof to.library === "string") shelf.bring(to.library); });
+link.on("show", (to) => { (to.board && !plate.hidden ? board.see(to.board) : null, cover(to.library ? shelf : to.code ? code : to.board && !plate.hidden ? board : to.print && !press.hidden ? print : null)); if (typeof to.library === "string") shelf.bring(to.library); });
 // In the app its menus change too, so it is the app that starts the page again (app/src/main.rs).
 link.on("language", () => { if (window.inApp) location.href = "kode-emu://language"; else location.reload(); });
 
@@ -317,4 +325,4 @@ if (window.inApp) addEventListener("click", (e) => {
 
 tidy(stage);
 
-window.kode = { stage, dot, world, link, now, cards, look, shelf, code, board, objects };   // for the console, and the tests
+window.kode = { stage, dot, world, link, now, cards, look, shelf, code, board, objects, print };   // for the console, and the tests

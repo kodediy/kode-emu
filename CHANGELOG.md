@@ -8,13 +8,16 @@ change how kode-emu is used, and says so here.
 
 ### Added
 
+- **Print**, in the bar of a project with printed parts: they are seen on a printer's bed
+  made into lines by a slicer of our own, and go to a Bambu Lab through Bambu Connect, or to
+  a file for a Voron. It is being tested: nothing has been printed with it yet.
 - **A project brings parts of its own**, that Kode's library does not have, in
   `hardware/own-parts/`; the line follower's two sensors are its own now.
 - **My parts**: a part that came out well is saved from the library, in "This
   invention", and any other project can use it. They are in a folder of yours, that
   you choose in the settings.
 - **What is put in front of the Kode Dot is on the table**: NFC tags, a 125 kHz card
-  and an infrared remote are in the library, with Kode's parts and with Kode's own
+  and an infrared remote are in the library, in a tray of their own, "Objects", and with Kode's own
   models of them. The Kode Dot goes on top of what it reads, or has it at its back when it
   is part of something. The remote's keys are pressed on it, and it is heard only
   from the side of the infrared window. The Kode Dot's own card keeps only what is
@@ -300,6 +303,11 @@ change how kode-emu is used, and says so here.
 
 ### Fixed
 
+- **The battery empties as a real Kode Dot's does.** Its voltage against its charge is the
+  one measured on a real one. kodeOS's percentage is worked out with another curve, so it
+  is not quite the slider's: with 10 % left it says about 21, as on a real one.
+- **An app's view no longer opens over the project that is being left.** It opens
+  once its own project is on the table.
 - **A Kode Dot no longer fails to start, once in a long while, as a project is opened.**
   Another program could take one of esp-emu's ports before esp-emu opened it. It is
   started again with others.

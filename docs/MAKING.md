@@ -505,6 +505,9 @@ hand, so is this one:
 { "command": "file.export", "params": { "path": "hardware/print/base.3mf", "bodies": ["Base"], "chord": 0.01, "flat_faces": "compact", "curved_faces": "chord" } }
 ```
 
+The window shows them on a printer's bed (`{"print": true}` in `/api/show`), and the person prints them from there.
+A print is always started by the person.
+
 - Never print the physics' STL: its curves are coarse on purpose.
 - `chord` is how far, in mm, a curve may be from the real one. 0.005 looks round
   from very near, and a flat face gets no more triangles than its edges ask for:

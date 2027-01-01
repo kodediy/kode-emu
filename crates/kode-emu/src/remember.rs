@@ -102,6 +102,18 @@ pub fn view(at: &str) -> std::io::Result<()> {
     })
 }
 
+/// The 3D printer the person chose, by the name kode-slicer gives it.
+pub fn printer() -> Option<String> {
+    read(&kept())["printer"].as_str().map(str::to_string)
+}
+
+pub fn keep_printer(id: &str) -> std::io::Result<()> {
+    change(|is| {
+        is["printer"] = json!(id);
+        Some(())
+    })
+}
+
 /// The folder the person chose for My parts; None, the usual one.
 pub fn parts() -> Option<PathBuf> {
     read(&kept())["parts"].as_str().map(PathBuf::from)

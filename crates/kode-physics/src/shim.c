@@ -7,6 +7,14 @@
 #include <math.h>
 #include <string.h>
 
+/* MuJoCo says what it has to say on the console alone: on its own it also
+ * writes a file in whatever folder the program was started from. */
+void kp_quiet(void) {
+  mjLogConfig c = mju_getLogConfig();
+  c.logto_file = 0;
+  mju_setLogConfig(c);
+}
+
 /* How far the scene reaches to its right as it starts, planes apart. */
 static double reaches(const mjModel* m) {
   mjData* d = mj_makeData(m);

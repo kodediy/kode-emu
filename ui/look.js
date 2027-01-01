@@ -20,11 +20,11 @@ console.error = (...a) => { note(a.join(" ")); said.apply(console, a); };
 
 export class Look {
   /** @status gives what the page tells the person, if anything. */
-  constructor(link, stage, world, now, status, shelf, code, board, objects) {
-    Object.assign(this, { link, stage, world, now, status, shelf, code, board, objects, at: [], drawn: [], answered: new Set() });
+  constructor(link, stage, world, now, status, shelf, code, board, objects, print) {
+    Object.assign(this, { link, stage, world, now, status, shelf, code, board, objects, print, at: [], drawn: [], answered: new Set() });
     this.watch(stage);
     stage.renderer.domElement.addEventListener("webglcontextlost", () => note("the graphics were lost"));
-    shelf.onlaid = board.onlaid = (its) => this.watch(its);
+    shelf.onlaid = board.onlaid = print.onlaid = (its) => this.watch(its);
     const seen = () => {
       this.second = null;
       if (!UNSEEN) link.ask({ log: { is: "hidden", hidden: document.hidden } });
@@ -40,8 +40,8 @@ export class Look {
     });
   }
 
-  /** The table in front: the project's, or over it the library's or the one with its board. */
-  get front() { return this.shelf.open && this.shelf.stage || this.board.open && this.board.at === "solid" && this.board.stage || this.stage; }
+  /** The table in front: the project's, or over it the library's, the one with its board or a printer's bed. */
+  get front() { return this.shelf.open && this.shelf.stage || this.board.open && this.board.at === "solid" && this.board.stage || this.print.open && this.print.stage || this.stage; }
 
   /** Counts @stage's pictures while it is the one in front. */
   watch(stage) {
@@ -64,7 +64,7 @@ export class Look {
   keep(link, at) {
     const s = this.second ??= { from: at, last: at, n: 0, worst: 0, ours: 0, errors: errors.length };
     const gap = at - s.last, ours = this.front.took;
-    if (gap > LATE_MS) link.ask({ log: { is: "slow", for_ms: Math.round(gap), ours_ms: Math.round(ours), seen: this.shelf.open ? "library" : this.board.open ? "board" : "table" } });
+    if (gap > LATE_MS) link.ask({ log: { is: "slow", for_ms: Math.round(gap), ours_ms: Math.round(ours), seen: this.shelf.open ? "library" : this.board.open ? "board" : this.print.open ? "print" : "table" } });
     if (errors.length > s.errors) link.ask({ log: { is: "page_error", text: errors.at(-1) } });
     s.last = at;
     s.n++;
@@ -93,8 +93,10 @@ export class Look {
       code: !!this.code?.open,
       // How its board is seen, if it is: "schematic", "copper" or "solid".
       board: this.board.figures(),
+      // What is on the bed of a printer, and what for, if it is seen.
+      print: this.print.figures(),
       // What a picture costs is known all the same: under 16 ms, there is time for 60 a second.
-      draw_ms: document.hidden || this.board.at === "solid" ? this.cost() : null,
+      draw_ms: document.hidden || this.board.at === "solid" || this.print.open ? this.cost() : null,
       pictures: gaps.length ? { per_second: of(1000 * gaps.length / (at.at(-1) - at[0])), usual_ms: of(gaps[gaps.length >> 1]), slow_ms: of(gaps[Math.floor(gaps.length * 0.99)]), worst_ms: of(gaps.at(-1)),
         // Those with something new: with nothing moving, the one before stays.
         drawn_per_second: of(1000 * (this.drawn.at(-1) - this.drawn[0]) / (at.at(-1) - at[0])) } : null,

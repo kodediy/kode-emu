@@ -121,7 +121,7 @@ async def test_kodeos_battery_and_power_off(exe, kodeos, tmp_path):
         await asyncio.sleep(8)
         await k.console_in("bat_info")
         line = await console_line(k, r"vbat_mv=\d+", 20)      # its soc follows, a point at a time
-        assert 3600 <= int(re.search(r"vbat_mv=(\d+)", line).group(1)) <= 3650, line
+        assert 3680 <= int(re.search(r"vbat_mv=(\d+)", line).group(1)) <= 3712, line   # 3712 at rest
         # The charger's ship mode, as the board's off: KodeOS's `sleep` and
         # `power_off` are AO_LowPower's, which the simulator's build has not.
         await k.console_in("ship_mode")

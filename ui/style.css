@@ -302,12 +302,22 @@ body:has(#library.held) #corner { display: none; }
 .over :is(#view, #about, #tries, #card, #name, #tools, #agents) { display: none; }
 #library .tags, #library .spots { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
 #library .tags button { position: absolute; left: 0; top: 0; padding: 5px 12px; border-radius: 99px; background: var(--kode-soft-black); color: var(--paper); font-size: 13px; font-weight: 600; white-space: nowrap; pointer-events: auto; transition: opacity .2s, background .12s, color .12s; }
+/* Each on a layer of its own: moved on the one below, the Mac's WebKit leaves a thin line behind where it was. */
+#library .tags button, #library .spots :is(span, i) { will-change: transform; }
 #library .tags button.on { background: var(--kode-bold-yellow); color: var(--kode-soft-black); }
 #library .tags button[hidden] { display: none; }
-#library.held .tags, #library.held .trays { opacity: 0; visibility: hidden; }
+#library.held .tags, #library.held .trays, #library.held .rail { opacity: 0; visibility: hidden; }
 
 /* The trays, each with its picture, at the left. */
-#library .trays { position: absolute; left: 8px; top: 50%; translate: 0 -50%; display: flex; flex-direction: column; gap: 6px; padding: 14px 14px 16px; max-height: calc(100% - 240px); overflow: auto; transition: opacity .2s; }
+#library .trays { position: absolute; left: 8px; top: 50%; translate: 0 -50%; display: flex; flex-direction: column; gap: 6px; padding: 14px 14px 16px; max-height: calc(100% - 240px); overflow: auto; scroll-padding: 30px; scrollbar-width: none; transition: opacity .2s; }
+#library .trays::-webkit-scrollbar { display: none; }
+/* They fade where there are more of them, and a short mark says how far down they are. */
+@media (min-width: 761px) { #library .trays { -webkit-mask-image: linear-gradient(transparent, #000 var(--above, 0px), #000 calc(100% - var(--below, 0px)), transparent); mask-image: linear-gradient(transparent, #000 var(--above, 0px), #000 calc(100% - var(--below, 0px)), transparent); } }
+#library .rail { position: absolute; left: 156px; top: 50%; translate: 0 -50%; width: 16px; height: 84px; touch-action: none; cursor: pointer; transition: opacity .2s; }
+#library .rail[hidden] { display: none; }
+#library .rail::before { content: ""; position: absolute; inset: 0 6px; border-radius: 99px; background: #1919191a; }
+#library .rail i { position: absolute; left: 6px; top: 0; width: 4px; height: 30px; border-radius: 99px; background: var(--kode-soft-black); transition: scale .15s; }
+#library .rail:is(:hover, :active) i { scale: 1.5 1; }
 #library .trays button { flex: none; display: grid; justify-items: center; gap: 5px; padding: 10px 10px 8px; border-radius: 20px; font-size: 13px; font-weight: 600; transition: background .15s; }
 #library .trays canvas { width: 104px; height: 74px; }
 #library .trays button:hover { background: #ffffff66; }
@@ -344,6 +354,7 @@ body:has(#library.held) #corner { display: none; }
   #library .sheet { left: 10px; right: 10px; top: auto; bottom: 10px; width: auto; max-height: 46%; }
   body:has(#library.held) #dock { display: none; }
   #library .tags button { font-size: 11px; padding: 3px 8px; }
+  #library .rail { display: none; }
   #library .trays { left: 0; right: 0; top: 46px; translate: none; flex-direction: row; }
   #library .trays button { padding: 7px 7px 5px; border-radius: 14px; } #library .trays canvas { width: 70px; height: 50px; }
 }
@@ -396,6 +407,44 @@ body:has(#library.held) #corner { display: none; }
 #board .wait { position: absolute; left: 50%; top: 45%; translate: -50% -50%; margin: 0; padding: 10px 18px; border-radius: 99px; background: var(--paper); box-shadow: var(--shade); font-weight: 600; }
 .there.bad { background: #C8484C; }
 #corner .finds:disabled { cursor: default; }
+
+/* The project's printed parts on a printer's bed. */
+#print { position: absolute; inset: 0; animation: arrive .2s ease-out; background: radial-gradient(120% 90% at 50% 38%, #F3EEE7 0%, #DED7CD 55%, #C9C0B5 100%); }
+#print .table[data-cursor=take] { cursor: ns-resize; }
+#print .table[data-cursor=taken] { cursor: ns-resize; }
+#print .tag { position: absolute; left: 0; top: 0; padding: 5px 12px; border-radius: 99px; background: var(--kode-soft-black); color: var(--paper); font-size: 13px; font-weight: 600; white-space: nowrap; pointer-events: none; will-change: transform; }
+#print .tip { position: absolute; left: 50%; top: 22px; translate: -50%; margin: 0; padding: 8px 16px; border-radius: 99px; background: var(--kode-soft-black); color: var(--paper); font-weight: 600; white-space: nowrap; pointer-events: none; }
+#print .wait { position: absolute; left: 50%; top: 45%; translate: -50% -50%; max-width: 340px; margin: 0; padding: 10px 18px; border-radius: 22px; background: var(--paper); box-shadow: var(--shade); font-weight: 600; text-align: center; }
+@media (min-width: 901px) { #print :is(.tip, .wait) { left: calc(50% - 174px); } }
+#print .panel { position: absolute; right: 24px; top: 50%; translate: 0 -50%; width: 300px; max-height: calc(100% - 150px); overflow: auto; padding: 20px; border-radius: 24px; background: var(--paper); box-shadow: var(--shade); }
+#print h2 { margin: 0 0 10px; font-size: 21px; font-weight: 800; letter-spacing: -.01em; line-height: 1.15; }
+#print h3 { margin: 16px 0 6px; font-size: 14px; font-weight: 700; }
+#print .uses { display: grid; gap: 3px; margin: 0 -8px; }
+#print .uses button { display: grid; padding: 8px 12px; border-radius: 15px; text-align: left; transition: background .12s; }
+#print .uses b { font-weight: 600; font-size: 15px; } #print small { font-size: 13px; color: var(--kode-text-muted); }
+#print .uses button:hover { background: #1919190d; }
+#print .uses button[aria-pressed=true] { background: var(--kode-soft-black); color: var(--paper); }
+#print .uses button[aria-pressed=true] small { color: #C2BAB3; }
+#print .pieces { display: flex; flex-wrap: wrap; gap: 5px; }
+#print .pieces button { padding: 5px 11px; border-radius: 99px; font-size: 13px; font-weight: 600; box-shadow: inset 0 0 0 1px #19191933; color: var(--kode-text-muted); text-decoration: line-through; }
+#print .pieces button[aria-pressed=true] { background: #FFAC0040; box-shadow: none; color: inherit; text-decoration: none; }
+#print select { appearance: none; -webkit-appearance: none; width: 100%; padding: 9px 34px 9px 13px; border: 0; border-radius: 14px; font: inherit; font-weight: 600; color: inherit; cursor: pointer; background: #1919190d url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23191919' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 10 5 5 5-5'/%3E%3C/svg%3E") right 10px center / 18px no-repeat; }
+#print .sums { margin: 18px 0 14px; } #print .sum { display: flex; gap: 26px; }
+#print .sum b { display: block; font: 700 25px/1.15 var(--kode-font-numbers); font-variant-numeric: tabular-nums; }
+#print p { margin: 8px 0 0; }
+#print .note { margin-top: 10px; font-size: 13px; color: var(--kode-text-muted); }
+#print .wrong { margin: 0 0 12px; color: #A33B3F; }
+#print .path { font-weight: 600; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+#print ol { margin: 10px 0 0; padding-left: 20px; } #print li { padding: 3px 0; }
+#print .panel .go { display: block; width: 100%; min-height: 44px; padding: 11px; border-radius: 99px; background: var(--kode-bold-yellow); color: var(--kode-soft-black); font-size: 16px; font-weight: 700; text-align: center; text-decoration: none; transition: scale .12s; }
+#print .panel :is(ol, p) + .go { margin-top: 16px; }
+#print .panel .go:active { scale: .98; }
+#print .panel .go:disabled { background: #1919190d; color: var(--kode-text-muted); cursor: default; scale: none; }
+#print .panel .soft { display: block; width: 100%; margin-top: 8px; }
+@media (max-width: 900px) {
+  #print .panel { left: 12px; right: 12px; top: auto; bottom: 84px; translate: none; width: auto; max-height: 44%; }
+  #print .wait { top: 25%; }
+}
 
 /* The project's code: the tree of its folder, and the file that is open. */
 #code {

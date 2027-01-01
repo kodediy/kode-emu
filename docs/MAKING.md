@@ -294,7 +294,7 @@ What kode-emu goes by is names:
   | name | where, and which way |
   |---|---|
   | `kode:servo/ID` | the middle of its bottom, z along the shaft, the cable towards -y. Case 12.2 by 22.8 (y from -6 to 16.8), ears 32.5 long at z 17.2 to 19.7, the top of its case at 28.5, the shaft's end at z = 32.5 |
-  | `kode:smart-servo/ID` | the underside, on its shaft's axis, z along the shaft, its two sockets on the underside. Case 24.7 by 45.2 (y from -10.1 to 35.1); its metal disc turns, up to z = 37.1. The disc on the underside turns free: it holds, and does not push |
+  | `kode:smart-servo/ID` | the underside, on its shaft's axis, z along the shaft, its two sockets on the underside. Case 24.7 by 45.2 (y from -10.1 to 35.1); its metal disc turns, up to z = 37.1, and its screw to 38.9; the underside has parts down to z = -2. The disc on the underside turns free: it holds, and does not push. Each disc has four holes 7 from the axis, M3; the case is held by M2 screws, at x ±10.25, y 8.3 and 32.75 from below, and y 29 from above |
   | `kode:tt-motor/ID` | the middle of the gearbox's shaft, whose outer end is at z = 9; the can towards -y |
   | `kode:tt-wheel/ID` | the wheel's outer face, the motor towards -z; radius 34.5. On the piece that turns, which may be an empty component |
   | `kode:dot` | the middle of its screen, x to its right, y up it, z out of it: 46.6 wide, y from -49.7 to 27.3, 19.5 thick behind the glass, and its buttons 2 in front. Only if it rides on what you make |
@@ -461,7 +461,8 @@ solid.chamfer({ body: "lift-arm", distance: 0.6, edges: [[-16, 0, 0]], name: "ed
 
 - Draw it lying down, as it is printed, and put it in its place with `solid.move`
   (`translate`, `axis`, `angle`, `origin`).
-- Round the outside **before** cutting pockets and forks, the big edges first and the seams' chamfers last. When a fillet is refused, the
+- Round the outside **before** cutting pockets and forks, the big edges first and the seams' chamfers last. When a fillet is refused,
+  put its arc in the outline if you can: that always works. If not, the
   edge is broken in short pieces or two curves cross: make the outline simpler
   or round earlier, and do not leave it sharp.
 - A waist is an arc between the two ends, tangent to both.
@@ -499,12 +500,14 @@ and what it does when a joint turns. `circuit.json` says which there are.
 
   | where | the plug |
   |---|---|
-  | pins of a module (`kode:robotics`, `kode:maker`) | goes down on them. 2.5 mm a wire, 14 long: its top is 18 above the board's middle, 24 with the cable's bend |
-  | the Maker's breadboard | the same, 25 high and 30 with the bend |
-  | `kode:robotics`'s two motor sockets | from +y, the side away from the Kode Dot |
+  | the Maker's sockets, the Robotics' I2C and sensor ones | a plug with pins, from above, 2.5 mm a wire and 14 long: its top is at z 24, 30 with the cable's bend |
+  | the Maker's breadboard | the same |
+  | the Robotics' servo and encoder pins | a plug with holes goes down over them: its top is at z 18, 24 with the bend |
+  | the Robotics' two motor terminals | bare wires from +y, the side away from the Kode Dot, and a screwdriver from above |
   | `kode:servo` | no socket: its flat cable leaves at (0, -9, 6) towards -y, and ends in a plug 7.6 by 2.5 by 14 that has to pass by every hole on its way |
-  | `kode:smart-servo` | two sockets on its underside, in at x ±5, y 11.4 to 16.5, and straight in towards +z: one comes from the servo before, one goes to the next. Each plug is 9.9 wide. How far it stands out is not measured here: measure yours, and leave nothing in front till you have |
+  | `kode:smart-servo` | two sockets on its underside, in at x ±5, y 11.4 to 16.5, and straight in towards +z: one comes from the servo before, one goes to the next. Each plug is 9.9 wide. How thick it is and how far it stands out is not measured here: leave 6 mm or more in front, as a parameter, and tell the person to measure theirs. To go into the Maker, its other end needs pins |
   | `kode:tt-motor` | no socket: two loose wires from the end of its can, at y -59 |
+  | the Maker's places | 5V at x -26, y -5 to -13; 3V3 at x 26, the same y; GND at x ±26, y 5 to 13; along y 20, from x -16.5 to 16.5 every 2.54: GPIO 8, 9, 10, 11, 12, 13, 14, 21, 20, 19, 18, 17, 16, 15 |
   | the Kode Dot's USB-C | the middle of its lower edge, at (0, -49.7, -7.8), from -y. An opening of 13 by 7, and nothing in front for 35 |
 
 - **Nothing that turns passes in front of a socket**: a fork's plate that covers it, at any
@@ -514,21 +517,24 @@ and what it does when a joint turns. `circuit.json` says which there are.
   never over a joint through the air. A three-wire ribbon is about 4.5 by 1.5: a channel of 6 by
   3, open on one side so that the cable is laid and not threaded, with a lip of 1 mm or a clip
   every 40. A hole that it is threaded through lets its plug pass. Round the edges it lies on.
-- **At a joint it crosses near the axis**, where it moves least, and has a loop to spare. Measure
-  the way with the joint at both ends and in the middle: the cable is as long as the longest,
-  and the rest has a place to fold where nothing pinches it. Hold it 15 mm before and after, so
+- **At a joint it crosses near the axis**, where it moves least, and has a loop to spare. Where the servo
+  fills the axis, it goes beside it, along the axis, and through a curved slot as long as the joint's
+  travel. Measure the way with the joint at both ends and in the middle: the cable is as long as the
+  longest. In the middle it has the most to spare and the tightest bend, so look at the radius there:
+  a longer free stretch opens it. The rest folds where nothing pinches it. Hold it 15 mm before and after, so
   that the plug is never what pulls.
 - **Bends**: a radius of 10 times its thickness where it moves, 15 mm for that ribbon; 3 times
   where it stays still, 5 mm.
 - A joint that turns more than once round winds its cable up: limit it, or say so.
 - **Its turn in the assembly**: often into its socket before the servo goes into its place, and into its channel
   before the next piece closes it. Write it as a step, with the length of each cable. Smart servos go
-  from one to the next with one cable each, and not each to the board.
+  from one to the next with one cable each, and not each to the board; in `circuit.json`, where a chain
+  has no place, each still has its `DATA`, 5V and GND to the module.
 
 kode-emu draws the cables between a part and the module by itself ("The wires lay themselves", in [What moves](#what-moves)),
 without knowing your channels: lead them there with a `wire:` point. One from a part to another
-is neither drawn nor checked: check it yourself, with a box for its plug (`inspect.interference`) and a tube along its way,
-in a copy of the design, and say what was not checked.
+is neither drawn nor checked: check it yourself, with a box for its plug (`inspect.interference`) and a tube along its way
+(a `solid.cylinder` from each point to the next, as thick as the cable), in a copy of the `.sc` in a project apart, and say what was not checked.
 
 ### How it goes together, from the first piece
 
@@ -545,7 +551,10 @@ Decide it in the first pass, and write it in [`assembly.json`](#how-it-goes-toge
   with `kode:maker`, and the Dot slides some 8 mm along its y to plug in: leave it the way.
 - Check each way in with `inspect.sweep_clearance` **before** you make that piece's joint, since one that is
   joined does not sweep (or in a copy of the design with no joints), and every joint over its whole travel
-  with `joint.sweep`. If two pieces meet before the end, shorten the joint's limits or the piece.
+  with the same one and its `joint`, which also gives the distances. `joint.sweep` may stop before the end
+  for lack of time, and says so in `stopped_by`.
+- Kode's own parts warn that they need repair as they come in, and the module's connector is inside the Kode Dot
+  by 42 mm³: neither is a fault of yours. If two pieces meet before the end, shorten the joint's limits or the piece.
 
 ### Look before you show it
 
